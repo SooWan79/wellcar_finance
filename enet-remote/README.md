@@ -31,8 +31,8 @@ sudo apt install nsis zip                        # makensis 3.x
 | `ENETRemote-<버전>.zip` | 위 두 설치 파일 + `portable\A`·`portable\B`(설치 없이 실행) + `practice\ENETRemote-PracticeCar.exe`(연습용 가상 차량) + 안내 |
 | `SHA256SUMS.txt` | 파일 확인용 해시 |
 
-설치 프로그램은 NSIS(64비트, 한국어)이며 프로그램 파일·시작 메뉴·바탕 화면 바로 가기·Windows 방화벽 허용 규칙·제거 정보를
-만듭니다. 조용히 설치는 `/S`, 제거는 `uninstall.exe /S`(설정은 남김)입니다. 코드 서명은 없습니다(SmartScreen 경고가 뜸).
+설치 프로그램은 NSIS(64비트, 한국어)이며 프로그램 파일·바탕 화면 실행 아이콘(항상, 모든 사용자 바탕 화면)·시작 메뉴·
+Windows 방화벽 허용 규칙·제거 정보를 만듭니다. 조용히 설치는 `/S`, 제거는 `uninstall.exe /S`(설정은 남김)입니다. 코드 서명은 없습니다(SmartScreen 경고가 뜸).
 
 ## 개발
 

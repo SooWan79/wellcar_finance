@@ -204,30 +204,31 @@
   <h3><span class="tag b">B</span> E-SYS PC</h3>
   <ol class="steps b">
     <li><code>ENETRemote-B-Setup.exe</code>를 실행합니다. 'Windows의 PC 보호' 창이 뜨면 <b>추가 정보 → 실행</b>을 누르세요(서명 인증서가 없는 프로그램이라 뜨는 창입니다).</li>
-    <li>'사용 전 확인 사항'을 읽고 동의 → 구성 요소(바탕 화면 바로 가기, <b>Windows 시작 시 자동 실행</b>)를 고르고 설치합니다. 설치 프로그램이 Windows 방화벽 허용 규칙도 만듭니다.</li>
+    <li>'사용 전 확인 사항'을 읽고 동의 → 구성 요소에서 <b>Windows 시작 시 자동 실행</b>을 고르고 설치합니다. 설치 프로그램이 Windows 방화벽 허용 규칙도 만듭니다.</li>
+    <li>설치가 끝나면 바탕 화면에 <b>ENET 원격 브리지 B (E-SYS측)</b> 실행 아이콘(초록색 노트북 그림)이 생깁니다. 다음부터는 이 아이콘을 두 번 눌러 실행합니다.</li>
     <li>마지막 화면에서 '지금 실행'을 켜 두고 마칩니다. 검은 창(프로그램 본체)과 함께 브라우저에 B 화면이 열립니다.</li>
     <li>B 화면의 <b>연결 키 복사</b>를 누릅니다.</li>
   </ol>
   <h3><span class="tag a">A</span> 차량 옆 PC</h3>
   <ol class="steps a">
-    <li><code>ENETRemote-A-Setup.exe</code>를 같은 방법으로 설치하고 실행합니다.</li>
+    <li><code>ENETRemote-A-Setup.exe</code>를 같은 방법으로 설치합니다. 바탕 화면에 <b>ENET 원격 브리지 A (차량측)</b> 실행 아이콘(파란색 자동차 그림)이 생기며, 이 아이콘으로 실행합니다.</li>
     <li>A 화면의 <b>연결 키</b> 칸에 B의 키를 붙여 넣고 <b>연결</b>을 누릅니다. ToDesk·AnyDesk의 클립보드 공유로 B 화면에서 복사해 A에 붙여 넣으면 편합니다.</li>
     <li>A 화면 2단계가 <b>연결됨</b>(초록), B 화면 2단계도 <b>연결됨</b>이 되고 '왕복 지연'이 보이면 성공입니다.</li>
   </ol>
   <p>키는 A에 저장되어, 다음부터는 A 프로그램을 켜기만 하면 B에 자동으로 연결합니다. B에서 <b>새 키 만들기</b>를 누르면 이전 키는 더 이상 쓸 수 없으니 A에 새 키를 다시 붙여 넣으세요.</p>
   <div class="note"><b>설치 없이 쓰기</b>
-  묶음(zip)의 <code>portable\A</code>, <code>portable\B</code> 폴더의 실행 파일을 바로 실행해도 됩니다. 이때는 방화벽 규칙이 없으므로, 프로그램 화면 <b>이 PC 설정 → 방화벽 허용 → 허용 규칙 추가</b>를 누르거나 Windows 방화벽 창에서 '액세스 허용'을 누르세요(특히 B).</div>
+  묶음(zip)의 <code>portable\A</code>, <code>portable\B</code> 폴더의 실행 파일을 바로 실행해도 됩니다. 이때는 바탕 화면 아이콘이 생기지 않으니 필요하면 실행 파일을 오른쪽 클릭 → <b>보내기 → 바탕 화면에 바로 가기 만들기</b>를 누르세요(Windows 11은 '더 많은 옵션 표시'를 먼저). 방화벽 규칙도 없으므로, 프로그램 화면 <b>이 PC 설정 → 방화벽 허용 → 허용 규칙 추가</b>를 누르거나 Windows 방화벽 창에서 '액세스 허용'을 누르세요(특히 B).</div>
 </section>
 
 <section class="card" id="each">
   <h2>5. 코딩할 때마다 하는 순서</h2>
   <ol class="steps">
     <li><b>차량</b>: 배터리 충전기를 연결하고, 시동(점화)을 켭니다(엔진은 끈 상태).</li>
-    <li><b>A PC</b>: ENET 케이블을 차량 OBD 단자와 A PC 랜 포트에 꽂고, 바탕 화면의 <b>ENET 원격 브리지 A (차량측)</b>를 실행합니다.
+    <li><b>A PC</b>: ENET 케이블을 차량 OBD 단자와 A PC 랜 포트에 꽂고, 바탕 화면의 <b>ENET 원격 브리지 A (차량측)</b>을 실행합니다.
       1단계가 <b>찾음</b>(VIN 표시)이 될 때까지 기다립니다. 케이블을 꽂은 뒤 Windows가 ENET 주소(<code>169.254.x.x</code>)를 잡기까지 1분쯤 걸릴 수 있습니다.</li>
     <li><b>원격 화면</b>: ToDesk·AnyDesk로 B PC 화면을 엽니다.</li>
     <li><b>B PC</b>: B 화면에서 1·2단계가 초록색이고 3단계가 <b>준비됨</b>인지 봅니다. <b>차량 응답 확인</b>을 눌러 VIN이 나오면 차량까지 길이 열린 것입니다.
-      (B 프로그램이 꺼져 있으면 바탕 화면의 <b>ENET 원격 브리지 B (E-SYS측)</b>로 실행합니다.)</li>
+      (B 프로그램이 꺼져 있으면 바탕 화면의 <b>ENET 원격 브리지 B (E-SYS측)</b>으로 실행합니다.)</li>
     <li><b>E-SYS</b>로 연결해 코딩합니다(<a href="#esys">6장</a>). 연결되면 A·B 화면 3단계가 <b>통신 중</b>이 됩니다.</li>
     <li>끝나면 E-SYS에서 <b>Disconnect</b> → A 프로그램의 검은 창을 닫고 → 케이블을 뽑습니다.</li>
   </ol>
@@ -360,10 +361,11 @@
     <tr><th>화면</th><td>A <code>http://127.0.0.1:18601</code>, B <code>http://127.0.0.1:18602</code></td></tr>
     <tr><th>설정 파일</th><td><code>%APPDATA%\ENETRemote</code> — <code>a.json</code>(A의 키·차량 주소), <code>b.json</code>·<code>b_identity.pem</code>(B의 키·인증서)</td></tr>
     <tr><th>설치 위치</th><td><code>C:\Program Files\ENET Remote Bridge\A</code>, <code>...\B</code>, 방화벽 규칙 'ENET Remote Bridge (A)'·'(B)'</td></tr>
+    <tr><th>바탕 화면 아이콘</th><td>'ENET 원격 브리지 A (차량측)'·'B (E-SYS측)' — 모든 사용자 바탕 화면(<code>C:\Users\Public\Desktop</code>)에 만들어 PC의 어느 계정에서나 보입니다</td></tr>
     <tr><th>명령줄 옵션</th><td><code>--no-browser</code>(브라우저 안 열기), <code>--background</code>(작게 실행, 자동 실행용), <code>--ui-port 번호</code>, <code>--config-dir 폴더</code>, <code>--version</code></td></tr>
   </table>
   <h3>제거</h3>
-  <p>Windows <b>설정 → 앱</b>에서 'ENET 원격 브리지 - 차량측(A)' 또는 'E-SYS측(B)'을 제거합니다. 프로그램 파일·바로 가기·방화벽 규칙·자동 실행이 지워지고, 저장된 설정(연결 키)도 지울지 묻습니다.
+  <p>Windows <b>설정 → 앱</b>에서 'ENET 원격 브리지 - 차량측(A)' 또는 'E-SYS측(B)'을 제거합니다. 프로그램 파일·바탕 화면 아이콘·시작 메뉴·방화벽 규칙·자동 실행이 지워지고, 저장된 설정(연결 키)도 지울지 묻습니다.
   설치(업데이트)나 제거 때 프로그램이 실행 중이면 끄기 전에 먼저 묻습니다. <b>코딩 중이면 '취소'</b>를 누르세요.</p>
   <p>이 프로그램은 BMW AG 및 E-SYS 개발사와 관련이 없는 독립 도구입니다. BMW, E-SYS는 각 소유자의 상표입니다. 포함된 오픈소스 라이선스는 설치 폴더의 <code>THIRD_PARTY_NOTICES.txt</code>에 있습니다.</p>
 </section>

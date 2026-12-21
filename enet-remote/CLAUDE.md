@@ -9,6 +9,7 @@ E-SYS가 없는 차량 옆 PC(A)와 E-SYS가 있는 PC(B)를 잇는 Windows 프�
 암호화 연결로 이어 주고, B는 `127.0.0.1:6801`에 입구를 열어 E-SYS가 'Connection via gateway URL'
 (`tcp://127.0.0.1:6801`)로 원격 차량과 통신하게 합니다. ToDesk·AnyDesk는 화면만 전달하므로 이 통로가 따로 필요합니다.
 배포물은 NSIS 설치 프로그램 2개(A·B) + zip(설치 없는 실행 파일, 연습용 가상 차량, 안내서)입니다.
+설치하면 바탕 화면에 실행 아이콘이 생깁니다(A 'ENET 원격 브리지 A (차량측)' 파란 자동차, B 'ENET 원격 브리지 B (E-SYS측)' 초록 노트북).
 
 ## 브랜치
 
@@ -56,12 +57,20 @@ go install github.com/tc-hib/go-winres@latest  # build.sh에 필요
    - Wine에서는 `GetAdaptersAddresses`가 '지원 안 됨'이라 네트워크 목록이 비어, A는 0.0.0.0 브로드캐스트 예비 경로로,
      B는 경로 조회(`routeIPs`) 예비 경로로 동작합니다(실제 Windows에서는 목록을 씀).
    - wineserver가 출력 파이프를 붙잡아 `| tail`이 끝나지 않습니다. 출력은 파일로 받으세요.
-   - 설치 화면 캡처: `Xvfb :77` + `xdotool`(apt로 설치) + `import -window root`. 대화상자 한글은 Wine 글꼴 탓에 네모로 보입니다.
+   - 설치 화면 캡처: `Xvfb :77` + `xdotool`(apt로 설치) + `import -window root`. 그냥 두면 대화상자 한글이 네모로 보입니다.
+     한글을 보려면 `reg add 'HKCU\Software\Wine\Fonts\Replacements' /v 굴림 /d "WenQuanYi Zen Hei"`(NSIS 한국어 글꼴이 굴림)와
+     `HKLM\…\FontLink\SystemLink`의 Tahoma·MS Shell Dlg 등에 `wqy-zenhei.ttc,WenQuanYi Zen Hei`(REG_MULTI_SZ)를 넣습니다.
+     그래도 9pt 안팎의 작은 글자는 일부 깨져 보이므로(예: '바탕'이 '니탕'처럼) 그런 캡처는 사용자에게 보내지 마세요.
+   - 바탕 화면 아이콘 보기: `wine explorer /desktop=shell,1280x800` — 가상 바탕 화면에 모든 사용자·현재 사용자 바탕 화면의
+     바로 가기가 아이콘으로 나오고, `xdotool mousemove X Y click --repeat 2 --delay 120 1`로 두 번 눌러 실행할 수 있습니다.
+     실행된 콘솔 창이 화면을 덮으므로 다음 아이콘을 누르기 전에 그 창의 최소화 단추를 누르세요.
      B 콘솔 창이 앞에 있으면 키가 그쪽으로 가므로 `xdotool windowactivate --sync <설치 창>` 뒤에 키를 보내세요.
    - Wine의 `find`는 `/I`를 모르고(종료 코드 2), bash에서 넘긴 따옴표는 `\"`로 바뀌어 명령줄 시험이 틀어집니다. 설치 프로그램의
      명령줄은 작은 NSIS 시험 스크립트로 확인하세요(`setup.nsi`의 `StopRunning` 머리말 참고).
    - 2026-12-21: 설치(화면·`/S`) → 설치된 A·B로 화면 시험 17단계 통과 → `uninstall.exe /S`로 파일·바로 가기·레지스트리·자동 실행 삭제 확인.
      프로그램이 켜진 채 설치하면 확인 창이 뜨고 '취소'면 멈춤(B는 그대로), `/S` 설치·제거는 '확인'으로 보고 끝낸 뒤 계속하는 것도 확인.
+     1.0.1: 화면·`/S` 설치 모두 모든 사용자 바탕 화면에 A·B 아이콘 생성 → 가상 바탕 화면에서 두 번 눌러 A·B 실행(화면 응답 200) →
+     켜진 B의 아이콘을 다시 누르면 '이미 실행 중' 안내 후 2초 뒤 끝남(B는 하나) → 제거하면 아이콘·시작 메뉴·폴더 삭제 확인.
 
 ## 구조와 코드 규칙
 
@@ -73,7 +82,7 @@ go install github.com/tc-hib/go-winres@latest  # build.sh에 필요
   `select_car`, `connect`, `disconnect`, `rescan` / B: `regen_key`, `set_port`, `set_extra`, `set_esys_port`, `check_car` / 공통: `firewall`, `autostart`).
 - 설정: `%APPDATA%\ENETRemote`(`ENR_CONFIG_DIR`·`--config-dir`로 바꿈) — `a.json`, `b.json`, `b_identity.pem`.
 - Windows 연동 이름: 자동 실행 HKCU Run 값 `ENETRemoteBridge-B`(`"<exe>" --background`), 방화벽 규칙 `ENET Remote Bridge (A)`/`(B)`,
-  제거 정보 `HKLM\…\Uninstall\ENETRemoteBridge-A|B`. 설치 프로그램과 프로그램이 같은 이름을 쓰므로 바꿀 때 양쪽을 함께.
+  제거 정보 `HKLM\…\Uninstall\ENETRemoteBridge-A|B`, 바탕 화면·시작 메뉴 아이콘 `ENET 원격 브리지 A (차량측).lnk`·`B (E-SYS측).lnk`. 설치 프로그램과 프로그램이 같은 이름을 쓰므로 바꿀 때 양쪽을 함께.
 - 버전: `VERSION` 파일 → build.sh가 `-X enetremote/internal/app.Version=`과 설치 프로그램·리소스에 넣음.
 - 기록(`logx`)은 화면용 목록에는 바로 넣고 콘솔은 따로 도는 고루틴이 씁니다(대기열 512줄, 넘치면 콘솔 줄만 생략하고 그 자리에
   안내). Windows 콘솔은 '빠른 편집' 선택 상태가 되면 출력이 멈추기 때문이며, 시작할 때 빠른 편집도 끕니다(`sys.DisableQuickEdit`).
@@ -97,6 +106,9 @@ go install github.com/tc-hib/go-winres@latest  # build.sh에 필요
 - **콘솔 프로그램 + 브라우저 화면**: GUI 라이브러리 없이 한 파일로 배포. 창을 닫으면 끝(사용자가 이해하기 쉬움). 자동 실행 때만 최소화.
 - **설치 프로그램은 관리자 권한**(Program Files·방화벽 규칙). 마침 화면의 '지금 실행'은 `explorer.exe`를 거쳐 보통 권한으로 실행.
   설치되는 안내서 파일 이름은 영문(`ENETRemote-Guide.html`), 바로 가기 이름은 한글.
+- **바탕 화면 실행 아이콘은 필수 항목**(고를 수 없음, 2026-12-21 사용자 요청 "설치 후 A와 B에 각각 실행 아이콘이 바탕화면에 생성되게").
+  모든 사용자 바탕 화면(`C:\Users\Public\Desktop`)에 만듭니다: 표준 사용자 PC에서 다른 관리자 계정으로 권한을 올려 설치해도
+  실제 사용자의 바탕 화면에 보이게 하려는 것. 마침 화면 글은 확인란 때문에 칸이 좁아 `MUI_FINISHPAGE_TEXT_LARGE`로 넓혔습니다.
 - **네트워크 목록 실패 대비**: A는 0.0.0.0 소켓으로 169.254.255.255·255.255.255.255 방송, B는 UDP '연결'만 해서(전송 없음)
   100.100.100.100(Tailscale)·26.0.0.1(Radmin)·8.8.8.8 방향의 자기 주소를 연결 키에 넣음.
 - **연습용 가상 차량**은 zip에만 넣음(설치 프로그램에는 없음). 기본 주소 127.0.0.2라 같은 PC의 B(127.0.0.1:6801)와 겹치지 않음.
@@ -115,6 +127,7 @@ go install github.com/tc-hib/go-winres@latest  # build.sh에 필요
 | 날짜 | 내용 |
 |---|---|
 | 2026-12-21 | "원격으로 E-SYS를 사용할 수 있는 프로그램 — A(E-SYS 없음, ENET으로 차량 연결)와 B(E-SYS 있음)를 ToDesk·AnyDesk로 잇고, A에 설치할 프로그램과 B에 설치할 프로그램을 만들어 줘" → ToDesk·AnyDesk는 화면만 전달하므로 A↔B 진단 통로 프로그램으로 해석. A(차량 자동 찾기·중계)·B(E-SYS 입구·연결 키) 프로그램, 브라우저 화면, NSIS 설치 프로그램 2개, zip(설치 없는 실행 파일·연습용 가상 차량), 한국어 안내서. 가상 차량 종단 시험·화면 시험·Wine 설치 시험 통과. 실제 차량·E-SYS로는 시험하지 못함 |
+| 2026-12-21 | 같은 요청에 "설치 후 A와 B에 각각 실행 아이콘이 바탕화면에 생성되게 만들어줘"를 더함 → 바탕 화면 아이콘을 선택 항목에서 필수 항목으로(모든 사용자 바탕 화면), 아이콘 설명·시작 위치·아이콘 새로 고침, 마침 화면 글 칸 넓힘, 안내서·README 갱신, 버전 1.0.1. Wine 가상 바탕 화면에서 아이콘 생성·두 번 눌러 실행·제거 시 삭제 확인 |
 
 ## 사용자와 소통
 

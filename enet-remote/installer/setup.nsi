@@ -19,11 +19,13 @@ SetCompressor /SOLID lzma
 !if "${ROLE}" == "A"
   !define APPNAME   "ENET 원격 브리지 - 차량측(A)"
   !define SHORTNAME "ENET 원격 브리지 A (차량측)"
+  !define LINKDESC  "차량 옆 PC에서 실행합니다. ENET으로 연결된 차량을 찾아 E-SYS PC(B)로 이어 줍니다."
   !define RULE_NAME "ENET Remote Bridge (A)"
   !define CFG_FILES "a.json"
 !else if "${ROLE}" == "B"
   !define APPNAME   "ENET 원격 브리지 - E-SYS측(B)"
   !define SHORTNAME "ENET 원격 브리지 B (E-SYS측)"
+  !define LINKDESC  "E-SYS PC에서 실행합니다. 차량 옆 PC(A)와 연결해 E-SYS가 원격 차량과 통신하게 합니다."
   !define RULE_NAME "ENET Remote Bridge (B)"
   !define RUN_NAME  "ENETRemoteBridge-B"
   !define CFG_FILES "b.json"
@@ -68,9 +70,9 @@ VIAddVersionKey /LANG=1042 "LegalTrademarks" "BMW, E-SYS는 각 소유자의 상
 ; ---- 설치 화면 ----
 !define MUI_WELCOMEPAGE_TITLE "${APPNAME} 설치"
 !if "${ROLE}" == "A"
-  !define MUI_WELCOMEPAGE_TEXT "차량 옆 PC(ENET 케이블을 꽂는 PC)에 설치합니다. 이 PC에는 E-SYS가 없어도 됩니다.$\r$\n$\r$\n설치가 끝나면 E-SYS가 있는 PC(B)의 화면에 나오는 '연결 키'를 이 프로그램에 붙여 넣어 연결합니다.$\r$\n$\r$\nE-SYS가 있는 PC에는 'ENETRemote-B-Setup.exe'를 설치하세요.$\r$\n$\r$\n계속하려면 '다음'을 누르세요."
+  !define MUI_WELCOMEPAGE_TEXT "차량 옆 PC(ENET 케이블을 꽂는 PC)에 설치합니다. 이 PC에는 E-SYS가 없어도 됩니다.$\r$\n$\r$\n설치가 끝나면 바탕 화면에 실행 아이콘이 생깁니다. 실행한 뒤 E-SYS가 있는 PC(B)의 화면에 나오는 '연결 키'를 붙여 넣어 연결합니다.$\r$\n$\r$\nE-SYS가 있는 PC에는 'ENETRemote-B-Setup.exe'를 설치하세요.$\r$\n$\r$\n계속하려면 '다음'을 누르세요."
 !else
-  !define MUI_WELCOMEPAGE_TEXT "E-SYS가 설치된 PC에 설치합니다.$\r$\n$\r$\n설치가 끝나면 E-SYS에서 'Connection via gateway URL'에 tcp://127.0.0.1:6801 을 넣어 원격지 차량에 연결합니다. 화면에 나오는 '연결 키'를 차량 옆 PC(A)의 프로그램에 붙여 넣으세요.$\r$\n$\r$\n차량 옆 PC에는 'ENETRemote-A-Setup.exe'를 설치하세요.$\r$\n$\r$\n계속하려면 '다음'을 누르세요."
+  !define MUI_WELCOMEPAGE_TEXT "E-SYS가 설치된 PC에 설치합니다.$\r$\n$\r$\n설치가 끝나면 바탕 화면에 실행 아이콘이 생깁니다. E-SYS에서는 'Connection via gateway URL'에 tcp://127.0.0.1:6801 을 넣어 원격지 차량에 연결합니다. 화면에 나오는 '연결 키'를 차량 옆 PC(A)의 프로그램에 붙여 넣으세요.$\r$\n$\r$\n차량 옆 PC에는 'ENETRemote-A-Setup.exe'를 설치하세요.$\r$\n$\r$\n계속하려면 '다음'을 누르세요."
 !endif
 !insertmacro MUI_PAGE_WELCOME
 
@@ -85,7 +87,9 @@ VIAddVersionKey /LANG=1042 "LegalTrademarks" "BMW, E-SYS는 각 소유자의 상
 !insertmacro MUI_PAGE_INSTFILES
 
 !define MUI_FINISHPAGE_TITLE "설치를 마쳤습니다"
-!define MUI_FINISHPAGE_TEXT "${APPNAME} 설치를 마쳤습니다.$\r$\n$\r$\n바탕 화면이나 시작 메뉴의 '${SHORTNAME}'으로 실행합니다. 실행하면 검은 창과 함께 브라우저에 프로그램 화면이 열립니다. 검은 창을 닫으면 프로그램이 끝납니다."
+; 확인란이 있으면 글 칸이 좁아(약 5줄) 글이 잘리므로 TEXT_LARGE로 넓힙니다.
+!define MUI_FINISHPAGE_TEXT "바탕 화면에 생긴 '${SHORTNAME}' 아이콘을 두 번 눌러 실행합니다(시작 메뉴에도 있음).$\r$\n$\r$\n실행하면 검은 창과 함께 브라우저에 프로그램 화면이 열립니다. 검은 창을 닫으면 프로그램이 끝납니다."
+!define MUI_FINISHPAGE_TEXT_LARGE
 !define MUI_FINISHPAGE_RUN
 !define MUI_FINISHPAGE_RUN_TEXT "지금 실행"
 !define MUI_FINISHPAGE_RUN_FUNCTION LaunchApp
@@ -143,7 +147,7 @@ Section "프로그램 (필수)" SecMain
   WriteUninstaller "$INSTDIR\uninstall.exe"
 
   CreateDirectory "$SMPROGRAMS\${MENUDIR}"
-  CreateShortcut "$SMPROGRAMS\${MENUDIR}\${SHORTNAME}.lnk" "$INSTDIR\${EXE}" "" "$INSTDIR\${EXE}" 0
+  CreateShortcut "$SMPROGRAMS\${MENUDIR}\${SHORTNAME}.lnk" "$INSTDIR\${EXE}" "" "$INSTDIR\${EXE}" 0 SW_SHOWNORMAL "" "${LINKDESC}"
   CreateShortcut "$SMPROGRAMS\${MENUDIR}\${GUIDELINK}.lnk" "$INSTDIR\ENETRemote-Guide.html"
 
   ; Windows 방화벽: 이 프로그램의 들어오는 연결 허용(B는 A의 접속을 받고, A는 차량의 응답을 받음).
@@ -169,9 +173,21 @@ Section "프로그램 (필수)" SecMain
   WriteRegDWORD HKLM "${REGKEY}" "EstimatedSize" 10240
 SectionEnd
 
-Section "바탕 화면 바로 가기" SecDesktop
+; 바탕 화면 실행 아이콘은 늘 만듭니다(고를 수 없음, 2026-12-21 사용자 요청). '모든 사용자' 바탕 화면
+; (C:\Users\Public\Desktop)에 두어, 표준 사용자 PC에서 다른 관리자 계정으로 권한을 올려 설치해도
+; 실제로 쓰는 사람의 바탕 화면에 보이게 합니다. 아이콘 그림은 실행 파일에 든 것(A 차량·B 노트북)을 씁니다.
+Section "바탕 화면 실행 아이콘 (필수)" SecDesktop
+  SectionIn RO
   SetShellVarContext all
-  CreateShortcut "$DESKTOP\${SHORTNAME}.lnk" "$INSTDIR\${EXE}" "" "$INSTDIR\${EXE}" 0
+  SetOutPath "$INSTDIR" ; 아이콘의 '시작 위치'
+  CreateShortcut "$DESKTOP\${SHORTNAME}.lnk" "$INSTDIR\${EXE}" "" "$INSTDIR\${EXE}" 0 SW_SHOWNORMAL "" "${LINKDESC}"
+  ${If} ${FileExists} "$DESKTOP\${SHORTNAME}.lnk"
+    DetailPrint "바탕 화면에 실행 아이콘을 만들었습니다: ${SHORTNAME}"
+  ${Else}
+    DetailPrint "바탕 화면 아이콘을 만들지 못했습니다. 시작 메뉴의 '${MENUDIR}' 폴더에서 실행하세요."
+  ${EndIf}
+  ; 바탕 화면이 새 아이콘 그림을 바로 그리도록 알립니다(SHCNE_ASSOCCHANGED).
+  System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
 SectionEnd
 
 !if "${ROLE}" == "B"
@@ -184,7 +200,7 @@ SectionEnd
 
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
   !insertmacro MUI_DESCRIPTION_TEXT ${SecMain} "프로그램 파일, 시작 메뉴, 사용 안내, Windows 방화벽 허용 규칙"
-  !insertmacro MUI_DESCRIPTION_TEXT ${SecDesktop} "바탕 화면에 실행 아이콘을 만듭니다."
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecDesktop} "바탕 화면에 실행 아이콘을 만듭니다(제거하면 함께 지워짐)."
 !if "${ROLE}" == "B"
   !insertmacro MUI_DESCRIPTION_TEXT ${SecAuto} "PC를 켜면 작업 표시줄에 작게 실행해 둡니다. 원격으로 이 PC를 쓸 때 편합니다."
 !endif
