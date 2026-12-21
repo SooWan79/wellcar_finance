@@ -101,6 +101,15 @@ go install github.com/tc-hib/go-winres@latest  # build.sh에 필요
   100.100.100.100(Tailscale)·26.0.0.1(Radmin)·8.8.8.8 방향의 자기 주소를 연결 키에 넣음.
 - **연습용 가상 차량**은 zip에만 넣음(설치 프로그램에는 없음). 기본 주소 127.0.0.2라 같은 PC의 B(127.0.0.1:6801)와 겹치지 않음.
 
+## 안내서 아티팩트
+
+- 「ENET 원격 브리지 사용 안내」 https://claude.ai/artifact/LY3vqQ2Z6wHTMrgscKojUD (slug `9e337ef7-8b8c-4466-9f7c-e97e58ef9442`).
+  2026-12-21 만듦, 비공개(사용자 본인만 열람, 공유는 사용자가 페이지의 공유 메뉴에서).
+- `docs/guide.html`을 그대로 올린 파일 하나(`index.html`)입니다. 프로그램 안의 `/guide`, 설치되는 `ENETRemote-Guide.html`과 같은 파일이라
+  안내서를 고치면 아티팩트도 같이 갱신하세요: `get_artifact`로 지금 version을 확인 → `publish_files`에 slug·base_version과
+  `{"as": "index.html", "path": "<저장소>/enet-remote/docs/guide.html"}`. 머리의 `<meta name="claude:search">`는 아티팩트 검색용
+  설명(프로그램 동작과 무관)이니 내용이 크게 바뀌면 같이 고치세요.
+
 ## 작업 이력 (사용자 요청 → 결과)
 
 | 날짜 | 내용 |
