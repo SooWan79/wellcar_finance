@@ -1,0 +1,374 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ENET 원격 브리지 사용 안내</title>
+<meta name="claude:search" content="E-SYS가 없는 차량 옆 PC와 E-SYS가 있는 PC를 이어 BMW를 원격 코딩하는 ENET 원격 브리지 프로그램의 한국어 사용 설명서입니다. 설치, A·B 연결 키, Tailscale·포트포워딩 네트워크 설정, E-SYS gateway URL 설정, 문제 해결과 안전 수칙을 단계별로 설명합니다. 흰 카드에 번호 단계와 표로 정리한 매뉴얼 형식입니다.">
+<style>
+  :root, :root[data-theme="light"] {
+    color-scheme: light;
+    --bg: #f4f6f9; --card: #ffffff; --ink: #1d2433; --muted: #5b6476; --line: #dfe4ec;
+    --a: #2a78d6; --a-soft: #e8f1fc; --b: #138a5b; --b-soft: #e5f5ee;
+    --warn: #b85c00; --warn-soft: #fff4e5; --err: #c62828; --err-soft: #fdecec; --code: #eef1f6;
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #12161d; --card: #1a2029; --ink: #e6e9ef; --muted: #9aa3b2; --line: #2c3440;
+    --a: #5b9cf0; --a-soft: #1b2b42; --b: #3dbb87; --b-soft: #16302a;
+    --warn: #f0a24a; --warn-soft: #33281a; --err: #f07171; --err-soft: #3a1f22; --code: #232b36;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      color-scheme: dark;
+      --bg: #12161d; --card: #1a2029; --ink: #e6e9ef; --muted: #9aa3b2; --line: #2c3440;
+      --a: #5b9cf0; --a-soft: #1b2b42; --b: #3dbb87; --b-soft: #16302a;
+      --warn: #f0a24a; --warn-soft: #33281a; --err: #f07171; --err-soft: #3a1f22; --code: #232b36;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); line-height: 1.7;
+    font-family: "Malgun Gothic", "맑은 고딕", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif; font-size: 15.5px; }
+  .wrap { max-width: 920px; margin: 0 auto; padding: 28px 20px 60px; }
+  header.top { display: flex; gap: 14px; align-items: center; margin-bottom: 18px; }
+  header.top .logo { width: 46px; height: 46px; border-radius: 12px; background: linear-gradient(135deg, var(--a), var(--b)); flex: none; }
+  h1 { font-size: 26px; margin: 0; line-height: 1.3; }
+  .sub { color: var(--muted); margin: 2px 0 0; font-size: 14px; }
+  h2 { font-size: 21px; margin: 0 0 10px; padding-top: 4px; }
+  h3 { font-size: 17px; margin: 22px 0 6px; }
+  section.card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 22px 24px; margin: 16px 0; }
+  p { margin: 8px 0; }
+  ul, ol { padding-left: 1.4em; margin: 8px 0; }
+  li { margin: 4px 0; }
+  code, .mono { font-family: Consolas, "D2Coding", ui-monospace, monospace; background: var(--code); border-radius: 5px; padding: 1px 6px; font-size: .92em; }
+  a { color: var(--a); }
+  b.a { color: var(--a); } b.b { color: var(--b); }
+  nav.toc { columns: 2; column-gap: 28px; }
+  nav.toc a { text-decoration: none; }
+  nav.toc li { break-inside: avoid; }
+  .note, .warn, .danger { border-radius: 10px; padding: 12px 16px; margin: 12px 0; }
+  .note { background: var(--a-soft); }
+  .warn { background: var(--warn-soft); }
+  .danger { background: var(--err-soft); }
+  .note > b:first-child, .warn > b:first-child, .danger > b:first-child { display: block; margin-bottom: 2px; }
+  .flow { display: flex; align-items: stretch; gap: 0; margin: 14px 0 6px; }
+  .node { flex: 1 1 0; min-width: 0; border-radius: 12px; padding: 12px 14px; border: 2px solid var(--line); background: var(--card); }
+  .node .t { font-weight: 700; }
+  .node .d { color: var(--muted); font-size: 13.5px; line-height: 1.5; }
+  .node.car { border-color: var(--muted); }
+  .node.a { border-color: var(--a); background: var(--a-soft); }
+  .node.b { border-color: var(--b); background: var(--b-soft); }
+  .link { flex: 0 0 150px; display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center;
+    font-size: 12.5px; color: var(--muted); padding: 0 6px; line-height: 1.4; }
+  .link .bar { width: 100%; height: 0; border-top: 3px solid var(--muted); margin: 6px 0; position: relative; }
+  .link.main .bar { border-top-color: var(--b); }
+  .link.main .bar::before, .link.main .bar::after { content: ""; position: absolute; top: -7px; border: 5.5px solid transparent; }
+  .link.main .bar::before { left: -2px; border-right-color: var(--b); }
+  .link.main .bar::after { right: -2px; border-left-color: var(--b); }
+  .screenline { border: 2px dashed var(--muted); border-radius: 10px; padding: 6px 12px; text-align: center; font-size: 13px; color: var(--muted); margin: 0 0 4px; }
+  table { border-collapse: collapse; width: 100%; margin: 10px 0; font-size: 14.5px; }
+  th, td { border-bottom: 1px solid var(--line); text-align: left; padding: 8px 8px; vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; white-space: nowrap; }
+  .steps { counter-reset: s; list-style: none; padding-left: 0; }
+  .steps > li { counter-increment: s; position: relative; padding-left: 40px; margin: 12px 0; }
+  .steps > li::before { content: counter(s); position: absolute; left: 0; top: 1px; width: 27px; height: 27px; border-radius: 50%;
+    background: var(--ink); color: var(--card); font-weight: 700; font-size: 14px; display: flex; align-items: center; justify-content: center; }
+  .steps.a > li::before { background: var(--a); color: #fff; }
+  .steps.b > li::before { background: var(--b); color: #fff; }
+  .tag { display: inline-block; border-radius: 999px; padding: 0 9px; font-size: 12.5px; font-weight: 700; vertical-align: 2px; }
+  .tag.a { background: var(--a); color: #fff; } .tag.b { background: var(--b); color: #fff; } .tag.rec { background: var(--warn); color: #fff; }
+  .opt { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
+  .opt > div { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+  .faq dt { font-weight: 700; margin-top: 16px; }
+  .faq dd { margin: 4px 0 0 0; }
+  footer { color: var(--muted); font-size: 13px; text-align: center; margin-top: 30px; }
+  @media (max-width: 900px) {
+    .flow { flex-direction: column; }
+    .link { flex: none; padding: 8px 0; }
+    .link .bar { width: 0; height: 26px; border-top: 0; border-left: 3px solid var(--muted); margin: 4px 0; }
+    .link.main .bar { border-left-color: var(--b); }
+    .link.main .bar::before, .link.main .bar::after { display: none; }
+  }
+  @media (max-width: 760px) {
+    .wrap { padding: 18px 12px 40px; }
+    section.card { padding: 16px; }
+    nav.toc { columns: 1; }
+    .opt { grid-template-columns: minmax(0, 1fr); }
+    th { white-space: normal; }
+  }
+  @media print {
+    body { background: #fff; font-size: 12.5px; }
+    section.card { break-inside: avoid-page; border-color: #bbb; }
+    nav.toc { display: none; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header class="top">
+  <div class="logo" aria-hidden="true"></div>
+  <div>
+    <h1>ENET 원격 브리지 사용 안내</h1>
+    <p class="sub">E-SYS가 없는 차량 옆 PC(A)와 E-SYS가 있는 PC(B)를 이어 원격으로 BMW를 코딩합니다 · 버전 1.0</p>
+  </div>
+</header>
+
+<section class="card">
+  <nav class="toc" aria-label="목차">
+    <ol>
+      <li><a href="#overview">한눈에 보기</a></li>
+      <li><a href="#prepare">준비물</a></li>
+      <li><a href="#network">A와 B를 잇는 방법 (가장 중요)</a></li>
+      <li><a href="#install">처음 한 번: 설치와 연결 키</a></li>
+      <li><a href="#each">코딩할 때마다 하는 순서</a></li>
+      <li><a href="#esys">E-SYS 연결 설정</a></li>
+      <li><a href="#practice">차 없이 미리 연습하기</a></li>
+      <li><a href="#screen">화면 읽는 법</a></li>
+      <li><a href="#trouble">문제 해결</a></li>
+      <li><a href="#safety">안전 수칙</a></li>
+      <li><a href="#security">보안</a></li>
+      <li><a href="#tech">기술 정보·제거</a></li>
+    </ol>
+  </nav>
+</section>
+
+<section class="card" id="overview">
+  <h2>1. 한눈에 보기</h2>
+  <div class="screenline">ToDesk·AnyDesk: B PC의 <b>화면과 마우스·키보드만</b> 전달합니다 (차량 통신은 전달하지 못함)</div>
+  <div class="flow" role="img" aria-label="차량 - ENET 케이블 - A PC - 암호화 연결 - B PC">
+    <div class="node car"><div class="t">BMW 차량</div><div class="d">OBD 단자<br>게이트웨이(ZGW)</div></div>
+    <div class="link"><div>ENET 케이블</div><div class="bar"></div><div>OBD ↔ 랜 포트</div></div>
+    <div class="node a"><div class="t">A PC · 차량 옆</div><div class="d"><b class="a">차량측 프로그램(A)</b><br>차량을 찾아 B로 전달<br>E-SYS 필요 없음</div></div>
+    <div class="link main"><div>암호화 연결</div><div class="bar"></div><div>Tailscale·같은 네트워크<br>또는 포트포워딩</div></div>
+    <div class="node b"><div class="t">B PC · E-SYS</div><div class="d"><b class="b">E-SYS측 프로그램(B)</b><br>E-SYS가 <code>127.0.0.1:6801</code>을<br>차량으로 알고 연결</div></div>
+  </div>
+  <p>원격 화면 프로그램(ToDesk·AnyDesk)으로 B PC의 E-SYS를 조작할 수는 있지만, 차량은 A PC에 꽂혀 있어 E-SYS가 차량과 통신할 수 없습니다.
+  이 프로그램은 A의 ENET 연결을 B로 옮겨, <b>B의 E-SYS가 마치 차량이 B에 꽂힌 것처럼</b> 통신하게 해 줍니다.</p>
+  <ul>
+    <li><b class="a">A(차량측)</b>: ENET 케이블로 연결된 차량을 자동으로 찾고, B와 암호화된 연결을 맺어 E-SYS의 통신을 차량으로 전달합니다.</li>
+    <li><b class="b">B(E-SYS측)</b>: 이 PC 안에 <code>tcp://127.0.0.1:6801</code> 입구를 열어 둡니다. E-SYS가 이 주소로 연결하면 그 통신이 A를 거쳐 차량으로 갑니다.</li>
+    <li>두 프로그램은 각 PC의 브라우저에 화면을 띄우고, 1·2·3단계 표시로 지금 어디까지 연결됐는지 보여 줍니다.</li>
+  </ul>
+</section>
+
+<section class="card" id="prepare">
+  <h2>2. 준비물</h2>
+  <table>
+    <tr><th>A PC (차량 옆)</th><td>Windows 10·11 (64비트) 노트북, <b>ENET 케이블</b>(OBD2–랜), 인터넷(Wi-Fi 가능), ToDesk 또는 AnyDesk. E-SYS는 없어도 됩니다.</td></tr>
+    <tr><th>B PC (E-SYS)</th><td>Windows 10·11 (64비트), E-SYS와 PSdZData(평소 쓰던 그대로), 인터넷, ToDesk 또는 AnyDesk.</td></tr>
+    <tr><th>A↔B 연결</th><td>A가 B에 접속할 수 있는 길 하나: <b>Tailscale(권장)</b>, 같은 네트워크, 또는 B 쪽 공유기의 포트포워딩 — <a href="#network">3장</a></td></tr>
+    <tr><th>차량</th><td><b>배터리 충전기</b>(코딩 중 13V 이상 유지). 코딩은 시동(점화)만 켠 상태에서 합니다.</td></tr>
+    <tr><th>설치 파일</th><td><code>ENETRemote-A-Setup.exe</code> → A PC, <code>ENETRemote-B-Setup.exe</code> → B PC</td></tr>
+  </table>
+</section>
+
+<section class="card" id="network">
+  <h2>3. A와 B를 잇는 방법 <span class="tag rec">가장 중요</span></h2>
+  <p>A 프로그램은 B PC의 <b>TCP 26801 포트</b>로 접속합니다. ToDesk·AnyDesk가 연결돼 있어도 이 길은 따로 있어야 합니다. 아래 중 하나를 고르세요.
+  B 화면의 <b>연결 키</b>에는 B로 접속할 수 있는 주소가 자동으로 들어갑니다.</p>
+
+  <h3>방법 1. Tailscale (권장 · 무료 VPN)</h3>
+  <p>공유기 설정 없이 어디서든 두 PC를 잇습니다. 개인 사용은 무료 요금제로 충분합니다.</p>
+  <ol class="steps">
+    <li><b>두 PC 모두</b>에 Tailscale을 설치합니다(<code>tailscale.com</code> → Download → Windows).</li>
+    <li>두 PC에서 <b>같은 계정</b>(구글·마이크로소프트 계정 등)으로 로그인합니다. 작업 표시줄의 Tailscale 아이콘이 '연결됨(Connected)'이면 됩니다.</li>
+    <li>Tailscale이 연결되면 B 화면의 연결 키에 Tailscale 주소(<code>100.x.x.x</code>)가 저절로 맨 앞에 들어갑니다(누를 것 없음). 이 키를 복사해 A에 붙여 넣습니다.</li>
+  </ol>
+  <div class="note"><b>Tailscale을 설치하기 전에 키를 복사했다면</b>
+  키에 Tailscale 주소가 없을 수 있습니다. B 화면의 '키에 든 주소'에 <code>100.</code>으로 시작하는 주소가 보이는지 확인하고, 연결 키를 다시 복사해 A에 붙여 넣으세요.</div>
+
+  <h3>방법 2. 같은 네트워크</h3>
+  <p>A와 B가 같은 공유기(같은 Wi-Fi·같은 사무실 랜)에 있으면 아무 설정 없이 됩니다. 연결 키에 <code>192.168.x.x</code> 같은 내부 주소가 들어갑니다.</p>
+
+  <h3>방법 3. B 쪽 공유기 포트포워딩</h3>
+  <p>B가 있는 곳의 공유기에서 외부 접속을 B로 넘겨 주는 방법입니다. VPN을 설치할 수 없을 때 씁니다.</p>
+  <ol class="steps">
+    <li>B PC의 내부 주소가 바뀌지 않게 공유기에서 고정합니다(DHCP 고정 할당).</li>
+    <li>공유기 관리 화면(ipTIME은 보통 <code>192.168.0.1</code>)의 <b>포트포워드 설정</b>에서 외부 TCP <b>26801</b> → B PC 내부 주소의 TCP <b>26801</b>을 추가합니다.</li>
+    <li>공유기의 <b>DDNS</b>를 켜서 이름(예: <code>myshop.iptime.org</code>)을 만듭니다. 고정 공인 IP가 있으면 그 IP를 써도 됩니다.</li>
+    <li>B 화면 <b>외부 주소·포트 설정</b>의 '외부 주소'에 그 이름을 적고 저장한 뒤, 연결 키를 다시 복사해 A에 붙여 넣습니다.</li>
+  </ol>
+  <div class="warn"><b>이 방법이 안 되는 경우</b>
+  통신사 공유기 뒤에 공유기를 하나 더 둔 경우(이중 공유기)나, 통신사가 공인 IP를 주지 않는 회선(휴대폰 핫스팟 등)에서는 바깥에서 B로 들어올 수 없습니다. 이때는 Tailscale을 쓰세요.</div>
+
+  <h3>그 밖의 방법</h3>
+  <ul>
+    <li><b>Radmin VPN·ZeroTier</b> 같은 다른 VPN도 됩니다. Radmin VPN 주소(<code>26.x.x.x</code>)는 연결 키에 자동으로 들어가고, 다른 VPN 주소가 키에 없으면 A 화면의 <b>B 주소 직접 입력</b>에 B의 VPN 주소를 적습니다.</li>
+    <li><b>AnyDesk TCP 터널</b>(이 기능을 쓸 수 있는 라이선스인 경우, 직접 시험해 보지는 못했습니다): A에서 B로 AnyDesk 접속을 할 때 '로컬 포트 26801 → 원격 <code>127.0.0.1:26801</code>' 터널을 만들고, A 화면의 <b>B 주소 직접 입력</b>에 <code>127.0.0.1</code>을 적습니다.</li>
+  </ul>
+</section>
+
+<section class="card" id="install">
+  <h2>4. 처음 한 번: 설치와 연결 키</h2>
+  <h3><span class="tag b">B</span> E-SYS PC</h3>
+  <ol class="steps b">
+    <li><code>ENETRemote-B-Setup.exe</code>를 실행합니다. 'Windows의 PC 보호' 창이 뜨면 <b>추가 정보 → 실행</b>을 누르세요(서명 인증서가 없는 프로그램이라 뜨는 창입니다).</li>
+    <li>'사용 전 확인 사항'을 읽고 동의 → 구성 요소(바탕 화면 바로 가기, <b>Windows 시작 시 자동 실행</b>)를 고르고 설치합니다. 설치 프로그램이 Windows 방화벽 허용 규칙도 만듭니다.</li>
+    <li>마지막 화면에서 '지금 실행'을 켜 두고 마칩니다. 검은 창(프로그램 본체)과 함께 브라우저에 B 화면이 열립니다.</li>
+    <li>B 화면의 <b>연결 키 복사</b>를 누릅니다.</li>
+  </ol>
+  <h3><span class="tag a">A</span> 차량 옆 PC</h3>
+  <ol class="steps a">
+    <li><code>ENETRemote-A-Setup.exe</code>를 같은 방법으로 설치하고 실행합니다.</li>
+    <li>A 화면의 <b>연결 키</b> 칸에 B의 키를 붙여 넣고 <b>연결</b>을 누릅니다. ToDesk·AnyDesk의 클립보드 공유로 B 화면에서 복사해 A에 붙여 넣으면 편합니다.</li>
+    <li>A 화면 2단계가 <b>연결됨</b>(초록), B 화면 2단계도 <b>연결됨</b>이 되고 '왕복 지연'이 보이면 성공입니다.</li>
+  </ol>
+  <p>키는 A에 저장되어, 다음부터는 A 프로그램을 켜기만 하면 B에 자동으로 연결합니다. B에서 <b>새 키 만들기</b>를 누르면 이전 키는 더 이상 쓸 수 없으니 A에 새 키를 다시 붙여 넣으세요.</p>
+  <div class="note"><b>설치 없이 쓰기</b>
+  묶음(zip)의 <code>portable\A</code>, <code>portable\B</code> 폴더의 실행 파일을 바로 실행해도 됩니다. 이때는 방화벽 규칙이 없으므로, 프로그램 화면 <b>이 PC 설정 → 방화벽 허용 → 허용 규칙 추가</b>를 누르거나 Windows 방화벽 창에서 '액세스 허용'을 누르세요(특히 B).</div>
+</section>
+
+<section class="card" id="each">
+  <h2>5. 코딩할 때마다 하는 순서</h2>
+  <ol class="steps">
+    <li><b>차량</b>: 배터리 충전기를 연결하고, 시동(점화)을 켭니다(엔진은 끈 상태).</li>
+    <li><b>A PC</b>: ENET 케이블을 차량 OBD 단자와 A PC 랜 포트에 꽂고, 바탕 화면의 <b>ENET 원격 브리지 A (차량측)</b>를 실행합니다.
+      1단계가 <b>찾음</b>(VIN 표시)이 될 때까지 기다립니다. 케이블을 꽂은 뒤 Windows가 ENET 주소(<code>169.254.x.x</code>)를 잡기까지 1분쯤 걸릴 수 있습니다.</li>
+    <li><b>원격 화면</b>: ToDesk·AnyDesk로 B PC 화면을 엽니다.</li>
+    <li><b>B PC</b>: B 화면에서 1·2단계가 초록색이고 3단계가 <b>준비됨</b>인지 봅니다. <b>차량 응답 확인</b>을 눌러 VIN이 나오면 차량까지 길이 열린 것입니다.
+      (B 프로그램이 꺼져 있으면 바탕 화면의 <b>ENET 원격 브리지 B (E-SYS측)</b>로 실행합니다.)</li>
+    <li><b>E-SYS</b>로 연결해 코딩합니다(<a href="#esys">6장</a>). 연결되면 A·B 화면 3단계가 <b>통신 중</b>이 됩니다.</li>
+    <li>끝나면 E-SYS에서 <b>Disconnect</b> → A 프로그램의 검은 창을 닫고 → 케이블을 뽑습니다.</li>
+  </ol>
+  <div class="note"><b>A PC가 여러 대일 때</b>
+  B는 한 번에 A 하나와만 연결합니다. 다른 A PC에서 <b>연결</b>을 누르면 B가 그 A로 바꾸고, 이전 A에는 "다른 A PC가 … 넘겨받았습니다"가 뜨며 자동 연결이 멈춥니다(두 A가 서로 끊는 일이 없음).
+  단, 이전 A를 거쳐 <b>E-SYS가 통신 중이면 바꾸지 않습니다</b>. 코딩 중인 연결이 끊기지 않게 하려는 것이니, 그쪽 작업이 끝난 뒤 다시 누르세요.</div>
+</section>
+
+<section class="card" id="esys">
+  <h2>6. E-SYS 연결 설정</h2>
+  <ol class="steps b">
+    <li>E-SYS에서 <b>Connect</b>(연결 창)를 엽니다.</li>
+    <li>차량에 맞는 <b>Target</b>(예: <code>F020</code>)을 고릅니다. 평소 그 차량에 쓰던 값 그대로입니다.</li>
+    <li><b>Connection via gateway URL</b>을 고르고 <code>tcp://127.0.0.1:6801</code>을 넣습니다(B 화면에 보이는 주소를 복사해 붙여 넣으면 정확합니다).</li>
+    <li>필요하면 <b>Read parameters from VCM</b>을 체크하고 <b>Connect</b>를 누릅니다.</li>
+  </ol>
+  <div class="warn"><b>'Connection via VIN'은 쓰지 마세요</b>
+  이 방식은 B PC의 네트워크에서 차량을 방송으로 찾기 때문에, 다른 곳(A)에 있는 차량은 목록에 나오지 않습니다. 원격에서는 항상 gateway URL을 씁니다.</div>
+  <ul>
+    <li>B PC의 6801 포트를 다른 프로그램이 쓰고 있으면 B 화면 <b>외부 주소·포트 설정 → E-SYS 접속 포트</b>를 6802 등으로 바꾸고, E-SYS 주소도 같은 번호로 바꿉니다.</li>
+    <li>6801(HSFZ 진단) 말고도 6811(제어)·13400(DoIP)·3496 포트를 같은 방식으로 전달합니다. 이 포트를 쓰는 설정이라면 주소의 포트 번호만 바꾸면 됩니다.</li>
+    <li>차량 게이트웨이는 한 번에 한 프로그램과만 진단 통신을 합니다. A PC에서 다른 진단 프로그램(ISTA 등)이 차량에 연결돼 있으면 끄세요.</li>
+  </ul>
+</section>
+
+<section class="card" id="practice">
+  <h2>7. 차 없이 미리 연습하기 (선택)</h2>
+  <p>실제 차에 가기 전에, 묶음(zip)에 든 <b>연습용 가상 차량</b>으로 A↔B 연결과 E-SYS 경로를 확인할 수 있습니다. 가상 차량은 VIN 읽기에만 답하는 시험용이라 코딩은 되지 않습니다.</p>
+  <ol class="steps">
+    <li>A PC에서 <code>practice\ENETRemote-PracticeCar.exe</code>를 실행합니다(검은 창에 안내가 나옴).</li>
+    <li>A 화면 <b>차량 → 차량 주소 직접 입력</b>에 <code>127.0.0.2</code>를 넣고 저장합니다. 1단계에 VIN <code>WBAPRACTICE000001</code>이 보입니다.</li>
+    <li>B 화면에서 <b>차량 응답 확인</b>을 누르면 같은 VIN이 나와야 합니다.</li>
+    <li>B의 E-SYS로 <code>tcp://127.0.0.1:6801</code>에 연결해 보면 A·B 화면이 <b>통신 중</b>이 되고 가상 차량 창의 '진단 연결' 수가 늘어납니다. E-SYS에 오류가 나는 것은 정상입니다.</li>
+    <li>연습이 끝나면 <b>A의 '차량 주소 직접 입력'을 비우고 저장</b>(다시 자동으로 찾기)한 뒤 가상 차량 창을 닫습니다.</li>
+  </ol>
+</section>
+
+<section class="card" id="screen">
+  <h2>8. 화면 읽는 법</h2>
+  <table>
+    <tr><th>1단계 차량(ENET)</th><td>A가 찾은 차량의 VIN과 주소. <b>찾음</b>이면 정상, <b>응답 없음</b>이면 케이블·시동 확인.</td></tr>
+    <tr><th>2단계 상대 PC</th><td>A↔B 연결 상태와 <b>왕복 지연</b>(ms). 지연이 짧을수록 좋습니다(보통 100ms 이하, 300ms를 자주 넘으면 코딩하지 마세요).</td></tr>
+    <tr><th>3단계 E-SYS 통신</th><td><b>준비됨</b>: E-SYS로 연결하면 됨 · <b>통신 중</b>: E-SYS가 차량과 통신하는 중.</td></tr>
+    <tr><th>색</th><td>초록 = 정상 · 주황 = 확인 필요 · 빨강 = 문제 · 회색 = 기다리는 중</td></tr>
+    <tr><th>통신량</th><td>열린 연결 수, 차량으로 보낸/차량에서 받은 양, 왕복 지연</td></tr>
+    <tr><th>기록</th><td>연결·끊김·E-SYS 통신 시작과 끝. 문제가 생기면 먼저 여기를 보세요.</td></tr>
+    <tr><th>검은 창</th><td>프로그램 본체입니다. <b>닫으면 프로그램이 끝나고 연결이 끊어집니다.</b> 브라우저 화면을 닫았다면 검은 창을 누르고 Enter를 치면 다시 열립니다.</td></tr>
+  </table>
+  <p>브라우저 화면은 이 PC 안에서만 열립니다. 직접 열려면 주소창에 A는 <code>http://127.0.0.1:18601</code>, B는 <code>http://127.0.0.1:18602</code>를 입력하세요(그 번호를 다른 프로그램이 쓰면 검은 창에 표시된 주소).</p>
+</section>
+
+<section class="card" id="trouble">
+  <h2>9. 문제 해결</h2>
+  <dl class="faq">
+    <dt>A: 1단계가 '찾는 중'에서 바뀌지 않아요</dt>
+    <dd>
+      <ul>
+        <li>ENET 케이블 양쪽이 꽂혀 있는지, 시동(점화)이 켜져 있는지 확인하세요.</li>
+        <li>케이블을 꽂고 <b>1분쯤</b> 기다리세요. A 화면 '이 PC의 네트워크'에 <code>169.254.x.x</code>(ENET 직결 주소)가 나타나야 합니다.</li>
+        <li>USB 랜 어댑터를 쓴다면 드라이버가 설치됐는지, Windows 네트워크 설정에서 어댑터가 '사용 안 함'이 아닌지 확인하세요.</li>
+        <li>다른 진단 프로그램이 차량을 쓰고 있으면 끄고 <b>다시 찾기</b>를 누르세요.</li>
+        <li>차량 주소를 알고 있다면 <b>차량 주소 직접 입력</b>에 적을 수 있습니다(예: ENET Wi-Fi 어댑터 주소).</li>
+      </ul>
+    </dd>
+    <dt>A: 2단계가 '연결 안 됨'이고 "B PC에 닿지 않습니다"라고 나와요</dt>
+    <dd>A에서 B로 가는 길이 없습니다(<a href="#network">3장</a>). Tailscale이라면 두 PC 모두 '연결됨'인지, 같은 계정인지 보세요. 포트포워딩이라면 공유기 설정과 B의 내부 주소가 바뀌지 않았는지 보세요. B 화면 <b>이 PC 설정 → 방화벽 허용</b>이 '허용됨'인지도 확인하세요.</dd>
+    <dt>"B PC가 연결을 거부했습니다"</dt>
+    <dd>B PC에는 닿았지만 B 프로그램이 꺼져 있거나 포트 번호가 다릅니다. B 프로그램을 켜고, B 화면의 '연결 받는 포트'와 키를 확인하세요.</dd>
+    <dt>"B PC가 연결 키를 받아들이지 않았습니다" · "B PC의 인증 정보가 연결 키와 다릅니다"</dt>
+    <dd>B에서 새 키를 만들었거나, B를 다시 설치하면서 설정을 지웠거나, 키를 잘못 붙여 넣었습니다. B 화면에서 연결 키를 <b>다시 복사</b>해 A에 붙여 넣고 연결하세요.</dd>
+    <dt>"연결 키 일부가 빠졌거나 바뀌었습니다"</dt>
+    <dd>키를 복사할 때 일부가 잘렸습니다. B 화면의 <b>연결 키 복사</b> 버튼으로 다시 복사하세요(직접 드래그하면 잘리기 쉽습니다).</dd>
+    <dt>"연결 키에 B 주소가 없습니다"</dt>
+    <dd>B가 자기 주소를 찾지 못했습니다. B 화면 '외부 주소'에 B의 주소(VPN 주소나 DDNS 이름)를 적고 키를 다시 복사하거나, A 화면 <b>B 주소 직접 입력</b>에 B의 주소를 적으세요.</dd>
+    <dt>B: 3단계가 'E-SYS 포트를 열지 못함'이에요</dt>
+    <dd>B PC에서 다른 프로그램이 6801 포트를 쓰고 있습니다. 같은 프로그램이 이미 실행 중이 아닌지 보고, 필요하면 <b>E-SYS 접속 포트</b>를 바꾸세요(<a href="#esys">6장</a>).</dd>
+    <dt>E-SYS 연결이 실패해요</dt>
+    <dd>B 화면 1·2단계가 초록색인지, <b>차량 응답 확인</b>에 VIN이 나오는지 먼저 보세요. 그다음 E-SYS의 주소(<code>tcp://127.0.0.1:6801</code>)와 Target, 'Connection via gateway URL' 선택을 확인하세요.</dd>
+    <dt>코딩 중에 느리거나 끊겨요</dt>
+    <dd>즉시 멈추고 네트워크를 바꾸세요(유선 연결, 더 빠른 인터넷). Tailscale이 직접 연결 대신 중계 서버를 거치면 지연이 길어질 수 있습니다. 왕복 지연이 300ms를 자주 넘으면 원격 코딩을 하지 마세요.</dd>
+    <dt>설치할 때 'Windows의 PC 보호'가 떠요</dt>
+    <dd>코드 서명 인증서가 없는 프로그램이라 뜹니다. <b>추가 정보 → 실행</b>을 누르세요.</dd>
+    <dt>백신이 프로그램을 지웠어요</dt>
+    <dd>원격 통신을 하는 프로그램이라 일부 백신이 잘못 판단할 수 있습니다. 설치 폴더(<code>C:\Program Files\ENET Remote Bridge</code>)를 백신의 예외로 추가하고 다시 설치하세요.</dd>
+    <dt>프로그램을 두 번 실행했어요</dt>
+    <dd>이미 실행 중이면 새로 켜지지 않고 기존 화면만 열립니다.</dd>
+    <dt>"B PC가 다른 A PC(…)를 거쳐 E-SYS 통신 중이라 연결하지 않았습니다"</dt>
+    <dd>다른 A PC로 코딩하는 중입니다. 그쪽 작업이 끝난 뒤 이 A에서 <b>연결</b>을 다시 누르세요(<a href="#each">5장</a> 'A PC가 여러 대일 때').</dd>
+    <dt>"다른 A PC(…)가 B PC에 연결해 이 PC의 연결을 넘겨받았습니다" · "… 자동 연결을 멈췄습니다"</dt>
+    <dd>지금은 다른 A PC가 B를 쓰고 있습니다. 이 PC로 쓰려면 <b>연결</b>을 누르세요. 다른 곳에 켜 둔 A 프로그램이 있다면 꺼 두는 것이 좋습니다.</dd>
+    <dt>"설정 파일을 읽지 못했습니다" · "인증서 파일을 읽지 못했습니다"</dt>
+    <dd>백신 검사 등으로 잠시 파일을 열 수 없던 경우입니다. 1분쯤 뒤 다시 실행하세요. 연결 키를 지키려고 이때는 설정을 새로 만들지 않습니다.</dd>
+    <dt>"… 손상되어 새로 만들었습니다"</dt>
+    <dd>설정 파일이 깨져 새로 만들었습니다(예전 파일은 이름 끝에 <code>.bad</code>를 붙여 남김). B라면 연결 키가 바뀌었으니 A에 새 키를 붙여 넣고, A라면 연결 키를 다시 붙여 넣으세요.</dd>
+    <dt>방화벽 허용이 '규칙 없음'으로 나와요(설치했는데도)</dt>
+    <dd>설치본과 압축 파일(zip)의 실행 파일은 Windows 방화벽에서 따로 허용해야 합니다. 지금 실행한 파일이 설치본이 아니라면 <b>허용 규칙 추가</b>를 누르세요.</dd>
+  </dl>
+</section>
+
+<section class="card" id="safety">
+  <h2>10. 안전 수칙</h2>
+  <div class="danger"><b>원격으로는 코딩만, 플래싱(프로그래밍)은 하지 마세요</b>
+  제어기 소프트웨어를 새로 쓰는 중에 인터넷이 끊기면 제어기가 동작하지 않게 될 수 있습니다. 원격으로는 설정값을 바꾸는 코딩만 하세요.</div>
+  <ul>
+    <li>코딩하는 동안 <b>배터리 충전기</b>를 연결해 전압을 13V 이상으로 유지하세요.</li>
+    <li>코딩 전에 E-SYS로 지금 설정(FA, CAFD/NCD)을 저장해 두면 문제가 생겼을 때 되돌릴 수 있습니다.</li>
+    <li>시작 전에 <b>왕복 지연</b>을 보세요. 300ms를 자주 넘거나 연결이 끊겼다 붙었다 하면 하지 마세요.</li>
+    <li>두 PC 모두 <b>절전 모드</b>에 들어가지 않게 하고, 노트북은 전원 어댑터를 꽂아 두세요. Windows 업데이트 재시작도 미뤄 두세요.</li>
+    <li>차량 옆에 사람이 있는 상태에서 하세요(경고등·문 잠김 등 변화를 바로 확인).</li>
+  </ul>
+</section>
+
+<section class="card" id="security">
+  <h2>11. 보안</h2>
+  <ul>
+    <li><b>연결 키는 비밀번호처럼</b> 다루세요. 키를 아는 사람은 B PC를 거쳐 차량과 통신할 수 있습니다. 새어 나갔다면 B 화면에서 <b>새 키 만들기</b>(두 번 눌러야 실행)를 누르세요. 이전 키는 바로 쓸 수 없게 됩니다.</li>
+    <li>A와 B 사이 통신은 <b>TLS 1.3으로 암호화</b>됩니다. A는 연결 키에 든 B의 인증서 지문을 확인하므로, 중간에서 B인 척하는 상대에게는 연결하지 않습니다.</li>
+    <li>B는 연결 키를 증명한 A만 받습니다. 키의 비밀값은 128비트라 여러 번 시도해 맞히는 것은 불가능하며, 틀린 키로 접속하면 받지 않고 B 기록에 남깁니다.</li>
+    <li>A는 고른 차량 주소의 진단 포트(6801·6811·13400·3496)로만 연결을 이어 주고, 다른 곳으로는 연결하지 않습니다.</li>
+    <li>프로그램 화면은 각 PC 안(<code>127.0.0.1</code>)에서만 열리고, 기록은 PC 밖으로 보내지 않습니다.</li>
+  </ul>
+</section>
+
+<section class="card" id="tech">
+  <h2>12. 기술 정보·제거</h2>
+  <table>
+    <tr><th>A↔B 연결</th><td>A → B의 TCP 26801(바꿀 수 있음). TLS 1.3 + 연결 키 증명, 한 연결 안에 여러 통로(yamux)</td></tr>
+    <tr><th>B 안의 입구</th><td><code>127.0.0.1</code>의 TCP 6801(E-SYS, 바꿀 수 있음)·6811·13400·3496, UDP 6811·13400</td></tr>
+    <tr><th>차량 찾기</th><td>A가 ENET 네트워크로 HSFZ 식별(UDP 6811)·DoIP 식별(UDP 13400)을 보냄. E-SYS가 통신하는 동안에는 보내지 않음</td></tr>
+    <tr><th>화면</th><td>A <code>http://127.0.0.1:18601</code>, B <code>http://127.0.0.1:18602</code></td></tr>
+    <tr><th>설정 파일</th><td><code>%APPDATA%\ENETRemote</code> — <code>a.json</code>(A의 키·차량 주소), <code>b.json</code>·<code>b_identity.pem</code>(B의 키·인증서)</td></tr>
+    <tr><th>설치 위치</th><td><code>C:\Program Files\ENET Remote Bridge\A</code>, <code>...\B</code>, 방화벽 규칙 'ENET Remote Bridge (A)'·'(B)'</td></tr>
+    <tr><th>명령줄 옵션</th><td><code>--no-browser</code>(브라우저 안 열기), <code>--background</code>(작게 실행, 자동 실행용), <code>--ui-port 번호</code>, <code>--config-dir 폴더</code>, <code>--version</code></td></tr>
+  </table>
+  <h3>제거</h3>
+  <p>Windows <b>설정 → 앱</b>에서 'ENET 원격 브리지 - 차량측(A)' 또는 'E-SYS측(B)'을 제거합니다. 프로그램 파일·바로 가기·방화벽 규칙·자동 실행이 지워지고, 저장된 설정(연결 키)도 지울지 묻습니다.
+  설치(업데이트)나 제거 때 프로그램이 실행 중이면 끄기 전에 먼저 묻습니다. <b>코딩 중이면 '취소'</b>를 누르세요.</p>
+  <p>이 프로그램은 BMW AG 및 E-SYS 개발사와 관련이 없는 독립 도구입니다. BMW, E-SYS는 각 소유자의 상표입니다. 포함된 오픈소스 라이선스는 설치 폴더의 <code>THIRD_PARTY_NOTICES.txt</code>에 있습니다.</p>
+</section>
+
+<footer>ENET 원격 브리지 1.0 · 이 안내서는 프로그램 화면의 '사용 안내'와 설치 폴더의 ENETRemote-Guide.html에도 있습니다.</footer>
+</div>
+</body>
+</html>

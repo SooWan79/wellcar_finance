@@ -24,6 +24,11 @@ PC·휴대폰 로그인(권한별, 시험용 서버는 로그인 화면에 시�
   바꾸면 같은 장애가 다시 납니다.
 - `claude/book-writing-structure-review-benxdz`는 별개 작업(책 원고 진단)이라 건드리지 않습니다.
 
+## 같은 저장소의 별개 프로젝트
+
+- `enet-remote/` — **ENET 원격 브리지**(BMW E-SYS 원격 코딩용 A·B 중계 프로그램, Go·NSIS). 매출/지출 앱과 코드·규칙을 공유하지 않습니다.
+  2026-12-21 `claude/peaceful-galileo-7y3v9w` 브랜치에서 만들었고, 인수인계는 `enet-remote/CLAUDE.md`에 있습니다.
+
 ## 개발 환경
 
 ```bash

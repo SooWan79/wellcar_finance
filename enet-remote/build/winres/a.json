@@ -1,0 +1,58 @@
+{
+  "RT_GROUP_ICON": {
+    "APP": {
+      "0000": "../icons/a.ico"
+    }
+  },
+  "RT_MANIFEST": {
+    "#1": {
+      "0409": {
+        "identity": {
+          "name": "",
+          "version": ""
+        },
+        "description": "ENET 원격 브리지 - 차량측(A)",
+        "minimum-os": "win10",
+        "execution-level": "as invoker",
+        "ui-access": false,
+        "auto-elevate": false,
+        "dpi-awareness": "system",
+        "disable-theming": false,
+        "disable-window-filtering": false,
+        "high-resolution-scrolling-aware": false,
+        "ultra-high-resolution-scrolling-aware": false,
+        "long-path-aware": true,
+        "printer-driver-isolation": false,
+        "gdi-scaling": false,
+        "segment-heap": false,
+        "use-common-controls-v6": false
+      }
+    }
+  },
+  "RT_VERSION": {
+    "#1": {
+      "0000": {
+        "fixed": {
+          "file_version": "0.0.0.0",
+          "product_version": "0.0.0.0"
+        },
+        "info": {
+          "0412": {
+            "Comments": "차량 옆 PC에서 ENET으로 연결된 BMW 차량을 E-SYS PC(B)에 이어 줍니다",
+            "CompanyName": "",
+            "FileDescription": "ENET 원격 브리지 - 차량측(A)",
+            "FileVersion": "",
+            "InternalName": "ENETRemote-A",
+            "LegalCopyright": "",
+            "LegalTrademarks": "BMW, E-SYS는 각 소유자의 상표입니다. 이 프로그램은 BMW와 관련이 없습니다.",
+            "OriginalFilename": "ENETRemote-A.exe",
+            "PrivateBuild": "",
+            "ProductName": "ENET 원격 브리지",
+            "ProductVersion": "",
+            "SpecialBuild": ""
+          }
+        }
+      }
+    }
+  }
+}

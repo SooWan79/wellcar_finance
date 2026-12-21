@@ -1,0 +1,6 @@
+# 빌드 결과
+/dist/
+/cmd/*/rsrc_windows_*.syso
+# 아이콘·설치 그림의 중간 PNG(저장소에는 .ico·.bmp만 둠)
+/build/icons/*.png
+/build/installer/*.png
