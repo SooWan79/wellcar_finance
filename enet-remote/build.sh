@@ -7,6 +7,7 @@
 #   dist/ENETRemote-A-Setup.exe        차량 옆 PC(A)용 설치 프로그램
 #   dist/ENETRemote-B-Setup.exe        E-SYS PC(B)용 설치 프로그램
 #   dist/ENETRemote-<버전>.zip         위 두 설치 파일 + 설치 없이 쓰는 실행 파일 + 연습용 가상 차량 + 안내
+#   dist/ENETRemote-Manual-<버전>.pdf  설치·사용 매뉴얼 PDF(node+playwright, python3 pypdf가 있을 때만)
 #   dist/SHA256SUMS.txt                파일 확인용 해시
 #
 # 필요한 것(리눅스·macOS·WSL): Go 1.24 이상, makensis 3.x(NSIS), python3, zip,
@@ -124,6 +125,17 @@ for r in A B; do
     installer/setup.nsi
 done
 
+echo "-- 매뉴얼 PDF"
+MANUAL="ENETRemote-Manual-$VERSION.pdf"
+NODE_PATH="${NODE_PATH:-$(npm root -g 2>/dev/null || true)}"
+if command -v node >/dev/null 2>&1 && NODE_PATH="$NODE_PATH" node -e "require('playwright')" 2>/dev/null \
+   && python3 -c "import pypdf" 2>/dev/null; then
+  NODE_PATH="$NODE_PATH" node tools/manual/make_pdf.js "$OUT/$MANUAL"
+else
+  echo "   건너뜀: PDF는 node + playwright(크로미움), python3 pypdf 가 있어야 만듭니다(HTML 매뉴얼은 그대로 들어감)"
+  MANUAL=""
+fi
+
 echo "-- 묶음(zip)"
 PKG="ENETRemote-$VERSION"
 STAGE="$WORK/$PKG"
@@ -133,11 +145,17 @@ cp "$OUT/bin/ENETRemote-A.exe" "$STAGE/portable/A/"
 cp "$OUT/bin/ENETRemote-B.exe" "$STAGE/portable/B/"
 cp "$OUT/bin/ENETRemote-PracticeCar.exe" "$STAGE/practice/"
 cp "$ROOT/docs/guide.html" "$STAGE/ENETRemote-Guide.html"
+PDFLINE=""
+if [ -n "$MANUAL" ]; then
+  cp "$OUT/$MANUAL" "$STAGE/ENETRemote-Manual.pdf"
+  PDFLINE="  ENETRemote-Manual.pdf    같은 매뉴얼의 인쇄용 PDF(A4)"
+fi
 cp "$WORK/THIRD_PARTY_NOTICES.txt" "$STAGE/"
-{ printf '\xef\xbb\xbf'; sed "s/{{VERSION}}/$VERSION/g" "$ROOT/installer/README.txt"; } > "$STAGE/README.txt"
+{ printf '\xef\xbb\xbf'; sed "s/{{VERSION}}/$VERSION/g" "$ROOT/installer/README.txt" \
+    | awk -v l="$PDFLINE" '/\{\{MANUAL_PDF\}\}/ { if (l != "") print l; next } { print }'; } > "$STAGE/README.txt"
 (cd "$WORK" && zip -q -r -X "$OUT/$PKG.zip" "$PKG")
 
-(cd "$OUT" && sha256sum ENETRemote-A-Setup.exe ENETRemote-B-Setup.exe "$PKG.zip" bin/ENETRemote-A.exe bin/ENETRemote-B.exe bin/ENETRemote-PracticeCar.exe > SHA256SUMS.txt)
+(cd "$OUT" && sha256sum ENETRemote-A-Setup.exe ENETRemote-B-Setup.exe "$PKG.zip" ${MANUAL:+"$MANUAL"} bin/ENETRemote-A.exe bin/ENETRemote-B.exe bin/ENETRemote-PracticeCar.exe > SHA256SUMS.txt)
 rm -rf "$WORK"
 echo
 echo "== 완료 =="

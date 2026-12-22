@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -55,12 +56,30 @@ func humanNetErr(err error) string {
 		return "B PC가 연결을 거부했습니다. B PC에서 프로그램이 실행 중인지, 포트 번호가 맞는지 확인하세요"
 	case errors.Is(err, context.DeadlineExceeded) || errors.Is(err, os.ErrDeadlineExceeded) || isTimeout(err):
 		return "B PC에 닿지 않습니다. 두 PC가 같은 VPN(Tailscale 등)에 연결돼 있는지, B PC 방화벽·공유기 포트포워딩을 확인하세요"
+	case isDropped(err):
+		return "B PC 쪽에서 연결이 바로 끊겼습니다. B PC에서 프로그램이 실행 중인지 확인하세요(중간에 AnyDesk 터널·포트포워딩 장치가 있으면 그 설정도 확인)"
 	case strings.Contains(err.Error(), "no such host"):
 		return "B PC 주소(이름)를 찾을 수 없습니다. 주소를 확인하세요"
 	case strings.Contains(err.Error(), "unreachable"):
 		return "B PC로 가는 네트워크 경로가 없습니다. 인터넷·VPN 연결을 확인하세요"
 	}
 	return err.Error()
+}
+
+// isDropped는 접속은 됐지만 상대가 곧바로 끊은 경우입니다. B 프로그램이 꺼진 PC 앞에 연결을 대신 받아 주는
+// 장치(AnyDesk 터널·포트포워딩 중계 등)가 있으면 '거부' 대신 이렇게 보입니다(2026-12-22 PC 두 대 모의 시험에서 발견).
+// Windows는 'forcibly closed', 그 밖에는 'reset by peer'·EOF로 나옵니다.
+func isDropped(err error) bool {
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.ECONNABORTED) {
+		return true
+	}
+	s := strings.ToLower(err.Error())
+	for _, w := range []string{"reset by peer", "forcibly closed", "connection was aborted", "eof"} {
+		if strings.Contains(s, w) {
+			return true
+		}
+	}
+	return false
 }
 
 func isTimeout(err error) bool {

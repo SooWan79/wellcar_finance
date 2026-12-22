@@ -22,6 +22,7 @@ SetCompressor /SOLID lzma
   !define LINKDESC  "차량 옆 PC에서 실행합니다. ENET으로 연결된 차량을 찾아 E-SYS PC(B)로 이어 줍니다."
   !define RULE_NAME "ENET Remote Bridge (A)"
   !define CFG_FILES "a.json"
+  !define ICON_MARK "desktop_icon_a.txt"
 !else if "${ROLE}" == "B"
   !define APPNAME   "ENET 원격 브리지 - E-SYS측(B)"
   !define SHORTNAME "ENET 원격 브리지 B (E-SYS측)"
@@ -29,6 +30,7 @@ SetCompressor /SOLID lzma
   !define RULE_NAME "ENET Remote Bridge (B)"
   !define RUN_NAME  "ENETRemoteBridge-B"
   !define CFG_FILES "b.json"
+  !define ICON_MARK "desktop_icon_b.txt"
 !else
   !error "ROLE은 A 또는 B 여야 합니다"
 !endif
@@ -178,6 +180,10 @@ SectionEnd
 ; 실제로 쓰는 사람의 바탕 화면에 보이게 합니다. 아이콘 그림은 실행 파일에 든 것(A 차량·B 노트북)을 씁니다.
 Section "바탕 화면 실행 아이콘 (필수)" SecDesktop
   SectionIn RO
+  ; 설치 없이 실행한 프로그램이 현재 사용자 바탕 화면에 만든 같은 이름의 아이콘(그 실행 파일을 가리킴)이 있으면
+  ; 지웁니다. 남겨 두면 같은 이름의 아이콘이 두 개 보입니다.
+  SetShellVarContext current
+  Delete "$DESKTOP\${SHORTNAME}.lnk"
   SetShellVarContext all
   SetOutPath "$INSTDIR" ; 아이콘의 '시작 위치'
   CreateShortcut "$DESKTOP\${SHORTNAME}.lnk" "$INSTDIR\${EXE}" "" "$INSTDIR\${EXE}" 0 SW_SHOWNORMAL "" "${LINKDESC}"
@@ -229,6 +235,10 @@ Section "Uninstall"
 !ifdef RUN_NAME
   DeleteRegValue HKCU "${RUNKEY}" "${RUN_NAME}"
 !endif
+  ; 화면의 '아이콘 만들기'로 현재 사용자 바탕 화면에 만든 아이콘도 지우고, 다음에 설치 없이 실행할 때
+  ; 아이콘을 다시 만들 수 있게 표시 파일도 지웁니다(설정은 아래에서 따로 묻습니다).
+  Delete "$DESKTOP\${SHORTNAME}.lnk"
+  Delete "$APPDATA\ENETRemote\${ICON_MARK}"
 
   ; 설정(연결 키 등)은 묻고 지웁니다. 조용히 제거(/S)할 때는 남깁니다.
   MessageBox MB_YESNO|MB_ICONQUESTION "이 PC에 저장된 설정(연결 키 등)도 지울까요?$\r$\n다시 설치해서 같은 키로 쓸 예정이면 '아니요'를 누르세요." /SD IDNO IDNO keep_config

@@ -1,6 +1,10 @@
 package link
 
 import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
 	"strings"
 	"testing"
 )
@@ -58,5 +62,24 @@ func TestSplitAddrListAndPort(t *testing.T) {
 	}
 	if !ValidIPv4("169.254.1.2") || ValidIPv4("169.254.1") || ValidIPv4("::1") || ValidIPv4("abc") {
 		t.Fatal("IPv4 확인")
+	}
+}
+
+func TestHumanNetErr(t *testing.T) {
+	cases := []struct {
+		err  error
+		want string
+	}{
+		{errors.New("dial tcp 203.0.113.20:26801: connectex: No connection could be made because the target machine actively refused it."), "거부했습니다"},
+		{errors.New("read tcp 192.168.0.20:45761->203.0.113.20:26801: wsarecv: Connection reset by peer."), "바로 끊겼습니다"},
+		{errors.New("read tcp 10.0.0.2:1->10.0.0.1:26801: wsarecv: An existing connection was forcibly closed by the remote host."), "바로 끊겼습니다"},
+		{fmt.Errorf("TLS 연결: %w", io.EOF), "바로 끊겼습니다"},
+		{context.DeadlineExceeded, "닿지 않습니다"},
+		{errors.New("dial tcp: lookup myshop.example: no such host"), "찾을 수 없습니다"},
+	}
+	for _, c := range cases {
+		if got := humanNetErr(c.err); !strings.Contains(got, c.want) {
+			t.Errorf("%v → %q (기대: %q 포함)", c.err, got, c.want)
+		}
 	}
 }

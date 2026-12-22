@@ -344,3 +344,53 @@ func TestReadCtlLineSkipsLongLines(t *testing.T) {
 		t.Fatalf("%q %v", line, err)
 	}
 }
+
+// 직접 입력한 차량 주소로 보낸 식별 요청에 다른 주소가 답해도, 그 차량을 입력한 주소의 차량으로 보고 B에 VIN을 보냅니다.
+func TestManualCarAnswersFromOtherAddress(t *testing.T) {
+	r := newRig(t, "127.0.0.46")
+	in, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.ParseIP("127.0.0.47"), Port: proto.PortHSFZControl})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer in.Close()
+	out, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.ParseIP("127.0.0.48"), Port: proto.PortHSFZControl})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer out.Close()
+	const vin = "WBAOTHERADDR00047"
+	go func() {
+		buf := make([]byte, 1500)
+		for {
+			_, from, err := in.ReadFromUDP(buf)
+			if err != nil {
+				return
+			}
+			_, _ = out.WriteToUDP(proto.HSFZIdentResponse(vin, "001A37000047"), from) // 다른 주소(127.0.0.48)에서 답함
+		}
+	}()
+	if err := r.agent.SetCarIP("127.0.0.47"); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.agent.SetKey(r.hub.Key().String()); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.agent.Connect(); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "A가 입력한 주소의 차량으로 봄", 5*time.Second, func() bool {
+		c := r.agent.Status().Car
+		return c.State == "found" && c.Target == "127.0.0.47" && c.Selected != nil && c.Selected.IP == "127.0.0.47" && c.Selected.VIN == vin
+	})
+	waitFor(t, "B가 VIN을 받음", 5*time.Second, func() bool {
+		s := r.hub.Status()
+		return s.CarOK && s.Car.VIN == vin && s.Car.IP == "127.0.0.47"
+	})
+	if err := r.hub.CheckCar(); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "차량 응답 확인도 입력한 주소로 보임", 5*time.Second, func() bool {
+		ck := r.hub.Status().Check
+		return ck.OK && strings.Contains(ck.Msg, vin) && strings.Contains(ck.Msg, "(127.0.0.47,")
+	})
+}

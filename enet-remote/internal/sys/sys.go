@@ -1,5 +1,5 @@
 // Package sys는 운영체제(주로 Windows)에 맞춘 기능입니다:
-// 브라우저 열기, 콘솔 창 제목, Windows 시작 시 자동 실행, 방화벽 허용 규칙.
+// 브라우저 열기, 콘솔 창 제목, Windows 시작 시 자동 실행, 방화벽 허용 규칙, 바탕 화면 바로 가기.
 package sys
 
 import (
@@ -7,6 +7,17 @@ import (
 	"os"
 	"path/filepath"
 )
+
+// Shortcut은 바로 가기(.lnk) 하나입니다.
+type Shortcut struct {
+	Path      string // 만들 .lnk 파일 경로
+	Target    string // 실행할 프로그램
+	Args      string // 인수(없으면 빈 문자열)
+	WorkDir   string // 시작 위치
+	Desc      string // 마우스를 올리면 보이는 설명
+	Icon      string // 아이콘이 든 파일(보통 Target과 같음)
+	IconIndex int
+}
 
 // ConfigDir는 설정 파일을 둘 폴더입니다(Windows: %APPDATA%\ENETRemote).
 func ConfigDir() string {

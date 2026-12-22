@@ -388,6 +388,12 @@ func (a *Agent) probe() {
 	a.nets = nets
 	before := a.carKeyLocked()
 	prevState := a.carState
+	if manual != "" && len(cars) == 1 && cars[0].IP != manual {
+		// 직접 입력한 주소로만 물었는데 다른 주소가 답했습니다(일부 어댑터의 주소 변환, Wine의 연습용 차량 등).
+		// E-SYS 연결은 어차피 입력한 주소로 하므로, 답한 차량을 입력한 주소의 차량으로 봅니다.
+		// 그러지 않으면 화면에는 답한 주소가, B에는 'VIN 없음'이 보입니다(2026-12-22 PC 두 대 모의 시험에서 발견).
+		cars[0].IP = manual
+	}
 	if len(cars) > 0 {
 		a.cars = cars
 		a.missed = 0
@@ -866,6 +872,9 @@ func (a *Agent) answerCheck() {
 		return
 	}
 	v := cars[0]
+	if ip != "" {
+		v.IP = ip // 물어본 주소로 보여 줍니다(다른 주소가 답해도 E-SYS는 이 주소로 연결 — probe의 같은 처리 참고)
+	}
 	_ = ctl.send(ctlMsg{T: "check_result", OK: true, Msg: "차량 응답 확인: " + nz(v.VIN, "VIN 없음") + " (" + v.IP + ", A에서 " + strconv.Itoa(max(1, int(time.Since(start).Milliseconds()))) + "ms 만에 응답)"})
 	a.Rescan()
 }

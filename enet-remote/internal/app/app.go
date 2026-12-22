@@ -34,11 +34,15 @@ type roleInfo struct {
 	RuleName  string // 방화벽 규칙 이름(설치 프로그램과 같음)
 	ExeName   string
 	PeerShort string
+	LinkName  string // 바탕 화면·시작 메뉴 아이콘 이름(설치 프로그램 SHORTNAME과 같음)
+	LinkDesc  string // 아이콘 설명(설치 프로그램 LINKDESC와 같음)
 }
 
 var roles = map[string]roleInfo{
-	"A": {Title: "ENET 원격 브리지 - 차량측(A)", Short: "차량측(A)", UIPort: 18601, RunName: "ENETRemoteBridge-A", RuleName: "ENET Remote Bridge (A)", ExeName: "ENETRemote-A.exe", PeerShort: "B"},
-	"B": {Title: "ENET 원격 브리지 - E-SYS측(B)", Short: "E-SYS측(B)", UIPort: 18602, RunName: "ENETRemoteBridge-B", RuleName: "ENET Remote Bridge (B)", ExeName: "ENETRemote-B.exe", PeerShort: "A"},
+	"A": {Title: "ENET 원격 브리지 - 차량측(A)", Short: "차량측(A)", UIPort: 18601, RunName: "ENETRemoteBridge-A", RuleName: "ENET Remote Bridge (A)", ExeName: "ENETRemote-A.exe", PeerShort: "B",
+		LinkName: "ENET 원격 브리지 A (차량측)", LinkDesc: "차량 옆 PC에서 실행합니다. ENET으로 연결된 차량을 찾아 E-SYS PC(B)로 이어 줍니다."},
+	"B": {Title: "ENET 원격 브리지 - E-SYS측(B)", Short: "E-SYS측(B)", UIPort: 18602, RunName: "ENETRemoteBridge-B", RuleName: "ENET Remote Bridge (B)", ExeName: "ENETRemote-B.exe", PeerShort: "A",
+		LinkName: "ENET 원격 브리지 B (E-SYS측)", LinkDesc: "E-SYS PC에서 실행합니다. 차량 옆 PC(A)와 연결해 E-SYS가 원격 차량과 통신하게 합니다."},
 }
 
 // Main은 역할 A 또는 B로 프로그램을 실행합니다.
@@ -83,7 +87,7 @@ func Main(role string) {
 		if err != nil {
 			fatal(err)
 		}
-		be = &agentBackend{base: newBase(role, ri, name, log), a: a}
+		be = &agentBackend{base: newBase(role, ri, name, *cfgDir, log), a: a}
 	case "B":
 		h, err := link.NewHub(link.HubOptions{
 			Name: name, App: Version, Log: log,
@@ -92,7 +96,7 @@ func Main(role string) {
 		if err != nil {
 			fatal(err)
 		}
-		be = &hubBackend{base: newBase(role, ri, name, log), h: h}
+		be = &hubBackend{base: newBase(role, ri, name, *cfgDir, log), h: h}
 	default:
 		fatal(fmt.Errorf("알 수 없는 역할: %s", role))
 	}
@@ -105,6 +109,7 @@ func Main(role string) {
 	if hb, ok := be.(*hubBackend); ok {
 		hb.printKey()
 	}
+	go be.firstRunIcon()
 	if !*noBrowser && !*background {
 		if err := sys.OpenBrowser(srv.URL); err != nil {
 			log.Warn("브라우저를 열지 못했습니다. 브라우저 주소창에 %s 를 입력하세요", srv.URL)
@@ -154,6 +159,7 @@ func printBanner(ri roleInfo, url string) {
 type backend interface {
 	ui.Backend
 	close()
+	firstRunIcon()
 }
 
 type base struct {
@@ -164,10 +170,12 @@ type base struct {
 
 	fwMu    sync.Mutex
 	fwState string // ok, missing, unknown, unsupported, checking
+
+	icon iconPlan
 }
 
-func newBase(role string, ri roleInfo, name string, log *logx.Logger) *base {
-	b := &base{role: role, ri: ri, name: name, log: log, fwState: "unknown"}
+func newBase(role string, ri roleInfo, name, cfgDir string, log *logx.Logger) *base {
+	b := &base{role: role, ri: ri, name: name, log: log, fwState: "unknown", icon: newIconPlan(role, ri, cfgDir)}
 	if !sys.FirewallSupported {
 		b.fwState = "unsupported"
 	} else {
@@ -204,6 +212,9 @@ type pcStatus struct {
 	Firewall           string `json:"firewall"`
 	FirewallSupported  bool   `json:"firewall_supported"`
 	Exe                string `json:"exe"`
+	IconSupported      bool   `json:"icon_supported"`
+	Icon               string `json:"icon"`      // ok(있음), missing(없음), temp(압축 파일 안에서 실행 중)
+	IconName           string `json:"icon_name"` // 아이콘 이름
 }
 
 func (b *base) pc() pcStatus {
@@ -214,7 +225,31 @@ func (b *base) pc() pcStatus {
 	if sys.AutostartSupported {
 		p.Autostart, _ = sys.Autostart(b.ri.RunName)
 	}
+	if b.icon.supported {
+		p.IconSupported, p.IconName = true, b.icon.name
+		switch {
+		case b.icon.existing() != "":
+			p.Icon = "ok"
+		case b.icon.inTemp:
+			p.Icon = "temp"
+		default:
+			p.Icon = "missing"
+		}
+	}
 	return p
+}
+
+// firstRunIcon은 시작할 때 한 번 부릅니다(바탕 화면 아이콘이 없으면 만듦, desktopicon.go).
+func (b *base) firstRunIcon() {
+	res, _, err := b.icon.firstRun()
+	switch res {
+	case iconCreated:
+		b.log.Info("바탕 화면에 실행 아이콘을 만들었습니다: %s (다음부터 이 아이콘을 두 번 눌러 실행하세요)", b.icon.name)
+	case iconTemp:
+		b.log.Warn("압축 파일(zip)을 풀지 않고 그 안에서 바로 실행했습니다. 이 실행 파일은 임시 폴더에 있어 곧 지워지므로 바탕 화면 아이콘을 만들지 않았습니다. 압축을 '모두 풀기'로 푼 뒤 그 폴더에서 실행하세요")
+	case iconFailed:
+		b.log.Warn("바탕 화면 아이콘을 만들지 못했습니다(%v). 화면의 '이 PC 설정 → 아이콘 만들기'로 다시 만들 수 있습니다", err)
+	}
 }
 
 func (b *base) common(action string, args map[string]string) (string, bool, error) {
@@ -230,6 +265,16 @@ func (b *base) common(action string, args map[string]string) (string, bool, erro
 		go b.refreshFirewall(10, 2*time.Second)
 		b.log.Info("방화벽 허용 규칙을 추가하도록 요청했습니다 (관리자 확인 창에서 '예'를 누르세요)")
 		return "관리자 확인 창에서 '예'를 누르면 방화벽 허용 규칙이 추가됩니다", true, nil
+	case "desktop_icon":
+		path, created, err := b.icon.fromButton()
+		if err != nil {
+			return "", true, err
+		}
+		if !created {
+			return "바탕 화면에 이미 아이콘이 있습니다", true, nil
+		}
+		b.log.Info("바탕 화면에 실행 아이콘을 만들었습니다: %s (%s)", b.icon.name, filepath.Dir(path))
+		return "바탕 화면에 실행 아이콘을 만들었습니다", true, nil
 	case "autostart":
 		on := args["on"] == "1"
 		cmd := fmt.Sprintf(`"%s" --background`, sys.ExePath())

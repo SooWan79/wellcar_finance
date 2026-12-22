@@ -121,7 +121,7 @@
     $('autoRow').hidden = !showAuto;
     if (showAuto) $('autoChk').checked = !!pc.autostart;
     $('fwRow').hidden = !pc.firewall_supported;
-    $('pcNone').hidden = showAuto || pc.firewall_supported;
+    $('pcNone').hidden = showAuto || pc.firewall_supported || pc.icon_supported;
     if (pc.firewall_supported) {
       const chip = $('fwState');
       const map = { ok: ['허용됨', 'ok'], missing: ['규칙 없음', 'warn'], checking: ['확인 중', ''], unknown: ['확인 불가', ''] };
@@ -134,6 +134,20 @@
         : (role === 'B'
           ? 'A PC의 연결을 받으려면 Windows 방화벽 허용이 필요합니다. 버튼을 누르고 관리자 확인 창에서 "예"를 누르세요.'
           : '차량 찾기 응답이 막히지 않도록 허용 규칙을 추가하세요(설치 프로그램으로 설치했다면 이미 있습니다).');
+    }
+    $('iconRow').hidden = !pc.icon_supported;
+    if (pc.icon_supported) {
+      const chip = $('iconState');
+      const map = { ok: ['있음', 'ok'], missing: ['없음', 'warn'], temp: ['만들 수 없음', 'warn'] };
+      const m = map[pc.icon] || ['확인 불가', ''];
+      chip.textContent = m[0];
+      chip.className = 'chip' + (m[1] ? ' ' + m[1] : '');
+      $('btnIcon').hidden = pc.icon !== 'missing';
+      $('iconHint').textContent = pc.icon === 'ok'
+        ? '바탕 화면에 "' + pc.icon_name + '" 아이콘이 있습니다. 다음부터 이 아이콘을 두 번 눌러 실행하세요.'
+        : (pc.icon === 'temp'
+          ? '압축 파일(zip)을 풀지 않고 그 안에서 바로 실행 중입니다. 압축을 "모두 풀기"로 푼 뒤 그 폴더의 프로그램을 실행하면 아이콘이 생깁니다.'
+          : '바탕 화면에 실행 아이콘이 없습니다. 버튼을 누르면 지금 실행 중인 프로그램 파일을 여는 아이콘을 만듭니다.');
     }
   }
 
@@ -384,6 +398,7 @@
     if (chk) chk.addEventListener('change', () => act('autostart', { on: chk.checked ? '1' : '0' }));
   }
   on('btnFw', () => act('firewall'));
+  on('btnIcon', () => act('desktop_icon'));
 
   poll();
 })();

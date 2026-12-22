@@ -8,10 +8,11 @@ import (
 	"runtime"
 )
 
-// Windows가 아닌 곳(개발·시험용)에서는 자동 실행·방화벽 설정을 지원하지 않습니다.
+// Windows가 아닌 곳(개발·시험용)에서는 자동 실행·방화벽 설정·바탕 화면 아이콘을 지원하지 않습니다.
 const (
 	AutostartSupported = false
 	FirewallSupported  = false
+	ShortcutSupported  = false
 )
 
 var errUnsupported = errors.New("Windows에서만 쓸 수 있는 기능입니다")
@@ -38,3 +39,9 @@ func SetAutostart(string, string, bool) error { return errUnsupported }
 func FirewallRuleExists(string, string) (bool, error) { return false, errUnsupported }
 
 func AddFirewallRule(string, string) error { return errUnsupported }
+
+func DesktopDirs() (user, public string) { return "", "" }
+
+func InTempDir(string) bool { return false }
+
+func CreateShortcut(Shortcut) error { return errUnsupported }

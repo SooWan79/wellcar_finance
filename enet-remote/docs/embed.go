@@ -1,4 +1,4 @@
-// Package docs는 프로그램에 함께 넣는 사용 안내서입니다(화면의 '사용 안내'와 설치 폴더의 사용안내.html).
+// Package docs는 프로그램에 함께 넣는 설치·사용 매뉴얼입니다(화면의 '사용 안내', 설치 폴더의 ENETRemote-Guide.html, 안내서 아티팩트와 같은 파일).
 package docs
 
 import _ "embed"
