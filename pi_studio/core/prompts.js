@@ -318,7 +318,7 @@ function dataText(g, l3) {
   return g.all('Data').filter((d) => { const u = usesOf(g, d.id), all = [...u.makers, ...u.users, ...u.sharers.map((s) => s.unit)]; return !all.length || all.some((x) => mine.has(x)); })
     .map((d) => {
       const u = usesOf(g, d.id), at = (list) => list.map((x) => (mine.has(x) ? shortCode(g, x) : processOf(g, x)?.name)).join(', ');
-      const bits = [u.makers.length && `만드는 곳 ${at(u.makers)}`, u.users.length && `쓰는 곳 ${at(u.users)}`, d.isExternal && '외부에서 옴', d.isFinal && '최종 산출물', itemsOf(d).length && `항목: ${itemsOf(d).map((i) => i.name).slice(0, 12).join(', ')}`].filter(Boolean);
+      const bits = [u.makers.length && `만드는 곳 ${at(u.makers)}`, u.users.length && `쓰는 곳 ${at(u.users)}`, d.isExternal && '분석 범위 밖에서 옴', d.isFinal && '최종 산출물', itemsOf(d).length && `항목: ${itemsOf(d).map((i) => i.name).slice(0, 12).join(', ')}`].filter(Boolean);
       return `- ${d.name}${bits.length ? ` (${bits.join(' / ')})` : ''}`;
     }).join('\n');
 }

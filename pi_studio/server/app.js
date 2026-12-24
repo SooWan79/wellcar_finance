@@ -11,6 +11,7 @@ import { Desk, isLong, isQuick } from '../core/desk.js';
 import { progressOf, levelCounts } from '../core/views.js';
 import { openFindings } from '../core/validate.js';
 import { unpack } from '../core/port.js';
+import { signOf } from '../core/words.js';
 import { System } from './system.js';
 import { checkPassword, seal, unseal, cookieOf, Limiter } from './auth.js';
 import { claudeAi, DEFAULT_MODEL } from './ai.js';
@@ -98,7 +99,7 @@ export async function createApp({ dataDir, env = {}, backend, ai: givenAi, log =
   const demoProject = (user) => addProject(user, { name: '예시 프로젝트' }, async (d) => { const { demoLog } = await import('../demo/seed/index.js'); await d.studio.replay(demoLog()); });
 
   // ── 로그인 ──
-  const whoOf = (u) => ({ id: u.id, name: u.dept && u.role === 'sme' ? `${u.name}(${u.dept})` : u.name, role: u.role });
+  const whoOf = (u) => ({ id: u.id, name: signOf(u), role: u.role });
   const face = (u) => ({ id: u.id, login: u.login, name: u.name, dept: u.dept, role: u.role });
   function userOf(req) {
     const s = unseal(sys.d.secret, cookieOf(req.headers.cookie, COOKIE)), u = s && sys.user(s.u);

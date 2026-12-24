@@ -16,3 +16,6 @@ export const say = (text) => String(text ?? '').replace(/([^\s’”'")\]])([’
   const f = finalOf(c);
   return c + close + (p === '(으)로' ? (f && f !== 8 ? '으로' : '로') : PAIRS[p][f ? 0 : 1]);
 });
+
+// 기록에 남기는 이름. 현업은 같은 직책이 여럿일 수 있어 부서를 붙입니다.
+export const signOf = (u) => (u.dept && u.role === 'sme' ? `${u.name}(${u.dept})` : u.name);

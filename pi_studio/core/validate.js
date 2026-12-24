@@ -1,9 +1,7 @@
 // 검증 규칙. 그래프를 훑어 끊긴 흐름, 출처 없는 Input, 담당자 누락 같은 문제를 찾습니다.
 // 심각도: error = 승인할 수 없음, warn = 확인 필요, info = 참고
 import { GOALS } from './schema.js';
-import {
-  kidIds, kidsOf, isLeaf, underIds, parentOf, processOf, atLevel, orgOf, usesOf, isShared, itemsOf, norm, commentsOf, waiversOf, systemsOf, dataUnder,
-} from './views.js';
+import { kidIds, kidsOf, underIds, parentOf, processOf, atLevel, orgOf, usesOf, isShared, itemsOf, norm, commentsOf, waiversOf, systemsOf, dataUnder } from './views.js';
 import { flowOf, siblingLinks, reaches } from './flow.js';
 import { say } from './words.js';
 
@@ -19,7 +17,7 @@ export const RULES = {
   F3: { level: 'warn', group: '흐름', title: '조건이 적히지 않은 갈래', fix: '화살표에 ‘적합’, ‘반려’ 같은 조건을 적어 주세요.', ask: (f) => `‘${f.name}’의 결과는 어떤 경우들로 나뉘나요?` },
   F4: { level: 'error', group: '흐름', title: '빠져나올 수 없는 되돌이', fix: '되돌이가 끝나고 다음으로 넘어가는 화살표를 이어 주세요.', ask: (f) => `‘${f.name}’ 부근에서 반복되는 일은 언제 끝나고 다음으로 넘어가나요?` },
   R1: { level: 'error', group: '담당', title: '담당 부서가 없는 업무', fix: '이 업무를 맡은 부서를 정해 주세요.', ask: (f) => `‘${f.name}’은(는) 어느 부서의 누가 하시나요?` },
-  D1: { level: 'error', group: '데이터', title: '출처를 모르는 Input', fix: '이 데이터를 만드는 업무의 Output으로 잇거나, 외부 자료로 표시하세요.', ask: (f) => `‘${f.name}’은(는) 어디에서 받으시나요? 부서, 시스템, 외부 기관 가운데 어디인지 알려 주세요.` },
+  D1: { level: 'error', group: '데이터', title: '출처를 모르는 Input', fix: '이 데이터를 만드는 업무의 Output으로 잇거나, 분석 범위 밖에서 받는 자료로 표시하세요.', ask: (f) => `‘${f.name}’은(는) 어디에서 받으시나요? 부서, 시스템, 외부 기관 가운데 어디인지 알려 주세요.` },
   D2: { level: 'warn', group: '데이터', title: '쓰는 곳이 없는 Output', fix: '받아 쓰는 업무의 Input으로 잇거나, 최종 산출물로 표시하세요.', ask: (f) => `‘${f.name}’은(는) 완성한 뒤 누구에게 보내고, 어디에 쓰이나요?` },
   D3: { level: 'warn', group: '데이터', title: '이름이 비슷한 데이터', fix: '같은 데이터라면 하나로 합치고, 다르다면 이름을 구별되게 바꿔 주세요.', ask: (f) => `${f.also.map((x) => `‘${x.name}’`).join(', ')}은(는) ‘${f.name}’과(와) 같은 자료인가요?` },
   D4: { level: 'warn', group: '데이터', title: '여러 곳에서 만드는 데이터', fix: '원본을 만드는 곳이 어디인지 정해 주세요. 같은 내용을 두 번 입력하고 있을 수 있습니다.', ask: (f) => `‘${f.name}’은(는) 어느 쪽 것을 원본으로 보시나요?` },

@@ -127,7 +127,7 @@ class Work {
     this.tx.del(d);
   }
 
-  // 만드는 곳이 처음 생긴 데이터는 더는 외부 자료가 아닙니다. 정의를 확인할 책임도 만드는 업무로 옮겨 가므로,
+  // 만드는 곳이 처음 생긴 데이터는 더는 범위 밖 자료가 아닙니다. 정의를 확인할 책임도 만드는 업무로 옮겨 가므로,
   // 쓰는 쪽에서 해 둔 확인·승인은 풀고 만드는 쪽에서 다시 확인하게 합니다.
   adopt(d) {
     if (this.g.ins(d, 'OUTPUT').length !== 1) return;
@@ -144,7 +144,7 @@ class Work {
 
 const UNIT_FIELDS = ['name', 'detail', 'freq', 'effort', 'mode', 'rule', 'kind'];
 const DATA_FIELDS = ['name', 'kind', 'detail', 'items', 'isExternal', 'isFinal'];
-const FIELD_NAME = { name: '이름', detail: '설명', freq: '주기·건수', effort: '걸리는 시간', mode: '처리 방식', rule: '기준·규칙', kind: '종류', items: '항목', isExternal: '외부 자료 여부', isFinal: '최종 산출물 여부' };
+const FIELD_NAME = { name: '이름', detail: '설명', freq: '주기·건수', effort: '걸리는 시간', mode: '처리 방식', rule: '기준·규칙', kind: '종류', items: '항목', isExternal: '범위 밖 자료 여부', isFinal: '최종 산출물 여부' };
 const pick = (o, keys) => Object.fromEntries(keys.filter((k) => o && k in o).map((k) => [k, o[k]]));
 const IO = { in: ['INPUT', 'Input'], out: ['OUTPUT', 'Output'], share: ['SHARES', '공유 데이터'] };
 

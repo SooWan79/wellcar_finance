@@ -111,7 +111,12 @@ export function judgeAll(coverage, answers) {
   }
   return out;
 }
-export const noteOf = (body) => String(body || '').replace(/\s+/g, ' ').trim().slice(0, 40);
+export function noteOf(body) {
+  const t = String(body || '').replace(/\s+/g, ' ').trim();
+  if (t.length <= 44) return t;
+  const cut = t.slice(0, 43), at = cut.lastIndexOf(' ');
+  return `${(at > 24 ? cut.slice(0, at) : cut).replace(/[.,]$/, '')}…`;
+}
 
 const fill = (text, name) => say(text.replaceAll('{업무}', name));
 

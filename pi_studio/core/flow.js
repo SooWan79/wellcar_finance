@@ -3,7 +3,7 @@
 // 순서(NEXT)는 어느 단계에나 적을 수 있습니다. 펼친 단계보다 위에 적힌 순서는
 // 앞 묶음의 마지막 상자 → 뒷 묶음의 첫 상자로 내려 잇고, 아래에 적힌 순서는 위 상자끼리의 화살표로 올립니다.
 // 순서를 직접 적지 않은 묶음(drawn이 아님)은 적힌 차례대로 이어진다고 보고 implied로 표시합니다.
-import { kidIds, underIds, isLeaf, ancestorsOf } from './views.js';
+import { kidIds, underIds, isLeaf, ancestorsOf, parentOf, linksOf } from './views.js';
 
 export function flowOf(g, root, level) {
   return g.memo(`flow:${root}:${level}`, () => build(g, root, level));
@@ -91,6 +91,23 @@ export function siblingLinks(g, parent) {
     const written = [...seen.values()];
     if (g.node(parent).drawn || written.some((l) => l.ahead) || kids.length < 2) return written;
     return [...kids.slice(1).map((k, i) => ({ a: kids[i], b: k, label: '', implied: true, ahead: true })), ...written];
+  });
+}
+
+// 한 단위의 앞뒤 업무: 적힌 순서(없으면 차례)와, 데이터로 이어지는 곳을 함께 봅니다.
+export function nearOf(g, id) {
+  return g.memo(`near:${id}`, () => {
+    const links = linksOf(g, id), parent = parentOf(g, id), side = (name) => {
+      const rows = new Map(links[name].map((l) => [l.unit.id, { unit: l.unit, data: l.data, flow: l.flow, label: l.labels.filter(Boolean).join(', '), implied: false, back: false }]));
+      for (const l of parent ? siblingLinks(g, parent.id) : []) {
+        const [me, other] = name === 'before' ? [l.b, l.a] : [l.a, l.b];
+        if (me !== id) continue;
+        const old = rows.get(other) || { unit: g.node(other), data: [] };
+        rows.set(other, { ...old, flow: true, label: l.label || old.label || '', implied: l.implied, back: !l.ahead });
+      }
+      return [...rows.values()].sort((a, b) => b.flow - a.flow);
+    };
+    return { before: side('before'), after: side('after'), shared: links.shared };
   });
 }
 

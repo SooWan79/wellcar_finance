@@ -183,7 +183,7 @@ export function linksOf(g, id) {
     for (const r of io.shared) for (const s of usesOf(g, r.data.id).sharers) if (!inside.has(s.unit)) shared.add(s.unit, r.data);
     return {
       before: before.list(), after: after.list(), shared: shared.list(),
-      outsideIn: io.input.filter((r) => !r.madeOutside.length).map((r) => r.data), // 회사 밖에서 오거나 출처를 모르는 것
+      outsideIn: io.input.filter((r) => !r.madeOutside.length).map((r) => r.data), // 분석 범위 밖에서 오거나 출처를 모르는 것
       finalOut: io.output.filter((r) => !r.usedOutside.length).map((r) => r.data), // 최종 산출물이거나 쓰는 곳을 모르는 것
     };
   });
