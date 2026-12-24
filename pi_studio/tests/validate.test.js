@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { Kit, LEAD, SME } from './helper.js';
 import { check, openFindings, RULES, likeness } from '../core/validate.js';
 import { flowOf } from '../core/flow.js';
+import { Tx } from '../core/graph.js';
 
 const base = () => {
   const k = new Kit(), l3 = k.path('경영관리 > 경영기획 > 사업계획'), [p, q] = k.kids(l3, ['취합', '확정']), [a, b, c] = k.kids(p, ['제출본 접수', '정합성 점검', '결과 보고']), [d] = k.kids(q, ['최종안 확정하기']);
@@ -56,9 +57,11 @@ test('담당·분해·근거 규칙', () => {
 });
 
 test('목적에 따라 꼭 채울 칸이 달라진다', () => {
-  const { k, g, a } = base();
-  const missing = () => openFindings(g).find((f) => f.on === a && f.rule === 'N1')?.missing;
-  assert.deepEqual(missing(), ['걸리는 시간']);
+  const { k, g, p, a, b } = base();
+  const found = () => openFindings(g).find((f) => f.on === p && f.rule === 'N1'), missing = () => found()?.missing;
+  assert.deepEqual([missing(), found().also.map((x) => x.name)], [['걸리는 시간'], ['제출본 접수', '정합성 점검', '결과 보고']], '같은 묶음의 빈 칸은 하나로 모은다');
+  k.do(LEAD, 'unit.set', { id: b, props: { effort: '1일' } });
+  assert.equal(found().also.length, 2);
   k.do(LEAD, 'project.set', { props: { goal: 'automation' } });
   assert.deepEqual(missing(), ['걸리는 시간', '주기나 건수']);
   k.do(LEAD, 'project.set', { props: { goal: 'system' } });
@@ -108,4 +111,14 @@ test('받아서 고쳐 돌려놓는 곳은 중복 생산으로 보지 않는다'
   assert.deepEqual(d4(), []);
   k.io(c, 'out', '취합 파일');
   assert.deepEqual(d4(), ['취합 파일']);
+});
+
+test('추정한 스텝은 L5 하나로 모아 묻고, 문장의 조사가 맞는다', () => {
+  const { g, a } = base(), tx = new Tx(g);
+  const l6 = tx.add('Unit', { name: '메일 접수', level: 6, inferred: true }), l7 = tx.add('Unit', { name: '첨부 저장', level: 7, inferred: true });
+  tx.link('HAS', a, l6, { ord: 1 }); tx.link('HAS', l6, l7, { ord: 1 });
+  const [f, ...rest] = check(g).filter((x) => x.rule === 'E1');
+  assert.deepEqual([f.on, f.also.map((x) => x.name), rest.length], [a, ['메일 접수', '첨부 저장'], 0]);
+  assert.equal(RULES.E1.ask(f), '‘제출본 접수’를 할 때 ‘메일 접수’, ‘첨부 저장’도 하시나요? 실제와 다르면 어떻게 하시는지 알려 주세요.');
+  assert.equal(RULES.N1.ask({ name: '취합', missing: ['걸리는 시간'], also: [{ name: '정합성 점검' }] }), '‘취합’의 ‘정합성 점검’은 각각 걸리는 시간이 어떻게 되나요?');
 });

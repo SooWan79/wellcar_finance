@@ -5,18 +5,12 @@ import { LEVELS, GOALS, DATA_KINDS, UNIT_KINDS, COMMENT_KINDS, clean, NODES } fr
 import { kidIds, kidsOf, parentOf, underIds, findByName, itemsOf, hasOpenFix, ancestorsOf, isLeaf, levelNames, dataUnder } from './views.js';
 import { orderWritten, commonParent } from './flow.js';
 import { blockersOf } from './validate.js';
+import { josa, say } from './words.js';
 
 const fail = (message, code) => { throw new GraphError(message, code); };
 const isLead = (who) => who.role === 'consultant' || who.role === 'admin';
 const nameOf = (n) => n.name || n.title || '';
 const quote = (n) => `‘${nameOf(n).replace(/\s+/g, ' ').slice(0, 40)}’`;
-// 받침에 맞춘 조사
-export const josa = (word, withFinal, without) => {
-  const c = String(word).trim().replace(/[’”')\]]+$/, '').at(-1) || '';
-  const code = c.charCodeAt(0);
-  if (code >= 0xac00 && code <= 0xd7a3) return (code - 0xac00) % 28 ? withFinal : without;
-  return /[0136-8LMNRlmnr]/.test(c) ? withFinal : without;
-};
 const eul = (n) => `${quote(n)}${josa(nameOf(n), '을', '를')}`;
 
 class Work {
@@ -270,6 +264,7 @@ const COMMANDS = {
       w.touch(unit);
       if (dir === 'in') w.tx.link(type, d, unit, { how });
       else w.tx.link(type, unit, d, dir === 'share' ? { access } : { how });
+      if (dir === 'out' && w.g.node(d).isExternal) w.tx.set(d, { isExternal: false }); // 안에서 만드는 곳이 생기면 외부 자료가 아님
       return { label: `${quote(u)}의 ${title}에 ${quote(w.g.node(d))} 추가함`, result: { id: d } };
     },
   },
@@ -564,7 +559,7 @@ export function run(g, who, name, args = {}) {
   const w = new Work(g, who);
   try {
     const { label, result = null } = cmd.run(w, args || {});
-    return { ops: w.tx.ops, label, result };
+    return { ops: w.tx.ops, label: say(label), result };
   } catch (e) {
     w.tx.rollback();
     throw e;

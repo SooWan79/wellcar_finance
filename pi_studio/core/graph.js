@@ -9,10 +9,11 @@
 //   { op:'relink', t, from, to, ft, tt, was, v } 관계 속성 바꾸기
 //   { op:'unlink', t, from, to, ft, tt, was }    관계 지우기
 
+import { say } from './words.js';
 import { NODES, EDGES, defaults, edgeDefaults, clean, edgePairOk } from './schema.js';
 
 export class GraphError extends Error {
-  constructor(message, code = 'bad') { super(message); this.name = 'GraphError'; this.code = code; }
+  constructor(message, code = 'bad') { super(say(message)); this.name = 'GraphError'; this.code = code; }
 }
 
 const edgeKey = (t, from, to) => `${t}|${from}|${to}`;

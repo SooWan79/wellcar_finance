@@ -1,8 +1,7 @@
 // AI에게 주는 지시문. 서버(Claude API)와 데모(보는 사람의 Claude)가 같은 글을 씁니다.
 import { LEVELS, GOALS, DATA_KINDS, ISSUE_KINDS } from './schema.js';
 import { slotsFor, readCoverage, answersOf, SLOT_STATE } from './interview.js';
-import { underIds, pathOf, shortCode, orgOf, levelNames, usesOf, itemsOf, statusOf, processOf } from './views.js';
-import { siblingLinks } from './flow.js';
+import { underIds, kidIds, pathOf, shortCode, orgOf, levelNames, usesOf, itemsOf, statusOf, processOf, issuesOf } from './views.js';
 import { jsonFrom } from './lines.js';
 
 const cut = (s, n) => { const t = String(s || '').trim(); return t.length > n ? `${t.slice(0, n)}…` : t; };
@@ -57,30 +56,31 @@ export function askPrompt(g, interview, l3) {
   const goal = g.node('project')?.goal || 'redesign';
   const coverage = readCoverage(interview), sources = sourcesOf(g, l3), asked = {};
   for (const a of answersOf(g, interview.id)) if (a.kind === 'ask') asked[a.slot] = (asked[a.slot] || 0) + 1;
-  const slots = slotsFor(goal).map((s) => `- ${s.id} | ${s.stageName} | ${s.name} | ${SLOT_STATE[coverage[s.id]?.s || 'none']}${asked[s.id] ? ` | ${asked[s.id]}번 물음` : ''}${coverage[s.id]?.note ? ` | ${coverage[s.id].note}` : ''}\n    알고 싶은 것: ${s.ask.replaceAll('{업무}', g.node(l3).name)}`);
+  const slots = slotsFor(goal).map((s) => `- ${s.id} | ${s.stageName} | ${s.name} | ${SLOT_STATE[coverage[s.id]?.s || 'none']}${asked[s.id] ? ` | ${asked[s.id]}번 물음(${s.max}번까지)` : ''}${coverage[s.id]?.note ? ` | ${coverage[s.id].note}` : ''}\n    알고 싶은 것: ${s.ask.replaceAll('{업무}', g.node(l3).name)}`);
 
   const system = `당신은 프로세스 혁신(PI) 프로젝트에서 현업을 인터뷰하는 수석 컨설턴트입니다.
 지금 업무의 As-Is를 화면 조작 수준까지 나누고, 받는 자료·함께 쓰는 자료·만드는 자료를 정의할 수 있을 만큼 듣는 것이 목표입니다.
 
 묻는 방법
-- 한 번에 한 가지만, 두 문장 안에서 묻습니다.
+- 한 번에 한 가지만, 두 문장 안에서 묻습니다. ‘알고 싶은 것’이 여러 가지면 그 가운데 아직 듣지 못한 하나를 고릅니다.
 - 현업의 말로 묻습니다. ‘L4’, ‘액티비티’, ‘Input’ 같은 분석 용어 대신 ‘단계’, ‘받는 자료’, ‘만드는 자료’라고 합니다.
 - 이미 답한 것은 다시 묻지 않습니다. 앞 답에 나온 부서, 파일, 시스템 이름을 그대로 넣어 구체적으로 묻습니다.
 - 답이 뭉뚱그려져 있으면 그 가운데 하나를 집어 누가, 무엇으로, 어떤 순서로 하는지 묻습니다.
 - 듣지 않은 내용을 사실처럼 넣거나 답을 유도하지 않습니다.
-- 모른다고 한 것은 skip으로 두고 다른 것으로 넘어갑니다. 같은 것을 두 번 넘게 묻지 않습니다.
+- 모른다고 한 것은 skip으로 두고 다른 것으로 넘어갑니다. 물을 수 있는 횟수를 다 쓴 slot은 고르지 않습니다.
+- 세부 작업(detail)은 물을 때마다 다른 단계를 골라, 아직 자세히 듣지 못한 단계가 없게 합니다.
 - 목록의 앞쪽(개요, 순서)부터 채우되, 방금 답에서 자연스럽게 이어지는 것이 있으면 먼저 물어도 됩니다.
 
 ${NOT_ORDERS}
 
 JSON 객체 하나만, 아래 차례대로 답합니다.
 - ack: 방금 답에서 이해한 것을 상대가 맞는지 확인할 수 있게 한 문장으로 되짚습니다. 감사나 칭찬은 쓰지 않습니다.
-- slot: 이번 질문으로 채우려는 것의 id. 모두 충분하면 빈 문자열.
-- question: 이번 질문. 모두 충분하면 빈 문자열.
+- slot: 이번 질문으로 채우려는 것의 id.
+- question: 이번 질문. 더 물을 것이 하나도 남지 않았을 때만 slot과 함께 빈 문자열로 둡니다.
 - why: 이 질문을 하는 까닭을 현업이 이해할 말로 한 문장.
 - hints: 답하기 쉽게 돕는 짧은 보기 2~4개. 이 업무에서 있을 법한 서로 다른 답이며, 예시일 뿐입니다.
-- coverage: 방금 답으로 상태나 내용이 달라진 slot만 적습니다. 한 답이 여러 slot을 채우면 모두 적습니다. state는 part(일부) full(충분) skip(다른 분께 확인)이고, note는 파악한 내용을 40자 안에서 적습니다. 예) [{"slot":"trigger","state":"full","note":"매년 9월 초, 연 1회"}]
-- enough: 단계와 담당을 알고 있고 받는 자료·만드는 자료를 대략 들어서, 업무를 나누기 시작해도 되면 true.`;
+- coverage: 지금까지의 문답에 비추어 위 표의 상태나 내용이 달라져야 하는 slot만 모두 적습니다. 한 답이 여러 slot을 채우기도 합니다. state는 part(일부) full(충분) skip(다른 분께 확인)이고, note는 파악한 내용을 40자 안에서 적습니다. 예) [{"slot":"trigger","state":"full","note":"매년 9월 초, 연 1회"}]
+- enough: 큰 단계의 순서, 단계별 담당, 주요 받는 자료와 만드는 자료를 들었고 큰 단계의 절반 넘게 세부 작업을 들었으면 true. true여도 물을 것이 남아 있으면 question을 계속 씁니다.`;
 
   const prompt = `${projectBlock(g, l3)}
 인터뷰 대상: ${[interview.dept, interview.person].filter(Boolean).join(' ') || '현업 담당'}
@@ -131,12 +131,19 @@ const levelGuide = (g, from, to) => {
 const RULES_COMMON = `사실과 추정
 - ev에는 근거가 된 문답 번호를 배열로 적습니다. 예) "ev":[3,7]
 - 답변에는 없지만 일이 이어지려면 반드시 있어야 하는 업무나 자료는 "ev":[]로 적습니다. 화면에 ‘추정’으로 표시되어 현업이 확인합니다.
+- 들은 내용이 적은 곳은 억지로 늘리지 않습니다. 꼭 필요한 것만 추정으로 적습니다.
 - 부서, 시스템, 걸리는 시간, 건수, 기준 숫자는 추정하지 않습니다. 답변에 없으면 그 칸을 빼세요.
 
 이름 짓기
-- 업무는 ‘무엇을 어떻게 하기’가 보이는 명사형으로 적습니다. 예) ‘부문 제출본 접수’ (○), ‘접수’ (×), ‘자료를 접수합니다’ (×)
+- 업무는 ‘무엇을 어떻게 하기’가 보이는 명사형으로, 되도록 20자 안으로 적습니다. 예) ‘부문 제출본 접수’ (○), ‘접수’ (×), ‘자료를 접수합니다’ (×)
 - 현업이 쓴 말을 그대로 씁니다. 같은 부서, 시스템, 자료는 늘 같은 이름으로 적고, 이미 쓰는 이름이 있으면 그 이름을 씁니다.
-- 판단은 "kind":"decision"으로 적고 ‘~인지 판단’으로 끝냅니다. 판단에는 반드시 next 줄을 둘 이상 만들고 label에 조건을 적습니다.
+- 판단은 "kind":"decision"으로 적고 ‘빠진 자료가 있는지’처럼 묻는 말로 짓습니다.
+
+순서(next)
+- 적은 차례대로 이어진다고 봅니다. 차례대로가 아닌 곳(갈래, 되돌이, 건너뛰기, 동시에 하는 일)만 next로 적습니다. next에는 ev를 적지 않습니다.
+- 새로 만든 판단에는 갈래마다 next를 하나씩, 둘 이상 적고 label에 조건을 적습니다. 거기서 끝나는 갈래는 ‘종결 표시’처럼 끝내는 업무로 잇습니다.
+- 동시에 하는 일은 앞 업무에서 각각으로, 각각에서 다시 만나는 업무로 가는 next를 모두 적습니다.
+- 이미 있는 판단과 ‘순서’에 적혀 있는 화살표는 다시 적지 않습니다.
 
 출력
 - 한 줄에 JSON 객체 하나씩 적습니다. 배열로 묶거나 설명, 코드 블록을 붙이지 않습니다.
@@ -153,10 +160,10 @@ ${levelGuide(g, 3, 5)}
 
 나누는 기준
 - L4는 보통 3~6개, L4마다 L5는 2~5개입니다. 인터뷰에서 말한 순서를 따릅니다.
-- L5는 한 부서가 이어서 하는 일입니다. 부서가 바뀌면 L5를 나눕니다.
+- L5는 한 부서가 이어서 하는 일로, 그 안에 서로 다른 태스크(L6)가 둘 이상 들어갈 만한 크기입니다. 한 번에 끝나는 작은 일은 따로 두지 말고 앞뒤 일과 묶습니다.
+- 부서가 바뀌면 크기와 개수에 상관없이 L5를 나눕니다.
 - 다른 부서가 하는 일도 이 업무 안에서 일어나면 넣고 그 부서를 적습니다.
-- 통과·반려처럼 갈리는 곳은 판단 L5로 따로 둡니다.
-- 순서는 적은 차례대로 이어진다고 봅니다. 차례대로가 아닌 곳(갈래, 되돌이, 건너뛰기)만 next로 적습니다.
+- 다른 단계로 넘어가거나 앞 단계로 돌아가는 갈림길은 판단 L5로 따로 둡니다.
 
 줄 형식
 {"t":"unit","k":"1","name":"…","org":"부서","detail":"무엇을 위해 하는지 한 문장","freq":"주기나 건수","effort":"걸리는 시간","ev":[…]}
@@ -164,7 +171,9 @@ ${levelGuide(g, 3, 5)}
 {"t":"next","from":"1.3","to":"1.1","label":"반려"}
 {"t":"data","name":"자료 이름","kind":"${DATA_KINDS.join(' | ')}","detail":"무엇이 담긴 자료인지 한 문장","items":["항목"],"ext":true 또는 false,"final":true 또는 false,"owner":"책임 부서","store":"원본이 있는 시스템이나 폴더","ev":[…]}
 - k는 번호입니다. 1, 1.1, 1.2, 2, 2.1처럼 적고 상위를 먼저 적습니다.
-- data에는 답변에 나온 자료를 모두 적습니다. ext는 회사 밖이나 이 프로젝트가 다루지 않는 업무에서 오는 자료, final은 더 쓰는 곳이 없는 최종 산출물입니다.
+- data에는 답변에 나온 자료를 모두 적습니다.
+- ext는 받아 쓰기만 하고 이 업무에서도, 이 프로젝트의 다른 업무에서도 만들지 않는 자료입니다. final은 이 업무의 결과로 남아 이 업무 안에서는 더 받아 쓰지 않는 자료입니다.
+- 전화나 회의에서 말로만 주고받은 것은 자료로 적지 않습니다.
 
 ${RULES_COMMON}`;
   const prompt = `${projectBlock(g, l3)}
@@ -188,9 +197,9 @@ export function detailPrompt(g, l3, unitId) {
 ${levelGuide(g, Math.max(5, u.level), 7)}
 
 나누는 기준
-- L5마다 L6은 1~4개, L6마다 L7은 2~6개입니다. 판단인 L5는 더 나누지 않아도 됩니다.
+- L5마다 L6은 2~4개, L6마다 L7은 2~6개입니다. 정말 한 가지 일뿐일 때만 L6을 하나로 두고, L5 이름을 되풀이한 L6은 만들지 않습니다.
+- 들은 내용이 거의 없는 L6은 꼭 거치는 스텝 두세 개만 추정으로 적습니다. 판단인 L5는 더 나누지 않아도 됩니다.
 - L7은 화면을 열고, 내려받고, 붙여 넣고, 비교하고, 보내는 수준입니다. 도구나 파일을 들었으면 이름을 넣습니다.
-- 순서는 적은 차례대로 이어진다고 봅니다. 갈래와 되돌이만 next로 적습니다.
 
 줄 형식
 {"t":"unit","k":"${k}.1.1","name":"…","kind":"work 또는 decision","org":"부서(상위와 다를 때만)","sys":["쓰는 시스템이나 파일 도구"],"effort":"걸리는 시간","freq":"건수나 횟수","mode":"수작업 | 반자동 | 자동","rule":"판단 기준이나 계산 규칙","ev":[…]}
@@ -204,9 +213,11 @@ ${levelGuide(g, Math.max(5, u.level), 7)}
 자료를 붙이는 기준
 - L6마다 무엇을 받아 무엇을 만드는지 in과 out을 붙입니다. L6으로 나누지 않은 업무는 그 업무에 바로 붙입니다.
 - 앞 업무가 만든 자료를 받아 쓰면 같은 이름으로 in을 붙입니다. 그래야 업무가 이어집니다.
-- 여러 부서가 함께 보거나 고치는 기준표, 공유 파일, 공통 시스템 자료는 share로 붙입니다.
+- 이미 있는 자료를 고쳐 쓰면 같은 이름으로 in과 out을 모두 붙입니다. 보내기, 올리기, 배포처럼 내용이 그대로면 in만 붙입니다.
+- 전화 확인처럼 기록이 남지 않는 일은 in이나 out이 없어도 됩니다. 없는 자료를 지어내지 않습니다.
+- share는 여러 부서가 함께 보거나 고치는 기준표, 공유 파일, 공통 시스템 자료입니다. 여기서 받거나 만드는 자료이기도 하면 in·out과 share를 모두 붙입니다.
 - 아래 ‘이미 정한 자료’에 있는 것은 그 이름을 그대로 쓰고, 새로 나온 자료만 data 줄을 만듭니다.
-- issue는 답변에 나온 문제점만 적습니다. effect와 idea는 답변에 있을 때만 적습니다.
+- issue는 늦어짐, 다시 하기, 빠뜨림, 헷갈림처럼 답변에서 불편이나 문제로 드러난 것만, 그 일이 벌어지는 업무에 한 번만 적습니다. 맡은 부분 밖의 문제점과 ‘이미 적은 문제점’은 적지 않습니다. effect와 idea는 답변에 있을 때만 적습니다.
 
 ${RULES_COMMON}`;
   const prompt = `${projectBlock(g, l3)}
@@ -216,11 +227,11 @@ ${treeText(g, l3, { upTo: Math.max(5, u.level) })}
 
 이미 정한 자료
 ${dataText(g, l3) || '없음'}
-
+${issueText(g, l3)}
 인터뷰
 ${transcript(g, sourcesOf(g, l3))}
 
-맡은 부분은 ${k} ‘${u.name}’(L${u.level} ${names[u.level - 1]})입니다. ${k}로 시작하는 번호만 만들고, 이미 있는 업무의 번호와 이름은 그대로 두세요. 하위 업무 하나를 적을 때마다 그 업무의 next, in, out, share, issue를 이어서 적습니다.`;
+맡은 부분은 ${k} ‘${u.name}’(L${u.level} ${names[u.level - 1]})입니다. 번호가 ‘${k}.’으로 시작하는 줄만 만들고, 이미 있는 업무의 번호와 이름은 그대로 두세요. 하위 업무 하나를 적을 때마다 그 업무의 next, in, out, share, issue를 이어서 적습니다.`;
   return { system, prompt };
 }
 
@@ -253,7 +264,7 @@ ${treeText(g, l3, { upTo: 7, detail: true })}
 
 지금의 자료
 ${dataText(g, l3) || '없음'}
-${findings.length ? `\n확인이 필요했던 점\n${findings.map((f) => `- ${f.name}: ${f.text}`).join('\n')}\n` : ''}
+${issueText(g, l3)}${findings.length ? `\n확인이 필요했던 점\n${findings.map((f) => `- ${f.name}: ${f.text}`).join('\n')}\n` : ''}
 앞선 인터뷰
 ${transcript(g, sources.filter((s) => !ids.has(s.answer.id)).map((s) => ({ ...s, answer: { ...s.answer, body: cut(s.answer.body, 700) } }))) || '없음'}
 
@@ -286,11 +297,18 @@ export function treeText(g, l3, { upTo = 7, detail = false } = {}) {
     }
     rows.push(`${'  '.repeat(u.level - 4)}${shortCode(g, id)} ${u.name}${bits.length ? ` ${bits.join(' ')}` : ''}`);
   }
-  for (const p of [l3, ...underIds(g, l3)]) {
-    if (g.node(p).level >= upTo) continue;
-    for (const l of siblingLinks(g, p)) if (!l.implied && (l.label || !l.ahead)) rows.push(`순서: ${shortCode(g, l.a)} → ${shortCode(g, l.b)}${l.label ? ` (${l.label})` : ''}`);
+  // 차례대로 이어지는 것 말고 따로 적힌 화살표
+  const list = underIds(g, l3), next = new Set(list.map((p) => kidIds(g, p)).flatMap((kids) => kids.slice(1).map((k, i) => `${kids[i]}|${k}`)));
+  for (const a of list) for (const e of g.outs(a, 'NEXT')) {
+    if (g.node(a).level > upTo || g.node(e.to).level > upTo || (!e.label && next.has(`${a}|${e.to}`))) continue;
+    rows.push(`순서: ${shortCode(g, a)} → ${shortCode(g, e.to)}${e.label ? ` (${e.label})` : ''}`);
   }
-  return [...new Set(rows)].join('\n');
+  return rows.join('\n');
+}
+
+function issueText(g, l3) {
+  const rows = issuesOf(g, l3, true).map(({ issue, unit }) => `- ${unit.id === l3 ? '업무 전체' : shortCode(g, unit.id)}: ${issue.name}`);
+  return rows.length ? `\n이미 적은 문제점\n${rows.join('\n')}\n` : '';
 }
 
 function dataText(g, l3) {

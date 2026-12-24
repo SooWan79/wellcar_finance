@@ -5,9 +5,12 @@ import {
   kidIds, kidsOf, isLeaf, underIds, parentOf, processOf, atLevel, orgOf, usesOf, isShared, itemsOf, norm, commentsOf, waiversOf, systemsOf, dataUnder,
 } from './views.js';
 import { flowOf, siblingLinks, reaches } from './flow.js';
+import { say } from './words.js';
 
 const VAGUE = /^(기타|업무|처리|관리|진행|확인|검토|작업|준비|정리|등|기타\s*업무)$/;
 const n = (g, id) => g.node(id)?.name || '';
+
+const few = (list) => `${list.slice(0, 5).map((x) => `‘${x.name}’`).join(', ')}${list.length > 5 ? ' 등' : ''}`;
 
 // ask: 현업에게 되물을 때 쓰는 질문
 export const RULES = {
@@ -28,18 +31,19 @@ export const RULES = {
   S3: { level: 'warn', group: '분해', title: '스텝(L7)까지 나누지 않은 업무', fix: '화면을 열고, 붙여 넣고, 판단하는 수준까지 나눠 주세요.', ask: (f) => `‘${f.name}’을(를) 처음부터 끝까지 어떤 순서로 하시나요? 여는 파일이나 화면까지 말씀해 주세요.` },
   S4: { level: 'info', group: '분해', title: '하위가 너무 많은 업무', fix: '아홉 개가 넘으면 중간 묶음을 두는 편이 읽기 쉽습니다.', ask: null },
   S5: { level: 'warn', group: '분해', title: '뜻이 넓은 업무 이름', fix: '‘무엇을 어떻게 한다’가 드러나는 이름으로 바꿔 주세요.', ask: (f) => `‘${f.name}’은(는) 구체적으로 무엇을 하는 일인가요?` },
-  N1: { level: 'warn', group: '목적', title: '목적에 필요한 칸이 빈 업무', fix: '프로젝트 목적에 꼭 필요한 정보입니다. 현업에게 확인해 채워 주세요.', ask: (f) => `‘${f.name}’의 ${f.missing.join(', ')}을(를) 알려 주세요.` },
+  N1: { level: 'warn', group: '목적', title: '목적에 필요한 칸이 빈 업무', fix: '프로젝트 목적에 꼭 필요한 정보입니다. 현업에게 확인해 채워 주세요.', ask: (f) => (f.also?.length ? `‘${f.name}’의 ${few(f.also)}은(는) 각각 ${f.missing.join(', ')}이(가) 어떻게 되나요?` : `‘${f.name}’의 ${f.missing.join(', ')}을(를) 알려 주세요.`) },
   N2: { level: 'warn', group: '목적', title: '목적에 필요한 칸이 빈 데이터', fix: '프로젝트 목적에 꼭 필요한 정보입니다. 현업에게 확인해 채워 주세요.', ask: (f) => `‘${f.name}’의 ${f.missing.join(', ')}을(를) 알려 주세요.` },
-  E1: { level: 'warn', group: '근거', title: '확인하지 않은 AI 추정', fix: '인터뷰에 나오지 않은 내용입니다. 맞는지 확인하거나 고쳐 주세요.', ask: (f) => `‘${f.name}’은(는) 말씀 중에 직접 나오지 않아 추정한 내용입니다. 실제로 이렇게 하시나요?` },
+  E1: { level: 'warn', group: '근거', title: '확인하지 않은 AI 추정', fix: '인터뷰에 나오지 않은 내용입니다. 맞는지 확인하거나 고쳐 주세요.', ask: (f) => (f.also?.length ? `‘${f.name}’을(를) 할 때 ${few(f.also)}도 하시나요? 실제와 다르면 어떻게 하시는지 알려 주세요.` : `‘${f.name}’은(는) 말씀 중에 직접 나오지 않아 추정한 내용입니다. 실제로 이렇게 하시나요?`) },
   E2: { level: 'error', group: '근거', title: '풀리지 않은 수정 요청', fix: '요청 내용을 반영한 뒤 ‘해결’을 누르세요.', ask: null },
 };
+for (const r of Object.values(RULES)) if (r.ask) { const ask = r.ask; r.ask = (f) => say(ask(f)); }
 export const LEVEL_NAME = { error: '오류', warn: '확인 필요', info: '참고' };
 
 const NEED_NAME = { effort: '걸리는 시간', freq: '주기나 건수', mode: '처리 방식(수작업·반자동·자동)', rule: '판단 기준', system: '사용 시스템', items: '항목', owner: '책임 부서', storage: '원본 위치' };
 
 function scan(g) {
   const found = [];
-  const add = (rule, id, text, more = {}) => found.push({ key: `${rule}:${id}`, rule, level: RULES[rule].level, on: id, name: n(g, id), text, ...more });
+  const add = (rule, id, text, more = {}) => found.push({ key: `${rule}:${id}`, rule, level: RULES[rule].level, on: id, name: n(g, id), text: say(text), ...more });
   const units = g.all('Unit'), need = new Set(GOALS[g.node('project')?.goal]?.need || []);
   const started = new Set(g.all('Unit').filter((u) => u.level === 3 && kidIds(g, u.id).length).flatMap((u) => underIds(g, u.id)));
 
@@ -80,16 +84,18 @@ function scan(g) {
       if (!touched) add('D6', u.id, '무엇을 보고 무엇을 만드는지 적혀 있지 않습니다.');
     }
 
-    // 목적별 필수 칸
-    const missing = [];
-    const any = (field) => underIds(g, u.id).some((x) => g.node(x)[field]);
-    if (u.level === 5 && u.kind === 'work') for (const f of ['effort', 'freq']) if (need.has(f) && !any(f)) missing.push(NEED_NAME[f]);
-    if (u.level === 6) {
-      if (need.has('mode') && !any('mode')) missing.push(NEED_NAME.mode);
-      if (need.has('system') && !systemsOf(g, u.id).length && u.mode !== '수작업') missing.push(NEED_NAME.system);
+    // 목적별 필수 칸. 같은 묶음의 빈 칸은 상위 업무 하나로 모아, 한 번에 물을 수 있게 합니다.
+    if (u.kind === 'decision') { if (need.has('rule') && !u.rule) add('N1', u.id, `${NEED_NAME.rule}이(가) 비어 있습니다.`, { missing: [NEED_NAME.rule] }); continue; }
+    const any = (id, field) => underIds(g, id).some((x) => g.node(x)[field]);
+    const lack = u.level === 4 ? { effort: (k) => !u.effort && !any(k.id, 'effort'), freq: (k) => !u.freq && !any(k.id, 'freq') }
+      : u.level === 5 ? { mode: (k) => !u.mode && !any(k.id, 'mode'), system: (k) => !systemsOf(g, k.id).length && k.mode !== '수작업' } : {};
+    const missing = [], also = new Map();
+    for (const [f, empty] of Object.entries(lack)) {
+      const bare = need.has(f) ? kids.filter((k) => k.kind === 'work' && empty(k)) : [];
+      if (bare.length) missing.push(NEED_NAME[f]);
+      for (const k of bare) also.set(k.id, { id: k.id, name: k.name });
     }
-    if (u.kind === 'decision' && need.has('rule') && !u.rule) missing.push(NEED_NAME.rule);
-    if (missing.length) add('N1', u.id, `${missing.join(', ')}이(가) 비어 있습니다.`, { missing });
+    if (missing.length) add('N1', u.id, `하위 업무 ${also.size}개에 ${missing.join(', ')}이(가) 비어 있습니다: ${[...also.values()].map((x) => x.name).join(', ')}`, { missing, also: [...also.values()] });
   }
 
   // 되돌이에서 빠져나올 수 있는지: 업무마다 L5로 펼쳐 봅니다
@@ -132,11 +138,17 @@ function scan(g) {
   for (const [a, b] of similarPairs(datas)) add('D3', a.id, `‘${b.name}’과(와) 이름이 비슷합니다.`, { also: [{ id: b.id, name: b.name }] });
 
   // 근거
+  const guessed = new Map(); // L5 → 그 안에서 추정한 태스크·스텝
   for (const x of [...units.filter((u) => started.has(u.id)), ...datas]) {
-    if (x.inferred && x.status === 'draft') add('E1', x.id, '인터뷰 답변에 나오지 않은 내용입니다.');
+    if (x.inferred && x.status === 'draft') {
+      const home = x.t === 'Unit' && x.level > 5 ? atLevel(g, x.id, 5) : null;
+      if (home && !(home.inferred && home.status === 'draft')) guessed.set(home.id, [...(guessed.get(home.id) || []), { id: x.id, name: x.name }]);
+      else if (!home) add('E1', x.id, '인터뷰 답변에 나오지 않은 내용입니다.');
+    }
     const open = commentsOf(g, x.id).filter((c) => c.kind === 'fix' && !c.done);
     if (open.length) add('E2', x.id, `${open[0].author}: ${open[0].body}`, { count: open.length });
   }
+  for (const [id, also] of guessed) add('E1', id, `안에 추정한 내용이 ${also.length}개 있습니다: ${also.map((x) => x.name).join(', ')}`, { also });
   return found;
 }
 

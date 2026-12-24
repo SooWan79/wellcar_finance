@@ -4,7 +4,7 @@ import { Kit, LEAD, SME } from './helper.js';
 import { kidsOf, statusOf, itemsOf } from '../core/views.js';
 import { siblingLinks } from '../core/flow.js';
 import { undoBlocker, invert } from '../core/graph.js';
-import { josa } from '../core/edit.js';
+import { josa, say } from '../core/words.js';
 
 const base = () => {
   const k = new Kit(), l3 = k.path('경영관리 > 경영기획 > 사업계획'), [l4] = k.kids(l3, ['취합']), [a, b, c] = k.kids(l4, ['접수', '점검', '보고']);
@@ -142,4 +142,5 @@ test('조사는 받침에 맞춘다', () => {
   assert.equal(josa('계획서', '을', '를'), '를');
   assert.equal(josa('지침’', '을', '를'), '을');
   assert.equal(josa('KPI 3', '을', '를'), '을');
+  assert.equal(say('‘사업계획서’은(는) ‘지침’을(를) 보고 ‘엑셀’(으)로, 팀(으)로, A사(으)로'), '‘사업계획서’는 ‘지침’을 보고 ‘엑셀’로, 팀으로, A사로');
 });

@@ -2,8 +2,10 @@
 // 답을 들을 때마다 무엇을 얼마나 알게 됐는지(coverage)를 갱신해 빠진 것부터 다시 묻습니다.
 import { GOALS } from './schema.js';
 import { kidIds } from './views.js';
+import { say } from './words.js';
 
-const slot = (id, name, ask, why, hints = []) => ({ id, name, ask, why, hints });
+const MAX_ASKS = 2; // 같은 것을 이보다 많이 되묻지 않습니다. 세부 작업은 단계마다 달라서 더 물을 수 있습니다.
+const slot = (id, name, ask, why, hints = [], max = MAX_ASKS) => ({ id, name, ask, why, hints, max });
 
 export const STAGES = [
   { id: 'outline', name: '업무 개요', slots: [
@@ -13,7 +15,7 @@ export const STAGES = [
   ] },
   { id: 'flow', name: '업무 순서', slots: [
     slot('steps', '처음부터 끝까지의 단계', '처음 시작해서 끝날 때까지 어떤 순서로 진행되나요? 큰 단계 4~6개로 나눠 말씀해 주세요.', '큰 단계가 L4가 됩니다.', ['먼저 자료를 모으고, 점검하고, 정리해서 보고합니다']),
-    slot('detail', '단계별 세부 작업', '방금 말씀하신 단계마다 실제로 하는 일을 조금 더 자세히 말씀해 주시겠어요? 여는 파일이나 화면까지 알려 주시면 더 좋습니다.', 'L5~L7까지 나누려면 손으로 하는 일의 순서가 필요합니다.', []),
+    slot('detail', '단계별 세부 작업', '방금 말씀하신 단계마다 실제로 하는 일을 조금 더 자세히 말씀해 주시겠어요? 여는 파일이나 화면까지 알려 주시면 더 좋습니다.', 'L5~L7까지 나누려면 손으로 하는 일의 순서가 필요합니다.', [], 5),
     slot('decision', '판단과 갈림길', '중간에 통과·반려처럼 판단에 따라 길이 갈리는 곳이 있나요? 기준은 무엇이고, 통과하지 못하면 어디로 돌아가나요?', '되돌아가는 흐름은 재작업이 생기는 자리입니다.', ['금액이 10% 넘게 차이 나면 돌려보냅니다', '따로 갈리는 곳은 없습니다']),
   ] },
   { id: 'role', name: '담당과 시스템', slots: [
@@ -78,14 +80,13 @@ export function readyToSplit(goal, coverage) {
   return known('steps') && (known('owner') || known('people')) && coverageRate(goal, coverage) >= 0.5;
 }
 
-const MAX_ASKS = 2; // 같은 것을 이보다 많이 되묻지 않습니다.
-
 const askedCount = (answers) => { const m = {}; for (const a of answers) if (a.kind === 'ask') m[a.slot] = (m[a.slot] || 0) + 1; return m; };
 
-// 다음에 물을 것들: 아직 모르는 것 → 일부만 아는 것. 이미 두 번 물은 것은 뺍니다.
-export function openSlots(goal, coverage, answers) {
+// 다음에 물을 것들: 아직 모르는 것 → 일부만 아는 것. 물을 수 있는 횟수를 채운 것은 뺍니다.
+// 준비된 질문은 글이 늘 같아서 두 번까지만 묻고, AI는 slot.max까지 물을 수 있습니다.
+export function openSlots(goal, coverage, answers, { ai = false } = {}) {
   const asked = askedCount(answers), slots = slotsFor(goal);
-  const open = slots.filter((s) => !['full', 'skip'].includes(coverage[s.id]?.s) && (asked[s.id] || 0) < MAX_ASKS);
+  const open = slots.filter((s) => !['full', 'skip'].includes(coverage[s.id]?.s) && (asked[s.id] || 0) < (ai ? s.max : MAX_ASKS));
   return [...open.filter((s) => (coverage[s.id]?.s || 'none') === 'none'), ...open.filter((s) => coverage[s.id]?.s === 'part')];
 }
 
@@ -112,8 +113,7 @@ export function judgeAll(coverage, answers) {
 }
 export const noteOf = (body) => String(body || '').replace(/\s+/g, ' ').trim().slice(0, 40);
 
-const fill = (text, name) => text.replaceAll('{업무}', name).replace(/‘([^’]*)’은\(는\)/g, (_, w) => `‘${w}’${hasFinal(w) ? '은' : '는'}`);
-const hasFinal = (w) => { const c = w.charCodeAt(w.length - 1); return c >= 0xac00 && c <= 0xd7a3 && (c - 0xac00) % 28 > 0; };
+const fill = (text, name) => say(text.replaceAll('{업무}', name));
 
 // 준비된 질문 하나(AI를 쓰지 않거나, AI 답이 잘못됐을 때 대신 씀)
 export function scriptedQuestion(goal, coverage, answers, unitName) {

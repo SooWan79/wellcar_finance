@@ -8,6 +8,7 @@ import { askPrompt, parseAsk, peekAsk, ASK_SCHEMA, skeletonPrompt, detailPrompt,
 import { readCoverage, scriptedQuestion, judgePlain, judgeAll, noteOf, pendingOf, answersOf, slotsFor, isDontKnow, openSlots } from './interview.js';
 import { kidsOf, underIds, shortCode, processOf, isLeaf } from './views.js';
 import { openFindings, RULES } from './validate.js';
+import { say } from './words.js';
 
 const KEEP = 400; // 다른 화면이 뒤따라올 수 있게 메모리에 남겨 두는 최근 변경 수
 const deny = (message, code = 'bad') => { throw new GraphError(message, code); };
@@ -39,7 +40,7 @@ export class Studio {
   // 변경은 한 번에 하나씩: 그래프에 반영 → 저장 → 실패하면 원래대로
   commit(who, make, extra = {}) {
     const job = async () => {
-      const { ops, label, result = null, ...rest } = make(this.g);
+      const { ops, label: raw, result = null, ...rest } = make(this.g), label = say(raw);
       if (!ops.length) return { seq: this.seq, ops, result, label: '', ...rest };
       const change = { seq: this.seq + 1, at: new Date().toISOString(), author: who.name, role: who.role, label, ...extra };
       try { await this.store.apply(ops, change); } catch (e) { this.g.apply(invert(ops)); throw e; }
@@ -127,7 +128,7 @@ export class Studio {
     const tx = new Tx(g), v = g.node(id), answers = answersOf(g, id), name = g.to(id, 'ABOUT')[0].name;
     let coverage = next?.coverage || readCoverage(v);
     // AI가 이미 두 번 물은 것을 또 고르면 준비된 다음 질문으로 바꿉니다.
-    const open = new Set(openSlots(goal, coverage, answers).map((s) => s.id));
+    const open = new Set(openSlots(goal, coverage, answers, { ai: true }).map((s) => s.id));
     let q = next?.question && (!next.slot || open.has(next.slot)) ? next : null;
     if (!q && !next?.enough) { coverage = judgeAll(coverage, answers); q = scriptedQuestion(goal, coverage, answers, name); }
     const slot = q?.slot || '', stage = slotsFor(goal).find((s) => s.id === slot)?.stage || (q ? v.stage : 'done');

@@ -132,7 +132,7 @@ export function applyLines(g, lines, { root, answers = [], keys = new Map(), who
       if (kind) v.kind = kind;
       if (detail && !n.detail) v.detail = detail;
       if (items.length) v.items = JSON.stringify([...itemsOf(n), ...items.filter((x) => !have.has(x.name))]);
-      if (flag(line.ext)) v.isExternal = true;
+      if (flag(line.ext) && !g.ins(id, 'OUTPUT').length) v.isExternal = true;
       if (flag(line.final)) v.isFinal = true;
       w.tx.set(id, v);
       const owner = str(line.owner, 80), store = str(line.store, 80);
@@ -184,7 +184,7 @@ export function applyLines(g, lines, { root, answers = [], keys = new Map(), who
     const d = dataId(line, line.d);
     if (!d) return skip(line, '데이터 이름이 없음');
     if (type === 'INPUT') w.tx.link(type, d, u, { how: str(line.how, 80) });
-    else if (type === 'OUTPUT') w.tx.link(type, u, d, { how: str(line.how, 80) });
+    else if (type === 'OUTPUT') { w.tx.link(type, u, d, { how: str(line.how, 80) }); if (g.node(d).isExternal && free(g.node(d))) w.tx.set(d, { isExternal: false }); }
     else w.tx.link(type, u, d, { access: oneOf(line.access, ACCESS) || '조회' });
     made.link++;
     return null;
