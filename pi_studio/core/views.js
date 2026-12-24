@@ -130,9 +130,9 @@ export function ioOf(g, id) {
     for (const [d, v] of touched) {
       const data = g.node(d), all = usesOf(g, d);
       const row = { data, made: v.made, used: v.used, access: v.shared, madeOutside: all.makers.filter((u) => !inside.has(u)), usedOutside: all.users.filter((u) => !inside.has(u)), isShared: isShared(g, d) };
-      if (v.used.length && !v.made.length) input.push(row);
+      if (v.used.length && (!v.made.length || row.madeOutside.length)) input.push(row); // 밖에서 받아 안에서 고친 것도 받은 것입니다
       if (v.made.length && (row.usedOutside.length || !v.used.length || data.isFinal)) output.push(row);
-      if (v.made.length && v.used.length && !row.usedOutside.length && !data.isFinal) inner.push(row);
+      if (v.made.length && v.used.length && !row.madeOutside.length && !row.usedOutside.length && !data.isFinal) inner.push(row);
       if (v.shared.length) shared.push(row);
     }
     return { input, output, inner, shared };

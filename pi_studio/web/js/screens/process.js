@@ -14,7 +14,7 @@ import { processesOf, interviewsOf } from '../../core/todo.js';
 const VIEWS = [{ id: 'flow', name: '흐름도' }, { id: 'link', name: '연결·데이터' }, { id: 'table', name: '정의표' }];
 
 export function Process(app, id, q) {
-  const g = app.g, list = processesOf(g), kept = app.keep(`map:${app.p.id}`, () => ({ root: '', data: false, level: {} }));
+  const g = app.g, list = processesOf(g), kept = app.keep(`map:${app.p.id}`, () => ({ root: '', data: false, level: {}, shut: innerWidth < 1240 }));
   if (!g.all('Unit').length) return h('main', { class: 'page' }, h('h1', null, '프로세스'), Empty({ title: '아직 업무가 없습니다.' }, app.lead && !app.locked ? [h('p', null, '업무를 하나 정해 인터뷰를 시작하세요.'), Btn({ kind: 'main', onclick: () => newInterview(app) }, '업무와 인터뷰 추가')] : h('p', null, '컨설턴트가 업무를 추가하면 여기에 나타납니다.')));
   if (id && !g.is(id, 'Unit')) return h('main', { class: 'page' }, Empty({ title: '지워졌거나 없는 업무입니다.' }, h('p', null, h('a', { href: app.link('map') }, '프로세스 화면으로'))));
 
@@ -26,9 +26,11 @@ export function Process(app, id, q) {
   const shown = sel || root, deepest = Math.max(top.level, ...underIds(g, root).map((x) => g.node(x).level));
   const levels = [4, 5, 6, 7].filter((l) => l > top.level && l <= deepest), level = levels.includes(kept.level[root]) ? kept.level[root] : top.level === 3 && levels.includes(5) ? 5 : levels[0];
   const to = (more) => app.link('map', root, { view: view === 'flow' ? '' : view, sel, ...more });
-  const pick = (x) => app.jump(to({ sel: x }), true), enter = (x) => { if (kidIds(g, x).length) app.jump(app.link('map', x, { view: view === 'flow' ? '' : view })); };
+  const pick = (x) => { if (x) kept.shut = false; app.jump(to({ sel: x }), true); }, enter = (x) => { if (kidIds(g, x).length) app.jump(app.link('map', x, { view: view === 'flow' ? '' : view })); };
   const names = levelNames(g), up = ancestorsOf(g, root);
 
+  const wide = !app.small && !sel && (view === 'table' || kept.shut), shut = () => { kept.shut = true; if (sel) pick(''); else app.draw(); };
+  const open = wide && view !== 'table' ? Btn({ key: 'open', cls: 'open-def', icon: 'doc', onclick: () => { kept.shut = false; app.draw(); } }, '정의 보기') : null;
   const tools = view === 'flow' && levels.length ? h('div', { key: 'tools', class: 'canvas-tools' },
     Tabs({ cls: 'small', label: '펼칠 단계', list: levels.map((l) => ({ id: l, name: `L${l}`, title: names[l - 1] })), on: level, pick: (l) => { kept.level[root] = l; app.draw(); } }),
     h('label', { class: 'tick' }, h('input', { type: 'checkbox', checked: kept.data, onchange: (e) => { kept.data = e.target.checked; app.draw(); } }), h('span', null, '데이터 표시')),
@@ -41,16 +43,15 @@ export function Process(app, id, q) {
         : view === 'table' ? h('div', { key: 'table', class: 'canvas-body scroll' }, DefTable(app, root, sel, pick))
           : flowOr(app, { g, root, level, kept, sel, pick, enter });
 
-  const wide = !app.small && view === 'table' && !sel;
   return h('main', { class: cx('process', app.small && q.sel && 'has-panel', wide && 'wide') },
     !app.small && h('aside', { class: 'side-tree' }, Tree(app, { sel: shown, link: (u) => app.link('map', u.id, { view: view === 'flow' ? '' : view }) }), app.lead && !app.locked && h('div', { class: 'side-end' }, Btn({ kind: 'bare', icon: 'plus', onclick: () => newInterview(app) }, '업무와 인터뷰 추가'))),
     h('section', { class: 'canvas' },
       h('div', { class: 'canvas-head' },
         app.small ? h('select', { class: 'field', 'aria-label': '업무 고르기', value: root, onchange: (e) => app.jump(app.link('map', e.target.value)) }, optionsOf(g).map(([v, name]) => h('option', { key: v, value: v }, name)))
           : h('nav', { class: 'crumbs', 'aria-label': '위치' }, up.map((u) => [h('a', { key: u.id, href: app.link('map', u.id, { view: view === 'flow' ? '' : view }) }, u.name), h('i', { key: `${u.id}i` }, '›')]), h('b', null, Lv(top.level), ' ', top.name)),
-        h('div', { class: 'canvas-bar' }, top.level >= 3 && kidIds(g, root).length ? Tabs({ label: '보기', list: VIEWS, on: view, pick: (v) => app.jump(to({ view: v === 'flow' ? '' : v })) }) : null, tools)),
+        h('div', { class: 'canvas-bar' }, top.level >= 3 && kidIds(g, root).length ? Tabs({ label: '보기', list: VIEWS, on: view, pick: (v) => app.jump(to({ view: v === 'flow' ? '' : v })) }) : null, tools, open)),
       canvas, view === 'flow' && levels.length && !app.small && top.level >= 3 ? Legend({ data: kept.data }) : null),
-    app.small ? q.sel && h('aside', { class: 'side-panel sheet' }, UnitPanel(app, sel, { close: () => pick('') })) : !wide && h('aside', { class: 'side-panel' }, UnitPanel(app, shown, view === 'table' ? { close: () => pick('') } : {})),
+    app.small ? q.sel && h('aside', { class: 'side-panel sheet' }, UnitPanel(app, sel, { close: () => pick('') })) : !wide && h('aside', { class: 'side-panel' }, UnitPanel(app, shown, { close: shut })),
     app.small && !q.sel && h('div', { class: 'phone-def' }, Btn({ onclick: () => pick(root) }, `‘${top.name}’ 정의 보기`)));
 }
 

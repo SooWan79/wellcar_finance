@@ -35,7 +35,8 @@ export class Seeder {
   }
 
   // 인터뷰와 문답을 넣고 { id, unit, by, answers }를 돌려줍니다. answers는 근거 번호 순의 답변 id입니다.
-  interview({ path, person, dept, by, answers }) {
+  // heard에는 다른 질문에 답하면서 함께 알게 된 것을 적습니다. { owner: ['full', '들은 내용'] }
+  interview({ path, person, dept, by, answers, heard = {} }) {
     const goal = this.g.node('project').goal, known = new Map(slotsFor(goal).map((s) => [s.id, s]));
     const { id, unit } = this.do(LEAD, 'interview.add', { path, person, dept });
     const iv = { id, unit, by: { name: by, role: 'sme' }, answers: [] }, coverage = {};
@@ -43,6 +44,7 @@ export class Seeder {
       this.answer(iv, { slot, question, body, why: known.get(slot)?.why, used: true });
       coverage[slot] = { s: more.state || 'full', note: more.note || noteOf(body) };
     }
+    for (const [slot, [s, note]] of Object.entries(heard)) coverage[slot] = { s, note };
     const tx = new Tx(this.g);
     tx.set(id, { coverage: JSON.stringify(coverage), stage: 'done' });
     this.keep(LEAD, '인터뷰 질문을 마침', tx.ops);

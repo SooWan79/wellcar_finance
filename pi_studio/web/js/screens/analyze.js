@@ -29,8 +29,16 @@ export function Analyze(app, _id, q) {
     : [groups.map((n) => h('div', { key: n }, h('h2', null, n), h('ul', null, KINDS.filter((k) => k.group === n).map((k) => h('li', { key: k.id }, h('a', { href: app.link('graph', '', { kind: k.id, of: k.pick && of ? q.of : '' }), class: cx(k.id === kind.id && 'on') }, k.name)))))), lead && h('div', { key: 'c' }, h('h2', null, '그래프DB'), h('ul', null, h('li', null, h('a', { href: app.link('graph', '', { kind: 'cypher' }), class: cx(kind.id === 'cypher' && 'on') }, '직접 질의'))))];
   const view = { ahead: () => Reach(app, of, 'ahead'), back: () => Reach(app, of, 'back'), path: () => Way(app, of, by), around: () => Around(app, of), links: () => Links(app), shared: () => Shared(app), hand: () => Hand(app), loop: () => Loop(app), manual: () => Manual(app), issue: () => IssueList(app), system: () => Systems(app), cypher: () => Console(app) }[kind.id];
   return h('main', { class: 'analyze' }, h('aside', { class: 'side-nav' }, nav), h('section', { class: 'analyze-main' }, h('h1', null, kind.name), h('p', { class: 'lead' }, kind.line),
-    kind.pick && h('div', { class: 'filters' }, Picker(app, 'of', kind.pick === 2 ? '시작' : '업무나 데이터', of, (n) => app.jump(to({ of: n, by: q.by })), kind.any), kind.pick === 2 && Picker(app, 'by', '도착', by, (n) => app.jump(to({ of: q.of, by: n })))),
-    view(), kind.id !== 'cypher' && lead && Same(app, kind.id, of, by)));
+    kind.pick && h('div', { class: 'filters' }, Picker(app, 'of', kind.pick === 2 ? '시작' : kind.any ? '업무, 데이터, 부서, 시스템' : '업무나 데이터', of, (n) => app.jump(to({ of: n, by: q.by })), kind.any), kind.pick === 2 && Picker(app, 'by', '도착', by, (n) => app.jump(to({ of: q.of, by: n })))),
+    kind.pick && !(of && (kind.pick === 1 || by)) ? Starters(app, kind, to) : view(), kind.id !== 'cypher' && lead && Same(app, kind.id, of, by)));
+}
+
+// 무엇부터 볼지 모를 때 고를 만한 것. 업무 사이를 오가거나 여러 부서가 쓰는 데이터를 앞에 둡니다.
+function Starters(app, kind, to) {
+  const g = app.g, uniq = (list) => [...new Set(list)], cross = uniq(processLinks(g).map((r) => r.data)), shared = sharedRank(g).map((r) => r.data), finals = g.all('Data').filter((d) => d.isFinal).map((d) => d.id), name = (id) => g.node(id).name;
+  const rows = kind.id === 'path' ? cross.flatMap((d) => finals.map((f) => ({ d, f, way: d !== f && pathBetween(g, d, f) }))).filter((r) => r.way?.kind === 'flow' && r.way.steps.length > 3).sort((a, b) => b.way.steps.length - a.way.steps.length).filter((r, i, all) => all.findIndex((x) => x.d === r.d) === i).slice(0, 5).map((r) => ({ key: r.d + r.f, text: `${name(r.d)}에서 ${name(r.f)}까지`, go: { of: r.d, by: r.f } }))
+    : uniq(kind.id === 'back' ? [...finals, ...cross] : kind.id === 'around' ? [...shared.slice(0, 3), ...systemUse(g).slice(0, 2).map((r) => r.system), ...cross] : [...cross, ...shared]).slice(0, 7).map((id) => ({ key: id, text: name(id), go: { of: id } }));
+  return h('div', { class: 'starters' }, h('p', null, kind.pick === 2 ? '시작과 도착을 고르거나, 아래에서 하나를 눌러 보세요.' : '위에서 이름을 고르거나, 아래에서 하나를 눌러 보세요.'), h('div', { class: 'hints' }, rows.map((r) => h('a', { key: r.key, class: 'hint', href: to(r.go) }, r.text))));
 }
 
 // 이름을 적어 고르는 칸
