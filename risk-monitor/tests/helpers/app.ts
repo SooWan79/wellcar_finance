@@ -1,7 +1,7 @@
 // API 시험용 앱. 메모리 DB와 고른 사용자로 요청을 보낸다.
 import { createApp } from '../../src/core/api/app.ts';
 import { findUser } from '../../src/core/services/users.ts';
-import type { AppContext, OcrProvider } from '../../src/core/context.ts';
+import type { AppContext, OcrProvider, PdfProvider } from '../../src/core/context.ts';
 import type { ConnectorDrivers } from '../../src/core/connect/types.ts';
 import type { LlmProvider } from '../../src/core/llm/types.ts';
 import type { Role } from '../../src/core/types.ts';
@@ -22,12 +22,12 @@ const USERS: [string, string, Role, string[]][] = [
   ['admin', '관리자', 'admin', ['*']], ['risk', '리스크팀', 'risk', ['*']], ['kr10', '전자 담당', 'entity', ['KR10']], ['vn11', '베트남 담당', 'entity', ['VN11']], ['audit', '감사', 'auditor', ['*']],
 ];
 
-export function testApp(o: { today?: string; mode?: 'server' | 'demo'; llm?: LlmProvider | null; ocr?: OcrProvider | null; drivers?: ConnectorDrivers } = {}): TestApp {
+export function testApp(o: { today?: string; mode?: 'server' | 'demo'; llm?: LlmProvider | null; ocr?: OcrProvider | null; pdf?: PdfProvider | null; drivers?: ConnectorDrivers } = {}): TestApp {
   const f = fixture(o.today ?? TODAY);
   for (const [id, name, role, scope] of USERS) f.sys.run("INSERT INTO users (id, login, name, role, scope, active, created_at) VALUES (:id, :id, :name, :role, :scope, 1, '2026-01-01')", { id, name, role, scope: JSON.stringify(scope) });
   const ctx: AppContext = {
-    mode: o.mode ?? 'server', mart: f.mart, sys: f.sys, now: f.env.now, today: f.env.today, newId: f.env.newId,
-    llm: () => o.llm ?? null, ocr: o.ocr ?? null,
+    mode: o.mode ?? 'server', demoData: o.mode === 'demo', mart: f.mart, sys: f.sys, now: f.env.now, today: f.env.today, newId: f.env.newId,
+    llm: () => o.llm ?? null, ocr: o.ocr ?? null, pdf: o.pdf ?? null,
     query: async (sql, q) => runUserSql(f.mart, sql, q),
     detect: (d) => runDetection(f.env, d),
     seal: (s) => `sealed:${btoa(encodeURIComponent(s))}`, unseal: (s) => decodeURIComponent(atob(s.slice(7))),

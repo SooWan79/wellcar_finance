@@ -26,10 +26,9 @@ export function buildSession(ctx: AppContext, user: User | null): Session {
   const allowed = user ? new Set(allowedCodes(tree, user)) : new Set<string>();
   const codes = JSON.stringify([...allowed]);
   const llm = ctx.llm();
-  const demo = ctx.mode === 'demo';
   return {
-    mode: ctx.mode, user, needsSetup: !demo && !Number(ctx.sys.get<{ n: number }>('SELECT count(*) AS n FROM users')?.n ?? 0),
-    demoUsers: demo ? listUsers(ctx.sys).filter((u) => u.active).map((u) => ({ id: u.id, name: u.name, title: u.title ?? ROLE_LABEL[u.role], role: u.role, scopeLabel: scopeText(ctx, u) })) : [],
+    mode: ctx.mode, demoData: ctx.demoData, user, needsSetup: !ctx.demoData && !Number(ctx.sys.get<{ n: number }>('SELECT count(*) AS n FROM users')?.n ?? 0),
+    demoUsers: ctx.demoData ? listUsers(ctx.sys).filter((u) => u.active).map((u) => ({ id: u.id, name: u.name, title: u.title ?? ROLE_LABEL[u.role], role: u.role, scopeLabel: scopeText(ctx, u) })) : [],
     groupName: getSetting(ctx.sys, 'groupName', '우리 그룹'), today: ctx.today(), asOf: user ? getSetting<string | null>(ctx.sys, 'asOf', null) : null,
     entities: tree.filter((e) => allowed.has(e.entity_code)),
     llm: { ready: !!llm, label: llm?.label ?? '내장 분석 엔진' },

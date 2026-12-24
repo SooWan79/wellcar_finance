@@ -25,14 +25,20 @@ export interface SourceConnection {
   ping(): Promise<{ version: string }>;
   tables(): Promise<SourceTable[]>;
   columns(table: string): Promise<SourceColumn[]>;
-  count(table: string, where?: SourceFilter | null): Promise<number>;
+  /** 원천이 건수를 알려 주지 않으면(REST) null */
+  count(table: string, where?: SourceFilter[] | null): Promise<number | null>;
   /** 묶음 단위로 읽는다. columns가 비면 모든 열 */
-  read(table: string, opts: { columns?: string[]; where?: SourceFilter | null; batch: number; limit?: number }): AsyncIterable<SourceRow[]>;
+  read(table: string, opts: ReadOptions): AsyncIterable<SourceRow[]>;
   close(): Promise<void>;
 }
 
-/** 증분 수집 조건. 값은 드라이버가 매개변수로 묶는다 */
-export interface SourceFilter { column: string; op: '>' | '>='; value: string | number }
+/** where의 조건은 모두 만족해야 한다 */
+export interface ReadOptions { columns?: string[]; where?: SourceFilter[] | null; batch: number; limit?: number }
+
+/** 읽을 행을 고르는 조건. 값은 드라이버가 매개변수로 묶는다 */
+export type SourceFilter =
+  | { column: string; op: '>' | '>='; value: string | number }
+  | { column: string; op: 'in'; value: (string | number)[] };
 
 export interface ConnectorDrivers {
   /** 이 환경에서 쓸 수 있는 종류 */
@@ -42,25 +48,48 @@ export interface ConnectorDrivers {
 
 export type TransformName =
   | 'none' | 'trim' | 'number' | 'int' | 'date' | 'datetime' | 'month' | 'upper'
-  | 'flag' | 'code' | 'concat' | 'fx_krw' | 'minus_sign' | 'strip_zero';
+  | 'flag' | 'code' | 'concat' | 'fx_krw' | 'minus_sign' | 'strip_zero' | 'sap_amount';
 
 export interface ColumnMapping {
-  /** 원천 열. 여러 개면 이어 붙인다(concat) */
+  /**
+   * 원천 열. 붙인 표의 열은 '표이름.열'로 적는다. 여러 개를 쓰는 변환:
+   * concat 이어 붙이기 · datetime [날짜, 시각] · month [연도, 월] · fx_krw [금액, 통화, 날짜]
+   * · sap_amount [금액, 통화, 가격단위] · code 값들을 '|'로 이어 변환표에서 찾기
+   */
   from?: string[];
   /** 모든 행에 같은 값을 넣을 때 */
   value?: string | number | null;
   transform?: TransformName;
-  /** code 변환표. 예: {"S": "정상", "X": "거래중지"} */
+  /** code 변환표. 예: {"S": "정상", "X": "거래중지"}. "*"는 나머지 모두 */
   codes?: Record<string, string>;
   /** 연결 가능성 0~100. 자동 매핑이 채운다 */
   confidence?: number;
 }
+
+/** 원천이 여러 표로 나뉘어 있을 때(전표 머리와 줄처럼) 열쇠로 찾아 붙이는 표 */
+export interface Lookup {
+  source: string;
+  /** 열 이름 앞에 쓸 별명. 같은 표를 두 번 붙일 때만 필요하다 */
+  as?: string;
+  /** {붙일 표의 열: 주 표의 열}. 앞에서 붙인 표의 열은 '표이름.열' */
+  on: Record<string, string>;
+  /** 맞는 행이 여러 개일 때 더할 열. 나머지 열은 첫 행의 값을 쓴다 */
+  sum?: string[];
+  filter?: RowFilter[];
+  /** 맞는 행이 없으면 주 표의 행도 버린다 */
+  required?: boolean;
+}
+/** 이 값인 행만 읽는다. 예: 회사 코드, 전표 유형 */
+export interface RowFilter { column: string; values: string[] }
 
 export interface TableMapping {
   /** 표준 표 이름 */
   target: string;
   /** 원천 표 이름 */
   source: string;
+  lookups?: Lookup[];
+  filter?: RowFilter[];
+  /** entity_code에 회사 코드 열을 이으면 값은 쓰지 않고, 여러 회사가 섞였는지만 확인한다 */
   columns: Record<string, ColumnMapping>;
   /** replace 전체 교체, append 새 자료만 */
   mode: 'replace' | 'append';

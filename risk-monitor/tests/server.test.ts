@@ -1,0 +1,151 @@
+import { after, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createApp } from '../src/core/api/app.ts';
+import { openNodeDb } from '../src/core/db/node.ts';
+import { GuardError } from '../src/core/ask/sqlguard.ts';
+import { backupFiles } from '../src/server/backup.ts';
+import { DetectRunner, QueryRunner } from '../src/server/children.ts';
+import { hashPassword, loadKey, sealer, verifyPassword } from '../src/server/crypto.ts';
+import { passwordProblem, serverAuth } from '../src/server/auth.ts';
+import { isDue } from '../src/server/scheduler.ts';
+import { testApp } from './helpers/app.ts';
+import { fixture } from './helpers/fixture.ts';
+import { writeFileSync } from 'node:fs';
+
+const dir = mkdtempSync(join(tmpdir(), 'rm-server-'));
+after(() => rmSync(dir, { recursive: true, force: true }));
+
+/** 시험 자료를 파일로 옮겨 작업 프로세스가 열 수 있게 한다 */
+function files() {
+  const f = fixture();
+  const [mart, sys] = [join(dir, 'mart.db'), join(dir, 'system.db')];
+  writeFileSync(mart, f.mart.bytes());
+  writeFileSync(sys, f.sys.bytes());
+  openNodeDb(mart).close(); // WAL로 바꿔 둔다
+  openNodeDb(sys).close();
+  return { mart, sys };
+}
+
+test('사용자 SQL은 다른 프로세스에서 돌고, 오래 걸리면 끊긴 뒤에도 다시 답한다', async () => {
+  const q = new QueryRunner({ mart: files().mart, size: 1, timeoutMs: 5000 });
+  try {
+    const r = await q.run('SELECT count(*) AS n FROM entities', { codes: ['KR10'] });
+    assert.deepEqual(r.rows, [[1]]);
+    await assert.rejects(q.run('SELECT nope FROM entities', { codes: ['KR10'] }), (e: Error) => e instanceof GuardError && /nope 열이 없습니다/.test(e.message));
+    const slow = 'WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 900000000) SELECT count(*) FROM c';
+    const t = Date.now();
+    await assert.rejects(q.run(slow, { codes: ['KR10'], timeoutMs: 400 }), /시간이 너무 오래 걸려/);
+    assert.ok(Date.now() - t < 3000);
+    const again = await Promise.all([1, 2, 3].map(() => q.run('SELECT 1 AS one FROM entities', { codes: ['HQ01'] })));
+    assert.equal(again.length, 3);
+  } finally { q.close(); }
+});
+
+test('탐지는 작업 프로세스에서 차례로 돌고 진행 상황을 알려 준다', async () => {
+  const d = new DetectRunner(files());
+  try {
+    const events: string[] = [];
+    const [a, b] = await Promise.all([d.run({ opts: { trigger: '직접 실행' }, frozenDay: '2026-12-24' }, (e) => events.push(e.t)), d.run({ opts: { trigger: '예약' }, frozenDay: '2026-12-24' })]);
+    assert.equal(a.status, '완료');
+    assert.notEqual(a.id, b.id);
+    assert.ok(events.includes('progress') && events.at(-1) === 'done');
+    assert.equal(a.started_at.slice(0, 10), '2026-12-24');
+  } finally { d.close(); }
+});
+
+test('비밀값은 암호화되고 열쇠가 다르면 풀리지 않는다', async () => {
+  const a = sealer(loadKey(dir, ''));
+  const s = a.seal('비밀번호 p@ss');
+  assert.ok(!s.includes('p@ss'));
+  assert.equal(a.unseal(s), '비밀번호 p@ss');
+  assert.notEqual(a.seal('x'), a.seal('x'), '같은 값도 매번 다르게 저장된다');
+  assert.throws(() => sealer(loadKey(dir, 'another-secret-16chars')).unseal(s), /풀 수 없습니다/);
+  assert.equal(statSync(join(dir, 'secret.key')).mode & 0o777, 0o600);
+  const h = await hashPassword('correct horse');
+  assert.ok(await verifyPassword('correct horse', h));
+  assert.ok(!(await verifyPassword('wrong', h)));
+});
+
+test('백업은 최근 것만 남긴다', async () => {
+  const f = files();
+  const to = join(dir, 'backups');
+  for (let i = 1; i <= 4; i += 1) await backupFiles([f.mart, f.sys], to, `2026-12-0${i}`, 3);
+  assert.deepEqual(readdirSync(to).sort(), ['2026-12-02', '2026-12-03', '2026-12-04']);
+  assert.equal(openNodeDb(join(to, '2026-12-04', 'mart.db'), { readOnly: true }).get<{ n: number }>('SELECT count(*) AS n FROM entities')?.n, 4);
+});
+
+test('예약 시각이 지나면 하루에 한 번만 돈다', () => {
+  assert.equal(isDue('2026-12-24 06:29:59', '06:30', '2026-12-23'), false);
+  assert.equal(isDue('2026-12-24 06:30:00', '06:30', '2026-12-23'), true);
+  assert.equal(isDue('2026-12-24 09:00:00', '06:30', '2026-12-24'), false);
+  assert.equal(isDue('2026-12-24 09:00:00', null, null), false);
+});
+
+test('로그인: 설정 코드, 쿠키, 실패 제한, 비밀번호 변경 뒤 다른 기기 끊기, 만료', async () => {
+  const t = testApp();
+  t.sys.run('DELETE FROM users');
+  t.ctx.hashPassword = hashPassword;
+  t.ctx.verifyPassword = verifyPassword;
+  let now = Date.parse('2026-12-24T00:00:00Z');
+  const app = createApp(t.ctx, serverAuth(t.ctx, { trustProxy: true, setupCode: () => 'ABCD2345', clock: () => now }));
+  const call = async (method: string, path: string, body?: unknown, cookie = '', ip = '10.0.0.1') => {
+    const r = await app.request(`http://rm.example${path}`, { method, headers: { 'x-requested-with': 'risk-monitor', 'content-type': 'application/json', cookie, 'x-forwarded-for': ip, 'x-forwarded-proto': 'https' }, ...(body ? { body: JSON.stringify(body) } : {}) });
+    return { status: r.status, json: await r.json() as any, cookie: (r.headers.get('set-cookie') ?? '') };
+  };
+  assert.equal((await call('GET', '/api/session')).json.needsSetup, true);
+  assert.equal((await call('POST', '/api/setup', { code: 'NOPE', login: 'boss', name: '관리자', password: 'long enough 1' })).status, 400);
+  assert.equal((await call('POST', '/api/setup', { code: 'abcd2345', login: 'boss', name: '관리자', password: 'short' })).status, 400);
+  const made = await call('POST', '/api/setup', { code: 'abcd2345', login: 'boss', name: '관리자', password: 'long enough 1', groupName: '시험 그룹' });
+  assert.equal(made.status, 200);
+  assert.equal(made.json.groupName, '시험 그룹');
+  assert.match(made.cookie, /HttpOnly/); assert.match(made.cookie, /SameSite=Lax/); assert.match(made.cookie, /Secure/);
+  assert.equal((await call('POST', '/api/setup', { code: 'abcd2345', login: 'evil', name: 'x', password: 'long enough 1' })).status, 409);
+  const first = made.cookie.split(';')[0];
+  assert.equal((await call('GET', '/api/session', undefined, first)).json.user.login, 'boss');
+  assert.equal(t.sys.get('SELECT 1 FROM sessions WHERE token_hash = :t', { t: first.split('=')[1] }), undefined, '토큰 원문은 저장하지 않는다');
+
+  for (let i = 0; i < 5; i += 1) assert.equal((await call('POST', '/api/login', { login: 'boss', password: 'wrong' }, '', '10.0.0.9')).status, 401);
+  assert.equal((await call('POST', '/api/login', { login: 'boss', password: 'long enough 1' }, '', '10.0.0.9')).status, 429, '맞는 비밀번호여도 막힌 동안은 거절한다');
+  now += 11 * 60_000;
+  const second = (await call('POST', '/api/login', { login: 'BOSS', password: 'long enough 1' }, '', '10.0.0.9'));
+  assert.equal(second.status, 200);
+  const c2 = second.cookie.split(';')[0];
+  assert.equal((await call('PUT', '/api/me/password', { current: 'nope', next: 'brand new pass' }, c2)).status, 400);
+  assert.equal((await call('PUT', '/api/me/password', { current: 'long enough 1', next: 'brand new pass' }, c2)).status, 200);
+  assert.equal((await call('GET', '/api/session', undefined, first)).json.user, null, '다른 기기는 끊긴다');
+  assert.equal((await call('GET', '/api/session', undefined, c2)).json.user.login, 'boss');
+  now += 13 * 3600_000;
+  assert.equal((await call('GET', '/api/session', undefined, c2)).json.user, null, '쓰지 않으면 끊긴다');
+  const log = JSON.stringify(t.sys.all('SELECT * FROM audit_log'));
+  assert.ok(!log.includes('long enough') && !log.includes('brand new'));
+});
+
+test('역할 바꿔 보기: 가상 자료 서버에만 있고, 실제 자료 서버에는 길이 없다', async () => {
+  const post = async (t: ReturnType<typeof testApp>, userId: string, cookie = '') => {
+    const app = createApp(t.ctx, serverAuth(t.ctx, { trustProxy: false, setupCode: () => null }));
+    const r = await app.request('http://rm.example/api/demo/user', { method: 'POST', headers: { 'x-requested-with': 'risk-monitor', 'content-type': 'application/json', cookie }, body: JSON.stringify({ userId }) });
+    return { status: r.status, json: await r.json() as any, cookie: (r.headers.get('set-cookie') ?? '').split(';')[0] };
+  };
+  const demo = testApp();
+  demo.ctx.demoData = true;
+  const a = await post(demo, 'admin');
+  assert.equal(a.status, 200);
+  assert.equal(a.json.user.id, 'admin');
+  const b = await post(demo, 'kr10', a.cookie);
+  assert.equal(b.json.user.id, 'kr10');
+  assert.equal(Number(demo.sys.get<{ n: number }>('SELECT count(*) AS n FROM sessions')?.n), 1, '앞 사용자의 로그인은 지운다');
+  assert.equal((await post(demo, 'nobody')).status, 400);
+  const real = testApp();
+  real.ctx.demoData = false;
+  assert.equal((await post(real, 'admin')).status, 401);
+  assert.equal(Number(real.sys.get<{ n: number }>('SELECT count(*) AS n FROM sessions')?.n), 0);
+});
+
+test('쉬운 비밀번호는 받지 않는다', () => {
+  assert.ok(passwordProblem('1111111111'));
+  assert.ok(passwordProblem('boss-2026-pass', 'boss'));
+  assert.equal(passwordProblem('바람 부는 언덕 위 집'), null);
+});

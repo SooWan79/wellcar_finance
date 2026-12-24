@@ -1,0 +1,61 @@
+/* 적청 색연필. 빨강은 예외와 위험, 파랑은 누를 수 있는 것과 확인된 것에만 쓴다.
+   어두운 화면 값은 아래 두 곳(시스템 설정, 직접 고름)에 똑같이 적는다. */
+:root {
+  color-scheme: light;
+  --desk: #eceeea; --sheet: #ffffff; --inset: #f5f6f3; --hover: #eff1ed;
+  --ink: #17211b; --ink2: #4f5a53; --ink3: #626d66;
+  --line: #dde1dc; --line2: #c5ccc6; --edge: #858f88;
+  --blue: #1f43c7; --blue2: #17349c; --blue-wash: #e8ecfb; --on-blue: #ffffff;
+  --red: #c8281e; --red-wash: #fbe9e6;
+  --l0: #87908a; --l0w: #f1f3ef; --l0t: #626d66;
+  --l1: #e3ac00; --l1w: #faedb9; --l1t: #5f4700;
+  --l2: #e2711d; --l2w: #fcdcc1; --l2t: #833804;
+  --l3: #c8281e; --l3w: #f7cfc8; --l3t: #8f1710; --on-l3: #ffffff;
+  --c1: #257de0; --c2: #f47230; --c3: #00b894; --c4: #f2a600; --c5: #ee7fac; --c6: #008a17; --c7: #6a4ce2; --c8: #ec4647;
+  --mute: #aab3ac; --pencil: #5f6c65;
+  --q0: #f1f3ef; --q1: #dbe7fa; --q2: #aecbf5; --q3: #6fa4ea; --q4: #2f74d3; --q5: #174a9c; --on-q4: #ffffff;
+  --logo-blue: #1f43c7; --logo-red: #c8281e;
+  --shadow: 0 1px 2px rgb(23 33 27 / .06), 0 12px 32px -6px rgb(23 33 27 / .18);
+  --scrim: rgb(23 33 27 / .34);
+  --sans: 'IBM Plex Sans KR', 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans KR', system-ui, sans-serif;
+  --mono: 'IBM Plex Mono', 'IBM Plex Sans KR', ui-monospace, Menlo, Consolas, monospace;
+  --r-sheet: 14px; --r-ctl: 8px; --r-cell: 5px;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    color-scheme: dark;
+    --desk: #0f1411; --sheet: #18201c; --inset: #131a16; --hover: #222c26;
+    --ink: #e7ece8; --ink2: #abb6af; --ink3: #8f9a93;
+    --line: #2a342e; --line2: #3a463f; --edge: #75817a;
+    --blue: #8fa5ff; --blue2: #b3c1ff; --blue-wash: #232d57; --on-blue: #0d1230;
+    --red: #ff7f70; --red-wash: #3a1d19;
+    --l0: #75817a; --l0w: #212a25; --l0t: #99a49d;
+    --l1: #d9a514; --l1w: #40350d; --l1t: #f1d574;
+    --l2: #e47d30; --l2w: #4b2d13; --l2t: #ffc596;
+    --l3: #d63a2e; --l3w: #4f1f19; --l3t: #ffb7ad; --on-l3: #ffffff;
+    --c1: #338ced; --c2: #e76624; --c3: #00a888; --c4: #d28e05; --c5: #e24d8b; --c6: #0aac23; --c7: #9887ef; --c8: #eb6263;
+    --mute: #58645d; --pencil: #a3afa8;
+    --q0: #212a25; --q1: #1c3252; --q2: #1f4a82; --q3: #2a6cc0; --q4: #5a9bec; --q5: #a5cbfa; --on-q4: #0b1a2e;
+    --logo-blue: #8fa5ff; --logo-red: #ff7f70;
+    --shadow: 0 1px 2px rgb(0 0 0 / .4), 0 16px 40px -6px rgb(0 0 0 / .6);
+    --scrim: rgb(0 0 0 / .58);
+  }
+}
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --desk: #0f1411; --sheet: #18201c; --inset: #131a16; --hover: #222c26;
+  --ink: #e7ece8; --ink2: #abb6af; --ink3: #8f9a93;
+  --line: #2a342e; --line2: #3a463f; --edge: #75817a;
+  --blue: #8fa5ff; --blue2: #b3c1ff; --blue-wash: #232d57; --on-blue: #0d1230;
+  --red: #ff7f70; --red-wash: #3a1d19;
+  --l0: #75817a; --l0w: #212a25; --l0t: #99a49d;
+  --l1: #d9a514; --l1w: #40350d; --l1t: #f1d574;
+  --l2: #e47d30; --l2w: #4b2d13; --l2t: #ffc596;
+  --l3: #d63a2e; --l3w: #4f1f19; --l3t: #ffb7ad; --on-l3: #ffffff;
+  --c1: #338ced; --c2: #e76624; --c3: #00a888; --c4: #d28e05; --c5: #e24d8b; --c6: #0aac23; --c7: #9887ef; --c8: #eb6263;
+  --mute: #58645d; --pencil: #a3afa8;
+  --q0: #212a25; --q1: #1c3252; --q2: #1f4a82; --q3: #2a6cc0; --q4: #5a9bec; --q5: #a5cbfa; --on-q4: #0b1a2e;
+  --logo-blue: #8fa5ff; --logo-red: #ff7f70;
+  --shadow: 0 1px 2px rgb(0 0 0 / .4), 0 16px 40px -6px rgb(0 0 0 / .6);
+  --scrim: rgb(0 0 0 / .58);
+}

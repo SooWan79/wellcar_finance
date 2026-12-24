@@ -20,6 +20,13 @@ export interface OcrProvider {
   read(image: Uint8Array, mime: string): Promise<{ text: string; confidence: number }>;
 }
 
+export interface PdfProvider {
+  /** 쪽마다 글자를 줄 단위로 꺼낸다. 스캔본이면 빈 글자가 온다 */
+  text(data: Uint8Array, maxPages: number): Promise<string[]>;
+  /** 쪽을 그림으로 바꾼다. 스캔본 글자 인식, 그림만 받는 모델, 미리 보기에 쓴다 */
+  images(data: Uint8Array, maxPages: number): Promise<{ mime: string; data: Uint8Array }[]>;
+}
+
 export interface DetectOptions {
   trigger: '예약' | '직접 실행' | '데이터 수집' | '데모' | '설정 변경';
   /** 비우면 운영 중인 모든 법인 */
@@ -33,7 +40,10 @@ export interface DetectOptions {
 }
 
 export interface AppContext {
+  /** 어디서 도는지. demo는 브라우저 안에서 도는 데모 링크 */
   mode: 'server' | 'demo';
+  /** 가상 그룹 자료로 도는지. 서버도 RM_DEMO=1이면 true. 역할 바꿔 보기와 새 거래 재생이 켜진다 */
+  demoData: boolean;
   mart: Db;
   sys: Db;
   /** 한국 시각 'YYYY-MM-DD HH:MM:SS' */
@@ -42,6 +52,7 @@ export interface AppContext {
   newId(prefix: string): string;
   llm(): LlmProvider | null;
   ocr: OcrProvider | null;
+  pdf: PdfProvider | null;
   /** 사용자나 AI가 쓴 SQL을 읽기 전용으로 격리해 실행한다. 반드시 sqlguard를 거친다 */
   query(sql: string, opts: QueryOptions): Promise<ResultSet>;
   /** 탐지를 실행한다. 서버는 작업 스레드에서, 데모는 화면이 멈추지 않게 나눠서 돌린다 */
@@ -54,6 +65,8 @@ export interface AppContext {
   drivers: ConnectorDrivers;
   /** 새 위험 알림을 밖으로 보낸다(웹훅). 데모는 아무 일도 하지 않는다 */
   webhook(payload: unknown): Promise<void>;
+  /** 가상 자료를 처음 상태로 되돌린다. demoData일 때만 있다 */
+  resetDemo?(onProgress?: (p: { done: number; total: number; label: string }) => void): Promise<void>;
 }
 
 export class ApiError extends Error {

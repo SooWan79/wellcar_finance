@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>리스크 상시모니터링 데모</title>
+<meta name="claude:search" content="가상 그룹 '누리벨'의 계열사와 해외법인 거래를 매일 점검하는 리스크 상시모니터링 시스템의 체험용 화면입니다. 리스크 라이브러리에서 회사별 리스크 Pool을 정하고, 지표와 AI가 찾아낸 확인 대상을 처리하고, 우리말로 자료를 묻고, 증빙 사진을 ERP 자료와 대조해 볼 수 있습니다. 법인카드 모니터링과 심층 분석 보고서가 들어 있는 대시보드 앱입니다.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400&family=IBM+Plex+Sans+KR:wght@400;500;600&display=swap">
+<style>
+.boot { min-height: 100vh; display: grid; place-content: center; gap: 14px; padding: 24px; font: 15px/1.6 'IBM Plex Sans KR', 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif; color: light-dark(#17211b, #e7ece8); word-break: keep-all; }
+.boot h1 { margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -.03em; }
+.boot p { margin: 0; max-width: 44ch; color: light-dark(#4f5a53, #abb6af); }
+.boot-track { height: 3px; margin-top: 6px; background: light-dark(#dde1dc, #2a342e); border-radius: 2px; overflow: hidden; }
+.boot-track i { display: block; height: 100%; background: light-dark(#1f43c7, #8fa5ff); transform: scaleX(.02); transform-origin: left; transition: transform .25s linear; }
+.boot small { min-height: 1.6em; font-size: 13px; color: light-dark(#626d66, #8f9a93); }
+:root { color-scheme: light dark; background: light-dark(#eceeea, #0f1411); }
+:root[data-theme=light] { color-scheme: light; } :root[data-theme=dark] { color-scheme: dark; }
+</style>
+</head>
+<body>
+<div id="root"><div class="boot">
+<h1>리스크 상시모니터링</h1>
+<p>가상 그룹의 15개월치 거래를 만들고 지표와 AI 탐지를 실제로 돌리고 있습니다. 처음 한 번만 걸립니다.</p>
+<div class="boot-track"><i id="boot-bar"></i></div>
+<small id="boot-label" role="status">준비하는 중</small>
+</div></div>
+<script type="module" src="/src/demo/main.tsx"></script>
+</body>
+</html>

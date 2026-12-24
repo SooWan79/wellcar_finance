@@ -1,0 +1,247 @@
+// 올린 CSV와 엑셀을 표로 읽는다. 시트 하나가 표 하나다.
+import { badRequest } from '../context.ts';
+import { memorySource } from './memory.ts';
+import type { MemoryTable } from './memory.ts';
+import { parseDateTime, parseNumber, serialToDateTime } from './parse.ts';
+import type { SourceConnection, SourceRow, SourceValue } from './types.ts';
+import { openZip } from './zip.ts';
+
+export interface UploadedFile { name: string; data: Uint8Array }
+
+export const FILE_LIMIT = 20 * 1024 * 1024;
+export const FILE_TYPES = ['csv', 'tsv', 'txt', 'xlsx'];
+const UNPACKED_LIMIT = 200 * 1024 * 1024;
+const MAX_ROWS = 1_000_000;
+const MAX_COLUMNS = 500;
+
+type Cell = SourceValue;
+interface Grid { name: string; label: string; rows: Cell[][] }
+
+export const extension = (name: string): string => (/\.([^.]+)$/.exec(name)?.[1] ?? '').toLowerCase();
+
+export function openFiles(files: UploadedFile[]): SourceConnection {
+  let parsed: Promise<MemoryTable[]> | null = null;
+  const tables = () => { parsed ??= readFiles(files); return parsed; };
+  return memorySource({ version: `파일 ${files.length}개`, tables });
+}
+
+export async function readFiles(files: UploadedFile[]): Promise<MemoryTable[]> {
+  const out: MemoryTable[] = [];
+  for (const f of files) {
+    const base = f.name.replace(/\.[^.]+$/, '');
+    let grids: Grid[];
+    try { grids = extension(f.name) === 'xlsx' ? await readXlsx(f.data, base) : [{ name: base, label: base, rows: parseCsv(decodeText(f.data)) }]; } catch (e) {
+      throw e instanceof Error && e.name === 'ApiError' ? badRequest(`${f.name}: ${e.message}`) : e;
+    }
+    for (const g of grids) { const t = toTable(g); if (t) out.push(t); }
+  }
+  return out;
+}
+
+// ───────────── 표 만들기 ─────────────
+
+const filled = (c: Cell | undefined): boolean => c != null && c !== '';
+const looksLikeName = (c: Cell): boolean => typeof c === 'string' && parseNumber(c) === undefined && !parseDateTime(c);
+
+/** 제목이나 합계가 위에 있는 표가 많다. 칸이 충분히 차 있고 값이 모두 이름처럼 보이는 첫 행을 머리글로 본다 */
+export function headerRow(rows: Cell[][]): number {
+  const top = rows.slice(0, 30);
+  const widest = Math.max(0, ...top.map((r) => r.filter(filled).length));
+  const hit = top.findIndex((r) => {
+    const cells = r.filter(filled) as Cell[];
+    return cells.length >= Math.max(widest > 1 ? 2 : 1, widest * 0.6) && cells.every(looksLikeName) && new Set(cells).size >= cells.length * 0.8;
+  });
+  return hit < 0 ? 0 : hit;
+}
+
+function toTable(g: Grid): MemoryTable | null {
+  if (!g.rows.length) return null;
+  const at = headerRow(g.rows);
+  const body = g.rows.slice(at + 1).filter((r) => r.some(filled));
+  const names = new Map<string, number>();
+  const head = g.rows[at].slice(0, MAX_COLUMNS).flatMap((c, i) => {
+    let name = filled(c) ? String(c).replace(/\s+/g, ' ').trim() : '';
+    if (!name) { if (!body.some((r) => filled(r[i]))) return []; name = `열 ${i + 1}`; }
+    const n = (names.get(name) ?? 0) + 1;
+    names.set(name, n);
+    return [{ i, name: n > 1 ? `${name} (${n})` : name }];
+  });
+  if (!head.length) return null;
+  const rows = body.map((r) => { const o: SourceRow = {}; for (const h of head) o[h.name] = r[h.i] ?? null; return o; });
+  return { name: g.name, label: g.label, kind: 'sheet', rows, columns: head.map((h) => ({ name: h.name, type: typeOf(rows, h.name) })) };
+}
+
+function typeOf(rows: SourceRow[], name: string): string {
+  const v = rows.slice(0, 100).map((r) => r[name]).filter((x) => filled(x));
+  if (v.length && v.every((x) => typeof x === 'number')) return '숫자';
+  return v.length && v.every((x) => typeof x === 'string' && /^\d{4}-\d{2}-\d{2}/.test(x)) ? '날짜' : '글자';
+}
+
+// ───────────── CSV ─────────────
+
+/** 우리나라 프로그램이 내보내는 CSV는 CP949가 많다. UTF-8로 읽히지 않으면 CP949로 본다 */
+export function decodeText(b: Uint8Array): string {
+  if (b[0] === 0xff && b[1] === 0xfe) return new TextDecoder('utf-16le').decode(b);
+  if (b[0] === 0xfe && b[1] === 0xff) return new TextDecoder('utf-16be').decode(b);
+  if (b.subarray(0, 4000).includes(0)) throw badRequest('글자 파일이 아닙니다. CSV나 xlsx로 저장한 뒤 올려 주세요.');
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(b); } catch { return new TextDecoder('euc-kr').decode(b); }
+}
+
+function guessDelimiter(s: string): string {
+  const counts = new Map([[',', [0]], ['\t', [0]], [';', [0]], ['|', [0]]]);
+  let quoted = false;
+  let lines = 0;
+  for (let i = 0; i < s.length && lines < 20; i += 1) {
+    const ch = s[i];
+    if (ch === '"') quoted = !quoted;
+    else if (!quoted && ch === '\n') { lines += 1; for (const c of counts.values()) c.push(0); }
+    else if (!quoted) { const c = counts.get(ch); if (c) c[c.length - 1] += 1; }
+  }
+  // 줄마다 개수가 고른 것이 구분자다
+  const score = (c: number[]) => { const seen = c.filter((n) => n > 0); const top = Math.max(0, ...seen); return seen.length ? c.filter((n) => n === top).length * 100 + top : 0; };
+  return [...counts].sort((a, b) => score(b[1]) - score(a[1]))[0][0];
+}
+
+export function parseCsv(text: string): Cell[][] {
+  let s = text;
+  const hint = /^sep=(.)\r?\n/i.exec(s);
+  if (hint) s = s.slice(hint[0].length);
+  const sep = hint?.[1] ?? guessDelimiter(s);
+  const rows: Cell[][] = [];
+  let row: Cell[] = [];
+  const push = (v: string) => { row.push(v.trim() || null); };
+  const endRow = () => {
+    if (row.some(filled)) rows.push(row);
+    row = [];
+    if (rows.length > MAX_ROWS) throw badRequest('행이 100만 개를 넘습니다. 기간을 나눠 올려 주세요.');
+  };
+  let i = 0;
+  while (i < s.length) {
+    if (s[i] === '"') {
+      let v = '';
+      i += 1;
+      for (;;) {
+        const q = s.indexOf('"', i);
+        if (q < 0) { v += s.slice(i); i = s.length; break; }
+        v += s.slice(i, q);
+        i = q + 1;
+        if (s[i] !== '"') break;
+        v += '"';
+        i += 1;
+      }
+      // 닫는 따옴표 뒤에 남은 글자도 버리지 않는다
+      while (i < s.length && s[i] !== sep && s[i] !== '\n' && s[i] !== '\r') { v += s[i]; i += 1; }
+      push(v);
+    } else {
+      const from = i;
+      while (i < s.length && s[i] !== sep && s[i] !== '\n' && s[i] !== '\r') i += 1;
+      push(s.slice(from, i));
+    }
+    if (s[i] === sep) { i += 1; if (i >= s.length || s[i] === '\n' || s[i] === '\r') row.push(null); }
+    if (s[i] === '\r' || s[i] === '\n') { endRow(); i += s[i] === '\r' && s[i + 1] === '\n' ? 2 : 1; }
+  }
+  endRow();
+  return rows;
+}
+
+// ───────────── 엑셀 ─────────────
+
+const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
+const unescape = (s: string): string => s.replace(/&(#x?[0-9a-f]+|\w+);/gi, (all, e: string) => {
+  if (e[0] !== '#') return ENTITIES[e] ?? all;
+  const n = /^#x/i.test(e) ? parseInt(e.slice(2), 16) : Number(e.slice(1));
+  return n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : '';
+}).replace(/_x([0-9A-F]{4})_/g, (_, h: string) => String.fromCharCode(parseInt(h, 16)));
+const attrRe = new Map<string, RegExp>();
+function attr(tag: string, name: string): string | null {
+  let re = attrRe.get(name);
+  if (!re) { re = new RegExp(`(?:^|\\s)(?:\\w+:)?${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`); attrRe.set(name, re); }
+  const m = re.exec(tag);
+  return m ? unescape(m[1] ?? m[2]) : null;
+}
+/** <t> 안의 글자만 모은다. 일본어 읽기 표시(rPh)는 뺀다 */
+const textIn = (xml: string): string => Array.from(xml.replace(/<(?:\w+:)?rPh\b[\s\S]*?<\/(?:\w+:)?rPh>/g, '').matchAll(/<(?:\w+:)?t(?:\s[^>]*)?>([\s\S]*?)<\/(?:\w+:)?t>/g), (m) => unescape(m[1])).join('');
+
+/** 'AB12' → 27 */
+function columnIndex(ref: string): number {
+  let n = 0;
+  for (let i = 0; i < ref.length; i += 1) { const c = ref.charCodeAt(i) - 64; if (c < 1 || c > 26) break; n = n * 26 + c; }
+  return n - 1;
+}
+
+/** 기본 제공 서식 가운데 날짜와 시각. 27~36, 50~58은 한·중·일 날짜 */
+const builtinDate = (id: number): boolean => (id >= 14 && id <= 22) || (id >= 27 && id <= 36) || (id >= 45 && id <= 47) || (id >= 50 && id <= 58);
+const isDateFormat = (code: string): boolean => /[ymdhs]/i.test(code.replace(/"[^"]*"|\\.|\[(?!h|m|s)[^\]]*\]|_.|\*./gi, '').split(';')[0].replace(/general/i, ''));
+
+function dateStyles(xml: string): boolean[] {
+  const custom = new Map(Array.from(xml.matchAll(/<(?:\w+:)?numFmt\s([^>]*)>/g), (m) => [Number(attr(m[1], 'numFmtId')), isDateFormat(attr(m[1], 'formatCode') ?? '')]));
+  const xfs = /<(?:\w+:)?cellXfs\b[\s\S]*?<\/(?:\w+:)?cellXfs>/.exec(xml)?.[0] ?? '';
+  return Array.from(xfs.matchAll(/<(?:\w+:)?xf\s([^>]*)>/g), (m) => { const id = Number(attr(m[1], 'numFmtId') ?? 0); return custom.get(id) ?? builtinDate(id); });
+}
+
+function serialText(n: number, date1904: boolean): string {
+  const s = serialToDateTime(n, date1904);
+  if (n < 1) return s.slice(11);
+  return s.endsWith('00:00:00') ? s.slice(0, 10) : s;
+}
+
+async function readXlsx(data: Uint8Array, base: string): Promise<Grid[]> {
+  const zip = openZip(data, UNPACKED_LIMIT);
+  const bookPath = zip.names.find((n) => /(^|\/)workbook\.xml$/.test(n));
+  if (!bookPath) throw badRequest('엑셀(xlsx) 파일이 아닙니다.');
+  const dir = bookPath.slice(0, bookPath.lastIndexOf('/') + 1);
+  const book = (await zip.text(bookPath))!;
+  const rels = new Map(Array.from(((await zip.text(`${dir}_rels/workbook.xml.rels`)) ?? '').matchAll(/<(?:\w+:)?Relationship\s([^>]*)>/g), (m) => [attr(m[1], 'Id'), attr(m[1], 'Target') ?? '']));
+  const date1904 = /<(?:\w+:)?workbookPr\s[^>]*date1904\s*=\s*["'](1|true)["']/.test(book);
+  const styles = dateStyles((await zip.text(`${dir}styles.xml`)) ?? '');
+  const strings = Array.from(((await zip.text(`${dir}sharedStrings.xml`)) ?? '').matchAll(/<(?:\w+:)?si\s*(?:\/>|>([\s\S]*?)<\/(?:\w+:)?si>)/g), (m) => textIn(m[1] ?? ''));
+
+  const out: Grid[] = [];
+  for (const m of book.matchAll(/<(?:\w+:)?sheet\s([^>]*)>/g)) {
+    // 숨긴 시트는 계산용일 때가 많다
+    if (/hidden/i.test(attr(m[1], 'state') ?? '')) continue;
+    const name = attr(m[1], 'name') ?? '';
+    const target = rels.get(attr(m[1], 'id')) ?? '';
+    const xml = await zip.text(target.startsWith('/') ? target.slice(1) : `${dir}${target}`);
+    if (xml) out.push({ name: `${base}/${name}`, label: name, rows: readSheet(xml, strings, styles, date1904) });
+  }
+  return out;
+}
+
+function readSheet(xml: string, strings: string[], styles: boolean[], date1904: boolean): Cell[][] {
+  const rows: Cell[][] = [];
+  const cellRe = /<(?:\w+:)?c(\s[^>]*?)?(?:\/>|>([\s\S]*?)<\/(?:\w+:)?c>)/g;
+  for (const r of xml.matchAll(/<(?:\w+:)?row(?:\s[^>]*?)?(?:\/>|>([\s\S]*?)<\/(?:\w+:)?row>)/g)) {
+    const row: Cell[] = [];
+    for (const c of (r[1] ?? '').matchAll(cellRe)) {
+      const tag = c[1] ?? '';
+      const ref = attr(tag, 'r');
+      const at = ref ? columnIndex(ref) : row.length;
+      if (at < 0 || at >= MAX_COLUMNS) continue;
+      while (row.length < at) row.push(null);
+      row[at] = cellValue(tag, c[2] ?? '', strings, styles, date1904);
+    }
+    if (row.some(filled)) rows.push(row);
+    if (rows.length > MAX_ROWS) throw badRequest('행이 100만 개를 넘습니다. 기간을 나눠 올려 주세요.');
+  }
+  return rows;
+}
+
+function cellValue(tag: string, body: string, strings: string[], styles: boolean[], date1904: boolean): Cell {
+  const type = attr(tag, 't');
+  if (type === 'inlineStr') return textIn(body).trim() || null;
+  const raw = /<(?:\w+:)?v(?:\s[^>]*)?>([\s\S]*?)<\/(?:\w+:)?v>/.exec(body)?.[1];
+  if (raw === undefined) return null;
+  switch (type) {
+    case 's': return strings[Number(raw)]?.trim() || null;
+    case 'str': case 'd': return unescape(raw).trim() || null;
+    case 'b': return raw === '1' ? 'Y' : 'N';
+    // #N/A 같은 오류 값은 빈 칸으로 본다
+    case 'e': return null;
+    default: {
+      const n = Number(raw);
+      if (!Number.isFinite(n)) return null;
+      return styles[Number(attr(tag, 's') ?? 0)] && n >= 0 ? serialText(n, date1904) : n;
+    }
+  }
+}

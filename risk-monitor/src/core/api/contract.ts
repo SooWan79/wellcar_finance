@@ -25,8 +25,11 @@ export interface EntityNode extends Entity {
 export interface DemoUser { id: string; name: string; title: string; role: Role; scopeLabel: string }
 export interface Session {
   mode: 'server' | 'demo';
+  /** 가상 그룹 자료로 도는지 */
+  demoData: boolean;
   user: User | null;
   needsSetup: boolean;
+  /** 비밀번호 없이 골라 들어갈 수 있는 사용자(가상 자료일 때만) */
   demoUsers: DemoUser[];
   groupName: string;
   /** 'YYYY-MM-DD' */
@@ -366,7 +369,7 @@ export interface Settings {
 // ───────────── 데모 ─────────────
 // GET /api/demo/live → {id, title, story, done}[]
 // POST /api/demo/live {id} → {alerts: AlertItem[]} (새 거래를 넣고 바로 탐지)
-// POST /api/demo/reset
+// POST /api/demo/reset → NDJSON {t:'progress', done, total, label} | {t:'done'} (관리자만)
 export interface LiveItem { id: string; entity_code: string; short_name: string; title: string; story: string; done: boolean }
 
 // 다른 모듈에서 함께 쓰도록 다시 내보낸다

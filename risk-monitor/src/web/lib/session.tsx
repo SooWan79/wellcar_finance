@@ -1,0 +1,54 @@
+// 로그인한 사용자와 볼 수 있는 법인
+import { createContext, useContext, useMemo } from 'react';
+import type { ReactNode } from 'react';
+import type { EntityNode, Session } from '../../core/api/contract.ts';
+import { can } from '../../core/auth/permissions.ts';
+import type { Action } from '../../core/auth/permissions.ts';
+import { scopeStore, useApi } from './store.ts';
+import type { Query } from './store.ts';
+import { url } from './api.ts';
+
+export interface SessionValue {
+  session: Session;
+  reload(): void;
+  replace(s: Session): void;
+  can(a: Action): boolean;
+  entity(code: string | null | undefined): EntityNode | undefined;
+  /** 짧은 법인 이름. 모르면 코드 그대로 */
+  nameOf(code: string | null | undefined): string;
+  scope: string;
+  setScope(code: string): void;
+  /** '누리벨그룹 전체' 또는 법인 이름 */
+  scopeLabel: string;
+}
+const Ctx = createContext<SessionValue | null>(null);
+export function useSession(): SessionValue {
+  const v = useContext(Ctx);
+  if (!v) throw new Error('SessionProvider 안에서만 쓸 수 있습니다.');
+  return v;
+}
+
+export function SessionProvider({ q, children }: { q: Query<Session> & { data: Session }; children: ReactNode }) {
+  const wanted = scopeStore.use();
+  const value = useMemo<SessionValue>(() => {
+    const s = q.data;
+    const byCode = new Map(s.entities.map((e) => [e.entity_code, e]));
+    // 볼 수 있는 법인이 하나뿐이면 늘 그 법인이다. 저장해 둔 법인을 더는 볼 수 없으면 전체로 돌린다
+    const scope = s.entities.length === 1 ? s.entities[0].entity_code : byCode.has(wanted) ? wanted : 'ALL';
+    return {
+      session: s, reload: q.reload, replace: q.set,
+      can: (a) => can(s.user?.role, a),
+      entity: (c) => (c ? byCode.get(c) : undefined),
+      nameOf: (c) => (c ? byCode.get(c)?.short_name ?? c : '-'),
+      scope, setScope: scopeStore.set,
+      scopeLabel: scope === 'ALL' ? `${s.groupName} 전체` : byCode.get(scope)?.entity_name ?? scope,
+    };
+  }, [q.data, q.reload, q.set, wanted]);
+  return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
+}
+
+/** 지금 고른 법인을 붙여 읽는다 */
+export function useScoped<T>(path: string | null, params: Parameters<typeof url>[1] = {}): Query<T> {
+  const { scope } = useSession();
+  return useApi<T>(path && url(path, { scope, ...params }));
+}

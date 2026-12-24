@@ -1,0 +1,78 @@
+// 매핑대로 원천을 읽는다. 여러 표로 나뉜 자료는 열쇠로 찾아 붙여 한 행으로 만든다.
+import type { Lookup, SourceConnection, SourceFilter, SourceRow, SourceValue, TableMapping } from './types.ts';
+import type { Getter } from './transform.ts';
+import { parseNumber, toText } from './parse.ts';
+
+const prefixOf = (l: Lookup): string => `${l.as ?? l.source}.`;
+const keyText = (v: SourceValue | undefined): string => toText(v) ?? '';
+const filters = (list: TableMapping['filter']): SourceFilter[] => (list ?? []).map((f) => ({ column: f.column, op: 'in', value: f.values }));
+
+/** 이름이 가리키는 표. 0은 주 표, n은 n번째로 붙인 표 */
+function locate(m: TableMapping, name: string): [number, string] {
+  const at = (m.lookups ?? []).findIndex((l) => name.startsWith(prefixOf(l)));
+  return at < 0 ? [0, name] : [at + 1, name.slice(prefixOf(m.lookups![at]).length)];
+}
+
+/** 매핑에 쓰는 원천 열. 표마다 필요한 열만 읽는다 */
+function columnsNeeded(m: TableMapping): string[][] {
+  const out: Set<string>[] = [new Set(), ...(m.lookups ?? []).map(() => new Set<string>())];
+  const want = (name: string) => { const [i, c] = locate(m, name); out[i].add(c); };
+  for (const c of Object.values(m.columns)) for (const f of c.from ?? []) want(f);
+  (m.lookups ?? []).forEach((l, i) => { for (const [mine, theirs] of Object.entries(l.on)) { out[i + 1].add(mine); want(theirs); } });
+  if (m.watermarkColumn) out[0].add(m.watermarkColumn);
+  // 상수만 채우는 매핑이라도 행 수는 읽어야 한다
+  return out.map((s) => [...s]);
+}
+
+type Index = Map<string, SourceRow>;
+
+async function loadIndex(source: SourceConnection, l: Lookup, columns: string[], keys?: string[]): Promise<Index> {
+  const index: Index = new Map();
+  const on = Object.keys(l.on);
+  const sum = (l.sum ?? []).filter((s) => columns.includes(s));
+  const parts = keys ? Array.from({ length: Math.ceil(keys.length / 200) }, (_, i) => keys.slice(i * 200, i * 200 + 200)) : [null];
+  for (const part of parts) {
+    const where: SourceFilter[] = [...filters(l.filter), ...(part ? [{ column: on[0], op: 'in' as const, value: part }] : [])];
+    for await (const rows of source.read(l.source, { columns, where, batch: 5000 })) {
+      for (const r of rows) {
+        const key = on.map((k) => keyText(r[k])).join('\u0001');
+        const hit = index.get(key);
+        if (!hit) { index.set(key, sum.length ? { ...r } : r); continue; }
+        // 0.1을 여러 번 더해 생기는 꼬리를 자른다
+        for (const s of sum) hit[s] = Number(((parseNumber(hit[s]) ?? 0) + (parseNumber(r[s]) ?? 0)).toPrecision(15));
+      }
+    }
+  }
+  return index;
+}
+
+export interface ReadPlan { batch: number; limit?: number; since?: string | number | null }
+
+export const mainFilters = (m: TableMapping, since?: string | number | null): SourceFilter[] =>
+  [...filters(m.filter), ...(since != null && m.watermarkColumn ? [{ column: m.watermarkColumn, op: '>=' as const, value: since }] : [])];
+
+/** 붙인 행을 묶음으로 돌려준다. limit을 주면(미리 보기) 붙일 표도 필요한 열쇠만 읽는다 */
+export async function* joinedRows(source: SourceConnection, m: TableMapping, plan: ReadPlan): AsyncGenerator<{ rows: Getter[]; read: number }> {
+  const lookups = m.lookups ?? [];
+  const need = columnsNeeded(m);
+  const full = plan.limit ? null : await loadAll();
+  async function loadAll(): Promise<Index[]> {
+    const out: Index[] = [];
+    for (const [i, l] of lookups.entries()) out.push(await loadIndex(source, l, need[i + 1]));
+    return out;
+  }
+  const where = new Map<string, [number, string]>();
+  const place = (name: string): [number, string] => { let p = where.get(name); if (!p) { p = locate(m, name); where.set(name, p); } return p; };
+
+  for await (const main of source.read(m.source, { columns: need[0], where: mainFilters(m, plan.since), batch: plan.batch, limit: plan.limit })) {
+    let rows: (SourceRow | undefined)[][] = main.map((r) => [r]);
+    const get = (row: (SourceRow | undefined)[], name: string): SourceValue | undefined => { const [i, c] = place(name); return row[i]?.[c]; };
+    for (const [i, l] of lookups.entries()) {
+      const refs = Object.values(l.on);
+      const index = full?.[i] ?? await loadIndex(source, l, need[i + 1], [...new Set(rows.map((r) => get(r, refs[0])).filter((v) => v != null).map(String))]);
+      for (const r of rows) r[i + 1] = index.get(refs.map((f) => keyText(get(r, f))).join('\u0001'));
+      if (l.required) rows = rows.filter((r) => r[i + 1]);
+    }
+    yield { rows: rows.map((r) => (name) => get(r, name)), read: main.length };
+  }
+}

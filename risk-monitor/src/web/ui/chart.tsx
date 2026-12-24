@@ -1,0 +1,361 @@
+// 차트. 흑연(회색)이 보통 값, 빨강이 예외, 여러 계열은 정해진 순서의 색.
+// 모든 차트에 풍선 도움말과 '표로 보기'가 있다. 세로축은 하나만 쓴다.
+import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { KeyboardEvent, PointerEvent, ReactNode, RefObject } from 'react';
+import type { ResultColumn } from '../../core/api/contract.ts';
+import { dec, int, pct, show, won, wonShort } from '../../core/format.ts';
+import type { ChartSpec, Level, ResultSet, ValueFormat } from '../../core/types.ts';
+import { cx } from './basic.tsx';
+import { Icon } from './icon.tsx';
+import { DataGrid } from './table.tsx';
+
+export const SERIES = ['var(--c1)', 'var(--c2)', 'var(--c3)', 'var(--c4)', 'var(--c5)', 'var(--c6)', 'var(--c7)', 'var(--c8)'];
+export const PENCIL = 'var(--pencil)';
+export const LEVEL_COLOR: Record<Level, string> = { 0: 'var(--l0)', 1: 'var(--l1)', 2: 'var(--l2)', 3: 'var(--l3)' };
+
+export interface Series { name: string; values: (number | null)[]; color?: string }
+/** 기준선. 이름과 숫자를 함께 적는다 */
+export interface RefLine { label: string; value: number }
+
+const axisText = (v: number, f?: ValueFormat): string => (f === 'krw' ? wonShort(v) : f === 'pct' ? pct(v) : Math.abs(v) >= 1_0000 ? wonShort(v) : dec(v, 2));
+/** 풍선과 표에 쓰는 정확한 값 */
+export const fullText = (v: number | null | undefined, f?: ValueFormat): string => (v == null ? '-' : f === 'krw' ? won(v) : f === 'days' ? `${dec(v)}일` : f ? show(v, f) : dec(v, 2));
+
+/** '2026-11' → '11월'(첫 칸과 1월에는 연도도), '2026-12-22' → '12/22' */
+export function tickText(s: string, i: number): string {
+  if (/^\d{4}-\d{2}$/.test(s)) return i === 0 || s.endsWith('-01') ? `${s.slice(2, 4)}년 ${+s.slice(5)}월` : `${+s.slice(5)}월`;
+  if (/^\d{4}-\d{2}-\d{2}/.test(s)) return `${+s.slice(5, 7)}/${+s.slice(8, 10)}`;
+  return s;
+}
+const headText = (s: string): string => (/^\d{4}-\d{2}$/.test(s) ? `${s.slice(0, 4)}년 ${+s.slice(5)}월` : /^\d{4}-\d{2}-\d{2}/.test(s) ? `${s.slice(0, 4)}년 ${+s.slice(5, 7)}월 ${+s.slice(8, 10)}일` : s);
+
+export function niceTicks(min: number, max: number, n = 4): number[] {
+  if (!(max > min)) max = min + 1;
+  const raw = (max - min) / n;
+  const p = 10 ** Math.floor(Math.log10(raw));
+  const step = ([1, 2, 2.5, 5, 10].find((m) => m * p >= raw) ?? 10) * p;
+  const out: number[] = [];
+  for (let v = Math.floor(min / step) * step; v <= max + step * 0.999; v += step) { out.push(Math.abs(v) < step / 1e6 ? 0 : +v.toPrecision(12)); if (v >= max) break; }
+  return out;
+}
+export function useWidth(ref: RefObject<HTMLElement | null>, first = 640): number {
+  const [w, setW] = useState(first);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const read = () => { const x = Math.round(el.clientWidth); if (x > 0) setW(x); };
+    read();
+    const o = new ResizeObserver(read);
+    o.observe(el);
+    return () => o.disconnect();
+  }, [ref]);
+  return w;
+}
+// 글자 폭 어림: 한글은 한 글자가 크기만큼, 숫자와 영문은 절반 남짓
+const textW = (s: string, size = 12): number => [...s].reduce((a, c) => a + (c.charCodeAt(0) > 0x2e80 ? size : size * 0.58), 0);
+
+interface PlotProps {
+  /** 무엇을 그린 차트인지 한 문장(읽어 주는 프로그램과 표의 이름) */
+  title: string;
+  labels: string[];
+  series: Series[];
+  format?: ValueFormat;
+  height?: number;
+  refs?: RefLine[];
+  /** 누르면 그 칸의 번호를 준다 */
+  onPick?: (i: number) => void;
+  /** 풍선에 덧붙일 한 줄 */
+  note?: (i: number) => string | null;
+  /** 아직 끝나지 않은 마지막 칸(이번 달)을 흐리게 */
+  partial?: boolean;
+}
+interface Geo { x: (i: number) => number; band: number; y: (v: number) => number; y0: number; hover: number | null; colors: string[] }
+
+function Plot({ title, labels, series, format, height = 220, refs = [], onPick, note, line, stacked, draw }: PlotProps & { line?: boolean; stacked?: boolean; draw: (g: Geo) => ReactNode }) {
+  const box = useRef<HTMLDivElement>(null);
+  const w = useWidth(box);
+  const [hover, setHover] = useState<number | null>(null);
+  const [table, setTable] = useState(false);
+  const tipId = useId();
+  const colors = series.map((s, i) => s.color ?? (series.length === 1 ? PENCIL : SERIES[i % SERIES.length]));
+
+  const sums = stacked ? labels.map((_, i) => series.reduce((a, s) => a + (s.values[i] ?? 0), 0)) : series.flatMap((s) => s.values.filter((v): v is number => v != null));
+  const top = Math.max(0, ...sums);
+  // 자료보다 훨씬 높은 기준선까지 담으면 자료가 바닥에 눌린다. 그럴 때 기준선은 풍선과 표에만 적는다
+  const shownRefs = refs.filter((r) => top === 0 || r.value <= top * 2.2);
+  const ticks = niceTicks(Math.min(0, ...sums), Math.max(top, ...shownRefs.map((r) => r.value)) || 1, height < 170 ? 3 : 4);
+  const [lo, hi] = [ticks[0], ticks[ticks.length - 1]];
+  const left = Math.min(72, Math.max(24, ...ticks.map((t) => textW(axisText(t, format)) + 10)));
+  const [mt, mb, mr] = [16, 24, 10];
+  const [iw, ih] = [Math.max(40, w - left - mr), height - mt - mb];
+  const band = iw / Math.max(1, labels.length);
+  const x = (i: number) => left + band * (i + 0.5);
+  const y = (v: number) => mt + ih * (1 - (v - lo) / (hi - lo));
+  const texts = labels.map(tickText);
+  const every = Math.max(1, Math.ceil((Math.max(...texts.map((t) => textW(t)), 10) + 10) / band));
+  // 마지막 칸에서 거꾸로 세어 가장 최근 이름이 늘 보이게 한다
+  const showTick = (i: number) => (labels.length - 1 - i) % every === 0;
+
+  const pick = (e: PointerEvent<SVGElement>) => { const r = e.currentTarget.getBoundingClientRect(); const i = Math.floor((e.clientX - r.left) / band); setHover(i >= 0 && i < labels.length ? i : null); };
+  const key = (e: KeyboardEvent) => {
+    const d = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+    if (d) { e.preventDefault(); setHover((h) => Math.min(labels.length - 1, Math.max(0, h == null ? (d === 1 ? 0 : labels.length - 1) : h + d))); }
+    if (e.key === 'Enter' && hover != null) onPick?.(hover);
+    if (e.key === 'Escape') setHover(null);
+  };
+  const g: Geo = { x, band, y, y0: y(Math.max(lo, 0)), hover, colors };
+  let lastLabel = -99;
+  return (
+    <div className="chart" ref={box}>
+      <div className="chart-bar">
+        {series.length > 1 && <ul className="legend">{series.map((s, i) => <li key={s.name}><i className={line ? 'key-line' : 'key-box'} style={{ background: colors[i] }} />{s.name}</li>)}</ul>}
+        <button type="button" className="chart-table" aria-pressed={table} onClick={() => setTable((v) => !v)}><Icon name={table ? 'chart' : 'table'} size={15} />{table ? '차트로 보기' : '표로 보기'}</button>
+      </div>
+      {table ? (
+        <div className="table-wrap" style={{ maxHeight: height + 40 }} tabIndex={0}>
+          <table className="table table-dense" aria-label={title}>
+            <thead><tr><th>구분</th>{series.map((s) => <th key={s.name} className="r">{s.name}</th>)}</tr></thead>
+            <tbody>{labels.map((l, i) => <tr key={i}><td>{headText(l)}</td>{series.map((s) => <td key={s.name} className="r">{fullText(s.values[i], format)}</td>)}</tr>)}{refs.map((r) => <tr key={r.label} className="ref"><td>기준: {r.label}</td>{series.map((s, k) => <td key={s.name} className="r">{k === 0 ? fullText(r.value, format) : ''}</td>)}</tr>)}</tbody>
+          </table>
+        </div>
+      ) : (
+        <div className="chart-plot" style={{ height }}>
+          <svg width={w} height={height} role="img" aria-label={`${title}. 화살표 키로 값을 하나씩 볼 수 있습니다.`} aria-describedby={tipId} tabIndex={0} onKeyDown={key} onBlur={() => setHover(null)}>
+            {ticks.map((t) => <g key={t}><line x1={left} x2={w - mr} y1={y(t)} y2={y(t)} className={t === 0 ? 'axis' : 'gridline'} /><text x={left - 7} y={y(t) + 4} textAnchor="end">{axisText(t, format)}</text></g>)}
+            {labels.map((l, i) => showTick(i) && <text key={i} x={x(i)} y={height - 6} textAnchor={i === labels.length - 1 && band < 30 ? 'end' : 'middle'} dx={i === labels.length - 1 && band < 30 ? band / 2 : 0}>{texts[i]}</text>)}
+            {!line && draw(g)}
+            {[...shownRefs].sort((a, b) => b.value - a.value).map((r) => {
+              const at = y(r.value);
+              // 기준선 이름이 서로 겹치면 아래쪽 것은 선 아래에 적는다
+              const below = at - lastLabel < 15;
+              lastLabel = at;
+              return <g key={r.label} className="refline"><line x1={left} x2={w - mr} y1={at} y2={at} /><text x={w - mr} y={below ? at + 13 : at - 5} textAnchor="end">{r.label} {axisText(r.value, format)}</text></g>;
+            })}
+            {line && draw(g)}
+            {hover != null && line && <line className="cross" x1={x(hover)} x2={x(hover)} y1={mt} y2={mt + ih} />}
+            <rect x={left} y={mt} width={iw} height={ih + mb} fill="transparent" style={{ cursor: onPick ? 'pointer' : undefined }} onPointerMove={pick} onPointerDown={pick} onPointerLeave={() => setHover(null)} onClick={() => { if (hover != null) onPick?.(hover); }} />
+          </svg>
+          <div id={tipId} aria-live="polite">
+            {hover != null && (
+              <Tip x={x(hover)} width={w} title={headText(labels[hover])}>
+                {series.map((s, i) => <p key={s.name}><i style={{ background: colors[i] }} /><b>{fullText(s.values[hover], format)}</b>{series.length > 1 && s.name}</p>)}
+                {stacked && series.length > 1 && <p><i /><b>{fullText(sums[hover], format)}</b>합계</p>}
+                {refs.filter((r) => !shownRefs.includes(r)).map((r) => <p key={r.label}><i /><b>{fullText(r.value, format)}</b>{r.label} 기준</p>)}
+                {note?.(hover) && <small>{note(hover)}</small>}
+              </Tip>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+function Tip({ x, width, title, children, y = 0 }: { x: number; width: number; title: string; children: ReactNode; y?: number }) {
+  return <div className="tip" style={{ top: y, ...(x > width / 2 ? { right: width - x + 12 } : { left: x + 12 }) }}><strong>{title}</strong>{children}</div>;
+}
+/** 위쪽 모서리만 둥근 막대 */
+const barPath = (x: number, y: number, w: number, h: number, r: number): string => { const k = Math.min(r, w / 2, h); return `M${x} ${y + h}V${y + k}q0 ${-k} ${k} ${-k}h${w - 2 * k}q${k} 0 ${k} ${k}V${y + h}z`; };
+
+export function Columns({ stacked, ...p }: PlotProps & { stacked?: boolean }) {
+  return (
+    <Plot {...p} stacked={stacked} draw={({ x, band, y, y0, hover, colors }) => p.labels.map((l, i) => {
+      const n = stacked ? 1 : p.series.length;
+      const bw = Math.max(2, Math.min(24, (band - 6) / n - (n > 1 ? 2 : 0)));
+      const start = x(i) - (bw * n + 2 * (n - 1)) / 2;
+      const last = p.partial && i === p.labels.length - 1;
+      let acc = 0;
+      const tops = p.series.map((s, k) => ((s.values[i] ?? 0) > 0 ? k : -1));
+      const cap = Math.max(...tops);
+      return (
+        <g key={`${l}${i}`} opacity={hover == null || hover === i ? 1 : 0.55}>
+          {p.series.map((s, k) => {
+            const v = s.values[i];
+            if (!v) return null;
+            if (!stacked) { const h = Math.abs(y(v) - y0); return <path key={s.name} d={v >= 0 ? barPath(start + k * (bw + 2), y(v), bw, h, 4) : `M${start + k * (bw + 2)} ${y0}h${bw}v${h}h${-bw}z`} fill={colors[k]} fillOpacity={last ? 0.5 : 1} />; }
+            const [a, b] = [y(acc), y(acc + v)];
+            const gap = acc > 0 ? 2 : 0; // 쌓은 조각 사이를 바탕색으로 뗀다
+            acc += v;
+            const h = Math.max(1, a - b - gap);
+            return k === cap ? <path key={s.name} d={barPath(start, b, bw, h, 4)} fill={colors[k]} fillOpacity={last ? 0.5 : 1} /> : <rect key={s.name} x={start} y={b} width={bw} height={h} fill={colors[k]} fillOpacity={last ? 0.5 : 1} />;
+          })}
+        </g>
+      );
+    })} />
+  );
+}
+
+export function Lines({ area, ...p }: PlotProps & { area?: boolean }) {
+  return (
+    <Plot {...p} line draw={({ x, y, y0, hover, colors }) => p.series.map((s, k) => {
+      const segs: { i: number; v: number }[][] = [[]];
+      s.values.forEach((v, i) => { if (v == null) segs.push([]); else segs[segs.length - 1].push({ i, v }); });
+      const all = segs.flat();
+      const end = all[all.length - 1];
+      const d = (pts: { i: number; v: number }[]) => pts.map((q, n) => `${n ? 'L' : 'M'}${x(q.i).toFixed(1)} ${y(q.v).toFixed(1)}`).join('');
+      return (
+        <g key={s.name}>
+          {area && p.series.length === 1 && segs.filter((q) => q.length > 1).map((q, n) => <path key={n} d={`${d(q)}L${x(q[q.length - 1].i)} ${y0}L${x(q[0].i)} ${y0}z`} fill={colors[k]} opacity={0.1} />)}
+          {segs.filter((q) => q.length).map((q, n) => (q.length === 1 ? <circle key={n} cx={x(q[0].i)} cy={y(q[0].v)} r={3} fill={colors[k]} /> : <path key={n} d={d(q)} fill="none" stroke={colors[k]} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />))}
+          {end && hover == null && <circle className="dot" cx={x(end.i)} cy={y(end.v)} r={4.5} fill={colors[k]} />}
+          {hover != null && s.values[hover] != null && <circle className="dot" cx={x(hover)} cy={y(s.values[hover]!)} r={5} fill={colors[k]} />}
+        </g>
+      );
+    })} />
+  );
+}
+
+export interface HBarRow { key: string; label: ReactNode; value: number; /** 이 가운데 예외인 몫(빨간 막대) */ flagged?: number; sub?: ReactNode; onClick?: () => void; title?: string }
+/** 가로 막대 순위. 값은 막대 끝에 적는다 */
+export function HBars({ rows, format, label, color = PENCIL, max }: { rows: HBarRow[]; format?: ValueFormat; label: string; color?: string; max?: number }) {
+  const top = max ?? Math.max(1e-9, ...rows.map((r) => Math.abs(r.value)));
+  return (
+    <ul className="hbars" aria-label={label}>
+      {rows.map((r) => {
+        const bad = Math.min(r.flagged ?? 0, r.value);
+        const inner = (
+          <>
+            <span className="hb-label">{r.label}{r.sub && <small>{r.sub}</small>}</span>
+            <span className="hb-track"><span className="hb-fill" style={{ width: `${Math.max(0.5, (Math.abs(r.value) / top) * 100)}%` }}>{bad > 0 && <i style={{ flexGrow: bad, background: 'var(--l3)' }} />}{r.value - bad > 0 && <i style={{ flexGrow: r.value - bad, background: color }} />}</span></span>
+            <span className="hb-value">{fullText(r.value, format)}</span>
+          </>
+        );
+        return <li key={r.key} title={r.title}>{r.onClick ? <button type="button" onClick={r.onClick}>{inner}</button> : <div>{inner}</div>}</li>;
+      })}
+    </ul>
+  );
+}
+
+/** 표 안의 작은 추이. 끝점 색이 지금 단계다 */
+export function Spark({ values, level = 0, limit, width = 92, height = 26, label }: { values: (number | null)[]; level?: Level; limit?: number | null; width?: number; height?: number; label?: string }) {
+  const nums = values.filter((v): v is number => v != null);
+  if (nums.length < 2) return <span className="spark-none">자료 부족</span>;
+  const hi = Math.max(...nums, limit != null && limit <= Math.max(...nums) * 2 ? limit : 0) || 1;
+  const lo = Math.min(0, ...nums);
+  const x = (i: number) => 3 + (i * (width - 9)) / Math.max(1, values.length - 1);
+  const y = (v: number) => height - 4 - ((v - lo) / (hi - lo || 1)) * (height - 8);
+  let pen = false;
+  const d = values.map((v, i) => { if (v == null) { pen = false; return ''; } const c = pen ? 'L' : 'M'; pen = true; return `${c}${x(i).toFixed(1)} ${y(v).toFixed(1)}`; }).join('');
+  const li = values.reduce<number>((a, v, i) => (v != null ? i : a), 0);
+  return (
+    <svg className="spark" width={width} height={height} viewBox={`0 0 ${width} ${height}`} role="img" aria-label={label ?? `추이, 최근 값 ${dec(nums[nums.length - 1], 1)}`}>
+      {limit != null && limit <= hi && limit >= lo && <line x1={0} x2={width} y1={y(limit)} y2={y(limit)} className="spark-limit" />}
+      <path d={d} fill="none" stroke="var(--pencil)" strokeWidth={1.6} strokeLinejoin="round" strokeLinecap="round" />
+      <circle className="dot" cx={x(li)} cy={y(values[li]!)} r={3.6} fill={level ? LEVEL_COLOR[level] : 'var(--pencil)'} />
+    </svg>
+  );
+}
+
+/** 칸 색으로 크기를 보이는 표(요일×시간 등). 한 가지 색의 짙기만 쓴다 */
+export function HeatGrid({ rows, cols, values, format, label, onPick, mark, cell = 26 }: { rows: string[]; cols: string[]; values: (number | null)[][]; format?: ValueFormat; label: string; onPick?: (r: number, c: number) => void; /** 예외가 있는 칸에 빨간 점을 찍는다 */ mark?: (r: number, c: number) => number; cell?: number }) {
+  const flat = values.flat().filter((v): v is number => v != null && v > 0).sort((a, b) => a - b);
+  // 큰 값 하나가 나머지를 모두 옅게 만들지 않도록 순위로 단계를 나눈다
+  const cuts = [0.2, 0.4, 0.6, 0.8].map((q) => flat[Math.floor(q * (flat.length - 1))] ?? 0);
+  const step = (v: number | null) => (!v || v <= 0 ? 0 : 1 + cuts.filter((c) => v > c).length);
+  const [tip, setTip] = useState<{ r: number; c: number; x: number; y: number } | null>(null);
+  const box = useRef<HTMLDivElement>(null);
+  const w = useWidth(box);
+  const every = Math.ceil((Math.max(...cols.map((c) => textW(c, 11))) + 4) / Math.max(1, (w - 60) / cols.length));
+  const over = (r: number, c: number, el: HTMLElement) => { const [a, b] = [el.getBoundingClientRect(), box.current!.getBoundingClientRect()]; setTip({ r, c, x: a.left - b.left + a.width / 2, y: a.bottom - b.top + 4 }); };
+  return (
+    <div className="heatgrid-box" ref={box} onPointerLeave={() => setTip(null)}>
+      <table className="heatgrid" aria-label={label}>
+        <thead><tr><td />{cols.map((c, i) => <th key={c + i} scope="col">{i % every === 0 ? c : ''}</th>)}</tr></thead>
+        <tbody>{rows.map((r, ri) => (
+          <tr key={r + ri}><th scope="row">{r}</th>{cols.map((c, ci) => {
+            const v = values[ri]?.[ci] ?? null;
+            const m = mark?.(ri, ci) ?? 0;
+            return <td key={ci}><button type="button" tabIndex={onPick ? 0 : -1} className={`q${step(v)}`} style={{ height: cell }} aria-label={`${r} ${c} ${fullText(v, format)}${m ? `, 예외 ${m}건` : ''}`} onPointerEnter={(e) => over(ri, ci, e.currentTarget)} onFocus={(e) => over(ri, ci, e.currentTarget)} onBlur={() => setTip(null)} onClick={() => onPick?.(ri, ci)}>{m > 0 && <i />}</button></td>;
+          })}</tr>
+        ))}</tbody>
+      </table>
+      {tip && <Tip x={tip.x} y={tip.y} width={w} title={`${rows[tip.r]} ${cols[tip.c]}`}><p><b>{fullText(values[tip.r]?.[tip.c], format)}</b></p>{(mark?.(tip.r, tip.c) ?? 0) > 0 && <p><i style={{ background: 'var(--l3)' }} /><b>{mark?.(tip.r, tip.c)}건</b>예외</p>}</Tip>}
+    </div>
+  );
+}
+
+export interface Dot { key: string; name: string; x: number; y: number; hot?: boolean }
+/** 두 값의 관계. 가까운 점을 잡아 풍선을 띄운다 */
+export function Scatter({ dots, xLabel, yLabel, xFormat, yFormat, title, height = 300, onPick }: { dots: Dot[]; xLabel: string; yLabel: string; xFormat?: ValueFormat; yFormat?: ValueFormat; title: string; height?: number; onPick?: (d: Dot) => void }) {
+  const box = useRef<HTMLDivElement>(null);
+  const w = useWidth(box);
+  const [on, setOn] = useState<Dot | null>(null);
+  const xt = niceTicks(Math.min(0, ...dots.map((d) => d.x)), Math.max(...dots.map((d) => d.x), 0) || 1, 5);
+  const yt = niceTicks(Math.min(0, ...dots.map((d) => d.y)), Math.max(...dots.map((d) => d.y), 0) || 1, 4);
+  const left = Math.max(30, ...yt.map((t) => textW(axisText(t, yFormat)) + 10));
+  const [mt, mb, mr] = [24, 40, 14];
+  const X = (v: number) => left + ((v - xt[0]) / (xt[xt.length - 1] - xt[0])) * (w - left - mr);
+  const Y = (v: number) => mt + (height - mt - mb) * (1 - (v - yt[0]) / (yt[yt.length - 1] - yt[0]));
+  const near = (e: PointerEvent<SVGElement>) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    let best: Dot | null = null;
+    let bd = 34 ** 2;
+    for (const d of dots) { const q = (X(d.x) - (e.clientX - r.left)) ** 2 + (Y(d.y) - (e.clientY - r.top)) ** 2; if (q < bd) { bd = q; best = d; } }
+    setOn(best);
+  };
+  return (
+    <div className="chart" ref={box}><div className="chart-plot" style={{ height }}>
+      <svg width={w} height={height} role="img" aria-label={title} onPointerMove={near} onPointerLeave={() => setOn(null)} onClick={() => { if (on) onPick?.(on); }}>
+        {yt.map((t) => <g key={t}><line x1={left} x2={w - mr} y1={Y(t)} y2={Y(t)} className="gridline" /><text x={left - 7} y={Y(t) + 4} textAnchor="end">{axisText(t, yFormat)}</text></g>)}
+        {xt.map((t) => <text key={t} x={X(t)} y={height - 22} textAnchor="middle">{axisText(t, xFormat)}</text>)}
+        <text x={left} y={12}>{yLabel}</text><text x={w - mr} y={height - 5} textAnchor="end">{xLabel}</text>
+        {dots.map((d) => <circle key={d.key} className="dot" cx={X(d.x)} cy={Y(d.y)} r={on?.key === d.key ? 6 : 4.5} fill={d.hot ? 'var(--l3)' : PENCIL} />)}
+      </svg>
+      {on && <Tip x={X(on.x)} y={Math.max(0, Y(on.y) - 30)} width={w} title={on.name}><p><b>{fullText(on.x, xFormat)}</b>{xLabel}</p><p><b>{fullText(on.y, yFormat)}</b>{yLabel}</p></Tip>}
+    </div></div>
+  );
+}
+
+// ───────────── ChartSpec 그리기 ─────────────
+interface Shaped { labels: string[]; series: Series[]; format?: ValueFormat }
+/** 조회 결과를 차트가 쓸 모양으로 바꾼다. 계열이 8개를 넘으면 나머지는 '그 외'로 더한다 */
+export function shape(spec: ChartSpec, result: ResultSet, columns: ResultColumn[]): Shaped | null {
+  const at = (n?: string) => (n ? result.columns.indexOf(n) : -1);
+  const xi = at(spec.x) >= 0 ? at(spec.x) : 0;
+  const ys = (spec.y ?? []).map(at).filter((i) => i >= 0);
+  if (!ys.length) { const n = result.columns.findIndex((_, i) => i !== xi && result.rows.some((r) => typeof r[i] === 'number')); if (n < 0) return null; ys.push(n); }
+  const num = (v: unknown): number | null => (v == null || v === '' || !Number.isFinite(Number(v)) ? null : Number(v));
+  const format = spec.format ?? columns[ys[0]]?.format;
+  const si = at(spec.series);
+  if (si >= 0 && si !== xi) {
+    const labels = [...new Set(result.rows.map((r) => String(r[xi] ?? '-')))];
+    const total = new Map<string, number>();
+    for (const r of result.rows) total.set(String(r[si] ?? '-'), (total.get(String(r[si] ?? '-')) ?? 0) + Math.abs(num(r[ys[0]]) ?? 0));
+    const names = [...total].sort((a, b) => b[1] - a[1]).map(([k]) => k);
+    const keep = names.length > 8 ? names.slice(0, 7) : names;
+    const series: Series[] = keep.map((name) => ({ name, values: labels.map(() => null) }));
+    if (names.length > 8) series.push({ name: '그 외', values: labels.map(() => null), color: 'var(--mute)' });
+    const pos = new Map(labels.map((l, i) => [l, i]));
+    for (const r of result.rows) {
+      const s = series[keep.indexOf(String(r[si] ?? '-'))] ?? series[series.length - 1];
+      const i = pos.get(String(r[xi] ?? '-'))!;
+      const v = num(r[ys[0]]);
+      if (v != null) s.values[i] = (s.values[i] ?? 0) + v;
+    }
+    return { labels, series, format };
+  }
+  return { labels: result.rows.map((r) => String(r[xi] ?? '-')), series: ys.map((i) => ({ name: columns[i]?.label ?? result.columns[i], values: result.rows.map((r) => num(r[i])) })), format };
+}
+
+/** 저장된 차트 정의와 결과로 알맞은 차트를 그린다. 그릴 수 없으면 표로 보인다 */
+export function ChartView({ spec, result, columns, title, height = 240, refs }: { spec: ChartSpec; result: ResultSet; columns: ResultColumn[]; title: string; height?: number; refs?: RefLine[] }) {
+  const data = useMemo(() => (spec.type === 'table' ? null : shape(spec, result, columns)), [spec, result, columns]);
+  if (!result.rows.length) return <p className="none">조건에 맞는 자료가 없습니다.</p>;
+  if (spec.type === 'number' || (result.rows.length === 1 && data && spec.type !== 'table')) {
+    const row = result.rows[0];
+    const idx = (spec.y?.length ? spec.y.map((n) => result.columns.indexOf(n)) : result.columns.map((_, i) => i).filter((i) => typeof row[i] === 'number')).filter((i) => i >= 0).slice(0, 4);
+    if (idx.length) return <div className="figures">{idx.map((i) => <div key={i} className={cx(idx.length === 1 && 'figure-one')}><span>{columns[i]?.label ?? result.columns[i]}</span><strong>{typeof row[i] === 'number' ? fullText(row[i], columns[i]?.format ?? spec.format) : show(row[i], columns[i]?.format)}</strong></div>)}</div>;
+  }
+  if (!data || !data.labels.length) return <DataGrid result={result} columns={columns} label={title} maxHeight={height + 60} />;
+  const p = { title, labels: data.labels, series: data.series, format: data.format, height, refs };
+  if (spec.type === 'line') return <Lines {...p} area />;
+  if (spec.type === 'hbar' && data.series.length === 1) return <HBars label={title} format={data.format} rows={data.labels.slice(0, 20).map((l, i) => ({ key: `${i}`, label: l, value: data.series[0].values[i] ?? 0 }))} />;
+  if (spec.type === 'heat' && data.series.length > 1) return <HeatGrid label={title} rows={data.series.map((s) => s.name)} cols={data.labels.map(tickText)} values={data.series.map((s) => s.values)} format={data.format} />;
+  if (spec.type === 'scatter') {
+    const [xi, yi] = [result.columns.indexOf(spec.x ?? ''), result.columns.indexOf(spec.y?.[0] ?? '')];
+    const ni = result.columns.findIndex((_, i) => i !== xi && i !== yi && typeof result.rows[0][i] === 'string');
+    if (xi >= 0 && yi >= 0) return <Scatter title={title} height={height + 60} xLabel={columns[xi].label} yLabel={columns[yi].label} xFormat={columns[xi].format} yFormat={columns[yi].format} dots={result.rows.filter((r) => typeof r[xi] === 'number' && typeof r[yi] === 'number').map((r, i) => ({ key: `${i}`, name: ni >= 0 ? String(r[ni]) : int(i + 1), x: Number(r[xi]), y: Number(r[yi]) }))} />;
+  }
+  // 이름이 길거나 칸이 많으면 눕힌 막대가 읽기 쉽다
+  if (data.series.length === 1 && !/^\d{4}-/.test(data.labels[0]) && (data.labels.length > 14 || data.labels.some((l) => textW(l) > 90))) return <HBars label={title} format={data.format} rows={data.labels.slice(0, 20).map((l, i) => ({ key: `${i}`, label: l, value: data.series[0].values[i] ?? 0 }))} />;
+  return <Columns {...p} stacked={!!spec.series && data.series.length > 1} />;
+}

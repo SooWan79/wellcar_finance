@@ -1,4 +1,122 @@
-// 작성 예정
-import { router } from '../kit.ts';
+// 데이터 연결 화면의 경로
+import { z } from 'zod';
+import { allow, assertEntity, audit, myCodes, ndjson, readBody, router, scopeCodes } from '../kit.ts';
+import type { Ctx } from '../kit.ts';
+import type { ConnectorView, SyncEvent } from '../contract.ts';
+import { can } from '../../auth/permissions.ts';
+import { badRequest, notFound } from '../../context.ts';
+import { CONNECTOR_KINDS } from '../../connect/kinds.ts';
+import { TRANSFORM_LABEL } from '../../connect/transform.ts';
+import type { ConnectorKind, TableMapping, TransformName } from '../../connect/types.ts';
+import * as S from '../../services/connectors.ts';
 
 export const connectors = router();
+
+const kind = z.enum(CONNECTOR_KINDS.map((k) => k.kind) as [ConnectorKind, ...ConnectorKind[]]);
+const config = z.record(z.string(), z.union([z.string(), z.number(), z.boolean()]).optional());
+const secret = z.string().max(5000).nullish();
+const body = z.object({ entity_code: z.string(), name: z.string(), kind, config, secret, schedule: z.string().nullish() });
+
+const names = z.string().max(300);
+const filter = z.array(z.object({ column: names, values: z.array(z.string().max(300)).max(200) })).max(20).optional();
+const mapping: z.ZodType<TableMapping> = z.object({
+  target: names, source: names, mode: z.enum(['replace', 'append']), watermarkColumn: names.optional(), enabled: z.boolean(), origin: z.string().max(50).optional(), filter,
+  lookups: z.array(z.object({ source: names, as: names.optional(), on: z.record(names, names), sum: z.array(names).optional(), filter, required: z.boolean().optional() })).max(10).optional(),
+  columns: z.record(names, z.object({
+    from: z.array(names).max(10).optional(), value: z.union([z.string().max(500), z.number()]).nullish(), transform: z.enum(Object.keys(TRANSFORM_LABEL) as [TransformName, ...TransformName[]]).optional(),
+    codes: z.record(z.string().max(300), z.string().max(300)).optional(), confidence: z.number().optional(),
+  })),
+});
+
+/** 볼 수 없는 법인의 연결은 없는 것처럼 답한다 */
+function mine(c: Ctx, id: string): S.ConnectorRow {
+  const r = S.findConnector(c.get('ctx'), id);
+  if (!myCodes(c).includes(r.entity_code)) throw notFound('찾는 연결이 없습니다.');
+  return r;
+}
+const target = (c: Ctx): S.ConnectorRow => mine(c, c.req.param('id') ?? '');
+const show = (c: Ctx, r: S.ConnectorRow) => c.json(S.viewOf(c.get('ctx'), r, c.get('tree')));
+/** 접속 설정은 수집을 맡은 사람에게만 보낸다. 나머지는 상태만 알면 된다 */
+const visible = (c: Ctx, v: ConnectorView): ConnectorView => (can(c.get('user').role, 'connector.sync') ? v : { ...v, config: {}, endpoint: '' });
+/** 작업 기록에 남길 값. 비밀번호는 바꿨는지만 적는다 */
+const trace = (r: S.ConnectorRow, changed: boolean) => ({ 연결: r.id, 법인: r.entity_code, 종류: r.kind, 비밀번호: changed ? '바꿈' : '그대로', 예약: r.schedule });
+
+connectors.get('/', (c) => c.json({ items: S.listConnectors(c.get('ctx'), scopeCodes(c), c.get('tree')).map((v) => visible(c, v)), kinds: CONNECTOR_KINDS }));
+
+connectors.post('/', allow('connector.edit'), async (c) => {
+  const b = await readBody(c, body);
+  assertEntity(c, b.entity_code);
+  if (b.kind === 'file') throw badRequest('파일 연결은 파일을 올리면 만들어집니다.');
+  const r = S.createConnector(c.get('ctx'), b, c.get('user'));
+  audit(c, '연결 추가', r.name, trace(r, !!b.secret));
+  return show(c, r);
+});
+
+connectors.post('/test', allow('connector.edit'), async (c) => {
+  const b = await readBody(c, z.object({ id: z.string().nullish(), entity_code: z.string().optional(), kind, config, secret }));
+  if (b.entity_code) assertEntity(c, b.entity_code);
+  const r = await S.testConnection(c.get('ctx'), b, b.id ? mine(c, b.id) : null);
+  audit(c, '연결 시험', b.id ?? b.kind, { 결과: r.ok ? '성공' : '실패', 주소: String(b.config.host ?? b.config.url ?? '').slice(0, 200).replace(/\/\/[^/@]*@/, '//') });
+  return c.json(r);
+});
+
+connectors.post('/upload', allow('connector.edit'), async (c) => {
+  const b = await readBody(c, z.object({ entity_code: z.string(), name: z.string(), files: z.array(z.object({ name: z.string(), data: z.string() })) }));
+  assertEntity(c, b.entity_code);
+  const r = await S.uploadFiles(c.get('ctx'), b, c.get('user'));
+  audit(c, '파일 올리기', r.name, { 연결: r.id, 법인: r.entity_code, 파일: b.files.map((f) => f.name.slice(0, 200)) });
+  return show(c, r);
+});
+
+connectors.get('/:id', (c) => {
+  const d = S.detailOf(c.get('ctx'), target(c), c.get('tree'));
+  return c.json({ ...d, connector: visible(c, d.connector) });
+});
+
+connectors.put('/:id', allow('connector.edit'), async (c) => {
+  const old = target(c);
+  const b = await readBody(c, body);
+  const r = S.updateConnector(c.get('ctx'), old, b);
+  audit(c, '연결 수정', r.name, trace(r, !!b.secret));
+  return show(c, r);
+});
+
+connectors.delete('/:id', allow('connector.edit'), (c) => {
+  const r = target(c);
+  S.removeConnector(c.get('ctx'), r);
+  audit(c, '연결 삭제', r.name, { 연결: r.id, 법인: r.entity_code });
+  return c.json({ ok: true });
+});
+
+// 원천의 값 표본에는 계좌번호 같은 것이 있어 개인정보를 볼 수 있는 사람에게만 보낸다
+connectors.get('/:id/tables', allow('connector.sync'), async (c) => c.json(await S.sourceTables(c.get('ctx'), target(c))));
+connectors.get('/:id/columns', allow('connector.sync'), async (c) => {
+  const cols = await S.sourceColumns(c.get('ctx'), target(c), c.req.query('table') ?? '');
+  return c.json(can(c.get('user').role, 'pii') ? cols : cols.map(({ sample: _, ...x }) => x));
+});
+
+connectors.post('/:id/automap', allow('connector.edit'), async (c) => {
+  const r = target(c);
+  const b = await readBody(c, z.object({ tables: z.array(z.string()).max(1000).optional() }));
+  return c.json(await S.suggestMappings(c.get('ctx'), r, b.tables));
+});
+
+connectors.put('/:id/mappings', allow('connector.edit'), async (c) => {
+  const r = target(c);
+  const b = await readBody(c, z.object({ mappings: z.array(mapping).max(100) }));
+  S.saveMappings(c.get('ctx'), r, b.mappings);
+  audit(c, '매핑 저장', r.name, { 연결: r.id, 표: b.mappings.filter((m) => m.enabled).map((m) => m.target) });
+  return c.json(S.detailOf(c.get('ctx'), r, c.get('tree')));
+});
+
+connectors.post('/:id/preview', allow('connector.sync'), async (c) => {
+  const r = target(c);
+  const b = await readBody(c, z.object({ mapping }));
+  return c.json(await S.preview(c.get('ctx'), r, b.mapping, can(c.get('user').role, 'pii')));
+});
+
+connectors.post('/:id/sync', allow('connector.sync'), (c) => {
+  const r = target(c);
+  // 화면을 닫아도 수집은 끝까지 한다
+  return ndjson<SyncEvent>(c, async (send) => { await S.syncConnector(c.get('ctx'), r.id, { by: c.get('user'), ip: c.get('ip'), trigger: '직접 실행', send }); });
+});
