@@ -139,6 +139,14 @@ export function ioOf(g, id) {
   });
 }
 
+// 이 단위에서 검토할 데이터: 안에서 만들었거나, 만드는 곳이 따로 없는 것. 다른 업무가 만든 것은 그 업무에서 검토합니다.
+export function dataUnder(g, id) {
+  return g.memo(`data:${id}`, () => {
+    const io = ioOf(g, id), rows = new Map([...io.input, ...io.output, ...io.inner, ...io.shared].map((r) => [r.data.id, r]));
+    return [...rows.values()].filter((r) => r.made.length || !usesOf(g, r.data.id).makers.length).map((r) => r.data);
+  });
+}
+
 // ── 연결 업무 ─────────────────────────────────────────────
 
 // 바깥 단위 x를, 비교하기 좋게 id와 같은 단계까지 끌어올립니다.
@@ -198,10 +206,9 @@ export const issuesOf = (g, id, deep = false) => (deep ? underIds(g, id) : [id])
 export function progressOf(g, id) {
   return g.memo(`progress:${id || ''}`, () => {
     const units = id ? underIds(g, id).map((u) => g.node(u)) : g.all('Unit');
-    const datas = new Map();
-    if (id) { const io = ioOf(g, id); for (const r of [...io.input, ...io.output, ...io.inner, ...io.shared]) datas.set(r.data.id, r.data); } else for (const d of g.all('Data')) datas.set(d.id, d);
-    const count = { draft: 0, checked: 0, approved: 0, fix: 0, inferred: 0, total: 0, units: units.length, data: datas.size };
-    for (const n of [...units.filter((u) => u.level >= 4), ...datas.values()]) {
+    const datas = id ? dataUnder(g, id) : g.all('Data');
+    const count = { draft: 0, checked: 0, approved: 0, fix: 0, inferred: 0, total: 0, units: units.length, data: datas.length };
+    for (const n of [...units.filter((u) => u.level >= 4), ...datas]) {
       count[statusOf(g, n.id)]++;
       count.total++;
       if (n.inferred && n.status === 'draft') count.inferred++;

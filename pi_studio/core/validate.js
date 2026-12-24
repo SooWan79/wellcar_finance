@@ -2,7 +2,7 @@
 // 심각도: error = 승인할 수 없음, warn = 확인 필요, info = 참고
 import { GOALS } from './schema.js';
 import {
-  kidIds, kidsOf, isLeaf, underIds, parentOf, processOf, atLevel, orgOf, usesOf, isShared, itemsOf, norm, commentsOf, waiversOf, systemsOf,
+  kidIds, kidsOf, isLeaf, underIds, parentOf, processOf, atLevel, orgOf, usesOf, isShared, itemsOf, norm, commentsOf, waiversOf, systemsOf, dataUnder,
 } from './views.js';
 import { flowOf, siblingLinks, reaches } from './flow.js';
 
@@ -83,7 +83,7 @@ function scan(g) {
     // 목적별 필수 칸
     const missing = [];
     const any = (field) => underIds(g, u.id).some((x) => g.node(x)[field]);
-    if (u.level === 5) for (const f of ['effort', 'freq']) if (need.has(f) && !any(f)) missing.push(NEED_NAME[f]);
+    if (u.level === 5 && u.kind === 'work') for (const f of ['effort', 'freq']) if (need.has(f) && !any(f)) missing.push(NEED_NAME[f]);
     if (u.level === 6) {
       if (need.has('mode') && !any('mode')) missing.push(NEED_NAME.mode);
       if (need.has('system') && !systemsOf(g, u.id).length && u.mode !== '수작업') missing.push(NEED_NAME.system);
@@ -104,7 +104,9 @@ function scan(g) {
     const { makers, users, sharers } = usesOf(g, d.id);
     if (users.length && !makers.length && !d.isExternal) add('D1', d.id, `‘${n(g, users[0])}’에서 쓰는데 어디서 오는지 적혀 있지 않습니다.`);
     if (makers.length && !users.length && !sharers.length && !d.isFinal) add('D2', d.id, `‘${n(g, makers[0])}’에서 만들지만 받아 쓰는 곳이 없습니다.`);
-    const homes = new Set(makers.map((m) => atLevel(g, m, 5)?.id || m));
+    // 받아서 고쳐 돌려놓는 곳(Input이면서 Output)은 새로 만드는 곳으로 세지 않습니다
+    const homeOf = (u) => atLevel(g, u, 5)?.id || u, takes = new Set(users.map(homeOf));
+    const homes = new Set(makers.map(homeOf).filter((h) => !takes.has(h)));
     if (homes.size > 1) add('D4', d.id, `${homes.size}곳(${[...homes].slice(0, 3).map((h) => `‘${n(g, h)}’`).join(', ')})에서 만듭니다.`);
     const owner = g.outs(d.id, 'OWNED_BY').length > 0, stored = g.outs(d.id, 'STORED_IN').length > 0;
     if (isShared(g, d.id) && (!owner || !stored)) add('D5', d.id, `${[!owner && '책임 부서', !stored && '원본 위치'].filter(Boolean).join('와 ')}가 적혀 있지 않습니다.`);
@@ -170,11 +172,7 @@ export function check(g) {
 
 export function checkUnder(g, id) {
   if (!id) return check(g);
-  const ids = new Set(underIds(g, id));
-  for (const u of [...ids]) {
-    for (const e of [...g.outs(u, 'OUTPUT'), ...g.outs(u, 'SHARES')]) ids.add(e.to);
-    for (const e of g.ins(u, 'INPUT')) ids.add(e.from);
-  }
+  const ids = new Set([...underIds(g, id), ...dataUnder(g, id).map((d) => d.id)]);
   return check(g).filter((f) => ids.has(f.on));
 }
 

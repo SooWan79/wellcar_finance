@@ -99,3 +99,13 @@ test('펼친 단계에 따라 순서를 위아래로 옮겨 잇는다', () => {
   assert.deepEqual(f.edges.filter((e) => e.back).map((e) => e.label), ['반려']);
   assert.deepEqual(f.starts, [a]);
 });
+
+test('받아서 고쳐 돌려놓는 곳은 중복 생산으로 보지 않는다', () => {
+  const k = new Kit(), { g } = k, l3 = k.path('경영관리 > 경영기획 > 사업계획');
+  const [l4] = k.kids(l3, ['취합']), [a, b, c] = k.kids(l4, ['취합 파일 만들기', '단위 맞추기', '다른 팀이 따로 만들기']);
+  k.io(a, 'out', '취합 파일'); k.io(b, 'in', '취합 파일'); k.io(b, 'out', '취합 파일');
+  const d4 = () => check(g).filter((f) => f.rule === 'D4').map((f) => f.name);
+  assert.deepEqual(d4(), []);
+  k.io(c, 'out', '취합 파일');
+  assert.deepEqual(d4(), ['취합 파일']);
+});

@@ -2,7 +2,7 @@
 // 서버와 데모가 같은 명령을 실행합니다: run(graph, who, 이름, 인자) → { ops, label, result }
 import { Tx, GraphError } from './graph.js';
 import { LEVELS, GOALS, DATA_KINDS, UNIT_KINDS, COMMENT_KINDS, clean, NODES } from './schema.js';
-import { kidIds, kidsOf, parentOf, underIds, findByName, itemsOf, hasOpenFix, ancestorsOf, isLeaf, levelNames } from './views.js';
+import { kidIds, kidsOf, parentOf, underIds, findByName, itemsOf, hasOpenFix, ancestorsOf, isLeaf, levelNames, dataUnder } from './views.js';
 import { orderWritten, commonParent } from './flow.js';
 import { blockersOf } from './validate.js';
 
@@ -527,18 +527,15 @@ const COMMANDS = {
 
 const many = (w, ids) => (ids.length === 1 ? quote(w.g.node(ids[0])) : `${quote(w.g.node(ids[0]))} 외 ${ids.length - 1}건`);
 
-// 묶음으로 확인·승인할 때: 하위 단위와 거기서 쓰는 데이터까지 펼칩니다.
+// 묶음으로 확인·승인할 때: 하위 단위와 거기서 책임지는 데이터까지 펼칩니다.
 function spread(w, ids, deep) {
   if (!Array.isArray(ids) || !ids.length) fail('항목을 고르세요.');
   if (!deep) return [...new Set(ids)];
   const out = new Set();
   for (const id of ids) {
     if (!w.g.is(id, 'Unit')) { out.add(id); continue; }
-    for (const u of underIds(w.g, id)) {
-      out.add(u);
-      for (const e of [...w.g.outs(u, 'OUTPUT'), ...w.g.outs(u, 'SHARES')]) out.add(e.to);
-      for (const e of w.g.ins(u, 'INPUT')) out.add(e.from);
-    }
+    for (const u of underIds(w.g, id)) out.add(u);
+    for (const d of dataUnder(w.g, id)) out.add(d.id);
   }
   return [...out];
 }

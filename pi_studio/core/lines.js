@@ -199,14 +199,18 @@ export function applyLines(g, lines, { root, answers = [], keys = new Map(), who
 
 // 화살표가 일부만 적힌 묶음에서 빠진 순서를 채웁니다.
 // 마지막이 아닌데 앞으로 나가는 화살표가 없는 업무는 바로 다음 업무로 이어진다고 봅니다.
+// 다만 되돌아가는 화살표가 적힌 업무는, 다음 업무로 가는 다른 길이 있으면 되돌아가는 것으로 끝난 것입니다(미달 → 조정 → 다시 계산).
 function joinGaps(w, root) {
   const order = new Map(underIds(w.g, root).map((id, i) => [id, i]));
   for (const p of underIds(w.g, root)) {
     const kids = kidsOf(w.g, p).map((u) => u.id);
     if (kids.length < 2 || w.g.node(p).drawn || !siblingLinks(w.g, p).some((l) => !l.implied)) continue;
-    const gaps = kids.slice(0, -1).filter((k) => {
+    const gaps = kids.slice(0, -1).filter((k, i) => {
       const mine = new Set(underIds(w.g, k)), last = Math.max(...[...mine].map((u) => order.get(u)));
-      return ![...mine].some((u) => w.g.outs(u, 'NEXT').some((e) => !mine.has(e.to) && (order.get(e.to) ?? -1) > last));
+      const outs = [...mine].flatMap((u) => w.g.outs(u, 'NEXT').filter((e) => !mine.has(e.to)));
+      if (outs.some((e) => (order.get(e.to) ?? -1) > last)) return false;
+      const reached = underIds(w.g, kids[i + 1]).some((u) => w.g.ins(u, 'NEXT').some((e) => !underIds(w.g, kids[i + 1]).includes(e.from)));
+      return !(outs.length && reached && w.g.node(k).kind === 'work');
     });
     for (const k of gaps) w.tx.link('NEXT', k, kids[kids.indexOf(k) + 1], { label: '' });
     w.tx.set(p, { drawn: true });

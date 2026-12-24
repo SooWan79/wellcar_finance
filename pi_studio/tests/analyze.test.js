@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { Kit } from './helper.js';
+import { Kit, testNeo4j } from './helper.js';
 import { reachOf, pathBetween, processLinks, sharedRank, handoffs, loops, manualSpans, issueSpots, systemUse, around, CYPHER, EXAMPLES } from '../core/analyze.js';
 import { ladybugBackend } from '../server/store/ladybug.js';
 import { findByName, codeOf } from '../core/views.js';
@@ -12,12 +12,8 @@ import { Graph, Tx } from '../core/graph.js';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pi-analyze-'));
 after(() => fs.rmSync(tmp, { recursive: true, force: true }));
-// 저장소를 불러오는 일(await)은 시험을 등록하기 전에 끝내야 합니다.
 const backends = [['Ladybug', 'ladybug', async () => ladybugBackend(tmp)]];
-if (process.env.PI_TEST_NEO4J_URL) {
-  const { neo4jBackend } = await import('../server/store/neo4j.js');
-  backends.push(['Neo4j', 'neo4j', async () => neo4jBackend({ url: process.env.PI_TEST_NEO4J_URL, user: 'neo4j', password: process.env.PI_TEST_NEO4J_PASSWORD })]);
-}
+if (process.env.PI_TEST_NEO4J_URL) backends.push(['Neo4j', 'neo4j', testNeo4j]);
 
 const change = { seq: 1, at: '2026-12-24T09:00:00.000Z', author: '시험', role: 'consultant', label: '시험' };
 const names = (g, list) => list.map((x) => g.node(x).name);
@@ -93,7 +89,6 @@ function tangle(seed) {
 for (const [name, dialect, make] of backends) {
   test(`${name}: 분석 결과가 Cypher 질의와 같다`, async () => {
     const backend = await make();
-    for (const i of [0, 1, 2]) await backend.remove(`cmp${i}`); // Neo4j는 한 DB를 함께 쓰므로 앞선 시험이 남긴 것부터 비웁니다
     const asOps = (g) => { const { nodes, edges } = g.toJSON(); return [...nodes.map(({ id, t, ...v }) => ({ op: 'add', t, id, v })), ...edges.map(({ t, from, to, ...v }) => ({ op: 'link', t, from, to, ft: g.node(from).t, tt: g.node(to).t, v }))]; };
     for (const [i, make2] of [() => { const { g, plan, a, d, a1 } = company(); return { g, items: [...g.all('Data').map((x) => x.id), plan, a, d], two: [a1, d] }; }, () => tangle(7), () => tangle(42)].entries()) {
       const pid = `cmp${i}`;
@@ -111,7 +106,7 @@ for (const [name, dialect, make] of backends) {
       assert.deepEqual(sort((await rows(CYPHER.systems())).map((r) => [r.id, r.units])), sort(systemUse(g).map((r) => [r.system, r.units.length])));
       if (two) { const [r] = await rows(CYPHER.path(g, two, dialect)); assert.equal(r.steps, pathBetween(g, ...two).steps.length - 1); }
       for (const ex of EXAMPLES) await assert.doesNotReject(store.cypher(ex.text), ex.name);
-      assert.ok((await store.cypher(EXAMPLES[0].text)).columns.includes('태스크') || !i);
+      assert.deepEqual((await store.cypher(EXAMPLES[0].text)).columns, ['부서', '태스크'], '결과가 없어도 열 이름은 나온다');
       await store.close(); await backend.remove(pid);
       assert.ok(Graph.from(g.toJSON()));
     }

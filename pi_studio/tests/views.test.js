@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Kit, LEAD } from './helper.js';
-import { codeOf, shortCode, orgOf, ioOf, linksOf, isShared, pathOf, search, progressOf, levelCounts, findByName } from '../core/views.js';
+import { codeOf, shortCode, orgOf, ioOf, linksOf, isShared, pathOf, search, progressOf, levelCounts, findByName, dataUnder } from '../core/views.js';
 
 function two() {
   const k = new Kit();
@@ -78,6 +78,7 @@ test('진행 상태와 단계별 개수', () => {
   k.do(LEAD, 'review.check', { ids: [a] });
   const p = progressOf(g, plan);
   assert.equal(p.checked, 1);
-  assert.equal(p.total, 5 + 5); // L4 2 + L5 3, 데이터 5
+  assert.equal(p.total, 5 + 4); // L4 2 + L5 3, 데이터 4 (리스크 등급표는 만든 쪽인 리스크 센싱에서 검토)
+  assert.deepEqual(dataUnder(g, plan).map((d) => d.name).sort(), ['계획 지침', '사업계획서', '환경 전망', '환율 전망']);
   assert.deepEqual(levelCounts(g, plan).slice(3, 6), [1, 2, 3]);
 });

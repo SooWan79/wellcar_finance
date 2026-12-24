@@ -67,9 +67,8 @@ class Neo4jProject {
     const problem = readOnlyProblem(query);
     if (problem) throw new Error(problem);
     return this.read(async (tx) => {
-      const res = await tx.run(String(query), { pid: this.pid });
-      const columns = res.records[0]?.keys ?? [];
-      return { columns, rows: res.records.slice(0, limit).map((r) => columns.map((k) => tidy(r.get(k), this.neo4j))), more: res.records.length > limit };
+      const result = tx.run(String(query), { pid: this.pid }), columns = await result.keys(), { records } = await result;
+      return { columns, rows: records.slice(0, limit).map((r) => columns.map((k) => tidy(r.get(k), this.neo4j))), more: records.length > limit };
     }, { timeout: 8000 });
   }
 

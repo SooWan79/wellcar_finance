@@ -9,15 +9,13 @@ import { Graph, Tx } from '../core/graph.js';
 import { memoryBackend } from '../server/store/memory.js';
 import { ladybugBackend } from '../server/store/ladybug.js';
 import { readOnlyProblem, squash } from '../server/store/cypher.js';
+import { testNeo4j } from './helper.js';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pi-store-'));
 after(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
 const backends = [['메모리', async () => memoryBackend()], ['Ladybug', async () => ladybugBackend(tmp)]];
-if (process.env.PI_TEST_NEO4J_URL) {
-  const { neo4jBackend } = await import('../server/store/neo4j.js');
-  backends.push(['Neo4j', async () => neo4jBackend({ url: process.env.PI_TEST_NEO4J_URL, user: 'neo4j', password: process.env.PI_TEST_NEO4J_PASSWORD })]);
-}
+if (process.env.PI_TEST_NEO4J_URL) backends.push(['Neo4j', testNeo4j]);
 
 const shape = (g) => {
   const { nodes, edges } = g.toJSON();

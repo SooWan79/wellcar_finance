@@ -24,3 +24,11 @@ export class Kit {
   next(a, b, label) { this.do(LEAD, 'flow.link', { from: a, to: b, label }); }
   io(unit, dir, name, more = {}) { return this.do(LEAD, 'io.add', { unit, dir, name, ...more }).result.id; }
 }
+
+// 시험용 Neo4j. 한 DB를 함께 쓰므로, 중간에 멈춘 앞선 시험이 남긴 것부터 비웁니다.
+export async function testNeo4j() {
+  const { neo4jBackend } = await import('../server/store/neo4j.js');
+  const backend = await neo4jBackend({ url: process.env.PI_TEST_NEO4J_URL, user: 'neo4j', password: process.env.PI_TEST_NEO4J_PASSWORD });
+  for (const pid of ['p1', 'p2', 'p3', 'cmp0', 'cmp1', 'cmp2', 't']) await backend.remove(pid);
+  return backend;
+}

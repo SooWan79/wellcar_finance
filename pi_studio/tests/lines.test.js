@@ -154,3 +154,28 @@ test('텍스트로 넣기: 들여쓰기와 기호를 읽어 L7까지 만든다',
   assert.deepEqual(f.edges.filter((e) => e.back).map((e) => e.label).sort(), ['반려', '부적합']);
   assert.equal(f.starts.length, 1);
 });
+
+test('텍스트로 넣기: 근거 번호는 하위로 이어지고, 문제점 종류를 읽는다', () => {
+  const { g, l3, answers } = start();
+  const { lines, problems } = parseOutline(`계획 취합 | @경영기획팀 | [1,2]
+  제출본 접수 | <부문 제출본(메일) | !지연·대기: 제출이 늦어 매번 독촉함 | !양식 셀이 지워짐
+    첨부 내려받기
+    폴더에 저장 | []
+  정합성 점검 | [3]`);
+  assert.deepEqual(problems, []);
+  applyLines(g, lines, { root: l3, answers });
+  const ev = (n, t = 'Unit') => evidenceOf(g, findByName(g, t, n).id).map((a) => a.ord);
+  assert.deepEqual([ev('제출본 접수'), ev('첨부 내려받기'), ev('폴더에 저장'), ev('정합성 점검'), ev('부문 제출본', 'Data')], [[1, 2], [1, 2], [], [3], [1, 2]]);
+  assert.equal(findByName(g, 'Unit', '폴더에 저장').inferred, true);
+  assert.deepEqual(g.all('Issue').map((i) => [i.name, i.kind]), [['제출이 늦어 매번 독촉함', '지연·대기'], ['양식 셀이 지워짐', '']]);
+});
+
+test('되돌아가는 것으로 끝난 업무는 다음 업무로 억지로 잇지 않는다', () => {
+  const { g, l3, answers } = start();
+  applyLines(g, parseOutline(`손익 계산 | [1]
+목표에 맞는지 판단? | →달성: 회의 상정, 미달: 조정
+조정 | →: 손익 계산
+회의 상정`).lines, { root: l3, answers });
+  const f = flowOf(g, l3, 4), name = (x) => g.node(x).name;
+  assert.deepEqual(f.edges.map((e) => `${name(e.from)}>${name(e.to)}`).sort(), ['목표에 맞는지 판단>조정', '목표에 맞는지 판단>회의 상정', '손익 계산>목표에 맞는지 판단', '조정>손익 계산'].sort());
+});
