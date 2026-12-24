@@ -4,10 +4,11 @@
 // 통로는 두 가지입니다. 칸 사이의 세로 통로(V)와, 줄 사이의 가로 통로(H).
 // 같은 통로를 함께 쓰는 선은 서로 다른 차선에 놓고, 차선 수만큼 통로를 넓힙니다.
 import { columnsOf } from './flow.js';
+import { textWidth } from './text.js';
 
 export const SIZE = {
-  boxW: 172, boxH: 66, diamondW: 176, diamondH: 92, marker: 30,
-  lane: 104,       // 부서 이름 칸
+  boxW: 178, boxH: 74, diamondW: 178, diamondH: 100, marker: 24,
+  lane: 108,       // 부서 이름 칸
   gap: 36,         // 칸 사이 최소 간격
   row: 16,         // 줄 사이 최소 간격
   track: 10,       // 차선 간격
@@ -15,9 +16,10 @@ export const SIZE = {
 };
 
 const POSITIVE = /^(적합|정상|통과|승인|예|네|y|yes|ok|완료|확정|해당|이상 ?없음|충족)$/i;
-const textWidth = (s, size = 11.5) => [...String(s || '')].reduce((w, ch) => w + (ch.charCodeAt(0) > 0x2e7f ? size : size * 0.58), 0);
 
-// cells: [{ id, lane, kind: 'work'|'decision'|'start'|'end', below }]  (below = 상자 아래에 붙일 데이터 표시의 높이)
+// cells: [{ id, lane, kind: 'work'|'decision'|'start'|'end', below, room, phase }]
+// below: 상자 아래에 붙일 데이터 표시의 높이, room: 상자보다 넓게 잡아 둘 폭(시작·끝 표시 아래의 이름)
+// phase: 큰 단계의 차례 번호. 적어 두면 단계끼리 칸이 겹치지 않게 벌립니다.
 // edges: [{ from, to, label, back }]
 // lanes: 부서 순서(없으면 나온 차례대로)
 export function layout({ cells, edges, lanes }, size = SIZE) {
@@ -35,6 +37,7 @@ export function layout({ cells, edges, lanes }, size = SIZE) {
     const next = ahead.filter((e) => e.from === c.id).map((e) => col.get(e.to));
     if (next.length) col.set(c.id, Math.min(...next) - 1);
   }
+  spread(all, col, ahead, byId);
   const low = Math.min(...col.values());
   for (const c of all) c.col = col.get(c.id) - low;
   const cols = Math.max(...all.map((c) => c.col)) + 1;
@@ -129,7 +132,7 @@ export function layout({ cells, edges, lanes }, size = SIZE) {
   // 6) 실제 좌표
   const wide = (c) => (c.kind === 'decision' ? S.diamondW : c.kind === 'work' ? S.boxW : S.marker);
   const tall = (c) => (c.kind === 'decision' ? S.diamondH : c.kind === 'work' ? S.boxH : S.marker);
-  const colW = Array.from({ length: cols }, (_, x) => Math.max(S.marker, ...all.filter((c) => c.col === x).map(wide)));
+  const colW = Array.from({ length: cols }, (_, x) => Math.max(S.marker, ...all.filter((c) => c.col === x).map((c) => Math.max(wide(c), c.room || 0))));
   const vW = vLanes.map((n, x) => {
     const roomy = x > 0 && x < cols ? S.gap : 0;
     const label = Math.max(0, ...routes.filter((r) => r.out === 'R' && r.e.label && r.a.col + 1 === x).map((r) => textWidth(r.e.label) + 16 + (r.straight ? 0 : n * S.track)));
@@ -187,6 +190,18 @@ export function layout({ cells, edges, lanes }, size = SIZE) {
   });
 
   return { width, height, laneWidth: S.lane, boxes, lines, lanes: bands, columns: colX.map((cx, i) => ({ x: cx, w: colW[i] })) };
+}
+
+// 앞 단계의 상자가 모두 끝난 다음 칸부터 다음 단계를 놓습니다. 단계를 거슬러 가는 순서가 있으면 그대로 둡니다.
+function spread(cells, col, ahead, byId) {
+  if (cells.some((c) => c.phase == null) || ahead.some((e) => byId.get(e.from).phase > byId.get(e.to).phase)) return;
+  let shift = 0, edge = -Infinity;
+  for (const p of [...new Set(cells.map((c) => c.phase))].sort((a, b) => a - b)) {
+    const mine = cells.filter((c) => c.phase === p), first = Math.min(...mine.map((c) => col.get(c.id))) + shift;
+    if (first <= edge) shift += edge + 1 - first;
+    for (const c of mine) col.set(c.id, col.get(c.id) + shift);
+    edge = Math.max(edge, ...mine.map((c) => col.get(c.id)));
+  }
 }
 
 function forward(a, b, clear) {

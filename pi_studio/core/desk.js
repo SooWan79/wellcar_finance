@@ -40,7 +40,7 @@ export class Desk {
     if (!isQuick(kind) && !isLong(kind)) throw new GraphError(`알 수 없는 일입니다: ${kind}`);
     const { ops, seq, label = '', result, ...rest } = isQuick(kind) ? await QUICK[kind](this.studio, who, b) : await this.work(kind, who, b, on);
     this.after(who, kind);
-    return { label, ...rest, result: result ?? null, ...(since == null ? { seq: this.studio.seq } : this.since(since)) };
+    return { label, ...rest, did: label ? seq : 0, result: result ?? null, ...(since == null ? { seq: this.studio.seq } : this.since(since)) };
   }
 
   async work(kind, who, b, on) {

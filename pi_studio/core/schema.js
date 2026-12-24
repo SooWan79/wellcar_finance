@@ -7,12 +7,12 @@ export const NODES = {
   Meta: { name: S, client: S, goal: S, scope: S, levelNames: S, createdAt: S },
   Unit: {
     level: I, kind: S, name: S, detail: S, freq: S, effort: S, mode: S, rule: S,
-    status: S, inferred: B, author: S, updatedAt: S,
+    status: S, inferred: B, author: S, updatedAt: S, checkedBy: S, checkedAt: S, approvedBy: S, approvedAt: S,
     drawn: B, // 하위 업무의 순서를 화살표로 직접 적었는지(아니면 적힌 차례대로 이어진다고 봄)
   },
   Data: {
     name: S, kind: S, detail: S, items: S, isExternal: B, isFinal: B,
-    status: S, inferred: B, author: S, updatedAt: S,
+    status: S, inferred: B, author: S, updatedAt: S, checkedBy: S, checkedAt: S, approvedBy: S, approvedAt: S,
   },
   Org: { name: S, kind: S, detail: S },
   System: { name: S, kind: S, detail: S },

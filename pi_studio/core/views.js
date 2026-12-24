@@ -198,6 +198,12 @@ export const hasOpenFix = (g, id) => g.from(id, 'ON_ITEM').some((n) => n.t === '
 // 화면에 보일 상태. 풀리지 않은 수정 요청이 있으면 저장된 상태보다 먼저입니다.
 export const statusOf = (g, id) => (hasOpenFix(g, id) ? 'fix' : g.node(id)?.status || 'draft');
 
+// 하위까지 묶어서 본 상태. 안쪽에 덜 끝난 것이 하나라도 있으면 그것을 따릅니다(수정 요청 → 초안 → 현업 확인 → 승인).
+const ORDER = ['fix', 'draft', 'checked', 'approved'];
+export function rollOf(g, id) {
+  return g.memo(`roll:${id}`, () => ORDER[Math.min(...underIds(g, id).map((u) => ORDER.indexOf(statusOf(g, u))))] || 'draft');
+}
+
 export const interviewOf = (g, answerId) => g.from(answerId, 'ASKED')[0] || null;
 export const evidenceOf = (g, id) => g.to(id, 'EVIDENCE').sort((a, b) => a.ord - b.ord);
 export const issuesOf = (g, id, deep = false) => (deep ? underIds(g, id) : [id]).flatMap((u) => g.to(u, 'HAS_ISSUE').map((issue) => ({ issue, unit: g.node(u) })));

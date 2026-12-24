@@ -9,7 +9,7 @@ import { findByName } from '../../core/views.js';
 
 export const LEAD = { name: '이컨설턴트', role: 'consultant' };
 const AI = { name: 'AI', role: 'consultant' };
-const TIMES = ['createdAt', 'updatedAt', 'doneAt', 'askedAt', 'answeredAt'];
+const TIMES = ['createdAt', 'updatedAt', 'doneAt', 'askedAt', 'answeredAt', 'checkedAt', 'approvedAt'];
 
 export class Seeder {
   constructor(g, start) { this.g = g; this.start(start); this.log = []; }

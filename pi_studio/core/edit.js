@@ -13,6 +13,9 @@ const nameOf = (n) => n.name || n.title || '';
 const quote = (n) => `‘${nameOf(n).replace(/\s+/g, ' ').slice(0, 40)}’`;
 const eul = (n) => `${quote(n)}${josa(nameOf(n), '을', '를')}`;
 
+// 확인·승인을 풀 때 함께 지우는 것
+const REOPEN = { status: 'draft', checkedBy: '', checkedAt: '', approvedBy: '', approvedAt: '' };
+
 class Work {
   constructor(g, who) { this.g = g; this.who = who; this.tx = new Tx(g); this.now = new Date().toISOString(); }
 
@@ -25,7 +28,7 @@ class Work {
   touch(id) {
     const n = this.g.node(id), v = { author: this.who.name, updatedAt: this.now };
     if (n.status === 'approved' && !isLead(this.who)) fail('승인된 항목입니다. 고칠 내용이 있으면 수정 요청을 남겨 주세요.', 'locked');
-    if (n.status === 'approved' || (n.status === 'checked' && this.who.role !== 'sme')) v.status = 'draft';
+    if (n.status === 'approved' || (n.status === 'checked' && this.who.role !== 'sme')) Object.assign(v, REOPEN);
     if (this.who.role === 'sme' && n.inferred) v.inferred = false; // 현업이 직접 고쳤으면 더는 추정이 아님
     this.tx.set(id, v);
   }
@@ -129,7 +132,7 @@ class Work {
   adopt(d) {
     if (this.g.ins(d, 'OUTPUT').length !== 1) return;
     const n = this.g.node(d), reopen = n.status === 'approved' || (n.status === 'checked' && this.who.role !== 'sme');
-    this.tx.set(d, { isExternal: false, ...(reopen ? { status: 'draft' } : {}) });
+    this.tx.set(d, { isExternal: false, ...(reopen ? REOPEN : {}) });
   }
 
   comment(on, kind, body) {
@@ -411,7 +414,7 @@ const COMMANDS = {
         const n = w.item(id);
         if (n.status !== 'draft') continue;
         if (hasOpenFix(w.g, id)) { skipped.push({ id, why: '풀리지 않은 수정 요청이 있음' }); continue; }
-        w.tx.set(id, { status: 'checked' });
+        w.tx.set(id, { status: 'checked', checkedBy: w.who.name, checkedAt: w.now });
         done.push(id);
       }
       const by = w.who.role === 'sme' ? '' : ' (컨설턴트가 대신)';
@@ -430,14 +433,14 @@ const COMMANDS = {
         if (why) { skipped.push({ id, why }); continue; }
         done.push(id);
       }
-      for (const id of done) w.tx.set(id, { status: 'approved' });
+      for (const id of done) w.tx.set(id, { status: 'approved', approvedBy: w.who.name, approvedAt: w.now });
       return { label: done.length ? `${many(w, done)} 승인` : '', result: { done: done.length, skipped } };
     },
   },
   'review.reopen': {
     lead: true,
     run(w, { ids, deep = false }) {
-      const done = spread(w, ids, deep).filter((id) => w.tx.set(id, { status: 'draft' }));
+      const done = spread(w, ids, deep).filter((id) => w.tx.set(id, REOPEN));
       return { label: done.length ? `${many(w, done)} 다시 초안으로 돌림` : '', result: { done: done.length } };
     },
   },
