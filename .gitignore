@@ -6,3 +6,7 @@ wellcar.db-journal
 backups/
 .wellcar_secret_key
 demo/dist/
+# PI 프로세스 스튜디오
+pi_studio/node_modules/
+pi_studio/data/
+pi_studio/demo/dist/

@@ -1,0 +1,190 @@
+// 검증 규칙. 그래프를 훑어 끊긴 흐름, 출처 없는 Input, 담당자 누락 같은 문제를 찾습니다.
+// 심각도: error = 승인할 수 없음, warn = 확인 필요, info = 참고
+import { GOALS } from './schema.js';
+import {
+  kidIds, kidsOf, isLeaf, underIds, parentOf, processOf, atLevel, orgOf, usesOf, isShared, itemsOf, norm, commentsOf, waiversOf, systemsOf,
+} from './views.js';
+import { flowOf, siblingLinks, reaches } from './flow.js';
+
+const VAGUE = /^(기타|업무|처리|관리|진행|확인|검토|작업|준비|정리|등|기타\s*업무)$/;
+const n = (g, id) => g.node(id)?.name || '';
+
+// ask: 현업에게 되물을 때 쓰는 질문
+export const RULES = {
+  F1: { level: 'error', group: '흐름', title: '흐름이 끊긴 업무', fix: '앞이나 뒤 업무와 이어 주세요.', ask: (f) => `‘${f.name}’은(는) 어떤 일이 끝난 뒤에 시작하고, 끝나면 다음에 무엇을 하시나요?` },
+  F2: { level: 'error', group: '흐름', title: '갈래가 하나뿐인 판단', fix: '다른 결과가 나왔을 때 어디로 가는지 이어 주세요.', ask: (f) => `‘${f.name}’에서 통과하지 못하면 어떻게 하시나요? 누구에게 돌아가나요?` },
+  F3: { level: 'warn', group: '흐름', title: '조건이 적히지 않은 갈래', fix: '화살표에 ‘적합’, ‘반려’ 같은 조건을 적어 주세요.', ask: (f) => `‘${f.name}’의 결과는 어떤 경우들로 나뉘나요?` },
+  F4: { level: 'error', group: '흐름', title: '빠져나올 수 없는 되돌이', fix: '되돌이가 끝나고 다음으로 넘어가는 화살표를 이어 주세요.', ask: (f) => `‘${f.name}’ 부근에서 반복되는 일은 언제 끝나고 다음으로 넘어가나요?` },
+  R1: { level: 'error', group: '담당', title: '담당 부서가 없는 업무', fix: '이 업무를 맡은 부서를 정해 주세요.', ask: (f) => `‘${f.name}’은(는) 어느 부서의 누가 하시나요?` },
+  D1: { level: 'error', group: '데이터', title: '출처를 모르는 Input', fix: '이 데이터를 만드는 업무의 Output으로 잇거나, 외부 자료로 표시하세요.', ask: (f) => `‘${f.name}’은(는) 어디에서 받으시나요? 부서, 시스템, 외부 기관 가운데 어디인지 알려 주세요.` },
+  D2: { level: 'warn', group: '데이터', title: '쓰는 곳이 없는 Output', fix: '받아 쓰는 업무의 Input으로 잇거나, 최종 산출물로 표시하세요.', ask: (f) => `‘${f.name}’은(는) 완성한 뒤 누구에게 보내고, 어디에 쓰이나요?` },
+  D3: { level: 'warn', group: '데이터', title: '이름이 비슷한 데이터', fix: '같은 데이터라면 하나로 합치고, 다르다면 이름을 구별되게 바꿔 주세요.', ask: (f) => `${f.also.map((x) => `‘${x.name}’`).join(', ')}은(는) ‘${f.name}’과(와) 같은 자료인가요?` },
+  D4: { level: 'warn', group: '데이터', title: '여러 곳에서 만드는 데이터', fix: '원본을 만드는 곳이 어디인지 정해 주세요. 같은 내용을 두 번 입력하고 있을 수 있습니다.', ask: (f) => `‘${f.name}’은(는) 어느 쪽 것을 원본으로 보시나요?` },
+  D5: { level: 'warn', group: '데이터', title: '책임이 정해지지 않은 공유 데이터', fix: '책임 부서와 원본 위치를 정해 주세요.', ask: (f) => `여러 곳에서 함께 쓰는 ‘${f.name}’은(는) 어느 부서가 관리하고, 원본은 어디에 있나요?` },
+  D6: { level: 'warn', group: '데이터', title: 'Input·Output이 없는 태스크', fix: '무엇을 보고 무엇을 만드는 일인지 적어 주세요.', ask: (f) => `‘${f.name}’을(를) 할 때 무엇을 보고, 끝나면 무엇이 만들어지나요?` },
+  D7: { level: 'warn', group: '데이터', title: '만들어지기 전에 쓰는 데이터', fix: '업무 순서가 맞는지, 지난번 자료를 쓰는 것인지 확인하세요.', ask: (f) => `‘${f.name}’은(는) 이번에 만든 것을 쓰시나요, 지난번 것을 쓰시나요?` },
+  S1: { level: 'warn', group: '분해', title: '이름이 같은 업무', fix: '같은 일이면 하나로 합치고, 다르면 이름을 구별해 주세요.', ask: null },
+  S2: { level: 'info', group: '분해', title: '하위가 하나뿐인 업무', fix: '더 나눌 일이 있는지 보거나 한 단계를 줄이세요.', ask: (f) => `‘${f.name}’ 안에서 하는 일을 순서대로 조금 더 나눠 말씀해 주시겠어요?` },
+  S3: { level: 'warn', group: '분해', title: '스텝(L7)까지 나누지 않은 업무', fix: '화면을 열고, 붙여 넣고, 판단하는 수준까지 나눠 주세요.', ask: (f) => `‘${f.name}’을(를) 처음부터 끝까지 어떤 순서로 하시나요? 여는 파일이나 화면까지 말씀해 주세요.` },
+  S4: { level: 'info', group: '분해', title: '하위가 너무 많은 업무', fix: '아홉 개가 넘으면 중간 묶음을 두는 편이 읽기 쉽습니다.', ask: null },
+  S5: { level: 'warn', group: '분해', title: '뜻이 넓은 업무 이름', fix: '‘무엇을 어떻게 한다’가 드러나는 이름으로 바꿔 주세요.', ask: (f) => `‘${f.name}’은(는) 구체적으로 무엇을 하는 일인가요?` },
+  N1: { level: 'warn', group: '목적', title: '목적에 필요한 칸이 빈 업무', fix: '프로젝트 목적에 꼭 필요한 정보입니다. 현업에게 확인해 채워 주세요.', ask: (f) => `‘${f.name}’의 ${f.missing.join(', ')}을(를) 알려 주세요.` },
+  N2: { level: 'warn', group: '목적', title: '목적에 필요한 칸이 빈 데이터', fix: '프로젝트 목적에 꼭 필요한 정보입니다. 현업에게 확인해 채워 주세요.', ask: (f) => `‘${f.name}’의 ${f.missing.join(', ')}을(를) 알려 주세요.` },
+  E1: { level: 'warn', group: '근거', title: '확인하지 않은 AI 추정', fix: '인터뷰에 나오지 않은 내용입니다. 맞는지 확인하거나 고쳐 주세요.', ask: (f) => `‘${f.name}’은(는) 말씀 중에 직접 나오지 않아 추정한 내용입니다. 실제로 이렇게 하시나요?` },
+  E2: { level: 'error', group: '근거', title: '풀리지 않은 수정 요청', fix: '요청 내용을 반영한 뒤 ‘해결’을 누르세요.', ask: null },
+};
+export const LEVEL_NAME = { error: '오류', warn: '확인 필요', info: '참고' };
+
+const NEED_NAME = { effort: '걸리는 시간', freq: '주기나 건수', mode: '처리 방식(수작업·반자동·자동)', rule: '판단 기준', system: '사용 시스템', items: '항목', owner: '책임 부서', storage: '원본 위치' };
+
+function scan(g) {
+  const found = [];
+  const add = (rule, id, text, more = {}) => found.push({ key: `${rule}:${id}`, rule, level: RULES[rule].level, on: id, name: n(g, id), text, ...more });
+  const units = g.all('Unit'), need = new Set(GOALS[g.node('project')?.goal]?.need || []);
+  const started = new Set(g.all('Unit').filter((u) => u.level === 3 && kidIds(g, u.id).length).flatMap((u) => underIds(g, u.id)));
+
+  for (const u of units) {
+    const kids = kidsOf(g, u.id);
+
+    // 분해
+    const names = new Map();
+    for (const k of kids) { const key = norm(k.name); if (names.has(key)) add('S1', k.id, `같은 묶음 안에 ‘${k.name}’이(가) 또 있습니다.`, { also: [{ id: names.get(key), name: k.name }] }); else names.set(key, k.id); }
+    if (kids.length === 1 && u.level >= 3 && u.level < 7) add('S2', u.id, `하위 업무가 ‘${kids[0].name}’ 하나뿐입니다.`);
+    if (kids.length > 9) add('S4', u.id, `하위 업무가 ${kids.length}개입니다.`);
+    if (!started.has(u.id) || u.level < 4) continue;
+    if (VAGUE.test(u.name.trim()) || u.name.trim().length < 2) add('S5', u.id, `이름만으로는 무엇을 하는지 알기 어렵습니다.`);
+    if (u.kind === 'work' && u.level < 7 && !kids.length) add('S3', u.id, `L${u.level}에서 멈췄습니다.`);
+
+    // 흐름: 형제들 사이에 순서가 적혀 있는데 혼자 떨어져 있으면 끊긴 것
+    const parent = parentOf(g, u.id);
+    if (parent) {
+      const links = siblingLinks(g, parent.id);
+      if (links.some((l) => !l.implied) && !links.some((l) => l.a === u.id || l.b === u.id)
+        && !underIds(g, u.id).some((x) => g.outs(x, 'NEXT').length + g.ins(x, 'NEXT').length)) {
+        add('F1', u.id, `‘${parent.name}’ 안의 다른 업무와 순서로 이어져 있지 않습니다.`);
+      }
+    }
+    if (u.kind === 'decision') {
+      const outs = g.outs(u.id, 'NEXT');
+      if (outs.length < 2) add('F2', u.id, outs.length ? `결과가 ‘${outs[0].label || n(g, outs[0].to)}’ 하나로만 이어집니다.` : '판단한 뒤 어디로 가는지 적혀 있지 않습니다.');
+      const bare = outs.filter((e) => !e.label.trim());
+      if (outs.length > 1 && bare.length) add('F3', u.id, `‘${n(g, bare[0].to)}’(으)로 가는 갈래에 조건이 없습니다.`);
+    }
+
+    // 담당
+    if (u.level === 5 && !orgOf(g, u.id)) add('R1', u.id, '어느 부서가 하는 일인지 적혀 있지 않습니다.');
+
+    // 태스크의 Input·Output
+    if (u.level === 6) {
+      const touched = underIds(g, u.id).some((x) => g.outs(x, 'OUTPUT').length || g.ins(x, 'INPUT').length || g.outs(x, 'SHARES').length);
+      if (!touched) add('D6', u.id, '무엇을 보고 무엇을 만드는지 적혀 있지 않습니다.');
+    }
+
+    // 목적별 필수 칸
+    const missing = [];
+    const any = (field) => underIds(g, u.id).some((x) => g.node(x)[field]);
+    if (u.level === 5) for (const f of ['effort', 'freq']) if (need.has(f) && !any(f)) missing.push(NEED_NAME[f]);
+    if (u.level === 6) {
+      if (need.has('mode') && !any('mode')) missing.push(NEED_NAME.mode);
+      if (need.has('system') && !systemsOf(g, u.id).length && u.mode !== '수작업') missing.push(NEED_NAME.system);
+    }
+    if (u.kind === 'decision' && need.has('rule') && !u.rule) missing.push(NEED_NAME.rule);
+    if (missing.length) add('N1', u.id, `${missing.join(', ')}이(가) 비어 있습니다.`, { missing });
+  }
+
+  // 되돌이에서 빠져나올 수 있는지: 업무마다 L5로 펼쳐 봅니다
+  for (const p of units.filter((u) => u.level === 3 && started.has(u.id))) {
+    const flow = flowOf(g, p.id, 5);
+    if (flow.cells.length > 1 && !flow.ends.length && flow.cells.length) add('F4', flow.edges.find((e) => e.back)?.from || flow.cells[0], '되돌아가기만 하고 끝나는 길이 없습니다.');
+  }
+
+  // 데이터
+  const datas = g.all('Data');
+  for (const d of datas) {
+    const { makers, users, sharers } = usesOf(g, d.id);
+    if (users.length && !makers.length && !d.isExternal) add('D1', d.id, `‘${n(g, users[0])}’에서 쓰는데 어디서 오는지 적혀 있지 않습니다.`);
+    if (makers.length && !users.length && !sharers.length && !d.isFinal) add('D2', d.id, `‘${n(g, makers[0])}’에서 만들지만 받아 쓰는 곳이 없습니다.`);
+    const homes = new Set(makers.map((m) => atLevel(g, m, 5)?.id || m));
+    if (homes.size > 1) add('D4', d.id, `${homes.size}곳(${[...homes].slice(0, 3).map((h) => `‘${n(g, h)}’`).join(', ')})에서 만듭니다.`);
+    const owner = g.outs(d.id, 'OWNED_BY').length > 0, stored = g.outs(d.id, 'STORED_IN').length > 0;
+    if (isShared(g, d.id) && (!owner || !stored)) add('D5', d.id, `${[!owner && '책임 부서', !stored && '원본 위치'].filter(Boolean).join('와 ')}가 적혀 있지 않습니다.`);
+    const missing = [];
+    if (need.has('items') && !itemsOf(d).length) missing.push(NEED_NAME.items);
+    if (need.has('owner') && !owner && !isShared(g, d.id)) missing.push(NEED_NAME.owner);
+    if (need.has('storage') && !stored && !isShared(g, d.id)) missing.push(NEED_NAME.storage);
+    if (missing.length) add('N2', d.id, `${missing.join(', ')}이(가) 비어 있습니다.`, { missing });
+
+    // 만들기 전에 쓰는지
+    if (makers.length === 1 && users.length) {
+      const p = processOf(g, makers[0]), made = atLevel(g, makers[0], 5);
+      if (p && made) {
+        const flow = flowOf(g, p.id, 5);
+        for (const u of users) {
+          const used = atLevel(g, u, 5);
+          if (!used || used.id === made.id || processOf(g, u)?.id !== p.id) continue;
+          if (reaches(flow, used.id, made.id) && !reaches(flow, made.id, used.id)) { add('D7', d.id, `‘${used.name}’에서 쓰지만 그 뒤인 ‘${made.name}’에서 만들어집니다.`); break; }
+        }
+      }
+    }
+  }
+  for (const [a, b] of similarPairs(datas)) add('D3', a.id, `‘${b.name}’과(와) 이름이 비슷합니다.`, { also: [{ id: b.id, name: b.name }] });
+
+  // 근거
+  for (const x of [...units.filter((u) => started.has(u.id)), ...datas]) {
+    if (x.inferred && x.status === 'draft') add('E1', x.id, '인터뷰 답변에 나오지 않은 내용입니다.');
+    const open = commentsOf(g, x.id).filter((c) => c.kind === 'fix' && !c.done);
+    if (open.length) add('E2', x.id, `${open[0].author}: ${open[0].body}`, { count: open.length });
+  }
+  return found;
+}
+
+// 뜻을 바꾸지 않는 말을 덜어 낸 이름: ‘부문별 계획서’와 ‘부문 계획’은 같은 것으로 봅니다.
+const core = (s) => norm(s).replace(/별/g, '').replace(/년도/g, '년').replace(/(서|표|안|자료|파일|목록|내역|현황|리스트|양식)$/, '');
+
+// 이름이 닮은 정도(0~1). 덜어 낸 이름이 같으면 1, 아니면 두 글자씩 잘라 겹치는 비율.
+export function likeness(a, b) {
+  const x = norm(a), y = norm(b);
+  if (!x || !y) return 0;
+  if (x === y || (core(a) && core(a) === core(b))) return 1;
+  const grams = (s) => { const m = new Map(); for (let i = 0; i < s.length - 1; i++) { const k = s.slice(i, i + 2); m.set(k, (m.get(k) || 0) + 1); } return m; };
+  const p = grams(x), q = grams(y);
+  let hit = 0;
+  for (const [k, c] of p) hit += Math.min(c, q.get(k) || 0);
+  return (2 * hit) / Math.max(1, x.length - 1 + y.length - 1);
+}
+function similarPairs(list) {
+  const out = [];
+  for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) if (likeness(list[i].name, list[j].name) >= 0.85) out.push([list[i], list[j]]);
+  return out;
+}
+
+const RANK = { error: 0, warn: 1, info: 2 };
+
+// 모든 발견. 예외로 인정한 것은 waived에 인정한 사람과 까닭이 붙습니다.
+export function check(g) {
+  return g.memo('check', () => scan(g).map((f) => {
+    const waived = waiversOf(g, f.on).find((w) => w.rule === f.rule) || null;
+    return { ...f, waived };
+  }).sort((a, b) => RANK[a.level] - RANK[b.level] || (a.rule < b.rule ? -1 : a.rule > b.rule ? 1 : 0)));
+}
+
+export function checkUnder(g, id) {
+  if (!id) return check(g);
+  const ids = new Set(underIds(g, id));
+  for (const u of [...ids]) {
+    for (const e of [...g.outs(u, 'OUTPUT'), ...g.outs(u, 'SHARES')]) ids.add(e.to);
+    for (const e of g.ins(u, 'INPUT')) ids.add(e.from);
+  }
+  return check(g).filter((f) => ids.has(f.on));
+}
+
+export const openFindings = (g, id) => checkUnder(g, id).filter((f) => !f.waived);
+
+// 승인을 막는 까닭: 항목 id → 이유
+export function blockersOf(g) {
+  return g.memo('blockers', () => {
+    const m = new Map();
+    for (const f of check(g)) if (f.level === 'error' && !f.waived && !m.has(f.on)) m.set(f.on, RULES[f.rule].title);
+    return m;
+  });
+}

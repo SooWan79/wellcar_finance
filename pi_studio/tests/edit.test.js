@@ -1,0 +1,119 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { Kit, LEAD, SME } from './helper.js';
+import { kidsOf, statusOf, itemsOf } from '../core/views.js';
+import { undoBlocker, invert } from '../core/graph.js';
+import { josa } from '../core/edit.js';
+
+const base = () => {
+  const k = new Kit(), l3 = k.path('경영관리 > 경영기획 > 사업계획'), [l4] = k.kids(l3, ['취합']), [a, b, c] = k.kids(l4, ['접수', '점검', '보고']);
+  return { k, g: k.g, l3, l4, a, b, c };
+};
+
+test('차례로 추가한 업무는 순서로 이어진다', () => {
+  const { g, a, b, c } = base();
+  assert.ok(g.edge('NEXT', a, b) && g.edge('NEXT', b, c));
+  assert.equal(g.edge('NEXT', a, c), null);
+});
+
+test('사이에 넣으면 앞뒤가 새 업무를 거쳐 이어지고, 지우면 다시 붙는다', () => {
+  const { k, g, l4, a, b, c } = base();
+  const x = k.do(LEAD, 'unit.add', { parent: l4, after: a, name: '보완 요청' }).result.id;
+  assert.deepEqual(kidsOf(g, l4).map((u) => u.name), ['접수', '보완 요청', '점검', '보고']);
+  assert.ok(g.edge('NEXT', a, x) && g.edge('NEXT', x, b) && !g.edge('NEXT', a, b));
+  k.do(LEAD, 'unit.del', { id: x });
+  assert.ok(g.edge('NEXT', a, b) && g.edge('NEXT', b, c));
+});
+
+test('위치를 옮겨도 단계가 어긋나지 않는다', () => {
+  const { k, g, l3, l4, a, b, c } = base();
+  k.do(LEAD, 'unit.place', { id: c, after: null });
+  assert.deepEqual(kidsOf(g, l4).map((u) => u.id), [c, a, b]);
+  k.do(LEAD, 'unit.place', { id: c, after: a });
+  assert.deepEqual(kidsOf(g, l4).map((u) => u.id), [a, c, b]);
+  assert.throws(() => k.do(LEAD, 'unit.place', { id: a, parent: l3 }), /L4 아래로만/);
+});
+
+test('보던 값과 다르면 덮어쓰지 않는다', () => {
+  const { k, g, a } = base();
+  k.do(SME, 'unit.set', { id: a, props: { name: '제출본 접수' }, was: { name: '접수' } });
+  assert.throws(() => k.do(LEAD, 'unit.set', { id: a, props: { name: '접수 확인' }, was: { name: '접수' } }), (e) => e.code === 'conflict' && e.current.name === '제출본 접수');
+  assert.equal(g.node(a).name, '제출본 접수');
+});
+
+test('현업 확인 → 승인 → 수정 규칙', () => {
+  const { k, g, l4, a, b, c } = base();
+  for (const x of [a, b, c]) k.org(x, '기획팀');
+  assert.deepEqual(k.do(LEAD, 'review.approve', { ids: [a] }).result, { done: 0, skipped: [{ id: a, why: '현업 확인 전' }] });
+  k.do(SME, 'review.check', { ids: [l4], deep: true });
+  assert.equal(g.node(b).status, 'checked');
+  k.do(LEAD, 'unit.set', { id: b, props: { detail: '컨설턴트가 고침' } });
+  assert.equal(g.node(b).status, 'draft', '확인된 것을 컨설턴트가 고치면 다시 확인받아야 한다');
+  k.do(SME, 'unit.set', { id: a, props: { detail: '현업이 고침' } });
+  assert.equal(g.node(a).status, 'checked', '현업이 자기 업무를 고친 것은 확인 상태를 유지한다');
+  assert.equal(k.do(LEAD, 'review.approve', { ids: [a] }).result.done, 1);
+  assert.throws(() => k.do(SME, 'unit.set', { id: a, props: { name: 'x' } }), /수정 요청을 남겨/);
+  assert.throws(() => k.do(LEAD, 'unit.del', { id: l4 }), /승인된 업무가 들어 있어/);
+  assert.throws(() => k.do(SME, 'review.approve', { ids: [b] }), (e) => e.code === 'denied');
+  k.do(LEAD, 'review.reopen', { ids: [a] });
+  assert.equal(g.node(a).status, 'draft');
+});
+
+test('수정 요청이 풀리지 않으면 확인도 승인도 되지 않는다', () => {
+  const { k, g, a } = base();
+  k.org(a, '기획팀');
+  const c = k.do(SME, 'comment.add', { on: a, kind: 'fix', body: '메일이 아니라 공유폴더로 받습니다' }).result.id;
+  assert.equal(statusOf(g, a), 'fix');
+  assert.equal(k.do(SME, 'review.check', { ids: [a] }).result.done, 0);
+  k.do(LEAD, 'comment.done', { id: c });
+  assert.equal(statusOf(g, a), 'draft');
+  assert.equal(k.do(SME, 'review.check', { ids: [a] }).result.done, 1);
+});
+
+test('데이터 합치기는 연결과 항목을 모두 옮긴다', () => {
+  const { k, g, a, b, c } = base();
+  const x = k.io(a, 'out', '부문 계획서'), y = k.io(b, 'in', '부문별 계획서');
+  k.io(c, 'share', '부문별 계획서', { access: '수정' });
+  k.do(LEAD, 'data.set', { id: x, props: { items: '계정, 금액' } });
+  k.do(LEAD, 'data.set', { id: y, props: { items: [{ name: '금액' }, { name: '사유', note: '증감 10% 초과 시' }] } });
+  k.do(LEAD, 'data.merge', { from: y, to: x });
+  assert.equal(g.node(y), null);
+  assert.ok(g.edge('INPUT', x, b) && g.edge('OUTPUT', a, x) && g.edge('SHARES', c, x));
+  assert.deepEqual(itemsOf(g.node(x)).map((i) => i.name), ['계정', '금액', '사유']);
+  assert.throws(() => k.do(LEAD, 'data.set', { id: k.io(b, 'in', '실적'), props: { name: '부문계획서' } }), /합치기/);
+});
+
+test('마지막 연결이 빠진 초안 데이터는 함께 정리되고, 되돌리면 살아난다', () => {
+  const { k, g, a } = base();
+  const d = k.io(a, 'out', '임시 자료');
+  const { ops } = k.do(LEAD, 'io.del', { unit: a, dir: 'out', data: d });
+  assert.equal(g.node(d), null);
+  assert.equal(undoBlocker(g, ops), '');
+  g.apply(invert(ops));
+  assert.ok(g.edge('OUTPUT', a, d));
+});
+
+test('권한 없는 명령과 잘못된 명령은 그래프를 바꾸지 않는다', () => {
+  const { k, g, l3, a } = base();
+  const rev = JSON.stringify(g.toJSON());
+  for (const [who, cmd, args] of [
+    [SME, 'project.set', { props: { name: 'x' } }], [SME, 'unit.add', { parent: null, name: '가치사슬' }], [LEAD, 'unit.add', { parent: a, name: '  ' }],
+    [LEAD, 'flow.link', { from: a, to: a }], [LEAD, 'flow.link', { from: l3, to: a }], [LEAD, '없는명령', {}], [LEAD, 'io.add', { unit: a, dir: 'x', name: 'y' }],
+    [LEAD, 'unit.set', { id: 'none', props: { name: 'x' } }], [LEAD, 'waive.add', { on: a, rule: 'D2', reason: ' ' }],
+  ]) assert.throws(() => k.do(who, cmd, args));
+  assert.equal(JSON.stringify(g.toJSON()), rev);
+});
+
+test('부서 이름을 이미 있는 이름으로 바꾸면 하나로 합친다', () => {
+  const { k, g, a, b } = base();
+  k.org(a, '경영기획팀'); k.org(b, '기획팀');
+  k.do(LEAD, 'name.set', { id: k.id('기획팀', 'Org'), name: '경영기획팀' });
+  assert.equal(g.all('Org').length, 1);
+  assert.equal(g.to(b, 'DONE_BY')[0].name, '경영기획팀');
+});
+
+test('조사는 받침에 맞춘다', () => {
+  assert.equal(josa('계획서', '을', '를'), '를');
+  assert.equal(josa('지침’', '을', '를'), '을');
+  assert.equal(josa('KPI 3', '을', '를'), '을');
+});
