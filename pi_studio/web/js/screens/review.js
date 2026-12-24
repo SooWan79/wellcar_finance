@@ -80,7 +80,7 @@ function Sheet(app, u, all, q) {
   h('aside', { class: 'margin' }, notes.map((x) => h('div', { key: x, class: 'margin-item' }, h('p', { class: 'small' }, Name({ g, node: g.node(x) })), Comments(app, x, { add: false }))), bad.length ? bad.slice(0, 6).map((f) => Finding(app, f, { on: true })) : null, !notes.length && !bad.length ? h('p', { class: 'dim small' }, '남은 수정 요청이나 검증 문제가 없습니다.') : null),
   !app.locked && h('div', { class: 'sheet-bar' }, h('div', { class: 'turn' }, Btn({ icon: 'left', disabled: i <= 0, title: '앞 액티비티', onclick: () => go(i - 1) }), h('small', null, `${i + 1} / ${all.length}`), Btn({ icon: 'right', disabled: i >= all.length - 1, title: '다음 액티비티', onclick: next })),
     Btn({ icon: 'pen', onclick: () => askFix(app, u.id) }, '고칠 것이 있습니다'),
-    left ? Btn({ kind: app.lead && ripe ? 'line' : 'main', cls: 'agree', icon: 'check', onclick: async () => { const r = await check(app, [u.id], true); if (r && !app.lead && !r.result.skipped.length) next(); } }, app.lead ? `현업 확인으로 표시 (${left})` : `남은 ${left}건 모두 맞습니다`) : null,
+    left ? Btn({ kind: app.lead && ripe ? 'line' : 'main', cls: 'agree', icon: 'check', onclick: async () => { const r = await check(app, [u.id], true); if (r && !app.lead && !r.result.skipped.length) next(); } }, app.lead ? `현업 확인으로 표시 (${left})` : left === 1 ? '맞습니다' : `남은 ${left}건 모두 맞습니다`) : null,
     app.lead && ripe ? Btn({ kind: 'main', cls: 'stamp', onclick: () => approve(app, [u.id], true) }, `승인 (${ripe})`) : null,
     !left && !(app.lead && ripe) ? h('span', { class: 'dim' }, ids.every((x) => g.node(x).status === 'approved') ? '모두 승인했습니다.' : app.lead ? '지금 승인할 것이 없습니다.' : '확인을 마쳤습니다.') : null));
 }

@@ -537,7 +537,7 @@ dialog::backdrop { background: rgb(16 20 24 / .45); }
 .why-list { display: grid; gap: 4px; } .why-list dt { font-weight: 600; margin-top: 8px; } .why-list dd { color: var(--ink2); }
 .plainlist { display: grid; gap: 5px; }
 .invite-link { display: flex; gap: 8px; }
-.toasts { position: fixed; left: 50%; bottom: calc(20px + var(--bar)); transform: translateX(-50%); z-index: 60; display: grid; gap: 8px; width: max-content; max-width: calc(100vw - 32px); }
+.toasts { position: fixed; left: 50%; bottom: calc(16px + var(--bar) + var(--lift, 0px)); transform: translateX(-50%); z-index: 60; display: grid; gap: 8px; width: max-content; max-width: calc(100vw - 32px); }
 .toast { display: flex; align-items: center; gap: 14px; background: var(--ink); color: var(--paper); border-radius: 4px; padding: 10px 8px 10px 16px; font-size: 13.5px; }
 .toast button { border: 0; background: none; color: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; padding: 4px 6px; white-space: nowrap; }
 .toast .x { display: grid; opacity: .7; }

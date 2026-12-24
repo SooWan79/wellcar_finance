@@ -24,7 +24,7 @@ function body(map) {
     map.lanes.map((l, i) => h('rect', { x: 0, y: l.y, width: map.width, height: l.h, class: i % 2 ? 'f-lane' : 'f-paper' })),
     [...map.lanes.slice(1).map((l) => l.y), map.height].map((y) => h('path', { d: `M0 ${r1(y)}H${map.width}`, class: 's-rule f-none' })),
     map.lines.flatMap(lineShapes).map(Shape), map.lines.flatMap(labelShapes).map(Shape),
-    map.boxes.map((b) => h('g', { key: b.id, class: b.kind === 'start' || b.kind === 'end' ? undefined : 'box', 'data-id': b.kind === 'start' || b.kind === 'end' ? undefined : b.id }, boxShapes(b).map(Shape)))));
+    map.boxes.map((b) => h('g', b.kind === 'start' || b.kind === 'end' ? { key: b.id } : { key: b.id, class: 'box', 'data-id': b.id, role: 'button', 'aria-label': `${b.code} ${b.name}` }, boxShapes(b).map(Shape)))));
   return drawn.get(map);
 }
 

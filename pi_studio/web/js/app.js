@@ -193,7 +193,7 @@ export class App {
   toast(text, { act, run, bad = false } = {}) {
     if (!text) return;
     const t = { id: Math.random(), text: say(text), act, run, bad };
-    this.toasts = [...this.toasts.slice(-2), t];
+    this.toasts = [...this.toasts.filter((x) => x.bad).slice(-1), t]; // 화면을 가리지 않게 최근 것 하나, 오류는 하나 더
     setTimeout(() => this.hush(t), bad ? 9000 : 6000);
     this.draw();
   }
@@ -252,7 +252,7 @@ export class App {
     return h('div', { class: cx('app', this.small && 'small') }, page,
       this.finding && this.p?.g && this.searchBox(),
       this.dialog && Dialog(this, this.dialog),
-      h('div', { class: 'toasts', role: 'status', 'aria-live': 'polite' }, this.toasts.map((t) => h('div', { key: t.id, class: cx('toast', t.bad && 'bad') }, h('span', null, t.text), t.act && h('button', { type: 'button', onclick: () => { this.hush(t); t.run(); } }, t.act), h('button', { type: 'button', class: 'x', 'aria-label': '알림 닫기', onclick: () => this.hush(t) }, icon('close', 13))))));
+      h('div', { class: 'toasts', role: 'status', 'aria-live': 'polite', drawn: (el) => el.style.setProperty('--lift', `${document.querySelector('.sheet-bar')?.offsetHeight || 0}px`) }, this.toasts.map((t) => h('div', { key: t.id, class: cx('toast', t.bad && 'bad') }, h('span', null, t.text), t.act && h('button', { type: 'button', onclick: () => { this.hush(t); t.run(); } }, t.act), h('button', { type: 'button', class: 'x', 'aria-label': '알림 닫기', onclick: () => this.hush(t) }, icon('close', 13))))));
   }
 
   page() {
