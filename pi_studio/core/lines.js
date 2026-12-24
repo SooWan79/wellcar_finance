@@ -2,7 +2,7 @@
 // AI의 응답, 텍스트로 한꺼번에 넣기(outline.js), 데모 자료가 모두 이 형식을 거쳐 그래프에 들어갑니다.
 //
 //   {"t":"unit","k":"1.2","name":"제출본 접수","kind":"work","org":"경영기획팀","sys":["그룹웨어"],"effort":"1일","freq":"연 1회","mode":"수작업","rule":"","detail":"","ev":[4]}
-//   {"t":"next","from":"1.2","to":"1.3","label":"적합"}
+//   {"t":"next","from":"1.2","to":"1.3","label":"적합"}      to가 "end"면 거기서 끝나는 갈래
 //   {"t":"in","u":"1.2","d":"부문 제출본","how":"메일","ev":[7]}      out도 같은 모양
 //   {"t":"share","u":"1.2","d":"계정 기준표","access":"조회","ev":[]}
 //   {"t":"data","name":"부문 제출본","kind":"엑셀","items":["계정","금액"],"ext":false,"final":false,"owner":"각 부문","store":"공유폴더","ev":[7]}
@@ -35,7 +35,7 @@ export function keyMapOf(g, l3) {
   return m;
 }
 
-const TURN = { unit: 0, data: 1, in: 2, out: 2, share: 2, issue: 3, set: 4, next: 5, drop: 6 };
+const TURN = { unit: 0, out: 1, data: 2, in: 3, share: 3, issue: 4, set: 5, next: 6, drop: 7 };
 const kindOf = (l) => (l && typeof l === 'object' && Object.hasOwn(TURN, l.t) ? l.t : '');
 const byKey = (a, b) => { const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number); for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] ?? -1) - (y[i] ?? -1); if (d) return d || 0; } return 0; };
 
@@ -50,6 +50,7 @@ function inTurn(lines) {
 // ctx: { root: L3 id, answers: [답변 id …] (번호 순), keys: 번호표, who, stated: 사람이 적은 것(추정 표시 안 함), patch: 보완 반영 }
 export function applyLines(g, lines, { root, answers = [], keys = new Map(), who = AI_WHO, stated = false, patch = false }) {
   const w = new Work(g, who);
+  const ended = new Set(); // 다음으로 이어지지 않고 거기서 끝나는 업무
   const skipped = [], made = { unit: 0, data: 0, link: 0, issue: 0, set: 0, drop: 0 };
   const skip = (line, why) => skipped.push({ line, why });
 
@@ -113,6 +114,7 @@ export function applyLines(g, lines, { root, answers = [], keys = new Map(), who
     },
     next(line) {
       const a = keys.get(str(line.from)), b = keys.get(str(line.to));
+      if (a && g.node(a) && /^(end|끝)$/i.test(str(line.to))) { ended.add(a); return null; }
       if (!a || !b || !g.node(a) || !g.node(b)) return skip(line, '이을 업무가 없음');
       if (a === b || underIds(g, a).includes(b) || underIds(g, b).includes(a)) return skip(line, '자기 자신이나 상하위끼리는 이을 수 없음');
       w.tx.link('NEXT', a, b, { label: str(line.label, 60) });
@@ -184,7 +186,7 @@ export function applyLines(g, lines, { root, answers = [], keys = new Map(), who
     const d = dataId(line, line.d);
     if (!d) return skip(line, '데이터 이름이 없음');
     if (type === 'INPUT') w.tx.link(type, d, u, { how: str(line.how, 80) });
-    else if (type === 'OUTPUT') { w.tx.link(type, u, d, { how: str(line.how, 80) }); if (g.node(d).isExternal && free(g.node(d))) w.tx.set(d, { isExternal: false }); }
+    else if (type === 'OUTPUT') { w.tx.link(type, u, d, { how: str(line.how, 80) }); w.adopt(d); }
     else w.tx.link(type, u, d, { access: oneOf(line.access, ACCESS) || '조회' });
     made.link++;
     return null;
@@ -192,7 +194,7 @@ export function applyLines(g, lines, { root, answers = [], keys = new Map(), who
 
   try {
     for (const line of inTurn(lines)) { const t = kindOf(line); if (t) HANDLE[t](line); else skip(line, '알 수 없는 줄'); }
-    joinGaps(w, root);
+    joinGaps(w, root, ended);
   } catch (e) { w.tx.rollback(); throw e; }
   return { ops: w.tx.ops, made, skipped, keys };
 }
@@ -200,12 +202,13 @@ export function applyLines(g, lines, { root, answers = [], keys = new Map(), who
 // 화살표가 일부만 적힌 묶음에서 빠진 순서를 채웁니다.
 // 마지막이 아닌데 앞으로 나가는 화살표가 없는 업무는 바로 다음 업무로 이어진다고 봅니다.
 // 다만 되돌아가는 화살표가 적힌 업무는, 다음 업무로 가는 다른 길이 있으면 되돌아가는 것으로 끝난 것입니다(미달 → 조정 → 다시 계산).
-function joinGaps(w, root) {
+function joinGaps(w, root, ended) {
   const order = new Map(underIds(w.g, root).map((id, i) => [id, i]));
   for (const p of underIds(w.g, root)) {
     const kids = kidsOf(w.g, p).map((u) => u.id);
-    if (kids.length < 2 || w.g.node(p).drawn || !siblingLinks(w.g, p).some((l) => !l.implied)) continue;
+    if (kids.length < 2 || w.g.node(p).drawn || (!kids.some((k) => ended.has(k)) && !siblingLinks(w.g, p).some((l) => !l.implied))) continue;
     const gaps = kids.slice(0, -1).filter((k, i) => {
+      if (ended.has(k)) return false;
       const mine = new Set(underIds(w.g, k)), last = Math.max(...[...mine].map((u) => order.get(u)));
       const outs = [...mine].flatMap((u) => w.g.outs(u, 'NEXT').filter((e) => !mine.has(e.to)));
       if (outs.some((e) => (order.get(e.to) ?? -1) > last)) return false;

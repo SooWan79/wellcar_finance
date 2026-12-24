@@ -7,7 +7,7 @@
 //     양식이 맞는지 판단? | 기준: 필수 칸이 모두 채워짐 | →적합: 정합성 점검, 부적합: 제출본 접수
 //
 // 들여쓰기 한 단계가 L4 → L5 → L6 → L7입니다. 이름 뒤에 ?를 붙이면 판단입니다.
-// @주관부서 @협조:부서  #시스템  <받는 자료  >만드는 자료  =함께 쓰는 자료(수정)  !종류: 문제점  주기: 연 1회  기준: …  →조건: 갈 곳
+// @주관부서 @협조:부서  #시스템  <받는 자료  >만드는 자료  =함께 쓰는 자료(수정)  !종류: 문제점  주기: 연 1회  기준: …  →조건: 갈 곳(거기서 끝나면 →끝)
 // [3,7]은 근거가 된 답변 번호이고, 적지 않으면 상위와 같습니다. []는 근거가 없다는 뜻입니다(인터뷰와 함께 넣을 때만 씀).
 
 import { MODES, ISSUE_KINDS } from './schema.js';
@@ -58,14 +58,9 @@ export function parseOutline(text, { base = '', levels = 4 } = {}) {
   });
 
   for (const j of jumps) {
-    const to = byName.get(norm(j.to));
+    const to = j.to === '끝' ? 'end' : byName.get(norm(j.to));
     if (to) lines.push({ t: 'next', from: j.k, to, label: j.label });
     else problems.push(`${j.row}번째 줄: ‘${j.to}’(이)라는 업무를 찾지 못했습니다`);
   }
   return { lines, problems, byName };
-}
-
-// 지금 있는 분해를 같은 글 형식으로 내보냅니다(고쳐서 다시 넣거나 메모로 쓰기).
-export function toOutline(rows) {
-  return rows.map((r) => `${'  '.repeat(r.depth)}${r.name}${r.kind === 'decision' ? '?' : ''}${r.parts.map((p) => ` | ${p}`).join('')}`).join('\n');
 }

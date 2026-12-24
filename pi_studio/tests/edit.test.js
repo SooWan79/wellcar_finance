@@ -144,3 +144,20 @@ test('조사는 받침에 맞춘다', () => {
   assert.equal(josa('KPI 3', '을', '를'), '을');
   assert.equal(say('‘사업계획서’은(는) ‘지침’을(를) 보고 ‘엑셀’(으)로, 팀(으)로, A사(으)로'), '‘사업계획서’는 ‘지침’을 보고 ‘엑셀’로, 팀으로, A사로');
 });
+
+test('쓰는 쪽에서 확인해 둔 데이터라도 만드는 업무가 생기면 만드는 쪽에서 다시 확인한다', () => {
+  const k = new Kit(), use = k.path('경영 > 기획 > 사업계획 > 작성 > 전제 정리 > 단가 넣기'), make = k.path('지속 > ESG > 공시 > 계산 > 배출량 계산 > 계수 곱하기');
+  const d = k.io(use, 'in', '배출량 실적');
+  k.do(LEAD, 'data.set', { id: d, props: { isExternal: true } });
+  k.do(SME, 'review.check', { ids: [d] });
+  k.do(LEAD, 'review.approve', { ids: [d] });
+  assert.equal(k.g.node(d).status, 'approved');
+  k.io(make, 'out', '배출량 실적');
+  assert.equal(k.g.node(d).status, 'draft');
+  assert.equal(k.g.node(d).isExternal, false);
+  // 현업이 스스로 만드는 곳을 이으면 방금 한 확인은 그대로 둡니다
+  const other = k.io(use, 'in', '작년 배출량');
+  k.do(SME, 'review.check', { ids: [other] });
+  k.do(SME, 'io.add', { unit: make, dir: 'out', data: other });
+  assert.equal(k.g.node(other).status, 'checked');
+});

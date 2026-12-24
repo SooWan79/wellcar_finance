@@ -141,7 +141,7 @@ const RULES_COMMON = `사실과 추정
 
 순서(next)
 - 적은 차례대로 이어진다고 봅니다. 차례대로가 아닌 곳(갈래, 되돌이, 건너뛰기, 동시에 하는 일)만 next로 적습니다. next에는 ev를 적지 않습니다.
-- 새로 만든 판단에는 갈래마다 next를 하나씩, 둘 이상 적고 label에 조건을 적습니다. 거기서 끝나는 갈래는 ‘종결 표시’처럼 끝내는 업무로 잇습니다.
+- 새로 만든 판단에는 갈래마다 next를 하나씩, 둘 이상 적고 label에 조건을 적습니다. 한 갈래가 그대로 끝나면 끝내는 업무에서 "to":"end"로 적습니다. 예) {"t":"next","from":"2.5","to":"end"}
 - 동시에 하는 일은 앞 업무에서 각각으로, 각각에서 다시 만나는 업무로 가는 next를 모두 적습니다.
 - 이미 있는 판단과 ‘순서’에 적혀 있는 화살표는 다시 적지 않습니다.
 
@@ -172,8 +172,8 @@ ${levelGuide(g, 3, 5)}
 {"t":"data","name":"자료 이름","kind":"${DATA_KINDS.join(' | ')}","detail":"무엇이 담긴 자료인지 한 문장","items":["항목"],"ext":true 또는 false,"final":true 또는 false,"owner":"책임 부서","store":"원본이 있는 시스템이나 폴더","ev":[…]}
 - k는 번호입니다. 1, 1.1, 1.2, 2, 2.1처럼 적고 상위를 먼저 적습니다.
 - data에는 답변에 나온 자료를 모두 적습니다.
-- ext는 받아 쓰기만 하고 이 업무에서도, 이 프로젝트의 다른 업무에서도 만들지 않는 자료입니다. final은 이 업무의 결과로 남아 이 업무 안에서는 더 받아 쓰지 않는 자료입니다.
-- 전화나 회의에서 말로만 주고받은 것은 자료로 적지 않습니다.
+- ext는 이 업무에서 만들지 않고 다른 부서나 회사 밖에서 받는다고 들은 자료입니다. 어디서 오는지 듣지 못한 자료에는 적지 않습니다(프로그램이 되묻습니다).
+- final은 이 업무가 끝났을 때 결과물로 남는 자료입니다. 이 업무 안에서 보내거나 받아 보더라도 결과물이면 true입니다.
 
 ${RULES_COMMON}`;
   const prompt = `${projectBlock(g, l3)}
@@ -197,7 +197,7 @@ export function detailPrompt(g, l3, unitId) {
 ${levelGuide(g, Math.max(5, u.level), 7)}
 
 나누는 기준
-- L5마다 L6은 2~4개, L6마다 L7은 2~6개입니다. 정말 한 가지 일뿐일 때만 L6을 하나로 두고, L5 이름을 되풀이한 L6은 만들지 않습니다.
+- L5마다 L6은 2~4개, L6마다 L7은 2~6개입니다. 정말 한 가지 일뿐일 때만 L6을 하나로 두고, 그때도 L5보다 구체적인 이름을 붙입니다.
 - 들은 내용이 거의 없는 L6은 꼭 거치는 스텝 두세 개만 추정으로 적습니다. 판단인 L5는 더 나누지 않아도 됩니다.
 - L7은 화면을 열고, 내려받고, 붙여 넣고, 비교하고, 보내는 수준입니다. 도구나 파일을 들었으면 이름을 넣습니다.
 
@@ -214,7 +214,7 @@ ${levelGuide(g, Math.max(5, u.level), 7)}
 - L6마다 무엇을 받아 무엇을 만드는지 in과 out을 붙입니다. L6으로 나누지 않은 업무는 그 업무에 바로 붙입니다.
 - 앞 업무가 만든 자료를 받아 쓰면 같은 이름으로 in을 붙입니다. 그래야 업무가 이어집니다.
 - 이미 있는 자료를 고쳐 쓰면 같은 이름으로 in과 out을 모두 붙입니다. 보내기, 올리기, 배포처럼 내용이 그대로면 in만 붙입니다.
-- 전화 확인처럼 기록이 남지 않는 일은 in이나 out이 없어도 됩니다. 없는 자료를 지어내지 않습니다.
+- 전화나 회의에서 말로만 주고받은 내용도 자료입니다. ‘대응 진행 상황’처럼 내용으로 이름을 짓고(‘전화 확인’ ×) data 줄에 kind를 "구두 전달"로 적습니다. 기록이 남지 않는 곳을 찾는 데 씁니다.
 - share는 여러 부서가 함께 보거나 고치는 기준표, 공유 파일, 공통 시스템 자료입니다. 여기서 받거나 만드는 자료이기도 하면 in·out과 share를 모두 붙입니다.
 - 아래 ‘이미 정한 자료’에 있는 것은 그 이름을 그대로 쓰고, 새로 나온 자료만 data 줄을 만듭니다.
 - issue는 늦어짐, 다시 하기, 빠뜨림, 헷갈림처럼 답변에서 불편이나 문제로 드러난 것만, 그 일이 벌어지는 업무에 한 번만 적습니다. 맡은 부분 밖의 문제점과 ‘이미 적은 문제점’은 적지 않습니다. effect와 idea는 답변에 있을 때만 적습니다.
@@ -299,10 +299,12 @@ export function treeText(g, l3, { upTo = 7, detail = false } = {}) {
   }
   // 차례대로 이어지는 것 말고 따로 적힌 화살표
   const list = underIds(g, l3), next = new Set(list.map((p) => kidIds(g, p)).flatMap((kids) => kids.slice(1).map((k, i) => `${kids[i]}|${k}`)));
+  const plain = (a, e) => !e.label && next.has(`${a}|${e.to}`) && g.outs(a, 'NEXT').length < 2 && g.ins(e.to, 'NEXT').length < 2;
   for (const a of list) for (const e of g.outs(a, 'NEXT')) {
-    if (g.node(a).level > upTo || g.node(e.to).level > upTo || (!e.label && next.has(`${a}|${e.to}`))) continue;
+    if (g.node(a).level > upTo || g.node(e.to).level > upTo || plain(a, e)) continue;
     rows.push(`순서: ${shortCode(g, a)} → ${shortCode(g, e.to)}${e.label ? ` (${e.label})` : ''}`);
   }
+  for (const p of list) if (g.node(p).drawn && g.node(p).level < upTo) for (const k of kidIds(g, p).slice(0, -1)) if (!underIds(g, k).some((x) => g.outs(x, 'NEXT').some((e) => !underIds(g, k).includes(e.to)))) rows.push(`순서: ${shortCode(g, k)} → 끝`);
   return rows.join('\n');
 }
 

@@ -95,7 +95,7 @@ export async function createApp({ dataDir, env = {}, backend, ai: givenAi, log =
     } catch (e) { await shut(p.id); await store.remove(p.id); sys.dropProject(p.id); throw e; }
     return { id: p.id, name: p.name };
   }
-  const demoProject = (user) => addProject(user, { name: '예시 프로젝트' }, async (d, who) => { const { demoData } = await import('../demo/seed/index.js'); await d.studio.commit(who, (g) => ({ ...unpack(g, demoData()), label: '예시 프로젝트를 만듦' })); });
+  const demoProject = (user) => addProject(user, { name: '예시 프로젝트' }, async (d) => { const { demoLog } = await import('../demo/seed/index.js'); await d.studio.replay(demoLog()); });
 
   // ── 로그인 ──
   const whoOf = (u) => ({ id: u.id, name: u.dept && u.role === 'sme' ? `${u.name}(${u.dept})` : u.name, role: u.role });

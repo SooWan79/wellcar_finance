@@ -56,6 +56,9 @@ export class Studio {
 
   exec(who, name, args) { return this.commit(who, (g) => run(g, who, name, args)); }
 
+  // 이미 적힌 이력을 처음부터 그대로 다시 실행합니다(예시 프로젝트 만들기).
+  async replay(log) { for (const { ops, label, author, role, at } of log) await this.commit({ name: author, role }, (g) => { g.apply(ops); return { ops, label }; }, { at }); }
+
   history(options) { return this.store.changes(options); }
 
   async undo(who, seq) {

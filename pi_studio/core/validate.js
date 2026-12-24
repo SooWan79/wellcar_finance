@@ -53,7 +53,7 @@ function scan(g) {
     // 분해
     const names = new Map();
     for (const k of kids) { const key = norm(k.name); if (names.has(key)) add('S1', k.id, `같은 묶음 안에 ‘${k.name}’이(가) 또 있습니다.`, { also: [{ id: names.get(key), name: k.name }] }); else names.set(key, k.id); }
-    if (kids.length === 1 && u.level >= 3 && u.level < 7) add('S2', u.id, `하위 업무가 ‘${kids[0].name}’ 하나뿐입니다.`);
+    if (kids.length === 1 && u.level >= 3 && u.level < 7 && !(u.level === 5 && kidIds(g, kids[0].id).length > 1)) add('S2', u.id, `하위 업무가 ‘${kids[0].name}’ 하나뿐입니다.`);
     if (kids.length > 9) add('S4', u.id, `하위 업무가 ${kids.length}개입니다.`);
     if (!started.has(u.id) || u.level < 4) continue;
     if (VAGUE.test(u.name.trim()) || u.name.trim().length < 2) add('S5', u.id, `이름만으로는 무엇을 하는지 알기 어렵습니다.`);

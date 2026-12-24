@@ -124,6 +124,14 @@ class Work {
     this.tx.del(d);
   }
 
+  // 만드는 곳이 처음 생긴 데이터는 더는 외부 자료가 아닙니다. 정의를 확인할 책임도 만드는 업무로 옮겨 가므로,
+  // 쓰는 쪽에서 해 둔 확인·승인은 풀고 만드는 쪽에서 다시 확인하게 합니다.
+  adopt(d) {
+    if (this.g.ins(d, 'OUTPUT').length !== 1) return;
+    const n = this.g.node(d), reopen = n.status === 'approved' || (n.status === 'checked' && this.who.role !== 'sme');
+    this.tx.set(d, { isExternal: false, ...(reopen ? { status: 'draft' } : {}) });
+  }
+
   comment(on, kind, body) {
     const id = this.tx.add('Comment', { kind, body, author: this.who.name, role: this.who.role, createdAt: this.now });
     this.tx.link('ON_ITEM', id, on);
@@ -264,7 +272,7 @@ const COMMANDS = {
       w.touch(unit);
       if (dir === 'in') w.tx.link(type, d, unit, { how });
       else w.tx.link(type, unit, d, dir === 'share' ? { access } : { how });
-      if (dir === 'out' && w.g.node(d).isExternal) w.tx.set(d, { isExternal: false }); // 안에서 만드는 곳이 생기면 외부 자료가 아님
+      if (dir === 'out') w.adopt(d);
       return { label: `${quote(u)}의 ${title}에 ${quote(w.g.node(d))} 추가함`, result: { id: d } };
     },
   },
