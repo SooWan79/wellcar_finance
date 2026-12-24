@@ -18,7 +18,7 @@ export interface AutomapOptions {
 
 interface Loaded extends SourceTable { columns: SourceColumn[] }
 
-/** 'SAPHANADB.LFA1' → 'LFA1', '구매/발주' → '발주' */
+/** 스키마나 파일 이름을 뺀 표 이름. 'SAPHANADB.LFA1'은 'LFA1', '구매/발주'는 '발주' */
 export const baseName = (name: string): string => name.split(/[./]/).pop() ?? name;
 
 /** 이름만 보고 열까지 살펴볼 표를 고른다. ERP에는 표가 수만 개 있어 모두 열어 볼 수 없다 */

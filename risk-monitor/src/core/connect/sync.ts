@@ -69,6 +69,7 @@ export async function syncAll(o: SyncInput): Promise<SyncOutput> {
       try {
         o.mart.tx(() => {
           for (const s of stages) swap(o.mart, o.entity.entity_code, s);
+          if (stages.some((s) => s.t.name === 'card_transactions' || s.t.name === 'cards')) fillCardHolder(o.mart, o.entity.entity_code);
           checks = stages.flatMap((s) => checkLoad(o.mart, o.entity.entity_code, s.stats, o.today));
           checks.push(...stages.filter((s) => hasEntity(s.t) && s.stats.staged).flatMap((s) => checkRefs(o.mart, o.entity.entity_code, s.t)));
           if (checks.some((c) => c.status === '실패')) throw new Rejected();
@@ -155,6 +156,12 @@ function later(a: Watermark | null, raw: Parameters<typeof toText>[0]): Watermar
   if (a == null) return b;
   const [x, y] = [Number(a), Number(b)];
   return (Number.isFinite(x) && Number.isFinite(y) ? y > x : String(b) > String(a)) ? b : a;
+}
+
+/** 카드사 자료에는 카드번호만 있고 사용자가 없는 일이 많다. 개인에게 준 카드는 카드 대장에서 사용자를 찾아 채운다 */
+function fillCardHolder(mart: Db, entity: string): void {
+  mart.run(`UPDATE card_transactions SET emp_id = (SELECT c.emp_id FROM cards c WHERE c.entity_code = card_transactions.entity_code AND c.card_id = card_transactions.card_id)
+    WHERE entity_code = :e AND coalesce(emp_id, '') = '' AND EXISTS (SELECT 1 FROM cards c WHERE c.entity_code = card_transactions.entity_code AND c.card_id = card_transactions.card_id AND c.card_type IS NOT '공용' AND coalesce(c.emp_id, '') <> '')`, { e: entity });
 }
 
 function swap(mart: Db, entity: string, s: Stage): void {

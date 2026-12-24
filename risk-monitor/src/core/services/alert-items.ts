@@ -1,0 +1,57 @@
+// 알림을 화면에 보일 모양으로 꺼낸다. 알림 목록, 상황판, 지표, 법인카드, 심층 분석이 함께 쓴다.
+import type { AppContext } from '../context.ts';
+import type { AlertItem } from '../api/contract.ts';
+import type { Params } from '../db/types.ts';
+import { TABLE } from '../dict/tables.ts';
+import { userNames } from './users.ts';
+
+/** 근거 자료는 상세에서만 보낸다 */
+const COLUMNS = TABLE.risk_alerts.columns.filter((c) => c.name !== 'evidence' && c.name !== 'dedupe_key').map((c) => `a.${c.name}`).join(', ');
+
+/**
+ * 먼저 확인할 순서(0~100). 심각도를 바탕으로 최근에 생겼는지, 금액이 그 법인에 비해 큰지,
+ * 같은 거래를 다른 지표도 잡았는지, 이미 누가 처리하고 있는지를 곱한다. 화면의 설명도 이 순서로 적는다.
+ */
+export const PRIORITY = `round(min(100, 2 * (CASE a.severity WHEN 4 THEN 15 WHEN 3 THEN 7 WHEN 2 THEN 3 ELSE 1 END)
+  * (CASE WHEN a.event_date >= date(:today, '-14 days') THEN 1.2 WHEN a.event_date >= date(:today, '-30 days') THEN 1 WHEN a.event_date >= date(:today, '-60 days') THEN 0.7 ELSE 0.5 END)
+  * (1 + 0.25 * min(4, abs(coalesce(a.amount_krw, 0)) / max(1, coalesce(e.materiality_krw, 1))))
+  * (1 + 0.2 * min(3, (SELECT count(*) FROM risk_alerts o WHERE o.ref_type = a.ref_type AND o.ref_id = a.ref_id AND o.entity_code = a.entity_code AND o.alert_id <> a.alert_id AND o.status <> '종결')))
+  * (CASE a.status WHEN '신규' THEN 1 WHEN '소명완료' THEN 1 WHEN '확인중' THEN 0.8 WHEN '소명요청' THEN 0.6 WHEN '조치중' THEN 0.5 ELSE 0 END)), 1)`;
+
+const ORDER = {
+  priority: 'priority DESC, a.event_date DESC, a.alert_id DESC',
+  recent: 'a.detected_at DESC, a.alert_id DESC',
+  amount: 'abs(coalesce(a.amount_krw, 0)) DESC, a.alert_id DESC',
+} as const;
+export type AlertOrder = keyof typeof ORDER;
+
+export interface AlertQuery {
+  /** 볼 수 있는 법인 코드. 이 밖의 알림은 나오지 않는다 */
+  codes: string[];
+  /** 별칭 a(risk_alerts), e(entities)로 쓴 조건 */
+  where?: string;
+  params?: Params;
+  order?: AlertOrder;
+  limit?: number;
+  offset?: number;
+}
+
+const FROM = 'FROM risk_alerts a JOIN entities e ON e.entity_code = a.entity_code';
+const scoped = (q: Pick<AlertQuery, 'where'>): string => `a.entity_code IN (SELECT value FROM json_each(:codes))${q.where ? ` AND (${q.where})` : ''}`;
+
+export function alertItems(ctx: AppContext, q: AlertQuery): AlertItem[] {
+  const names = userNames(ctx.sys);
+  return ctx.mart.all<Omit<AlertItem, 'assignee_name'>>(`SELECT ${COLUMNS}, e.short_name, e.entity_name, CAST(julianday(:today) - julianday(a.event_date) AS INTEGER) AS age_days, ${PRIORITY} AS priority
+    ${FROM} WHERE ${scoped(q)} ORDER BY ${ORDER[q.order ?? 'priority']} LIMIT :limit OFFSET :offset`,
+  { ...q.params, codes: JSON.stringify(q.codes), today: ctx.today(), limit: q.limit ?? 50, offset: q.offset ?? 0 })
+    .map((a) => ({ ...a, assignee_name: a.assignee_id ? names.get(a.assignee_id) ?? null : null }));
+}
+
+/**
+ * 건수와 관련 금액. 여러 지표가 잡은 같은 거래는 금액을 한 번만 더하고,
+ * 비율형 지표(ref_type 'kri')의 금액은 매출이나 부채 총액이라 더하지 않는다.
+ */
+export function alertTotals(ctx: AppContext, q: Pick<AlertQuery, 'codes' | 'where' | 'params'>): { total: number; amount: number } {
+  const r = ctx.mart.get<{ n: number; s: number | null }>(`SELECT sum(n) AS n, sum(m) AS s FROM (SELECT count(*) AS n, CASE WHEN a.ref_type = 'kri' THEN 0 ELSE max(abs(a.amount_krw)) END AS m ${FROM} WHERE ${scoped(q)} GROUP BY a.entity_code, a.ref_type, a.ref_id)`, { ...q.params, codes: JSON.stringify(q.codes), today: ctx.today() });
+  return { total: Number(r?.n ?? 0), amount: Number(r?.s ?? 0) };
+}

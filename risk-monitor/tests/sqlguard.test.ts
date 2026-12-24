@@ -9,7 +9,7 @@ const db = openNodeDb(':memory:');
 createMartSchema(db);
 db.insertMany('vendors', ['entity_code', 'vendor_id', 'vendor_name', 'bank_account'], [['KR10', 'V1', '가람테크', '110-234-567890'], ['KR20', 'V2', '나래상사', '220-111-222333'], ['VN11', 'V3', 'Song Hong', '9704']]);
 db.insertMany('payments', ['entity_code', 'payment_id', 'vendor_id', 'paid_at', 'amount_krw'], [['KR10', 'P1', 'V1', '2026-12-01 10:00:00', 100], ['KR20', 'P2', 'V2', '2026-12-02 10:00:00', 900]]);
-db.insertMany('_truth', ['entity_code', 'scenario_id', 'ref_type', 'ref_id'], [['KR10', 'S01', 'payments', 'P1']]);
+db.insertMany('_truth', ['entity_code', 'scenario_id', 'indicator_id', 'ref_type', 'ref_id'], [['KR10', 'S01', 'P2P-07', 'payments', 'P1']]);
 db.insertMany('fx_rates', ['month', 'currency', 'rate_krw'], [['2026-12', 'USD', 1400]]);
 
 const q = (sql: string, codes = ['KR10'], pii = false) => runUserSql(db, sql, { codes, pii });

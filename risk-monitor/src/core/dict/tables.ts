@@ -398,7 +398,7 @@ export const TABLES: TableDef[] = [
     columns: [ENT, c('process', '업무 프로세스', 'text', { required: true }), c('score_date', '기준일', 'date', { required: true }), c('score', '점수', 'num'), c('level', '상태', 'int', { desc: '0 정상, 1 주의, 2 경고, 3 위험' }), c('open_count', '미해결 알림 수', 'int')],
   },
   {
-    name: '_truth', label: '심어 둔 이상거래(정답)', group: 'RESULT', desc: '데모 데이터에 일부러 넣은 이상거래 목록. 탐지 성능을 재는 데만 쓴다', key: ['entity_code', 'scenario_id', 'ref_type', 'ref_id'], hidden: true,
+    name: '_truth', label: '심어 둔 이상거래(정답)', group: 'RESULT', desc: '데모 데이터에 일부러 넣은 이상거래 목록. 탐지 성능을 재는 데만 쓴다', key: ['entity_code', 'scenario_id', 'indicator_id', 'ref_type', 'ref_id'], hidden: true,
     columns: [ENT, c('scenario_id', '시나리오'), c('indicator_id', '잡아야 할 지표'), c('ref_type', '근거 표'), c('ref_id', '근거 번호'), c('label', '설명'), c('ai_only', 'Rule로는 못 잡는 건', 'flag')],
   },
 ];

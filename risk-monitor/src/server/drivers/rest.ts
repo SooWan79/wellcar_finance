@@ -9,16 +9,21 @@ import { matches, sampleOf } from '../../core/connect/memory.ts';
 import { friendly, sourceError } from './errors.ts';
 import { CONNECT_MS, text } from './sql.ts';
 
-const BLOCKED = new BlockList();
-for (const [net, bits] of [['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16], ['172.16.0.0', 12], ['192.0.0.0', 24], ['192.168.0.0', 16], ['198.18.0.0', 15], ['224.0.0.0', 4], ['240.0.0.0', 4]] as const) BLOCKED.addSubnet(net, bits, 'ipv4');
+// 한 목록에 넣으면 ::ffff:0:0/96 규칙이 모든 IPv4 주소에 걸린다
+const [V4, V6] = [new BlockList(), new BlockList()];
+for (const [net, bits] of [['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16], ['172.16.0.0', 12], ['192.0.0.0', 24], ['192.168.0.0', 16], ['198.18.0.0', 15], ['224.0.0.0', 4], ['240.0.0.0', 4]] as const) V4.addSubnet(net, bits, 'ipv4');
 // 뒤의 셋은 IPv4 주소를 품은 IPv6 주소다. 안에 내부망 주소를 숨길 수 있어 모두 막는다
-for (const [net, bits] of [['::', 127], ['fc00::', 7], ['fe80::', 10], ['ff00::', 8], ['::ffff:0:0', 96], ['64:ff9b::', 96], ['2002::', 16]] as const) BLOCKED.addSubnet(net, bits, 'ipv6');
-export const isPrivate = (ip: string): boolean => { const v = isIP(ip); return v === 0 || BLOCKED.check(ip, v === 4 ? 'ipv4' : 'ipv6'); };
+for (const [net, bits] of [['::', 127], ['fc00::', 7], ['fe80::', 10], ['ff00::', 8], ['::ffff:0:0', 96], ['64:ff9b::', 96], ['2002::', 16]] as const) V6.addSubnet(net, bits, 'ipv6');
+export const isPrivate = (ip: string): boolean => { const v = isIP(ip); return v === 4 ? V4.check(ip, 'ipv4') : v !== 6 || V6.check(ip, 'ipv6'); };
 
-const blocked = (host: string) => sourceError(`'${host}' 주소는 회사 내부망에 있어 막았습니다. 내부망 API를 써야 하면 서버 관리자가 RM_ALLOW_PRIVATE_REST=1을 켜야 합니다.`);
+const refuse = (host: string) => sourceError(`'${host}' 주소는 회사 내부망에 있어 막았습니다. 내부망 API를 써야 하면 서버 관리자가 RM_ALLOW_PRIVATE_REST=1을 켜야 합니다.`);
 
 type Lookup = (host: string, opts: { all: true }, cb: (e: NodeJS.ErrnoException | null, list: LookupAddress[]) => void) => void;
-export interface RestDeps { allowPrivate: boolean; lookup?: Lookup }
+export interface RestDeps {
+  /** 접속하면 안 되는 주소인지. 내부망을 허용하면 늘 false */
+  blocked: (ip: string) => boolean;
+  lookup?: Lookup;
+}
 
 const MAX_BODY = 50 * 1024 * 1024;
 const MAX_ROWS = 1_000_000;
@@ -69,14 +74,14 @@ export async function openRest(c: ConnectorConfig, secret: string | null, deps: 
   const lookup = (host: string, opts: { all?: boolean }, cb: (e: Error | null, a?: unknown, family?: number) => void): void => {
     ((deps.lookup ?? dnsLookup) as Lookup)(host, { all: true }, (e, list) => {
       if (e) { cb(e); return; }
-      if (!deps.allowPrivate && list.some((a) => isPrivate(a.address))) { cb(blocked(host)); return; }
+      if (list.some((a) => deps.blocked(a.address))) { cb(refuse(host)); return; }
       if (opts.all) cb(null, list); else cb(null, list[0].address, list[0].family);
     });
   };
 
   const once = (url: URL, headers: Record<string, string>): Promise<{ status: number; location: string | undefined; body: string }> => new Promise((ok, no) => {
     const host = url.hostname.replace(/^\[|\]$/g, '');
-    if (!deps.allowPrivate && isIP(host) && isPrivate(host)) { no(blocked(host)); return; }
+    if (isIP(host) && deps.blocked(host)) { no(refuse(host)); return; }
     const req = (url.protocol === 'https:' ? https : http).request(url, { method: 'GET', headers: { accept: 'application/json', 'user-agent': 'risk-monitor', ...headers }, lookup: lookup as never, agent: false });
     const connect = setTimeout(() => req.destroy(Object.assign(new Error('timeout'), { code: 'ETIMEDOUT' })), CONNECT_MS);
     const whole = setTimeout(() => req.destroy(Object.assign(new Error('timeout'), { code: 'ETIMEDOUT' })), 120_000);

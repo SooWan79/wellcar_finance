@@ -162,7 +162,7 @@ function attr(tag: string, name: string): string | null {
 /** <t> 안의 글자만 모은다. 일본어 읽기 표시(rPh)는 뺀다 */
 const textIn = (xml: string): string => Array.from(xml.replace(/<(?:\w+:)?rPh\b[\s\S]*?<\/(?:\w+:)?rPh>/g, '').matchAll(/<(?:\w+:)?t(?:\s[^>]*)?>([\s\S]*?)<\/(?:\w+:)?t>/g), (m) => unescape(m[1])).join('');
 
-/** 'AB12' → 27 */
+/** 열 번호. 'AB12'는 27 */
 function columnIndex(ref: string): number {
   let n = 0;
   for (let i = 0; i < ref.length; i += 1) { const c = ref.charCodeAt(i) - 64; if (c < 1 || c > 26) break; n = n * 26 + c; }

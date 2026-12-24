@@ -42,6 +42,7 @@ export async function openMssql(c: ConnectorConfig, secret: string | null, load:
     param: (n, type) => (DATE.test(type) ? `CONVERT(datetime2, @p${n}, 121)` : `@p${n}`),
     select(col, q) {
       if (DATE.test(col.type)) return `CONVERT(varchar(19), ${q}, 120)`;
+      if (/^time$/i.test(col.type)) return `CONVERT(varchar(8), ${q}, 108)`;
       if (/^(decimal|numeric|bigint)$/i.test(col.type)) return `CONVERT(varchar(50), ${q})`;
       return /^(money|smallmoney)$/i.test(col.type) ? `CONVERT(varchar(50), ${q}, 2)` : q;
     },

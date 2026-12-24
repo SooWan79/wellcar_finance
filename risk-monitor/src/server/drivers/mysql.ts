@@ -40,11 +40,16 @@ export async function openMysql(c: ConnectorConfig, secret: string | null, load:
       const s = conn.execute(sql, params).stream({ objectMode: true, highWaterMark: batch });
       let part: Record<string, unknown>[] = [];
       reading = true;
-      for await (const row of s) {
-        part.push(row as Record<string, unknown>);
-        if (part.length >= batch) { yield part; part = []; }
+      try {
+        for await (const row of s) {
+          part.push(row as Record<string, unknown>);
+          if (part.length >= batch) { yield part; part = []; }
+        }
+        reading = false;
+      } finally {
+        // 도중에 멈춰도 남은 행을 흘려보내야 다음 질의가 나간다
+        if (reading) conn.resume();
       }
-      reading = false;
       if (part.length) yield part;
     },
     // 읽다가 멈췄으면 남은 행을 기다리지 않고 끊는다

@@ -2,8 +2,8 @@
 
 export type SqlValue = string | number | null;
 export type Row = Record<string, SqlValue>;
-/** 이름 있는 매개변수. SQL에는 :이름으로 쓰고 여기는 콜론 없이 넣는다 */
-export type Params = Record<string, SqlValue | undefined>;
+/** 이름 있는 매개변수. SQL에는 :이름으로 쓰고 여기는 콜론 없이 넣는다. 파일 내용은 Uint8Array로 넣는다 */
+export type Params = Record<string, SqlValue | Uint8Array | undefined>;
 
 export interface Db {
   all<T = Row>(sql: string, params?: Params): T[];
@@ -24,8 +24,8 @@ export interface Db {
 }
 
 /** 쓰지 않은 매개변수를 넘기면 드라이버가 오류를 내므로 SQL에 있는 이름만 남긴다 */
-export function pickParams(sql: string, params: Params | undefined, prefix: string): Record<string, SqlValue> {
-  const out: Record<string, SqlValue> = {};
+export function pickParams(sql: string, params: Params | undefined, prefix: string): Record<string, SqlValue | Uint8Array> {
+  const out: Record<string, SqlValue | Uint8Array> = {};
   if (!params) return out;
   const used = new Set(Array.from(sql.matchAll(/:([A-Za-z_][A-Za-z0-9_]*)/g), (m) => m[1]));
   for (const k of Object.keys(params)) if (used.has(k)) out[prefix + k] = params[k] ?? null;

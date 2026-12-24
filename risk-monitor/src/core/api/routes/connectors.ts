@@ -75,8 +75,8 @@ connectors.get('/:id', (c) => {
 
 connectors.put('/:id', allow('connector.edit'), async (c) => {
   const old = target(c);
-  const b = await readBody(c, body);
-  const r = S.updateConnector(c.get('ctx'), old, b);
+  const b = await readBody(c, body.partial({ entity_code: true, kind: true }));
+  const r = S.updateConnector(c.get('ctx'), old, { ...b, entity_code: b.entity_code ?? old.entity_code, kind: b.kind ?? old.kind });
   audit(c, '연결 수정', r.name, trace(r, !!b.secret));
   return show(c, r);
 });

@@ -81,7 +81,7 @@ if (cfg.demo) {
   ctx.resetDemo = async (onProgress) => {
     const day = todayKst();
     demoDay = day;
-    await bootDemo({ mart, sys, today: day, now: clock.now, newId, seal: box.seal, hash: hashPassword, password: cfg.demoPassword, onProgress });
+    await bootDemo({ mart, sys, today: day, now: clock.now, newId, seal: box.seal, hash: hashPassword, password: cfg.demoPassword, onProgress, pause: () => new Promise((ok) => { setImmediate(ok); }) });
   };
   demoDay = mart.get<{ value: string }>("SELECT value FROM mart_meta WHERE key = 'today'")?.value ?? null;
   if (demoDay !== todayKst()) {
@@ -110,7 +110,8 @@ web.use(compress());
 const tooLarge = (mb: number) => bodyLimit({ maxSize: mb * 1024 * 1024, onError: (c) => c.json({ error: { code: 'too_large', message: `한 번에 보낼 수 있는 크기(${mb}MB)를 넘었습니다.` } }, 413) });
 const small = tooLarge(2);
 const large = tooLarge(30);
-web.use('/api/*', (c, next) => (/^\/api\/(docs|connectors\/upload)$/.test(c.req.path) ? large(c, next) : small(c, next)));
+const uploads = tooLarge(60);
+web.use('/api/*', (c, next) => (c.req.path === '/api/connectors/upload' ? uploads : c.req.path === '/api/docs' ? large : small)(c, next));
 web.route('/', api);
 const root = relative(process.cwd(), cfg.webDir) || '.';
 web.use('/assets/*', serveStatic({ root, onFound: (_p, c) => { c.header('Cache-Control', 'public, max-age=31536000, immutable'); } }));

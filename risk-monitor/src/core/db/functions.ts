@@ -13,6 +13,15 @@ export function normalizeName(v: SqlValue): string {
     .replace(/[^0-9a-z가-힣]/g, '');
 }
 
+/** 개인정보 가리기. 앞뒤 세 글자만 남기고, 짧은 값은 모두 가린다 */
+export function maskPii(v: SqlValue): SqlValue {
+  if (v == null) return null;
+  const s = String(v);
+  let n = 0;
+  const total = (s.match(/[\p{L}\p{N}]/gu) ?? []).length;
+  return s.replace(/[\p{L}\p{N}]/gu, (c) => { n += 1; return total > 6 && (n <= 3 || n > total - 3) ? c : '*'; });
+}
+
 export const SQL_FUNCTIONS: Record<string, Fn> = {
   /** 거듭제곱·로그. SQLite 빌드마다 수학 함수 유무가 달라 직접 넣는다 */
   ln_: (x) => (x == null || num(x) <= 0 ? null : Math.log(num(x))),
@@ -27,14 +36,7 @@ export const SQL_FUNCTIONS: Record<string, Fn> = {
   norm_name: (v) => normalizeName(v),
   /** 숫자만 남긴다. 계좌번호나 사업자번호 비교용 */
   digits: (v) => (v == null ? null : String(v).replace(/\D/g, '')),
-  /** 개인정보 가리기. 앞뒤 세 글자만 남긴다 */
-  mask_pii: (v) => {
-    if (v == null) return null;
-    const s = String(v);
-    let n = 0;
-    const total = (s.match(/[0-9A-Za-z가-힣]/g) ?? []).length;
-    return s.replace(/[0-9A-Za-z가-힣]/g, (c) => { n += 1; return total > 6 && (n <= 3 || n > total - 3) ? c : '*'; });
-  },
+  mask_pii: (v) => maskPii(v),
 };
 
 export function registerFunctions(add: (name: string, fn: Fn) => void): void {

@@ -27,7 +27,7 @@ export interface SourceConnection {
   columns(table: string): Promise<SourceColumn[]>;
   /** 원천이 건수를 알려 주지 않으면(REST) null */
   count(table: string, where?: SourceFilter[] | null): Promise<number | null>;
-  /** 묶음 단위로 읽는다. columns가 비면 모든 열 */
+  /** 묶음 단위로 읽는다. columns가 비면 모든 열. 접속이 하나라 한 번에 한 표만 읽을 수 있다 */
   read(table: string, opts: ReadOptions): AsyncIterable<SourceRow[]>;
   close(): Promise<void>;
 }

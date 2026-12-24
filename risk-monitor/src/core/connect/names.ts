@@ -60,8 +60,18 @@ const HANGUL = [...CANON.keys()].filter((w) => /[가-힣]/.test(w)).sort((a, b) 
 /** 뜻을 바꾸지 않는 앞뒤 말 */
 const NOISE = new Set(['tb', 'tbl', 't', 'z', 'zt', 'm', 'mst', 'master', 'v', 'vw', 'f', 'the', 'of', 'is', 'info', 'list', 'data', 'hdr', 'header', 'dtl', 'detail', '정보', '목록', '내역', '여부', '기본', '관리', '현황', '대장', '마스터', '자료', '테이블']);
 
+/** 같은 이름을 수십만 번 견주므로 한 번 계산한 값을 기억한다 */
+function memo<V>(f: (k: string) => V, max: number): (k: string) => V {
+  const seen = new Map<string, V>();
+  return (k) => {
+    let v = seen.get(k);
+    if (v === undefined) { v = f(k); if (seen.size >= max) seen.clear(); seen.set(k, v); }
+    return v;
+  };
+}
+
 /** 비교용 이름: 소문자와 숫자, 한글만 */
-export const plainName = (s: string): string => s.toLowerCase().replace(/\([^)]*\)/g, '').replace(/[^0-9a-z가-힣]/g, '');
+export const plainName = memo((s: string): string => s.toLowerCase().replace(/\([^)]*\)/g, '').replace(/[^0-9a-z가-힣]/g, ''), 20000);
 
 const singular = (w: string): string => (w.length > 3 && w.endsWith('ies') ? `${w.slice(0, -3)}y` : w.length > 3 && w.endsWith('s') && !/(ss|us|is)$/.test(w) ? w.slice(0, -1) : w);
 
@@ -80,26 +90,20 @@ function splitHangul(w: string): string[] {
   return out;
 }
 
-const cache = new Map<string, string[]>();
-export function tokens(name: string): string[] {
-  let hit = cache.get(name);
-  if (!hit) {
-    const words = name.replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase().replace(/\([^)]*\)/g, ' ').split(/[^0-9a-z가-힣]+/).filter(Boolean);
-    const canon = words.flatMap((w) => (/[가-힣]/.test(w) ? splitHangul(w) : [CANON.get(w) ?? CANON.get(singular(w)) ?? singular(w)]));
-    const kept = canon.filter((w) => !NOISE.has(w));
-    hit = [...new Set(kept.length ? kept : canon)];
-    if (cache.size > 20000) cache.clear();
-    cache.set(name, hit);
-  }
-  return hit;
-}
+export const tokens = memo((name: string): string[] => {
+  const words = name.replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase().replace(/\([^)]*\)/g, ' ').split(/[^0-9a-z가-힣]+/).filter(Boolean);
+  const canon = words.flatMap((w) => (/[가-힣]/.test(w) ? splitHangul(w) : [CANON.get(w) ?? CANON.get(singular(w)) ?? singular(w)]));
+  const kept = canon.filter((w) => !NOISE.has(w));
+  return [...new Set(kept.length ? kept : canon)];
+}, 20000);
 
 /** 두 이름이 얼마나 닮았는지 0~1 */
 export function similarity(a: string, b: string): number {
   if (!a || !b) return 0;
   if (plainName(a) === plainName(b)) return 1;
   const [x, y] = [tokens(a), tokens(b)];
-  const both = x.filter((w) => y.includes(w)).length;
-  const all = new Set([...x, ...y]).size;
+  let both = 0;
+  for (const w of x) if (y.includes(w)) both += 1;
+  const all = x.length + y.length - both;
   return all ? (both / all) * 0.9 : 0;
 }

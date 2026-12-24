@@ -4,8 +4,10 @@ import type { Entity, LibraryRisk } from '../types.ts';
 
 export interface Scored { risk: LibraryRisk; score: number; reasons: string[]; mandatory: boolean }
 
-/** 추천으로 보여 주는 최소 점수 */
-export const RECOMMEND_CUT = 45;
+/** 추천 목록에 넣는 최소 점수. 지표가 없어 사람이 평가하는 항목도 후보로 보이도록 낮게 잡았다 */
+export const RECOMMEND_CUT = 38;
+/** 이 점수부터는 '권장', 아래는 '골라 담을 것'으로 나눠 보여 준다 */
+export const STRONG_CUT = 55;
 
 export function scoreRisk(e: Pick<Entity, 'industry' | 'entity_type' | 'country' | 'country_name'>, r: LibraryRisk): Scored {
   const reasons: string[] = [];
@@ -16,8 +18,12 @@ export function scoreRisk(e: Pick<Entity, 'industry' | 'entity_type' | 'country'
   else if (common) { score += 28; reasons.push('업종과 관계없이 점검하는 리스크'); }
   const overseas = e.entity_type === 'OVERSEAS';
   if (r.domestic && e.country !== 'KR') return { risk: r, score: 0, reasons: ['국내 법인에만 해당'], mandatory: false };
+  // 본사는 해외법인을 관리하는 쪽이라 법인관리 리스크를 함께 봐야 한다
+  const supervises = e.entity_type === 'HQ' && r.process === 'SUB';
   if (r.overseas) {
-    if (overseas) { score += 25; reasons.push(`해외법인(${e.country_name})에서 자주 생기는 유형`); } else score -= 25;
+    if (overseas) { score += 25; reasons.push(`해외법인(${e.country_name})에서 자주 생기는 유형`); }
+    else if (supervises) { score += 10; reasons.push('해외법인을 관리하는 본사가 함께 볼 리스크'); }
+    else score -= 25;
   }
   if (!fit && !common) return { risk: r, score: Math.max(0, score), reasons, mandatory: false };
   const inherent = r.likelihood * r.impact;
@@ -26,9 +32,9 @@ export function scoreRisk(e: Pick<Entity, 'industry' | 'entity_type' | 'country'
   const auto = r.indicators.length + r.detectors.length;
   if (auto) { score += 8; reasons.push(`지표 ${auto}개로 바로 상시 점검 가능`); }
   if (r.type === '부정') { score += 4; reasons.push('부정 위험'); }
-  return { risk: r, score: Math.min(100, score), reasons, mandatory: (common || fit) && inherent >= 16 };
+  return { risk: r, score: Math.min(100, score), reasons, mandatory: inherent >= 16 && (!r.overseas || overseas || supervises) };
 }
 
 export function recommendFor(e: Entity, risks: LibraryRisk[]): Scored[] {
-  return risks.map((r) => scoreRisk(e, r)).filter((s) => s.score >= RECOMMEND_CUT).sort((a, b) => b.score - a.score || a.risk.id.localeCompare(b.risk.id));
+  return risks.map((r) => scoreRisk(e, r)).filter((s) => s.mandatory || s.score >= RECOMMEND_CUT).sort((a, b) => b.score - a.score || a.risk.id.localeCompare(b.risk.id));
 }

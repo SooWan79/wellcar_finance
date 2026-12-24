@@ -263,7 +263,7 @@ export async function uploadFiles(ctx: AppContext, input: { entity_code: string;
     const c = same ?? createConnector(ctx, { entity_code: input.entity_code, name, kind: 'file', config: {} }, by);
     for (const f of files) {
       ctx.sys.run('DELETE FROM upload_files WHERE connector_id = :c AND name = :name', { c: c.id, name: f.name });
-      ctx.sys.run('INSERT INTO upload_files (id, connector_id, name, data, uploaded_at) VALUES (:id, :c, :name, :data, :at)', { id: ctx.newId('UF'), c: c.id, name: f.name, data: f.data as unknown as SqlValue, at: ctx.now() });
+      ctx.sys.run('INSERT INTO upload_files (id, connector_id, name, data, uploaded_at) VALUES (:id, :c, :name, :data, :at)', { id: ctx.newId('UF'), c: c.id, name: f.name, data: f.data, at: ctx.now() });
     }
     const all = ctx.sys.all<{ name: string }>('SELECT name FROM upload_files WHERE connector_id = :c ORDER BY name', { c: c.id }).map((r) => r.name);
     const config = { ...(JSON.parse(c.config) as ConnectorConfig), files: all.join(', ') };
@@ -395,7 +395,7 @@ function notifyFailure(ctx: AppContext, c: ConnectorRow, body: string): void {
   const name = tree.find((e) => e.entity_code === c.entity_code)?.short_name ?? c.entity_code;
   for (const u of listUsers(ctx.sys)) {
     if (!u.active || !can(u.role, 'connector.sync') || !allowedCodes(tree, u).includes(c.entity_code)) continue;
-    ctx.sys.run('INSERT INTO notifications (user_id, at, kind, title, body, link) VALUES (:user, :at, :kind, :title, :body, :link)', { user: u.id, at: ctx.now(), kind: '데이터', title: `${name}의 '${c.name}' 자료 수집에 실패했습니다`, body, link: `/connectors/${c.id}` });
+    ctx.sys.run('INSERT INTO notifications (user_id, at, kind, title, body, link) VALUES (:user, :at, :kind, :title, :body, :link)', { user: u.id, at: ctx.now(), kind: '데이터', title: `${name}의 '${c.name}' 자료 수집에 실패했습니다`, body, link: `#connect-${c.id}` });
   }
 }
 
@@ -406,6 +406,7 @@ export async function runDueSyncs(ctx: AppContext): Promise<number> {
     const next = nextRun(c.schedule, lastTry(ctx, c));
     return next != null && next <= now && !runningIn(ctx.sys).has(c.id) && mappingsOf(ctx, c.id).some((m) => m.enabled);
   });
-  for (const c of due) await syncConnector(ctx, c.id, { trigger: '예약' });
+  // 하나가 잘못돼도 나머지는 수집한다
+  for (const c of due) { try { await syncConnector(ctx, c.id, { trigger: '예약' }); } catch (e) { console.error(`예약 수집 실패(${c.id})`, e); } }
   return due.length;
 }

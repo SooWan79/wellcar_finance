@@ -16,7 +16,7 @@ export async function openOracle(c: ConnectorConfig, secret: string | null, load
   try {
     conn = await oracledb.getConnection({
       user: target.user, password: secret ?? '', connectString: `${tls ? 'tcps' : 'tcp'}://${target.host}:${target.port}/${target.database}`,
-      connectTimeout: 10, transportConnectTimeout: 10, ...(tls ? { sslServerDNMatch: c.tls !== TLS.loose } : {}),
+      connectTimeout: 10, transportConnectTimeout: 10, ...(tls ? { sslServerDNMatch: true, ...(c.ca ? { walletContent: String(c.ca) } : {}) } : {}),
     });
     conn.callTimeout = 300_000;
   } catch (e) { throw friendly(e, target); }

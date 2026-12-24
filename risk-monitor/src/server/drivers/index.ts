@@ -7,7 +7,7 @@ import { openMssql } from './mssql.ts';
 import { openMysql } from './mysql.ts';
 import { openOracle } from './oracle.ts';
 import { openPostgres } from './postgres.ts';
-import { openRest } from './rest.ts';
+import { isPrivate, openRest } from './rest.ts';
 import { openSqlite } from './sqlite.ts';
 
 export interface DriverDeps {
@@ -28,7 +28,7 @@ export function nodeDrivers({ dataDir, env = process.env, load = loadPackage }: 
         case 'mssql': return openMssql(config, secret, load);
         case 'oracle': return openOracle(config, secret, load);
         case 'sqlite': return openSqlite(config, env.RM_SQLITE_DIR || join(dataDir, 'import'));
-        case 'rest': return openRest(config, secret, { allowPrivate: env.RM_ALLOW_PRIVATE_REST === '1' });
+        case 'rest': return openRest(config, secret, { blocked: env.RM_ALLOW_PRIVATE_REST === '1' ? () => false : isPrivate });
         default: throw sourceError('이 서버에서 접속할 수 없는 종류입니다.');
       }
     },

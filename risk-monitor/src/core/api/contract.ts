@@ -325,12 +325,15 @@ export interface EntityRow extends EntityNode { score: number; level: Level; ope
 
 // ───────────── 데이터 연결 ─────────────
 // GET /api/connectors?scope → {items: ConnectorView[], kinds: ConnectorKindMeta[]}
+//   connector.sync 권한이 없으면 config는 {}, endpoint는 빈 글자다
 // POST /api/connectors {entity_code, name, kind, config, secret?, schedule?} → ConnectorView, PUT /api/connectors/:id, DELETE
-// POST /api/connectors/test {id?, kind, config, secret?} → {ok, version?, message, ms}
+//   schedule은 '매일 05:00'(한국 시각), '매시간', null(직접 실행만)
+// POST /api/connectors/test {id?, entity_code?, kind, config, secret?} → {ok, version?, message, ms}
 // POST /api/connectors/upload {entity_code, name, files: {name, data(base64)}[]} → ConnectorView (CSV·엑셀)
 // GET /api/connectors/:id → ConnectorDetail
 // GET /api/connectors/:id/tables → SourceTable[], GET /api/connectors/:id/columns?table= → SourceColumn[]
 // POST /api/connectors/:id/automap {tables?} → TableMapping[], PUT /api/connectors/:id/mappings {mappings} → ConnectorDetail
+//   받은 매핑의 lookups, filter, watermarkColumn, origin은 화면이 손대지 않고 그대로 돌려보낸다. 빠지면 다른 회사 자료가 섞인다
 // POST /api/connectors/:id/preview {mapping} → {columns: ResultColumn[], rows, issues: string[]}
 // POST /api/connectors/:id/sync → NDJSON SyncEvent
 export interface ConnectorView {

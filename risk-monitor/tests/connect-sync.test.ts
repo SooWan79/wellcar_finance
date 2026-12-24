@@ -1,0 +1,120 @@
+// 자동 매핑과 수집: 회사 섞임, 되돌리기, 증분, 점검
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { TODAY, fixture } from './helpers/fixture.ts';
+import type { Fixture } from './helpers/fixture.ts';
+import { memorySource, sampleOf } from '../src/core/connect/memory.ts';
+import { automap } from '../src/core/connect/automap.ts';
+import { syncAll } from '../src/core/connect/sync.ts';
+import type { Watermark } from '../src/core/connect/sync.ts';
+import { checkMapping } from '../src/core/services/connectors.ts';
+import type { SourceConnection, SourceRow, TableMapping } from '../src/core/connect/types.ts';
+
+const KR10 = { entity_code: 'KR10', currency: 'KRW', timezone: 'Asia/Seoul', country: 'KR' };
+const source = (tables: Record<string, SourceRow[]>): SourceConnection => memorySource({
+  version: '시험', tables: async () => Object.entries(tables).map(([name, rows]) => ({ name, kind: 'table' as const, rows, columns: [...new Set(rows.flatMap((r) => Object.keys(r)))].map((c) => ({ name: c, type: 'text', sample: sampleOf(rows, c) })) })),
+});
+const sync = (f: Fixture, s: SourceConnection, mappings: TableMapping[], watermarks = new Map<string, Watermark>()) => syncAll({ mart: f.mart, runId: 'R1', entity: KR10, source: s, mappings, watermarks, today: TODAY, send: () => {} });
+const vendors = (f: Fixture, entity = 'KR10') => f.mart.all<{ vendor_id: string; vendor_name: string }>('SELECT vendor_id, vendor_name FROM vendors WHERE entity_code = :entity ORDER BY vendor_id', { entity }).map((r) => ({ ...r }));
+
+const LFA1 = [{ LIFNR: '0000000101', NAME1: '한빛정밀', LAND1: 'KR', STCD2: '1048127361' }, { LIFNR: '0000000102', NAME1: '대성부품', LAND1: 'KR', STCD2: '2208183676' }];
+const LFB1 = [{ LIFNR: '0000000101', BUKRS: '1000' }, { LIFNR: '0000000102', BUKRS: '2000' }];
+const LFBK = [{ LIFNR: '0000000101', BANKL: '004', BANKN: '12345678901', KOINH: '한빛정밀' }];
+
+test('여러 회사가 섞인 SAP 표는 회사 코드로 걸러 이 법인 것만 넣는다', async () => {
+  const f = fixture();
+  f.add('vendors', { entity_code: 'KR10', vendor_id: 'OLD', vendor_name: '옛 거래처' }, { entity_code: 'KR30', vendor_id: 'V9', vendor_name: '건설 거래처' });
+  const s = source({ LFA1, LFB1, LFBK, CSKS: [{ BUKRS: '1000', KOSTL: '0000004100' }, { BUKRS: '2000', KOSTL: '0000009100' }] });
+  const mappings = await automap(s, { entity: KR10, company: '1000' });
+  assert.deepEqual(mappings.map((m) => [m.target, m.origin]), [['departments', 'SAP 표준'], ['vendors', 'SAP 표준']]);
+  const out = await sync(f, s, mappings);
+  assert.equal(out.error, null);
+  assert.deepEqual(vendors(f), [{ vendor_id: '101', vendor_name: '한빛정밀' }]);
+  assert.deepEqual(vendors(f, 'KR30'), [{ vendor_id: 'V9', vendor_name: '건설 거래처' }]);
+
+  // 회사 코드를 적지 않으면 어느 회사 것인지 알 수 없으므로 넣지 않는다
+  const all = await automap(s, { entity: KR10 });
+  const mixed = await sync(f, s, all);
+  assert.equal(mixed.status, '실패');
+  assert.match(mixed.checks.find((c) => c.status === '실패')!.detail, /회사 코드/);
+  assert.deepEqual(vendors(f), [{ vendor_id: '101', vendor_name: '한빛정밀' }]);
+});
+
+const byName = (rows: SourceRow[]): Record<string, SourceRow[]> => ({ 거래처목록: rows });
+const simple: TableMapping = { target: 'vendors', source: '거래처목록', mode: 'replace', enabled: true, columns: { vendor_id: { from: ['코드'] }, vendor_name: { from: ['이름'] }, created_date: { from: ['등록일'] } } };
+
+test('이름만 보고 잇는다', async () => {
+  const s = source({ 거래처마스터: [{ 거래처코드: 'A1', 거래처명: '한빛', 사업자등록번호: '104-81-27361', 계좌번호: '123-45', 등록일자: '2026-01-02' }], TB_LOG: [{ seq: 1, msg: 'x' }] });
+  const [m, ...rest] = await automap(s, { entity: KR10 });
+  assert.equal(rest.length, 0);
+  assert.deepEqual([m.target, m.origin, m.columns.vendor_id.from, m.columns.vendor_name.from, m.columns.biz_no.from, m.columns.bank_account.from, m.columns.created_date.from], ['vendors', '이름 비교', ['거래처코드'], ['거래처명'], ['사업자등록번호'], ['계좌번호'], ['등록일자']]);
+});
+
+test('도중에 실패하면 이미 읽은 표도 넣지 않는다', async () => {
+  const f = fixture();
+  f.add('vendors', { vendor_id: 'OLD', vendor_name: '옛 거래처' });
+  const good = source(byName([{ 코드: 'A', 이름: '가', 등록일: '2026-01-01' }]));
+  const broken: SourceConnection = { ...good, count: async () => null, async* read(name, o) { if (name === '사용자') { yield [{ 아이디: 'U1' }]; throw new Error('끊김'); } yield* good.read(name, o); } };
+  const out = await sync(f, broken, [simple, { target: 'customers', source: '사용자', mode: 'replace', enabled: true, columns: { customer_id: { from: ['아이디'] }, customer_name: { from: ['아이디'] } } }]);
+  assert.equal(out.status, '실패');
+  assert.ok(out.error);
+  assert.deepEqual(vendors(f), [{ vendor_id: 'OLD', vendor_name: '옛 거래처' }]);
+  assert.equal(f.mart.get<{ n: number }>("SELECT count(*) AS n FROM sqlite_temp_schema WHERE name LIKE 'stage%'")!.n, 0, '임시 표를 지운다');
+});
+
+test('점검에 걸리면 기존 자료를 지킨다', async () => {
+  const f = fixture();
+  f.add('vendors', { vendor_id: 'OLD', vendor_name: '옛 거래처' });
+  for (const [why, rows] of [['빈 원천', []], ['필수 값 없음', Array.from({ length: 10 }, (_, i) => ({ 코드: null, 이름: `이름${i}`, 등록일: null }))], ['열쇠 겹침', Array.from({ length: 10 }, (_, i) => ({ 코드: 'A', 이름: `이름${i}`, 등록일: null }))]] as [string, SourceRow[]][]) {
+    const s = source({ 거래처목록: rows.length ? rows : [{ 코드: 'x', 이름: 'x', 등록일: 'x' }] });
+    const out = await sync(f, rows.length ? s : { ...s, count: async () => 0, async* read() {} }, [simple]);
+    assert.equal(out.status, '실패', why);
+    assert.deepEqual(vendors(f), [{ vendor_id: 'OLD', vendor_name: '옛 거래처' }], why);
+    assert.ok(!/→|!/.test(out.checks.map((c) => c.detail).join()), why);
+  }
+});
+
+test('읽지 못한 날짜는 비우고 주의로 알린다', async () => {
+  const f = fixture();
+  const out = await sync(f, source(byName([{ 코드: 'A', 이름: '가', 등록일: '모름' }, { 코드: 'B', 이름: '나', 등록일: '2026.3.1' }])), [simple]);
+  assert.equal(out.status, '주의');
+  assert.equal(out.error, null);
+  assert.match(out.checks.map((c) => c.detail).join(' '), /'모름'/);
+  assert.equal(f.mart.get<{ d: string }>("SELECT created_date AS d FROM vendors WHERE vendor_id = 'B'")!.d, '2026-03-01');
+});
+
+test('증분 수집은 기준값부터 읽고, 고친 행은 바꾸며 옛 행은 지우지 않는다', async () => {
+  const f = fixture();
+  const m: TableMapping = { target: 'payments', source: 'PAY', mode: 'append', watermarkColumn: 'UPDATED', enabled: true, columns: { payment_id: { from: ['ID'] }, vendor_id: { value: 'V1' }, paid_at: { from: ['UPDATED'] }, amount: { from: ['AMT'] }, currency: { value: 'KRW' }, amount_krw: { from: ['AMT'] } } };
+  const list = () => f.mart.all<{ payment_id: string; amount: number }>('SELECT payment_id, amount FROM payments ORDER BY payment_id').map((r) => `${r.payment_id}:${r.amount}`);
+  const marks = new Map<string, Watermark>();
+  const first = await sync(f, source({ PAY: [{ ID: 'P1', UPDATED: '2026-12-01 10:00:00', AMT: '100' }, { ID: 'P2', UPDATED: '2026-12-02 10:00:00', AMT: '200' }] }), [m], marks);
+  assert.equal(first.error, null);
+  for (const [k, v] of first.watermarks) marks.set(k, v);
+  const second = await sync(f, source({ PAY: [{ ID: 'P0', UPDATED: '2026-11-01 10:00:00', AMT: '1' }, { ID: 'P2', UPDATED: '2026-12-02 10:00:00', AMT: '250' }, { ID: 'P3', UPDATED: '2026-12-03 10:00:00', AMT: '300' }] }), [m], marks);
+  assert.equal(second.error, null);
+  assert.equal(second.tables[0].read, 2);
+  assert.deepEqual(list(), ['P1:100', 'P2:250', 'P3:300']);
+  for (const [k, v] of second.watermarks) marks.set(k, v);
+  // 새 자료가 없는 날도 실패가 아니다
+  const third = await sync(f, source({ PAY: [{ ID: 'P0', UPDATED: '2026-11-01 10:00:00', AMT: '1' }] }), [m], marks);
+  assert.equal(third.error, null);
+  assert.deepEqual(list(), ['P1:100', 'P2:250', 'P3:300']);
+});
+
+test('수집할 수 없는 매핑을 고쳐 쓸 수 있는 말로 거절한다', () => {
+  assert.doesNotThrow(() => checkMapping(simple));
+  assert.throws(() => checkMapping({ ...simple, target: 'sqlite_schema' }), /수집할 수 없는 표/);
+  assert.throws(() => checkMapping({ ...simple, columns: { ...simple.columns, 'x"; DROP TABLE vendors': { value: 1 } } }), /열이 없습니다/);
+  assert.throws(() => checkMapping({ ...simple, columns: { vendor_name: { from: ['이름'] } } }), /매핑에서 .+가 비어 있습니다/);
+  assert.throws(() => checkMapping({ ...simple, mode: 'append' }), /기준 열/);
+});
+
+test('카드사 자료에 사용자가 없으면 카드 대장에서 찾고, 공용 카드는 비워 둔다', async () => {
+  const f = fixture();
+  f.add('cards', { card_id: 'C1', emp_id: 'E7', card_type: '개인형' }, { card_id: 'C2', emp_id: 'E8', card_type: '공용' });
+  const uses = [{ no: '1', card: 'C1', emp: null }, { no: '2', card: 'C2', emp: null }, { no: '3', card: 'C1', emp: 'E9' }, { no: '4', card: '모르는 카드', emp: '' }].map((r) => ({ ...r, at: '2026-12-01 12:10:00', shop: '한밭식당', krw: 12000 }));
+  const out = await sync(f, source({ 승인내역: uses }), [{ target: 'card_transactions', source: '승인내역', mode: 'replace', enabled: true, columns: { txn_id: { from: ['no'] }, card_id: { from: ['card'] }, emp_id: { from: ['emp'] }, used_at: { from: ['at'] }, merchant_name: { from: ['shop'] }, amount: { from: ['krw'] }, currency: { from: [], value: 'KRW' }, amount_krw: { from: ['krw'] } } }]);
+  assert.equal(out.error, null);
+  assert.deepEqual(f.mart.all<{ emp_id: string | null }>('SELECT emp_id FROM card_transactions ORDER BY txn_id').map((r) => r.emp_id || null), ['E7', null, 'E9', null]);
+});

@@ -44,7 +44,7 @@ export interface ExceptionRule {
  * 법인·월 단위 비율이나 일수를 재는 규칙.
  * - 결과에 entity_code, month, value 열이 있다. 자료가 없는 달은 행을 내지 않는다.
  * - 임시 표 run_months(month, month_start, month_end, from3)에 최근 완결된 13개월이 있다. from3은 두 달 앞 1일(3개월 이동 구간의 시작).
- * - note(row)로 값의 근거를 한 문장으로 설명한다.
+ * - hit(row, p, level)이 알림 문장을 만든다. 마지막으로 끝난 달이 주의 이상일 때만 부른다.
  */
 export interface MetricRule {
   id: string;

@@ -46,6 +46,8 @@ async function loadIndex(source: SourceConnection, l: Lookup, columns: string[],
   return index;
 }
 
+async function collect(parts: AsyncIterable<SourceRow[]>): Promise<SourceRow[][]> { const out: SourceRow[][] = []; for await (const p of parts) out.push(p); return out; }
+
 export interface ReadPlan { batch: number; limit?: number; since?: string | number | null }
 
 export const mainFilters = (m: TableMapping, since?: string | number | null): SourceFilter[] =>
@@ -64,7 +66,9 @@ export async function* joinedRows(source: SourceConnection, m: TableMapping, pla
   const where = new Map<string, [number, string]>();
   const place = (name: string): [number, string] => { let p = where.get(name); if (!p) { p = locate(m, name); where.set(name, p); } return p; };
 
-  for await (const main of source.read(m.source, { columns: need[0], where: mainFilters(m, plan.since), batch: plan.batch, limit: plan.limit })) {
+  const mains = source.read(m.source, { columns: need[0], where: mainFilters(m, plan.since), batch: plan.batch, limit: plan.limit });
+  // 접속 하나로는 두 표를 번갈아 읽을 수 없다. 미리 보기는 주 표를 다 읽은 뒤에 붙일 표를 읽는다
+  for await (const main of plan.limit ? await collect(mains) : mains) {
     let rows: (SourceRow | undefined)[][] = main.map((r) => [r]);
     const get = (row: (SourceRow | undefined)[], name: string): SourceValue | undefined => { const [i, c] = place(name); return row[i]?.[c]; };
     for (const [i, l] of lookups.entries()) {
