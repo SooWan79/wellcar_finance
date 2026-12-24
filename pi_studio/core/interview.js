@@ -1,0 +1,133 @@
+// 구조적 질의. 단계(STAGES)마다 꼭 알아야 할 것(slot)이 정해져 있고,
+// 답을 들을 때마다 무엇을 얼마나 알게 됐는지(coverage)를 갱신해 빠진 것부터 다시 묻습니다.
+import { GOALS } from './schema.js';
+import { kidIds } from './views.js';
+
+const slot = (id, name, ask, why, hints = []) => ({ id, name, ask, why, hints });
+
+export const STAGES = [
+  { id: 'outline', name: '업무 개요', slots: [
+    slot('purpose', '목적과 최종 산출물', '‘{업무}’은(는) 왜 하는 일이고, 끝나면 무엇이 남나요? 최종 산출물의 이름까지 말씀해 주세요.', '업무의 끝을 먼저 정해야 어디까지 나눌지 알 수 있습니다.', ['경영진에게 보고할 자료를 만듭니다', '시스템에 확정값을 올리면 끝납니다']),
+    slot('trigger', '시작 계기와 주기', '이 업무는 언제, 무엇을 계기로 시작하나요? 얼마나 자주 하고, 끝날 때까지 얼마나 걸리나요?', '시작점과 주기를 알아야 앞 업무와의 연결을 찾을 수 있습니다.', ['매년 9월 초 지침이 나오면 시작합니다', '매월 5일까지 끝내야 합니다']),
+    slot('people', '참여 부서와 역할', '이 업무에 참여하는 부서와 담당은 누구이고, 각자 무엇을 맡나요?', '흐름도의 줄(부서)을 정하기 위해 여쭙니다.', ['저희 팀이 주관하고 각 부서는 자료를 냅니다']),
+  ] },
+  { id: 'flow', name: '업무 순서', slots: [
+    slot('steps', '처음부터 끝까지의 단계', '처음 시작해서 끝날 때까지 어떤 순서로 진행되나요? 큰 단계 4~6개로 나눠 말씀해 주세요.', '큰 단계가 L4가 됩니다.', ['먼저 자료를 모으고, 점검하고, 정리해서 보고합니다']),
+    slot('detail', '단계별 세부 작업', '방금 말씀하신 단계마다 실제로 하는 일을 조금 더 자세히 말씀해 주시겠어요? 여는 파일이나 화면까지 알려 주시면 더 좋습니다.', 'L5~L7까지 나누려면 손으로 하는 일의 순서가 필요합니다.', []),
+    slot('decision', '판단과 갈림길', '중간에 통과·반려처럼 판단에 따라 길이 갈리는 곳이 있나요? 기준은 무엇이고, 통과하지 못하면 어디로 돌아가나요?', '되돌아가는 흐름은 재작업이 생기는 자리입니다.', ['금액이 10% 넘게 차이 나면 돌려보냅니다', '따로 갈리는 곳은 없습니다']),
+  ] },
+  { id: 'role', name: '담당과 시스템', slots: [
+    slot('owner', '단계별 담당', '단계마다 누가 하나요? 한 부서에서 다른 부서로 일이 넘어가는 곳도 말씀해 주세요.', '부서 사이의 인계 지점에서 지연과 누락이 자주 생깁니다.', []),
+    slot('system', '쓰는 시스템과 파일', '단계마다 어떤 시스템이나 파일을 쓰나요? 시스템에서 내려받아 엑셀로 다시 작업하는 부분도 말씀해 주세요.', '시스템 밖에서 손으로 하는 구간을 찾기 위해 여쭙니다.', ['ERP에서 내려받아 엑셀로 정리합니다']),
+  ] },
+  { id: 'data', name: '데이터', slots: [
+    slot('input', '받는 자료와 출처', '이 업무를 하려면 어떤 자료를 받아야 하나요? 자료마다 어디에서, 어떤 방법으로 받는지 말씀해 주세요.', 'Input과 앞 업무를 잇기 위해 여쭙니다.', ['재무팀에서 메일로 전년 실적을 받습니다']),
+    slot('output', '만드는 자료와 받는 곳', '이 업무에서 만들어지는 자료는 무엇이고, 각각 누구에게 가나요?', 'Output과 뒤 업무를 잇기 위해 여쭙니다.', ['취합본을 만들어 재무팀에 넘깁니다']),
+    slot('shared', '함께 쓰는 자료', '여러 부서가 같이 보거나 고치는 자료가 있나요? 공유폴더 파일, 기준표, 공통 시스템 같은 것입니다. 원본은 어디에 있고 누가 관리하나요?', '공유 데이터는 책임과 원본 위치가 흐려지기 쉽습니다.', ['공유폴더의 기준표를 모두 같이 씁니다', '없습니다']),
+    slot('items', '핵심 자료의 항목', '가장 중요한 자료 두세 개에는 어떤 항목이 들어가나요? 표라면 열 이름을 말씀해 주세요.', '데이터 정의서의 항목을 채우기 위해 여쭙니다.', []),
+  ] },
+  { id: 'issue', name: '예외와 문제점', slots: [
+    slot('exception', '예외와 재작업', '평소와 다르게 처리하는 경우나, 이미 한 일을 다시 하게 되는 경우가 있나요? 어떤 때 그런가요?', '드물지만 시간이 많이 드는 일을 놓치지 않기 위해 여쭙니다.', []),
+    slot('pain', '힘든 점과 걸리는 시간', '가장 시간이 많이 들거나 힘든 부분은 어디인가요? 얼마나 걸리는지도 말씀해 주세요.', '개선할 곳의 우선순위를 정하는 근거가 됩니다.', []),
+  ] },
+];
+
+// 목적에 따라 덧붙는 질문
+const GOAL_SLOTS = {
+  redesign: [
+    slot('g_wait', '기다리는 시간', '다른 사람의 자료나 결재를 기다리느라 멈춰 있는 시간은 어디에서 얼마나 생기나요?', '일하는 시간보다 기다리는 시간이 긴 구간을 찾습니다.'),
+    slot('g_measure', '잘했는지 보는 기준', '이 업무를 잘했는지 무엇으로 판단하나요? 관리하는 지표나 마감 기준이 있으면 말씀해 주세요.', '재설계한 뒤 좋아졌는지 잴 기준이 필요합니다.'),
+  ],
+  system: [
+    slot('g_rule', '시스템이 따라야 할 규칙', '계산식이나 확인 규칙처럼 늘 똑같이 적용하는 규칙이 있나요? 예외도 함께 말씀해 주세요.', '화면과 기능 요건이 됩니다.'),
+    slot('g_link', '이어야 할 다른 시스템', '다른 시스템에서 자동으로 가져오거나 보내면 좋을 자료는 무엇인가요?', '연계 범위를 정하기 위해 여쭙니다.'),
+  ],
+  automation: [
+    slot('g_volume', '건수와 반복 횟수', '한 번에 처리하는 건수와 한 달에 되풀이하는 횟수는 어느 정도인가요?', '자동화 효과를 셈하기 위해 여쭙니다.'),
+    slot('g_fixed', '규칙이 분명한 작업', '생각할 필요 없이 정해진 대로만 하면 되는 작업은 어디인가요? 반대로 경험이 있어야 하는 판단은 무엇인가요?', '자동화할 일과 사람이 남을 일을 가릅니다.'),
+  ],
+  control: [
+    slot('g_approval', '승인과 증빙', '누가 어떤 기준으로 승인하고, 승인했다는 기록은 어디에 남나요?', '통제 활동과 증빙을 확인합니다.'),
+    slot('g_split', '작성과 검토의 분리', '자료를 만드는 사람과 검토하는 사람이 다른가요? 급할 때는 어떻게 하나요?', '직무 분리가 지켜지는지 봅니다.'),
+  ],
+  data: [
+    slot('g_term', '부서마다 다른 말', '같은 것을 부서마다 다르게 부르거나, 같은 이름인데 뜻이 다른 자료가 있나요?', '용어 표준의 출발점입니다.'),
+    slot('g_quality', '틀리거나 빠지는 자료', '자료가 자주 틀리거나 늦거나 비어 있는 항목은 무엇인가요? 어떻게 알아차리나요?', '품질 규칙을 정하기 위해 여쭙니다.'),
+  ],
+};
+
+export const stagesFor = (goal) => [...STAGES, { id: 'goal', name: GOALS[goal]?.name ? `${GOALS[goal].name} 확인` : '목적별 확인', slots: GOAL_SLOTS[goal] || [] }].filter((s) => s.slots.length);
+export const slotsFor = (goal) => stagesFor(goal).flatMap((st) => st.slots.map((s) => ({ ...s, stage: st.id, stageName: st.name })));
+
+export const SLOT_STATE = { none: '아직', part: '일부', full: '파악', skip: '다른 분께 확인' };
+
+export const readCoverage = (interview) => { try { return JSON.parse(interview?.coverage || '{}') || {}; } catch { return {}; } };
+
+export const answersOf = (g, interviewId) => g.to(interviewId, 'ASKED').sort((a, b) => a.ord - b.ord);
+export const pendingOf = (g, interviewId) => answersOf(g, interviewId).filter((a) => a.kind !== 'doc' && !a.answeredAt);
+
+// 얼마나 알게 됐는지: 0~1
+export function coverageRate(goal, coverage) {
+  const slots = slotsFor(goal);
+  return slots.reduce((sum, s) => sum + ({ full: 1, skip: 1, part: 0.5 }[coverage[s.id]?.s] || 0), 0) / slots.length;
+}
+
+// 분해해도 될 만큼 들었는지: 순서와 담당을 알고, 전체의 절반 넘게 파악했을 때
+export function readyToSplit(goal, coverage) {
+  const known = (id) => ['full', 'part'].includes(coverage[id]?.s);
+  return known('steps') && (known('owner') || known('people')) && coverageRate(goal, coverage) >= 0.5;
+}
+
+const MAX_ASKS = 2; // 같은 것을 이보다 많이 되묻지 않습니다.
+
+const askedCount = (answers) => { const m = {}; for (const a of answers) if (a.kind === 'ask') m[a.slot] = (m[a.slot] || 0) + 1; return m; };
+
+// 다음에 물을 것들: 아직 모르는 것 → 일부만 아는 것. 이미 두 번 물은 것은 뺍니다.
+export function openSlots(goal, coverage, answers) {
+  const asked = askedCount(answers), slots = slotsFor(goal);
+  const open = slots.filter((s) => !['full', 'skip'].includes(coverage[s.id]?.s) && (asked[s.id] || 0) < MAX_ASKS);
+  return [...open.filter((s) => (coverage[s.id]?.s || 'none') === 'none'), ...open.filter((s) => coverage[s.id]?.s === 'part')];
+}
+
+const DONT_KNOW = /^(잘?\s*모르|글쎄|모릅니다|제 담당이? ?아니|담당이? ?아니|해당 ?없|없습니다\.?$|없어요\.?$|없음\.?$|패스|넘어가)/;
+export const isDontKnow = (text) => /모르|담당이? ?아니|글쎄|패스|넘어가/.test(text) && String(text).trim().length < 40;
+
+// AI 없이 진행할 때의 파악 정도: 답의 길이로만 봅니다.
+export function judgePlain(body) {
+  const text = String(body || '').trim();
+  if (!text) return 'none';
+  if (isDontKnow(text)) return 'skip';
+  if (DONT_KNOW.test(text)) return 'full'; // ‘없습니다’도 답입니다
+  return text.length >= 15 ? 'full' : 'part';
+}
+
+// 답은 들었는데 파악 정도가 비어 있는 칸을 답의 길이로 채웁니다(AI 답을 읽지 못했을 때).
+export function judgeAll(coverage, answers) {
+  const out = { ...coverage };
+  for (const a of answers) {
+    if (a.kind !== 'ask' || !a.slot || !a.answeredAt || (out[a.slot]?.s || 'none') !== 'none') continue;
+    out[a.slot] = { s: judgePlain(a.body), note: noteOf(a.body) };
+  }
+  return out;
+}
+export const noteOf = (body) => String(body || '').replace(/\s+/g, ' ').trim().slice(0, 40);
+
+const fill = (text, name) => text.replaceAll('{업무}', name).replace(/‘([^’]*)’은\(는\)/g, (_, w) => `‘${w}’${hasFinal(w) ? '은' : '는'}`);
+const hasFinal = (w) => { const c = w.charCodeAt(w.length - 1); return c >= 0xac00 && c <= 0xd7a3 && (c - 0xac00) % 28 > 0; };
+
+// 준비된 질문 하나(AI를 쓰지 않거나, AI 답이 잘못됐을 때 대신 씀)
+export function scriptedQuestion(goal, coverage, answers, unitName) {
+  const next = openSlots(goal, coverage, answers)[0];
+  if (!next) return null;
+  return { slot: next.id, question: fill(next.ask, unitName), why: next.why, hints: next.hints };
+}
+
+// 인터뷰가 어디까지 왔는지: 단계별로 끝난 칸 수
+export function stageProgress(goal, coverage) {
+  return stagesFor(goal).map((st) => {
+    const done = st.slots.filter((s) => ['full', 'skip'].includes(coverage[s.id]?.s)).length;
+    return { id: st.id, name: st.name, done, total: st.slots.length, slots: st.slots.map((s) => ({ id: s.id, name: s.name, state: coverage[s.id]?.s || 'none', note: coverage[s.id]?.note || '' })) };
+  });
+}
+
+export const isSplit = (g, unitId) => kidIds(g, unitId).length > 0;

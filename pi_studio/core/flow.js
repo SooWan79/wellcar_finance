@@ -2,8 +2,8 @@
 //
 // 순서(NEXT)는 어느 단계에나 적을 수 있습니다. 펼친 단계보다 위에 적힌 순서는
 // 앞 묶음의 마지막 상자 → 뒷 묶음의 첫 상자로 내려 잇고, 아래에 적힌 순서는 위 상자끼리의 화살표로 올립니다.
-// 형제끼리 순서가 하나도 적혀 있지 않으면 적힌 차례대로 이어진다고 보고 implied로 표시합니다.
-import { kidIds, underIds, isLeaf } from './views.js';
+// 순서를 직접 적지 않은 묶음(drawn이 아님)은 적힌 차례대로 이어진다고 보고 implied로 표시합니다.
+import { kidIds, underIds, isLeaf, ancestorsOf } from './views.js';
 
 export function flowOf(g, root, level) {
   return g.memo(`flow:${root}:${level}`, () => build(g, root, level));
@@ -74,9 +74,10 @@ function build(g, root, level) {
 }
 
 // 한 묶음 안 형제들의 순서. 아래 단계에 적힌 것도 형제 수준으로 끌어올려 봅니다.
+// 순서를 직접 적은 묶음은 적힌 것만 따르고, 아니면(되돌이만 있어도) 차례대로 이어진다고 봅니다.
 export function siblingLinks(g, parent) {
   return g.memo(`sib:${parent}`, () => {
-    const kids = kidIds(g, parent), home = new Map();
+    const kids = kidIds(g, parent), home = new Map(), rank = new Map(kids.map((k, i) => [k, i]));
     for (const k of kids) for (const u of underIds(g, k)) home.set(u, k);
     const seen = new Map();
     for (const u of home.keys()) {
@@ -84,12 +85,22 @@ export function siblingLinks(g, parent) {
         const a = home.get(e.from), b = home.get(e.to);
         if (!b || a === b) continue;
         const key = `${a}>${b}`, direct = e.from === a && e.to === b;
-        if (!seen.has(key) || direct) seen.set(key, { a, b, label: e.label, implied: false });
+        if (!seen.has(key) || direct) seen.set(key, { a, b, label: e.label, implied: false, ahead: rank.get(a) < rank.get(b) });
       }
     }
-    if (seen.size || kids.length < 2) return [...seen.values()];
-    return kids.slice(1).map((k, i) => ({ a: kids[i], b: k, label: '', implied: true }));
+    const written = [...seen.values()];
+    if (g.node(parent).drawn || written.some((l) => l.ahead) || kids.length < 2) return written;
+    return [...kids.slice(1).map((k, i) => ({ a: kids[i], b: k, label: '', implied: true, ahead: true })), ...written];
   });
+}
+
+// 이 묶음의 순서가 직접 적힌 것인지(아니면 차례대로 이어진다고 보는 상태)
+export const orderWritten = (g, parent) => g.node(parent).drawn || siblingLinks(g, parent).some((l) => !l.implied && l.ahead);
+
+// 두 단위를 함께 품은 가장 가까운 상위
+export function commonParent(g, a, b) {
+  const up = new Set(ancestorsOf(g, a).map((u) => u.id));
+  return ancestorsOf(g, b).reverse().find((u) => up.has(u.id))?.id || null;
 }
 
 // 되돌아가는 화살표(반려·재작업)를 찾아 back으로 표시합니다. 나머지만 보면 순환이 없습니다.

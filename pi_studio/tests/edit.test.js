@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Kit, LEAD, SME } from './helper.js';
 import { kidsOf, statusOf, itemsOf } from '../core/views.js';
+import { siblingLinks } from '../core/flow.js';
 import { undoBlocker, invert } from '../core/graph.js';
 import { josa } from '../core/edit.js';
 
@@ -10,19 +11,44 @@ const base = () => {
   return { k, g: k.g, l3, l4, a, b, c };
 };
 
+const order = (g, parent) => siblingLinks(g, parent).map((l) => `${g.node(l.a).name}>${g.node(l.b).name}`);
+
 test('차례로 추가한 업무는 순서로 이어진다', () => {
-  const { g, a, b, c } = base();
-  assert.ok(g.edge('NEXT', a, b) && g.edge('NEXT', b, c));
-  assert.equal(g.edge('NEXT', a, c), null);
+  const { g, l4 } = base();
+  assert.deepEqual(order(g, l4), ['접수>점검', '점검>보고']);
 });
 
 test('사이에 넣으면 앞뒤가 새 업무를 거쳐 이어지고, 지우면 다시 붙는다', () => {
   const { k, g, l4, a, b, c } = base();
   const x = k.do(LEAD, 'unit.add', { parent: l4, after: a, name: '보완 요청' }).result.id;
   assert.deepEqual(kidsOf(g, l4).map((u) => u.name), ['접수', '보완 요청', '점검', '보고']);
-  assert.ok(g.edge('NEXT', a, x) && g.edge('NEXT', x, b) && !g.edge('NEXT', a, b));
+  assert.deepEqual(order(g, l4), ['접수>보완 요청', '보완 요청>점검', '점검>보고']);
   k.do(LEAD, 'unit.del', { id: x });
+  assert.deepEqual(order(g, l4), ['접수>점검', '점검>보고']);
+  // 화살표를 직접 그은 묶음에서도 같다
+  k.next(b, a, '부적합');
+  const y = k.do(LEAD, 'unit.add', { parent: l4, after: a, name: '보완 요청' }).result.id;
+  assert.ok(g.edge('NEXT', a, y) && g.edge('NEXT', y, b) && !g.edge('NEXT', a, b) && g.edge('NEXT', b, a));
+  k.do(LEAD, 'unit.del', { id: y });
   assert.ok(g.edge('NEXT', a, b) && g.edge('NEXT', b, c));
+});
+
+test('화살표를 모두 끊은 묶음은 끊긴 채로 있고, 차례대로 다시 이을 수 있다', () => {
+  const { k, g, l4, a, b, c } = base();
+  k.do(LEAD, 'flow.unlink', { from: a, to: b });
+  k.do(LEAD, 'flow.unlink', { from: b, to: c });
+  assert.deepEqual(order(g, l4), []);
+  k.do(LEAD, 'flow.reset', { parent: l4 });
+  assert.deepEqual(order(g, l4), ['접수>점검', '점검>보고']);
+});
+
+test('옮기면 흐름의 순서도 함께 바뀐다', () => {
+  const { k, g, l4, a, b, c } = base();
+  k.do(LEAD, 'flow.unlink', { from: a, to: b }); k.next(a, b); // 직접 그은 순서로 만든다
+  k.do(LEAD, 'unit.place', { id: c, after: a });
+  assert.deepEqual(order(g, l4).sort(), ['보고>점검', '접수>보고']);
+  k.do(LEAD, 'unit.place', { id: c, after: null });
+  assert.deepEqual(order(g, l4).sort(), ['보고>접수', '접수>점검']);
 });
 
 test('위치를 옮겨도 단계가 어긋나지 않는다', () => {

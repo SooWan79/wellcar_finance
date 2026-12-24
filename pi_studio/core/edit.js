@@ -3,6 +3,7 @@
 import { Tx, GraphError } from './graph.js';
 import { LEVELS, GOALS, DATA_KINDS, UNIT_KINDS, COMMENT_KINDS, clean, NODES } from './schema.js';
 import { kidIds, kidsOf, parentOf, underIds, findByName, itemsOf, hasOpenFix, ancestorsOf, isLeaf, levelNames } from './views.js';
+import { orderWritten, commonParent } from './flow.js';
 import { blockersOf } from './validate.js';
 
 const fail = (message, code) => { throw new GraphError(message, code); };
@@ -54,6 +55,16 @@ class Work {
 
   lastOrd(parent) { return Math.max(0, ...this.g.outs(parent, 'HAS').map((e) => e.ord)); }
 
+  // 차례대로 이어진다고 보던 순서를 실제 화살표로 적습니다. 화살표를 하나만 고쳐도 나머지 순서가 사라지지 않게 합니다.
+  writeOrder(parent) {
+    if (!parent) return;
+    if (!orderWritten(this.g, parent)) {
+      const kids = kidIds(this.g, parent);
+      kids.slice(1).forEach((k, i) => { if (!this.g.edge('NEXT', kids[i], k)) this.tx.link('NEXT', kids[i], k, { label: '' }); });
+    }
+    this.tx.set(parent, { drawn: true });
+  }
+
   // 흐름에서 이 단위를 빼면서 앞뒤를 이어 줍니다.
   heal(id) {
     const ins = this.g.ins(id, 'NEXT'), outs = this.g.outs(id, 'NEXT');
@@ -61,11 +72,16 @@ class Work {
     for (const e of ins) if (e.from !== outs[0].to && !this.g.edge('NEXT', e.from, outs[0].to)) this.tx.link('NEXT', e.from, outs[0].to, { label: e.label });
   }
 
-  // 형제 흐름에서 after 바로 뒤에 끼워 넣습니다.
+  // 순서가 직접 적힌 묶음이면 after 바로 뒤에 끼워 넣습니다. after가 없으면 맨 앞입니다.
   weave(id, after) {
-    const siblings = new Set(kidIds(this.g, parentOf(this.g, id)?.id));
-    const flowing = [...siblings].some((s) => s !== id && this.g.outs(s, 'NEXT').some((e) => siblings.has(e.to)));
-    if (!after || (!flowing && siblings.size > 2)) return;
+    const parent = parentOf(this.g, id)?.id;
+    if (!parent || !orderWritten(this.g, parent)) return;
+    const siblings = new Set(kidIds(this.g, parent));
+    if (!after) {
+      const next = [...siblings].find((s) => s !== id);
+      if (next) this.tx.link('NEXT', id, next, { label: '' });
+      return;
+    }
     const outs = this.g.outs(after, 'NEXT').filter((e) => siblings.has(e.to));
     if (this.g.node(after).kind !== 'decision' && outs.length === 1) {
       this.tx.unlink('NEXT', after, outs[0].to);
@@ -173,14 +189,16 @@ const COMMANDS = {
       if (w.unit(dest).level !== n.level - 1) fail(`L${n.level}은 L${n.level - 1} 아래로만 옮길 수 있습니다.`);
       if (after === id) return { label: '' };
       if (after && parentOf(w.g, after)?.id !== dest) fail('옮길 자리를 찾을 수 없습니다.');
-      const moved = old.id !== dest;
-      if (moved) { w.heal(id); for (const e of [...w.g.ins(id, 'NEXT'), ...w.g.outs(id, 'NEXT')]) w.tx.unlink('NEXT', e.from, e.to); }
+      // 앞뒤가 하나씩인 업무는 흐름에서도 함께 옮깁니다. 갈래가 있으면 화살표를 그대로 둡니다.
+      const moved = old.id !== dest, simple = w.g.ins(id, 'NEXT').length <= 1 && w.g.outs(id, 'NEXT').length <= 1;
+      const rethread = moved || (simple && orderWritten(w.g, dest));
+      if (rethread) { w.heal(id); for (const e of [...w.g.ins(id, 'NEXT'), ...w.g.outs(id, 'NEXT')]) w.tx.unlink('NEXT', e.from, e.to); }
       w.tx.unlink('HAS', old.id, id);
       const list = w.g.outs(dest, 'HAS').sort((a, b) => a.ord - b.ord);
       const i = after ? list.findIndex((e) => e.to === after) : -1;
       const lo = i >= 0 ? list[i].ord : (list[0]?.ord ?? 1) - 2, hi = list[i + 1]?.ord ?? lo + 2;
       w.tx.link('HAS', dest, id, { ord: (lo + hi) / 2 });
-      if (moved) w.weave(id, after || null);
+      if (rethread) w.weave(id, after);
       w.touch(id);
       return { label: `${quote(n)}의 위치를 옮김` };
     },
@@ -220,6 +238,7 @@ const COMMANDS = {
       if (from === to) fail('같은 업무끼리는 이을 수 없습니다.');
       if (ancestorsOf(w.g, from).some((x) => x.id === to) || ancestorsOf(w.g, to).some((x) => x.id === from)) fail('상위 업무와 하위 업무는 순서로 이을 수 없습니다.');
       w.touch(from);
+      w.writeOrder(commonParent(w.g, from, to));
       w.tx.link('NEXT', from, to, { label });
       return { label: `${quote(a)} 다음을 ${quote(b)}(으)로 이음` };
     },
@@ -228,8 +247,18 @@ const COMMANDS = {
     run(w, { from, to }) {
       const a = w.unit(from), b = w.unit(to);
       w.touch(from);
-      w.tx.unlink('NEXT', from, to);
+      w.writeOrder(commonParent(w.g, from, to));
+      if (!w.tx.unlink('NEXT', from, to)) fail('이미 끊어진 흐름입니다.', 'gone');
       return { label: `${quote(a)}에서 ${quote(b)}(으)로 가는 흐름을 끊음` };
+    },
+  },
+
+  'flow.reset': { // 직접 그은 화살표를 지우고 적힌 차례대로 다시 잇기(되돌이는 남김)
+    run(w, { parent }) {
+      const n = w.unit(parent), rank = new Map(kidIds(w.g, parent).map((k, i) => [k, i]));
+      for (const k of rank.keys()) for (const e of w.g.outs(k, 'NEXT')) if (rank.has(e.to) && rank.get(e.to) > rank.get(k)) w.tx.unlink('NEXT', k, e.to);
+      w.tx.set(parent, { drawn: false });
+      return { label: `${quote(n)} 안의 순서를 차례대로 다시 이음` };
     },
   },
 

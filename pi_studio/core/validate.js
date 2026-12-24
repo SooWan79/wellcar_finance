@@ -59,7 +59,7 @@ function scan(g) {
     const parent = parentOf(g, u.id);
     if (parent) {
       const links = siblingLinks(g, parent.id);
-      if (links.some((l) => !l.implied) && !links.some((l) => l.a === u.id || l.b === u.id)
+      if (parent.drawn && kidIds(g, parent.id).length > 1 && !links.some((l) => l.a === u.id || l.b === u.id)
         && !underIds(g, u.id).some((x) => g.outs(x, 'NEXT').length + g.ins(x, 'NEXT').length)) {
         add('F1', u.id, `‘${parent.name}’ 안의 다른 업무와 순서로 이어져 있지 않습니다.`);
       }

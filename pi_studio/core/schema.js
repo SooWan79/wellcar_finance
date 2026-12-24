@@ -8,6 +8,7 @@ export const NODES = {
   Unit: {
     level: I, kind: S, name: S, detail: S, freq: S, effort: S, mode: S, rule: S,
     status: S, inferred: B, author: S, updatedAt: S,
+    drawn: B, // 하위 업무의 순서를 화살표로 직접 적었는지(아니면 적힌 차례대로 이어진다고 봄)
   },
   Data: {
     name: S, kind: S, detail: S, items: S, isExternal: B, isFinal: B,
@@ -17,7 +18,7 @@ export const NODES = {
   System: { name: S, kind: S, detail: S },
   Issue: { name: S, kind: S, effect: S, idea: S, inferred: B, author: S, updatedAt: S },
   Interview: { title: S, person: S, dept: S, stage: S, coverage: S, mode: S, status: S, createdAt: S, author: S },
-  Answer: { ord: I, slot: S, kind: S, question: S, why: S, hints: S, body: S, ack: S, askedAt: S, answeredAt: S, author: S },
+  Answer: { ord: I, slot: S, kind: S, question: S, why: S, hints: S, body: S, ack: S, askedAt: S, answeredAt: S, author: S, used: B }, // used: 분해에 반영했는지
   Comment: { kind: S, body: S, author: S, role: S, createdAt: S, done: B, doneBy: S, doneAt: S },
   Waiver: { rule: S, reason: S, author: S, createdAt: S },
 };
