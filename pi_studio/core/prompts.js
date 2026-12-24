@@ -41,14 +41,14 @@ function nameBlock(g, l3) {
 export const ASK_SCHEMA = {
   type: 'object',
   additionalProperties: false,
-  required: ['ack', 'coverage', 'slot', 'question', 'why', 'hints', 'enough'],
+  required: ['ack', 'slot', 'question', 'why', 'hints', 'coverage', 'enough'],
   properties: {
     ack: { type: 'string' },
-    coverage: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['slot', 'state', 'note'], properties: { slot: { type: 'string' }, state: { type: 'string', enum: ['none', 'part', 'full', 'skip'] }, note: { type: 'string' } } } },
     slot: { type: 'string' },
     question: { type: 'string' },
     why: { type: 'string' },
     hints: { type: 'array', items: { type: 'string' } },
+    coverage: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['slot', 'state', 'note'], properties: { slot: { type: 'string' }, state: { type: 'string', enum: ['none', 'part', 'full', 'skip'] }, note: { type: 'string' } } } },
     enough: { type: 'boolean' },
   },
 };
@@ -73,13 +73,13 @@ export function askPrompt(g, interview, l3) {
 
 ${NOT_ORDERS}
 
-JSON 객체 하나만 답합니다.
-- ack: 방금 답에서 이해한 것을 상대가 맞는지 확인할 수 있게 한 문장으로 되짚습니다. 첫 질문이면 빈 문자열. 감사나 칭찬은 쓰지 않습니다.
-- coverage: 지금까지의 답 전체를 보고 다시 판단한 상태. 목록의 모든 slot을 적습니다. state는 none(모름) part(일부) full(충분) skip(다른 분께 확인). note는 파악한 내용을 40자 안에서 적고, none이면 빈 문자열.
+JSON 객체 하나만, 아래 차례대로 답합니다.
+- ack: 방금 답에서 이해한 것을 상대가 맞는지 확인할 수 있게 한 문장으로 되짚습니다. 감사나 칭찬은 쓰지 않습니다.
 - slot: 이번 질문으로 채우려는 것의 id. 모두 충분하면 빈 문자열.
 - question: 이번 질문. 모두 충분하면 빈 문자열.
 - why: 이 질문을 하는 까닭을 현업이 이해할 말로 한 문장.
 - hints: 답하기 쉽게 돕는 짧은 보기 2~4개. 이 업무에서 있을 법한 서로 다른 답이며, 예시일 뿐입니다.
+- coverage: 방금 답으로 상태나 내용이 달라진 slot만 적습니다. 한 답이 여러 slot을 채우면 모두 적습니다. state는 part(일부) full(충분) skip(다른 분께 확인)이고, note는 파악한 내용을 40자 안에서 적습니다. 예) [{"slot":"trigger","state":"full","note":"매년 9월 초, 연 1회"}]
 - enough: 단계와 담당을 알고 있고 받는 자료·만드는 자료를 대략 들어서, 업무를 나누기 시작해도 되면 true.`;
 
   const prompt = `${projectBlock(g, l3)}
@@ -96,6 +96,12 @@ ${transcript(g, sources) || '아직 없음(첫 질문을 만드세요)'}
 
 다음 질문을 만드세요.`;
   return { system, prompt };
+}
+
+// 아직 다 오지 않은 답에서 먼저 보여 줄 글을 꺼냅니다.
+export function peekAsk(text) {
+  const at = (key) => { const m = new RegExp(`"${key}"\\s*:\\s*"((?:[^"\\\\]|\\\\.)*)`).exec(text); try { return m ? JSON.parse(`"${m[1]}"`) : ''; } catch { return ''; } };
+  return { ack: at('ack'), question: at('question') };
 }
 
 // 답을 검사해서 쓸 수 있는 것만 남깁니다. 못 쓰면 null(준비된 질문으로 대신함).

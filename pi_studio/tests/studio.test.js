@@ -4,7 +4,7 @@ import { Studio, freshAnswers } from '../core/studio.js';
 import { memoryBackend } from '../server/store/memory.js';
 import { LEAD, SME } from './helper.js';
 import { slotsFor, readCoverage, answersOf, pendingOf, stageProgress, readyToSplit, openSlots, scriptedQuestion, judgePlain, isDontKnow, coverageRate } from '../core/interview.js';
-import { askPrompt, parseAsk, skeletonPrompt, detailPrompt, patchPrompt, sourcesOf } from '../core/prompts.js';
+import { askPrompt, parseAsk, peekAsk, skeletonPrompt, detailPrompt, patchPrompt, sourcesOf } from '../core/prompts.js';
 import { findByName, kidsOf, levelCounts, evidenceOf, shortCode, statusOf, underIds, commentsOf } from '../core/views.js';
 import { openFindings } from '../core/validate.js';
 import { Graph } from '../core/graph.js';
@@ -127,8 +127,10 @@ test('AI 인터뷰: 답을 되짚고, 파악한 것을 갱신하고, 다음을 �
   assert.equal(ai.seen.length, 0, '첫 질문은 바로 나온다');
   const [q] = pendingOf(g, iv);
   assert.equal(q.slot, 'purpose');
-  const r = await s.ask(SME, iv, { answer: { answerId: q.id, body: '이사회에 올릴 사업계획서를 만듭니다. 9월에 시작합니다.' } });
+  const drafts = [];
+  const r = await s.ask(SME, iv, { answer: { answerId: q.id, body: '이사회에 올릴 사업계획서를 만듭니다. 9월에 시작합니다.' }, on: (e) => e.type === 'draft' && drafts.push(e) });
   assert.equal(r.note, '');
+  assert.match(drafts.at(-1).question, /부문에서 자료를 받기까지/);
   const cov = readCoverage(g.node(iv));
   assert.deepEqual([cov.purpose.s, cov.trigger.note, cov.people, cov['없는칸']], ['full', '매년 9월', undefined, undefined]);
   const [next] = pendingOf(g, iv);
@@ -158,6 +160,12 @@ test('AI가 같은 것을 세 번째 물으려 하면 다른 질문으로 바꾼
   await s.ask(SME, iv);
   for (let i = 0; i < 3; i++) await s.ask(SME, iv, { answer: { answerId: pendingOf(g, iv)[0].id, body: '이것저것 순서대로 진행합니다. 자세히는 아래와 같습니다.' } });
   assert.deepEqual(answersOf(g, iv).map((a) => a.slot).slice(0, 4), ['purpose', 'steps', 'steps', 'trigger']);
+});
+
+test('아직 다 오지 않은 답에서도 질문을 먼저 보여 준다', () => {
+  assert.deepEqual(peekAsk('{"ack":"9월에 \\"시작\\"하는군요.","slot":"steps","question":"그다음에는 무엇'), { ack: '9월에 "시작"하는군요.', question: '그다음에는 무엇' });
+  assert.deepEqual(peekAsk('{"ack":"끝에 역슬래시\\'), { ack: '끝에 역슬래시', question: '' });
+  assert.deepEqual(peekAsk(''), { ack: '', question: '' });
 });
 
 test('들은 만큼에 따라 나눌 준비가 됐는지 판단한다', () => {

@@ -4,7 +4,7 @@ import { Graph, GraphError, Tx, invert, undoBlocker } from './graph.js';
 import { run } from './edit.js';
 import { applyLines, keyMapOf, LineReader } from './lines.js';
 import { parseOutline } from './outline.js';
-import { askPrompt, parseAsk, ASK_SCHEMA, skeletonPrompt, detailPrompt, patchPrompt, sampleAnswerPrompt, sourcesOf } from './prompts.js';
+import { askPrompt, parseAsk, peekAsk, ASK_SCHEMA, skeletonPrompt, detailPrompt, patchPrompt, sampleAnswerPrompt, sourcesOf } from './prompts.js';
 import { readCoverage, scriptedQuestion, judgePlain, judgeAll, noteOf, pendingOf, answersOf, slotsFor, isDontKnow, openSlots } from './interview.js';
 import { kidsOf, underIds, shortCode, processOf, isLeaf } from './views.js';
 import { openFindings, RULES } from './validate.js';
@@ -108,7 +108,9 @@ export class Studio {
       if (v.mode === 'ai' && this.ai && sourcesOf(this.g, l3).length) {
         on({ type: 'stage', text: '답을 읽고 다음 질문을 고르는 중' });
         try {
-          const res = await this.ai.run({ ...askPrompt(this.g, v, l3), effort: 'low', maxTokens: 6000, schema: ASK_SCHEMA, signal });
+          let text = '';
+          const show = (t) => { text += t; on({ type: 'draft', ...peekAsk(text) }); };
+          const res = await this.ai.run({ ...askPrompt(this.g, v, l3), effort: 'low', maxTokens: 8000, schema: ASK_SCHEMA, signal, onText: show, onRestart: () => { text = ''; } });
           next = res.stop === 'end' ? parseAsk(res.text, goal, readCoverage(v)) : null;
           if (!next) note = 'AI의 답을 읽지 못해 준비된 질문으로 이어 갑니다.';
         } catch (e) {
