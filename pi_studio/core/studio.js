@@ -111,7 +111,7 @@ export class Studio {
         try {
           let text = '';
           const show = (t) => { text += t; on({ type: 'draft', ...peekAsk(text) }); };
-          const res = await this.ai.run({ ...askPrompt(this.g, v, l3), effort: 'low', maxTokens: 8000, schema: ASK_SCHEMA, signal, onText: show, onRestart: () => { text = ''; } });
+          const res = await this.ai.run({ ...askPrompt(this.g, v, l3), effort: 'low', maxTokens: 16000, schema: ASK_SCHEMA, signal, onText: show, onRestart: () => { text = ''; } });
           next = res.stop === 'end' ? parseAsk(res.text, goal, readCoverage(v)) : null;
           if (!next) note = 'AI의 답을 읽지 못해 준비된 질문으로 이어 갑니다.';
         } catch (e) {
@@ -197,7 +197,8 @@ export class Studio {
     if (!this.ai) deny('AI가 연결되어 있지 않습니다.', 'no-ai');
     const { v, l3 } = this.interview(id), a = this.g.node(answerId);
     if (!a) deny('질문을 찾을 수 없습니다.', 'gone');
-    const res = await this.ai.run({ ...sampleAnswerPrompt(this.g, v, l3, a.question), effort: 'low', maxTokens: 3000, signal, onText: (t) => on({ type: 'text', text: t }) });
+    const res = await this.ai.run({ ...sampleAnswerPrompt(this.g, v, l3, a.question), effort: 'low', maxTokens: 8000, signal, onText: (t) => on({ type: 'text', text: t }) });
+    if (!res.text.trim()) deny('AI가 예시 답변을 만들지 못했습니다. 직접 적어 주세요.', 'ai');
     return { text: res.text.trim() };
   }
 
@@ -274,7 +275,7 @@ export class Studio {
   async lines(who, l3, { system, prompt }, { on, signal, only = () => true, label, used = [], patch = false }) {
     let reader = new LineReader((l) => on({ type: 'line', line: l })), heard = false;
     const answers = sourcesOf(this.g, l3).map((s) => s.answer.id), was = keyMapOf(this.g, l3);
-    const res = await this.ai.run({ system, prompt, effort: 'medium', maxTokens: 32000, signal, onText: (t) => { heard = true; reader.push(t); }, onRestart: () => { reader = new LineReader((l) => on({ type: 'line', line: l })); on({ type: 'restart' }); } });
+    const res = await this.ai.run({ system, prompt, effort: 'medium', maxTokens: 64000, signal, onText: (t) => { heard = true; reader.push(t); }, onRestart: () => { reader = new LineReader((l) => on({ type: 'line', line: l })); on({ type: 'restart' }); } });
     if (!heard) reader.push(res.text);
     const all = reader.end().filter(only);
     if (res.stop === 'refusal') deny('AI가 이 내용의 처리를 거절했습니다. 답변의 표현을 바꾸거나 직접 입력해 주세요.', 'ai');
