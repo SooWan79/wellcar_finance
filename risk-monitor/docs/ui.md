@@ -48,3 +48,26 @@
 - 1080px 이하는 옆 메뉴가 사라지고, 760px 이하는 휴대폰 화면입니다. CSS와 `usePhone()`이 같은 기준을 씁니다. 그리드 칸은 `minmax(0, 1fr)`로 써서 표가 화면을 넘지 않게 합니다. 360px에서도 가로로 넘치면 안 됩니다.
 - 누르는 것은 `button`이나 `a`로 만들고, 그림만 있는 버튼에는 `aria-label`을 답니다. 휴대폰에서 누르는 칸은 40px 이상, 입력 글자는 16px 이상입니다(부품이 이미 맞춥니다).
 - 밝은 화면, 어두운 화면, 390px 휴대폰을 모두 찍어 눈으로 확인합니다.
+
+## 6. 여러 화면이 함께 쓰는 조각
+
+- `views/alerts.tsx`: `<AlertLine a>`(심각도, 제목, 법인, 금액, 지난 날)와 `<AlertLines list empty hideEntity status>`. 알림 목록 화면이 아닌 곳에서 알림을 보일 때 씁니다. 누르면 `#alert-번호`로 갑니다.
+- `views/run.tsx`: `<RunButton codes why kind size>`와 `<RunDialog>`. 기준이나 Pool을 바꾼 뒤 '지금 점검'을 권할 때 씁니다. `codes`를 비우면 지금 고른 법인 범위입니다.
+- `views/result.tsx`: `<ResultView data title chart height actions bare hideSql>`(차트와 표 바꿔 보기, 엑셀로 받기, SQL 보기)와 `<SqlText sql>`. `SqlResult`를 보이는 곳은 모두 이것을 씁니다.
+- `lib/sheet.ts`: `saveSheets(파일 이름, [시트…])`로 엑셀을 저장합니다. 화면의 표는 `{ name, columns: [{header}], rows }` 모양으로 넘깁니다.
+- 본보기는 상황판(`pages/board/`)입니다. 첫 문장, 면 제목, 줄 간격, 휴대폰 순서를 여기에 맞춥니다.
+
+## 7. 주소
+
+- 알림 목록의 조건 이름은 API와 같습니다: `status`(`open`은 종결을 뺀 전부), `severity`, `process`, `source`, `entity`, `indicator`, `assignee`, `party`, `q`, `sort`(`priority`, `recent`, `amount`), `page`.
+- 상세: `#alert-A-10001`, `#kri-P2P-07`, `#doc-번호`, `#report-번호`, `#boards-번호`, `#pool-KR10`, `#connect-번호`. 첫 '-' 앞이 화면, 뒤가 번호입니다.
+- 화면을 넘나들 때는 이 이름을 그대로 씁니다. 새 조건을 만들면 여기에 적습니다.
+
+## 8. 점검
+
+화면마다 `tests/ui/<이름>.mjs`에 점검을 둡니다. `tests/ui/board.mjs`가 본보기입니다. 넓은 화면, 휴대폰, 어두운 화면에서 같은 점검을 돌리며, 가로 넘침, 이름 없는 버튼, `undefined` 같은 글자, 콘솔 오류는 단계마다 저절로 확인합니다.
+
+```bash
+NODE_PATH=$(npm root -g) node tests/ui/run.mjs board --shots shots   # 이름을 비우면 모두
+NODE_PATH=$(npm root -g) node tests/ui/run.mjs --base file://$PWD/dist/demo/index.html --view phone
+```

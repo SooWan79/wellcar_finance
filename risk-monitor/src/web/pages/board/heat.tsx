@@ -1,0 +1,88 @@
+// 법인과 업무 프로세스를 엮은 위험도 표. 칸을 누르면 그 법인과 프로세스의 알림으로 간다.
+import { Fragment, useRef, useState } from 'react';
+import type { HeatCell, HeatRow } from '../../../core/api/contract.ts';
+import { int } from '../../../core/format.ts';
+import { PROCESSES } from '../../../core/library/axes.ts';
+import { LEVEL_LABEL } from '../../../core/types.ts';
+import type { ProcessCode } from '../../../core/types.ts';
+import { go, href } from '../../lib/router.ts';
+import { useSession } from '../../lib/session.tsx';
+import { LinkBtn, Sheet } from '../../ui/index.ts';
+
+/** 한 주 사이에 이만큼 오르면 칸 모서리에 표시한다 */
+const JUMP = 10;
+interface At { row: HeatRow; code: ProcessCode | null; cell: HeatCell; x: number; y: number }
+
+const openAlerts = (entity: string, process: ProcessCode | null): void => go('alerts', { status: 'open', entity, process });
+const say = (r: HeatRow, name: string, c: HeatCell): string => `${r.entity.short_name} ${name}, 위험도 ${c.score}점 ${LEVEL_LABEL[c.level]}, 미해결 ${c.open}건`;
+
+function Cell({ row, code, name, cell, over }: { row: HeatRow; code: ProcessCode | null; name: string; cell: HeatCell | undefined; over: (a: At | null) => void }) {
+  if (!cell) return <td className="bd-off" title="이 법인의 리스크 Pool에 담긴 지표가 없습니다"><span aria-label={`${row.entity.short_name} ${name}, 점검하지 않음`} /></td>;
+  const point = (el: HTMLElement) => { const box = el.closest('.bd-heat')!.getBoundingClientRect(); const r = el.getBoundingClientRect(); over({ row, code, cell, x: r.left - box.left + r.width / 2, y: r.bottom - box.top + 5 }); };
+  return (
+    <td className={code ? undefined : 'bd-total'}>
+      <button type="button" className={`lv-${cell.level}`} tabIndex={cell.open ? 0 : -1} aria-label={say(row, name, cell)} onPointerEnter={(e) => point(e.currentTarget)} onFocus={(e) => point(e.currentTarget)} onBlur={() => over(null)} onClick={() => openAlerts(row.entity.entity_code, code)}>
+        {cell.score > 0 ? cell.score : ''}{cell.score - cell.prev >= JUMP && <i aria-hidden="true" />}
+      </button>
+    </td>
+  );
+}
+
+/** 법인 하나만 볼 때는 프로세스를 줄로 세운다 */
+function One({ row }: { row: HeatRow }) {
+  const list = PROCESSES.filter((p) => row.cells[p.code]).map((p) => ({ ...p, cell: row.cells[p.code]! })).sort((a, b) => b.cell.score - a.cell.score);
+  return (
+    <ul className="bd-one">{list.map(({ code, name, desc, cell }) => (
+      <li key={code}><button type="button" onClick={() => openAlerts(row.entity.entity_code, code)}>
+        <b className={`lv-${cell.level}`}>{cell.score}</b><span><strong>{name}</strong><small>{desc}</small></span>
+        <span className="bd-one-side">{cell.open ? `미해결 ${int(cell.open)}건` : '미해결 없음'}<small>{cell.score === cell.prev ? '지난주와 같음' : `지난주보다 ${Math.abs(cell.score - cell.prev)}점 ${cell.score > cell.prev ? '오름' : '내림'}`}</small></span>
+      </button></li>
+    ))}</ul>
+  );
+}
+
+export function Heat({ rows }: { rows: HeatRow[] }) {
+  const { setScope } = useSession();
+  const [tip, setTip] = useState<At | null>(null);
+  const box = useRef<HTMLDivElement>(null);
+  const live = rows.filter((r) => r.entity.status === '운영');
+  if (rows.length === 1) return <Sheet title={`${rows[0].entity.short_name}의 업무 프로세스별 위험도`} sub="아직 닫지 않은 알림의 심각도와 지난 날짜로 매긴 점수(100점 만점)입니다.">{live.length ? <One row={rows[0]} /> : <Waiting row={rows[0]} />}</Sheet>;
+  const groups = [{ name: '지주회사와 국내 계열사', rows: rows.filter((r) => r.entity.entity_type !== 'OVERSEAS') }, { name: '해외법인', rows: rows.filter((r) => r.entity.entity_type === 'OVERSEAS') }].filter((g) => g.rows.length);
+  const high = live.filter((r) => r.total.level === 3).length;
+  return (
+    <Sheet title={high ? `법인 ${int(live.length)}곳 가운데 ${int(high)}곳이 위험 단계입니다` : `법인 ${int(live.length)}곳의 업무 프로세스별 위험도`} sub="아직 닫지 않은 알림의 심각도와 지난 날짜로 매긴 점수(100점 만점)입니다. 칸을 누르면 그 알림을 엽니다.">
+      <div className="bd-heat" ref={box} onPointerLeave={() => setTip(null)}>
+        <div className="bd-scroll">
+          <table aria-label="법인별, 업무 프로세스별 위험도">
+            <thead><tr><td />{PROCESSES.map((p) => <th key={p.code} scope="col" title={`${p.name}: ${p.desc}`}>{p.short}</th>)}<th scope="col" className="bd-total">전체</th></tr></thead>
+            <tbody>{groups.map((g) => (
+              <Fragment key={g.name}>
+                {groups.length > 1 && <tr className="bd-group"><th colSpan={PROCESSES.length + 2} scope="rowgroup"><span>{g.name}</span></th></tr>}
+                {g.rows.map((r) => (
+                  <tr key={r.entity.entity_code}>
+                    <th scope="row"><button type="button" onClick={() => setScope(r.entity.entity_code)} title={`${r.entity.entity_name}만 보기`}>{r.entity.short_name}</button></th>
+                    {r.entity.status === '운영'
+                      ? <>{PROCESSES.map((p) => <Cell key={p.code} row={r} code={p.code} name={p.name} cell={r.cells[p.code]} over={setTip} />)}<Cell row={r} code={null} name="전체" cell={r.total} over={setTip} /></>
+                      : <td colSpan={PROCESSES.length + 1} className="bd-ready"><span>{r.entity.status === '준비' ? '점검을 준비하고 있습니다.' : '운영을 멈춘 법인입니다.'} {r.entity.status === '준비' && <a href={href('pool', {}, r.entity.entity_code)}>리스크 Pool 정하기</a>}</span></td>}
+                  </tr>
+                ))}
+              </Fragment>
+            ))}</tbody>
+          </table>
+        </div>
+        {tip && (
+          <div className="tip" style={{ top: tip.y, ...(tip.x > (box.current?.clientWidth ?? 0) / 2 ? { right: (box.current?.clientWidth ?? 0) - tip.x - 24 } : { left: tip.x - 24 }) }}>
+            <strong>{tip.row.entity.short_name} {tip.code ? PROCESSES.find((p) => p.code === tip.code)?.name : '전체'}</strong>
+            <p><b>{tip.cell.score}점</b>{LEVEL_LABEL[tip.cell.level]}</p><p><b>{int(tip.cell.open)}건</b>미해결 알림</p><p><b>{tip.cell.prev}점</b>지난주 같은 날</p>
+          </div>
+        )}
+      </div>
+      <ul className="bd-key">
+        <li><i className="lv-0" />정상</li><li><i className="lv-1" />주의 20점부터</li><li><i className="lv-2" />경고 45점부터</li><li><i className="lv-3" />위험 70점부터</li><li><i className="bd-up" />한 주 사이 {JUMP}점 넘게 오름</li><li><i className="bd-off" />점검하지 않음</li>
+      </ul>
+    </Sheet>
+  );
+}
+function Waiting({ row }: { row: HeatRow }) {
+  return <div className="empty"><strong>{row.entity.status === '준비' ? '아직 점검을 시작하지 않은 법인입니다' : '운영을 멈춘 법인입니다'}</strong>{row.entity.status === '준비' && <><p>리스크 Pool을 정하고 자료를 연결하면 점검을 시작합니다.</p><LinkBtn href={href('pool', {}, row.entity.entity_code)}>리스크 Pool 정하기</LinkBtn></>}</div>;
+}

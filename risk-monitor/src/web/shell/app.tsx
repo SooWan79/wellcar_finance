@@ -1,5 +1,5 @@
 // 전체 틀: 옆 메뉴, 상단 줄, 휴대폰 아래 메뉴, 화면 바꾸기
-import { Component, Suspense, useEffect, useMemo, useState } from 'react';
+import { Component, Suspense, createElement, useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { Notice as NoticeRow, Session } from '../../core/api/contract.ts';
 import { dateTimeKo } from '../../core/format.ts';
@@ -97,6 +97,9 @@ function Fresh() {
   return <span className={cx('fresh', old && 'fresh-old')} title="ERP 자료를 마지막으로 받은 시각"><Icon name={old ? 'warn' : 'clock'} size={15} />{dateTimeKo(session.asOf, session.today)} 자료</span>;
 }
 
+/** 데모 링크에서 함께 보는 사람, 댓글, 공유 버튼. claude.ai가 채워 주는 자리라 다른 곳에서는 아무것도 보이지 않는다 */
+const HostTools = () => <span className="host-tools">{['claude-people', 'claude-comment', 'claude-share'].map((t) => createElement(t, { key: t }))}</span>;
+
 /** 한 화면이 깨져도 메뉴는 살아 있게 한다 */
 class Guard extends Component<{ children: ReactNode; at: string }, { e: Error | null }> {
   state = { e: null as Error | null };
@@ -130,7 +133,7 @@ function Shell() {
           {!wide && !phone && <Btn kind="quiet" icon="menu" aria-label="메뉴" onClick={() => setMore(true)} />}
           <ScopePicker />
           {phone ? <Btn kind="quiet" icon="search" aria-label="찾기와 질문" onClick={() => setFind(true)} /> : <GlobalSearch />}
-          <span className="topbar-end">{!phone && <Fresh />}<Bell /><UserMenu open={setTool} /></span>
+          <span className="topbar-end">{!phone && <Fresh />}{!phone && session.mode === 'demo' && <HostTools />}<Bell /><UserMenu open={setTool} /></span>
         </header>
         <main id="main" tabIndex={-1}>
           <Guard at={route.raw}>
@@ -144,7 +147,7 @@ function Shell() {
           <button type="button" aria-expanded={more} onClick={() => setMore(true)}><Icon name="menu" size={21} /><span>전체</span></button>
         </nav>
       )}
-      <Dialog open={more} onClose={() => setMore(false)} title="전체 메뉴" size="sm"><div className="more"><NavList onPick={() => setMore(false)} /><DemoBox open={(t) => { setMore(false); setTool(t); }} /></div></Dialog>
+      <Dialog open={more} onClose={() => setMore(false)} title="전체 메뉴" size="sm"><div className="more">{phone && session.mode === 'demo' && <HostTools />}<NavList onPick={() => setMore(false)} /><DemoBox open={(t) => { setMore(false); setTool(t); }} /></div></Dialog>
       <Dialog open={find} onClose={() => setFind(false)} title="찾기와 질문"><GlobalSearch autoFocus onDone={() => setFind(false)} /></Dialog>
       <LiveDialog open={tool === 'live'} onClose={() => setTool(null)} />
       <RoleDialog open={tool === 'role'} onClose={() => setTool(null)} />

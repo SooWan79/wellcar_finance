@@ -3,3 +3,4 @@ import './tokens.css';
 import './base.css';
 import './ui/ui.css';
 import './shell/shell.css';
+import './views/views.css';

@@ -13,6 +13,7 @@
 .body { min-width: 0; padding: 0 24px 48px 10px; }
 .topbar { position: sticky; top: 0; z-index: 30; height: 60px; display: flex; align-items: center; gap: 10px; background: var(--desk); }
 .topbar-end { margin-left: auto; display: flex; align-items: center; gap: 10px; }
+.host-tools { display: flex; align-items: center; gap: 6px; --claude-color: var(--ink2); --claude-background: transparent; --claude-radius: 8px; --claude-height: 36px; --claude-font-family: var(--sans); }
 main { max-width: 1480px; margin: 0 auto; outline: 0; }
 .scope-btn { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; max-width: 280px; padding: 6px 10px 6px 13px; background: var(--sheet); border: 1px solid var(--line2); border-radius: var(--r-ctl); font-weight: 600; white-space: nowrap; } .scope-btn span { overflow: hidden; text-overflow: ellipsis; } .scope-btn:hover, .scope-btn.on { border-color: var(--edge); } .scope-only { cursor: default; }
 .scope-tree { display: grid; gap: 6px; } .scope-tree button { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 12px; border: 0; background: none; padding: 7px 12px; min-height: 34px; border-radius: 7px; text-align: left; } .scope-tree li button:hover { background: var(--hover); } .scope-tree [aria-selected='true'] { background: var(--blue-wash); color: var(--blue); font-weight: 600; } .scope-tree small { white-space: nowrap; } .scope-tree .none { padding: 12px; }

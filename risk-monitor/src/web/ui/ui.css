@@ -42,8 +42,8 @@
 .health-bad { color: var(--red); }
 
 /* 색연필 */
-.circle { position: relative; white-space: nowrap; padding: 0 .1em; margin: 0 .22em 0 .06em; }
-.circle svg { position: absolute; left: -.3em; top: -.12em; width: calc(100% + .62em); height: calc(100% + .22em); overflow: visible; pointer-events: none; }
+.circle { position: relative; white-space: nowrap; padding: 0 .06em; margin: 0 .1em 0 .06em; }
+.circle svg { position: absolute; left: -.2em; top: -.1em; width: calc(100% + .36em); height: calc(100% + .2em); overflow: visible; pointer-events: none; }
 .circle path { fill: none; stroke: var(--red); stroke-width: 2.6; stroke-linecap: round; opacity: .88; }
 .circle .draw path { stroke-dasharray: 1; animation: draw .7s .25s ease-out backwards; }
 @keyframes draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }

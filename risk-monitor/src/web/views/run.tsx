@@ -1,0 +1,57 @@
+// 지금 점검: 켜 둔 지표와 AI 탐지기를 바로 돌리고 결과를 보인다. 기준이나 Pool을 바꾼 화면에서 함께 쓴다.
+import { useRef, useState } from 'react';
+import type { ReactNode } from 'react';
+import type { RunEvent, RunSummary } from '../../core/api/contract.ts';
+import { dec, int } from '../../core/format.ts';
+import { api } from '../lib/api.ts';
+import { href } from '../lib/router.ts';
+import { useSession } from '../lib/session.tsx';
+import { messageOf, refreshAll } from '../lib/store.ts';
+import { Btn, Dialog, LinkBtn, Notice, Progress } from '../ui/index.ts';
+import type { BtnProps } from '../ui/index.ts';
+
+const resultText = (s: RunSummary): string => {
+  const parts = [s.created && `새 알림 ${int(s.created)}건`, s.reopened && `다시 열린 알림 ${int(s.reopened)}건`, s.resolved && `조건이 풀려 닫힌 알림 ${int(s.resolved)}건`].filter(Boolean);
+  return parts.length ? `${parts.join(', ')}이 있습니다.` : '새로 생기거나 사라진 알림이 없습니다.';
+};
+
+/** codes를 비우면 지금 고른 법인 범위에서 돌린다 */
+export function RunDialog({ open, onClose, codes, why }: { open: boolean; onClose: () => void; codes?: string[]; /** 무엇을 바꿔서 다시 점검하는지 */ why?: ReactNode }) {
+  const { session, scope, scopeLabel, nameOf } = useSession();
+  const [p, setP] = useState<{ done: number; total: number; label: string } | null>(null);
+  const [end, setEnd] = useState<RunSummary | null>(null);
+  const [fail, setFail] = useState<string | null>(null);
+  const stop = useRef<AbortController | null>(null);
+  const target = codes ?? (scope === 'ALL' ? undefined : session.entities.filter((e) => e.path.includes(scope)).map((e) => e.entity_code));
+  const where = codes ? codes.map(nameOf).slice(0, 3).join(', ') + (codes.length > 3 ? ` 외 ${codes.length - 3}곳` : '') : scopeLabel;
+  const close = () => { onClose(); setEnd(null); setFail(null); };
+  const run = async () => {
+    setFail(null); setEnd(null); setP({ done: 0, total: 1, label: '자료를 준비하는 중' });
+    stop.current = new AbortController();
+    try {
+      let last: RunSummary | null = null;
+      await api.stream<RunEvent>('/api/runs', { codes: target }, (e) => {
+        if (e.t === 'progress') setP(e);
+        if (e.t === 'done') last = e.summary;
+        if (e.t === 'error') throw new Error(e.message);
+      }, stop.current.signal);
+      if (last) setEnd(last);
+      refreshAll();
+    } catch (e) { setFail(messageOf(e)); } finally { setP(null); }
+  };
+  return (
+    <Dialog open={open} onClose={close} busy={!!p} size="sm" title={end ? '점검을 마쳤습니다' : '지금 점검하기'} sub={end || p ? undefined : where}
+      foot={p ? null : end ? <><Btn onClick={close}>닫기</Btn>{(end.created > 0 || end.reopened > 0) && <LinkBtn kind="primary" href={href('alerts', { status: 'open', sort: 'recent' })}>새 알림 보기</LinkBtn>}</> : <><Btn onClick={close}>그만두기</Btn><Btn kind="primary" icon="play" onClick={() => void run()}>점검 시작</Btn></>}>
+      {fail && <Notice tone="bad">{fail}</Notice>}
+      {p ? <div className="run-now"><p>{p.label}</p><Progress value={p.done / Math.max(1, p.total)} /></div>
+        : end ? <p>{resultText(end)} 지표 {int(end.indicators)}개와 AI 탐지기 {int(end.detectors)}개를 돌리는 데 {dec(end.ms / 1000)}초 걸렸습니다.</p>
+        : <p className="dlg-text">{why ?? '리스크 Pool에 담긴 지표와 AI 탐지기를 지금 자료로 다시 돌립니다. 이미 처리한 알림은 그대로 둡니다.'}</p>}
+    </Dialog>
+  );
+}
+export function RunButton({ codes, why, kind, size, children = '지금 점검' }: { codes?: string[]; why?: ReactNode; kind?: BtnProps['kind']; size?: 'md' | 'sm'; children?: ReactNode }) {
+  const { can } = useSession();
+  const [open, setOpen] = useState(false);
+  if (!can('run')) return null;
+  return <><Btn kind={kind} size={size} icon="play" onClick={() => setOpen(true)}>{children}</Btn><RunDialog open={open} onClose={() => setOpen(false)} codes={codes} why={why} /></>;
+}

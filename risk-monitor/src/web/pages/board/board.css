@@ -1,0 +1,41 @@
+/* 첫 줄: 발견한 사실과 기다리는 알림 */
+.bd-lead { display: grid; grid-template-columns: minmax(0, 1fr) minmax(280px, 340px); gap: 20px 44px; padding: 28px 30px 26px; align-items: end; }
+.bd-find h1 { font-size: 31px; line-height: 1.36; letter-spacing: -.038em; max-width: 24em; }
+.bd-find p { margin: 10px 0 18px; font-size: 15px; color: var(--ink2); max-width: 44em; }
+.bd-find .btn { min-height: 42px; padding: 8px 20px; font-size: 15px; }
+.bd-wait { display: grid; gap: 10px; min-width: 0; } .bd-wait > p { color: var(--ink2); } .bd-wait strong { color: var(--ink); }
+.bd-bar { display: flex; gap: 2px; height: 14px; } .bd-bar i { min-width: 4px; } .bd-bar i:first-child { border-radius: 4px 0 0 4px; } .bd-bar i:last-child { border-radius: 0 4px 4px 0; } .bd-bar i:only-child { border-radius: 4px; }
+.bd-wait ul { display: flex; justify-content: space-between; gap: 6px; margin: 0 -7px; } .bd-wait li a { display: flex; align-items: center; gap: 6px; padding: 4px 7px; border-radius: 6px; color: var(--ink2); white-space: nowrap; } .bd-wait li a:hover { background: var(--hover); text-decoration: none; } .bd-wait li i { width: 9px; height: 9px; border-radius: 3px; } .bd-wait li b { color: var(--ink); font-variant-numeric: tabular-nums; }
+
+.bd-main { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr) 344px; }
+.bd-todo .al-lines { margin-top: -6px; }
+
+/* 법인 × 프로세스 */
+.bd-heat { position: relative; } .bd-scroll { overflow-x: auto; margin: 0 -4px; padding: 0 1px; scrollbar-width: thin; }
+.bd-heat table { width: 100%; min-width: 660px; table-layout: fixed; border-collapse: separate; border-spacing: 3px; font-variant-numeric: tabular-nums; }
+.bd-heat thead td { width: 128px; } .bd-heat thead th { font-size: 12.5px; font-weight: 500; color: var(--ink2); padding: 0 0 5px; }
+.bd-heat tbody th { text-align: left; padding: 0; position: sticky; left: 0; z-index: 1; background: var(--sheet); } .bd-heat tbody th button { width: 100%; min-height: 34px; border: 0; background: none; padding: 0 6px 0 4px; text-align: left; font-size: 13px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border-radius: 5px; } .bd-heat tbody th button:hover { color: var(--blue); text-decoration: underline; text-underline-offset: 3px; }
+.bd-heat .bd-group th { padding: 9px 4px 2px; font-size: 12.5px; font-weight: 500; color: var(--ink3); } .bd-heat .bd-group:first-child th { padding-top: 0; }
+.bd-heat td { padding: 0; } .bd-heat td button { position: relative; display: grid; place-items: center; width: 100%; height: 34px; border: 0; padding: 0; border-radius: 5px; font-size: 13.5px; font-weight: 600; } .bd-heat td button.lv-0 { font-weight: 400; } .bd-heat td button:hover { box-shadow: 0 0 0 2px var(--sheet), 0 0 0 3.5px var(--ink2); z-index: 1; }
+.bd-heat td button i { position: absolute; right: 4px; top: 4px; border: 4px solid transparent; border-bottom: 6px solid currentColor; border-top: 0; }
+.bd-heat .bd-off span { display: block; height: 34px; } .bd-off { background: linear-gradient(var(--line2), var(--line2)) center / 10px 1px no-repeat; }
+.bd-heat .bd-total { padding-left: 7px; } .bd-heat th.bd-total { color: var(--ink); font-weight: 600; }
+.bd-ready > span { position: sticky; left: 108px; width: fit-content; min-width: min(100%, 300px); display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 12px; border-radius: 5px; background: var(--inset); color: var(--ink2); font-size: 13px; }
+.bd-key { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 12px; font-size: 12.5px; color: var(--ink2); } .bd-key li { display: flex; align-items: center; gap: 6px; } .bd-key i { width: 14px; height: 14px; border-radius: 4px; } .bd-key .bd-up { width: 0; height: 0; border-radius: 0; border: 4px solid transparent; border-bottom: 6px solid var(--ink2); border-top: 0; }
+
+/* 법인 하나 */
+.bd-one { columns: 2; column-gap: 26px; margin: -4px 0; } .bd-one li { break-inside: avoid; border-bottom: 1px solid var(--line); } .bd-one button { width: 100%; display: flex; align-items: center; gap: 12px; padding: 9px 6px; border: 0; background: none; text-align: left; border-radius: 8px; } .bd-one button:hover { background: var(--hover); }
+.bd-one b { width: 44px; height: 34px; display: grid; place-items: center; border-radius: 5px; font-variant-numeric: tabular-nums; flex: none; } .bd-one span { display: grid; min-width: 0; } .bd-one strong { font-weight: 500; } .bd-one small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .bd-one-side { margin-left: auto; text-align: right; white-space: nowrap; font-size: 13px; }
+
+.bd-flow .hbars li > * { grid-template-columns: 64px minmax(0, 1fr) 40px; }
+.bd-two { display: grid; } .bd-two strong { font-weight: 500; }
+.bd-src { display: grid; } .bd-src li { display: flex; gap: 12px; align-items: flex-start; padding: 9px 0; border-top: 1px solid var(--line); } .bd-src li:first-child { border-top: 0; padding-top: 0; } .bd-src .health { width: 58px; flex: none; } .bd-src li > span:last-child { display: grid; min-width: 0; } .bd-src strong { font-weight: 500; }
+.bd .sheet-head .acts a { font-size: 13px; padding-top: 2px; white-space: nowrap; }
+
+@media (max-width: 1240px) { .bd-lead { grid-template-columns: minmax(0, 1fr) 312px; gap: 20px 28px; } .bd-heat table { min-width: 600px; } .bd-heat thead td { width: 112px; } .bd-find h1 { font-size: 27px; } .bd-main { grid-template-columns: minmax(0, 1fr) 300px; } }
+@media (max-width: 1000px) { .bd-main, .bd-lead { grid-template-columns: minmax(0, 1fr); } .bd-todo { order: -1; } }
+@media (max-width: 760px) {
+  .bd-lead { padding: 20px 18px; } .bd-find h1 { font-size: 24px; line-height: 1.42; } .bd-find p { font-size: 14px; margin-bottom: 14px; } .bd-find .btn { width: 100%; } .bd-main { gap: 10px; }
+  .bd-heat table { min-width: 620px; } .bd-heat thead td { width: 104px; position: sticky; left: 0; z-index: 2; background: var(--sheet); } .bd-heat td button, .bd-heat tbody th button { min-height: 40px; height: 40px; } .bd-heat .bd-off span { height: 40px; }
+  .bd-one { columns: 1; } .bd-group th span { position: sticky; left: 4px; }
+}

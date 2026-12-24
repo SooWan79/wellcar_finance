@@ -21,6 +21,9 @@ const axisText = (v: number, f?: ValueFormat): string => (f === 'krw' ? wonShort
 /** 풍선과 표에 쓰는 정확한 값 */
 export const fullText = (v: number | null | undefined, f?: ValueFormat): string => (v == null ? '-' : f === 'krw' ? won(v) : f === 'days' ? `${dec(v)}일` : f ? show(v, f) : dec(v, 2));
 
+/** 지표 값처럼 단위가 따로 있는 수. 형식에 단위가 들어 있으면 붙이지 않는다 */
+export const unitText = (v: number | null | undefined, f: ValueFormat | undefined, unit?: string): string => (v == null ? '-' : fullText(v, f) + (f && ['krw', 'pct', 'days', 'hours'].includes(f) ? '' : unit ?? ''));
+
 /** '2026-11' → '11월'(첫 칸과 1월에는 연도도), '2026-12-22' → '12/22' */
 export function tickText(s: string, i: number): string {
   if (/^\d{4}-\d{2}$/.test(s)) return i === 0 || s.endsWith('-01') ? `${s.slice(2, 4)}년 ${+s.slice(5)}월` : `${+s.slice(5)}월`;

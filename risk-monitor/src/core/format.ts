@@ -4,7 +4,7 @@ import type { ValueFormat } from './types.ts';
 const nf = new Intl.NumberFormat('ko-KR');
 export const int = (n: number): string => nf.format(Math.round(n));
 
-/** 3억 8,200만 원, 214만 원, 8,500원 */
+/** 3억 8,200만 원, 214만 원, 5만 원, 63,000원. 10만 원부터 만 단위로 반올림한다 */
 export function won(n: number | null | undefined): string {
   if (n == null || !Number.isFinite(n)) return '-';
   const sign = n < 0 ? '-' : '';
@@ -20,7 +20,7 @@ export function won(n: number | null | undefined): string {
     if (man === 10000) { eok += 1; man = 0; }
     return `${sign}${int(eok)}억${man ? ` ${int(man)}만` : ''} 원`;
   }
-  if (v >= 1_0000) {
+  if (v >= 10_0000 || (v && v % 1_0000 === 0)) {
     const man = Math.round(v / 1_0000);
     return man === 10000 ? `${sign}1억 원` : `${sign}${int(man)}만 원`;
   }
@@ -77,17 +77,20 @@ export function show(v: unknown, f: ValueFormat | undefined): string {
   }
 }
 
-/** 받침에 맞는 조사를 붙인다. josa('법인', '이', '가') = '법인이' */
+/** 받침에 맞는 조사를 붙인다. josa('법인', '이', '가') = '법인이'. 로마자는 우리말로 읽을 때의 소리를 어림한다 */
 export function josa(word: string, withFinal: string, without: string): string {
-  const w = word.replace(/[)\]"'’”\s]+$/g, '');
+  const w = word.replace(/[)\]"'’”.,\s]+$/g, '');
   const ch = w.charCodeAt(w.length - 1);
   let final = false;
   let rieul = false;
   if (ch >= 0xac00 && ch <= 0xd7a3) { final = (ch - 0xac00) % 28 !== 0; rieul = (ch - 0xac00) % 28 === 8; }
+  else if (/[0-9]$/.test(w)) { final = /[013678]$/.test(w); rieul = /[178]$/.test(w); }
   else {
-    const last = w.slice(-1).toLowerCase();
-    if (/[0-9]/.test(last)) { final = '013678'.includes(last); rieul = '178'.includes(last); }
-    else { final = 'lmnr'.includes(last); rieul = last === 'l' || last === 'r'; }
+    const token = (w.split(/[\s.,]+/).pop() ?? '').normalize('NFD');
+    const bare = token.replace(/[\u0300-\u036f]/g, '');
+    // 약자는 글자 이름으로 읽는다(HR은 '에이치알'). 베트남 이름은 c, t, p로 끝나도 받침이 된다
+    if (/^[A-Z]+$/.test(bare)) { final = /[LMNR]$/.test(bare); rieul = /[LR]$/.test(bare); }
+    else { final = /(ng|[lmn])$/i.test(bare) || (bare !== token && /(ch|[ctp])$/i.test(bare)); rieul = /l$/i.test(bare); }
   }
   // '으로/로'는 ㄹ받침이면 '로'
   if (withFinal === '으로' && rieul) return word + without;
