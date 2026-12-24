@@ -1,0 +1,48 @@
+{
+  "name": "risk-monitor",
+  "version": "1.0.0",
+  "private": true,
+  "description": "AI 기반 리스크 상시모니터링 시스템",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "dev": "node --disable-warning=ExperimentalWarning --watch src/server/main.ts",
+    "dev:web": "vite",
+    "build": "vite build",
+    "build:demo": "vite build --config vite.demo.config.ts && node --disable-warning=ExperimentalWarning scripts/pack-demo.ts",
+    "start": "node --disable-warning=ExperimentalWarning src/server/main.ts",
+    "check": "tsc --noEmit",
+    "test": "node --disable-warning=ExperimentalWarning --test \"tests/**/*.test.ts\""
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.25.0",
+    "@fontsource/ibm-plex-mono": "^5.3.2",
+    "@fontsource/ibm-plex-sans-kr": "^5.3.1",
+    "@hono/node-server": "^2.2.0",
+    "@tesseract.js-data/eng": "^1.0.0",
+    "@tesseract.js-data/kor": "^1.0.0",
+    "hono": "^5.0.5",
+    "mssql": "^12.8.9",
+    "mysql2": "^3.27.0",
+    "oracledb": "^26.1.0",
+    "pdfjs-dist": "^6.5.438",
+    "pg": "^8.23.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "sql.js": "^1.17.0",
+    "tesseract.js": "^7.0.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/pg": "^8.23.1",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@types/sql.js": "^1.16.1",
+    "@vitejs/plugin-react": "^6.4.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6"
+  }
+}
