@@ -50,8 +50,8 @@ export const readMoney = (t: Reading): { r: Range; at: number } | null => {
 };
 const PCT = '\\d+(?:\\.\\d+)? ?(?:%|퍼센트|프로|percent)';
 export const readPct = (t: Reading): { r: Range; at: number } | null => range(t, PCT, (s) => Number(/[\d.]+/.exec(s)?.[0] ?? 0));
-export const readHours = (t: Reading): { r: Range; at: number } | null => range(t, '\\d+ ?시간', (s) => Number(/\d+/.exec(s)?.[0] ?? 0));
-export const readScore = (t: Reading): { r: Range; at: number } | null => range(t, '\\d+ ?점', (s) => Number(/\d+/.exec(s)?.[0] ?? 0));
+export const readHours = (t: Reading): { r: Range; at: number } | null => range(t, '\\d+(?:\\.\\d+)? ?시간', (s) => Number(/[\d.]+/.exec(s)?.[0] ?? 0));
+export const readScore = (t: Reading): { r: Range; at: number } | null => range(t, '\\d+(?:\\.\\d+)? ?점', (s) => Number(/[\d.]+/.exec(s)?.[0] ?? 0));
 /** 시각 범위 '밤 10시 이후', '오전 9시 전', '밤 10시부터 새벽 5시까지'. 낮인지 밤인지 모르는 '7시 이후'는 읽지 않는다 */
 export function readClock(t: Reading): [number, number] | null {
   const P = '(새벽|아침|오전|낮|오후|저녁|밤)';
@@ -94,10 +94,12 @@ export function readDays(t: Reading): Days | null {
 const COUNT: Record<string, number> = { 한: 1, 두: 2, 세: 3, 네: 4, 다섯: 5, 여섯: 6, 일곱: 7, 여덟: 8, 아홉: 9, 열: 10, 스무: 20 };
 const CN = '(\\d{1,4}|한|두|세|네|다섯|여섯|일곱|여덟|아홉|열|스무)';
 const COUNTER = '곳|명|사람|건|개|군데|가지|위|등|행|줄';
-export interface Top { n: number; unit: string | null; asc?: true }
-/** '상위 10곳', '하위 5개', '20건만' */
+export interface Top { n: number; unit: string | null; asc?: true; /** '상위 10%'의 10. 몇 곳인지는 조회할 때 센다 */ pct?: number }
+/** '상위 10곳', '하위 5개', '20건만', '상위 10%' */
 export function readTop(t: Reading): Top | null {
   const num = (s: string): number => Math.min(1000, Math.max(1, COUNT[s] ?? Number(s)));
+  const rate = t.take(/(상위|톱|탑|하위|꼴찌) ?(\d{1,2}(?:\.\d+)?) ?(?:%|퍼센트|프로)(?: ?(?:안에|이내에?) ?(?:드는|들어가는|든|속하는)| ?안에| ?이내의?| ?까지)?(?:에 ?(?:드는|속하는))?(?:의|인|만)?/);
+  if (rate && Number(rate[2]) > 0) return { n: 0, pct: Number(rate[2]), unit: null, ...(/하위|꼴찌/.test(rate[1]) ? { asc: true as const } : {}) };
   let m = t.take(new RegExp(`(상위|톱|탑|하위|꼴찌|앞에서|큰 ?(?:순서대로|순으로|순|것)|많은 ?(?:순서대로|순으로|순)) ?${CN} ?(${COUNTER})?(?: ?까지)?(?:만|의|이|가|을|를|은|는)?`));
   if (m && (/\d/.test(m[2]) || m[3])) return { n: num(m[2]), unit: m[3] ?? null, ...(/하위|꼴찌/.test(m[1]) ? { asc: true as const } : {}) };
   m = t.take(new RegExp(`(?<![0-9a-z가-힣.])(\\d{1,4}) ?(${COUNTER})(?: ?까지)?(?:만|의|을|를|은|는)?(?![가-힣0-9])`));

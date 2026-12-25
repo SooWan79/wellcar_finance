@@ -29,6 +29,8 @@ export interface Compiled {
   limit: number;
   /** 줄 수를 자르기 전의 건수와 합계. 열 이름은 n, total */
   totals: string | null;
+  /** '상위 10%'를 물었을 때 모두 몇 곳(건)인지 세는 식 */
+  groups?: string;
   /** 내역에서 금액이 있는 열. 잘리지 않은 내역이면 합계를 따로 묻지 않고 여기서 더한다 */
   amountAt?: number;
 }
@@ -297,7 +299,7 @@ export function compile(asked: Plan, env: CompileEnv): Compiled {
     // 알림의 금액은 같은 거래가 겹치고 비율형 지표의 잔액도 섞여 있어 그대로 더하지 않는다
     const sum = !money || !base.amount || base.table === 'risk_alerts' ? null : m?.row && m.format === 'krw' && !m.ratio ? m.row : base.amount;
     const amountAt = cols.findIndex((c) => c.split(' AS ')[0] === sum);
-    return { sql, hints, dims: [], measures: [], limit, ...(amountAt >= 0 ? { amountAt } : {}), totals: head(`SELECT COUNT(*) AS n${sum ? `, SUM(${sum}) AS total` : ''}\n${t.from()}${t.cond()}`) };
+    return { sql, hints, dims: [], measures: [], limit, ...(amountAt >= 0 ? { amountAt } : {}), totals: head(`SELECT COUNT(*) AS n${sum ? `, SUM(${sum}) AS total` : ''}\n${t.from()}${t.cond()}`), ...(p.topPct ? { groups: head(`SELECT COUNT(*) AS n\n${t.from()}${t.cond()}`) } : {}) };
   }
 
   // ───── 합계 ─────
@@ -422,7 +424,7 @@ export function compile(asked: Plan, env: CompileEnv): Compiled {
     if (ofCond) { const cond = condSql(p, x).map((w) => (/ OR /.test(w) ? `(${w})` : w)).join(' AND '); expr = `100.0 * SUM(CASE WHEN ${cond} THEN ${inner(main)} ELSE 0 END) / ${main.sql}`; }
     totals = head(`SELECT COUNT(*) AS n, ${expr} AS total\n${x.from()}${x.cond()}`);
   }
-  return { sql, hints, dims: [...dims, ...(local ? [{ key: 'entity' as DimKey, name: '법인' }] : [])], measures: cols, limit, totals };
+  return { sql, hints, dims: [...dims, ...(local ? [{ key: 'entity' as DimKey, name: '법인' }] : [])], measures: cols, limit, totals, ...(p.topPct && dims.length ? { groups: head(`SELECT COUNT(*) AS n FROM (\n${body}\n) g`) } : {}) };
 }
 
 /** 묶은 기준과 결과의 모양에 맞는 차트 */

@@ -4,9 +4,9 @@ import type { ResultSet } from '../types.ts';
 import type { EntityNode, SqlResult } from '../api/contract.ts';
 import { INDICATOR } from '../detect/catalog.ts';
 import type { DetectConfig } from '../detect/config.ts';
-import { josa } from '../format.ts';
+import { int, josa } from '../format.ts';
 import { nextPlans, renderQuestion, writeAnswer } from './answer.ts';
-import type { AnswerEnv, Total } from './answer.ts';
+import type { AnswerEnv, Near, Total } from './answer.ts';
 import { PlanError, chartFor, compile } from './compile.ts';
 import { fillTimes, monthNotes } from './complete.ts';
 import { explainSqlError } from './execute.ts';
@@ -16,7 +16,7 @@ import { isTime } from './plan.ts';
 import type { Plan } from './plan.ts';
 import { describeResult } from './present.ts';
 import { refuse } from './refuse.ts';
-import { MEASURES } from './semantic.ts';
+import { DIMS, MEASURES } from './semantic.ts';
 import { GuardError } from './sqlguard.ts';
 import { samples } from './suggest.ts';
 import { normalize } from './text.ts';
@@ -123,9 +123,20 @@ const fromAlerts = (p: Plan): Plan => {
   return { ...p, base: 'risk_alerts', measures: [p.kind === 'agg' && p.measures[0] === 'rule_amount' ? 'alert_amount' : 'alert_count'], dims: p.dims.filter((d) => isTime(d) || d === 'entity'), conds: [], values: [], limits: [], rule: undefined, names: [{ dim: 'indicator', names: [name], say: name }], notes: [...p.notes, '원장을 모두 다시 훑기에는 자료가 많아, 이 지표가 이미 찾아 둔 알림으로 답했습니다. 오래된 거래는 빠져 있을 수 있습니다.'] };
 };
 
-async function run(plan: Plan, question: string, env: EngineEnv, on: Progress): Promise<Answer> {
-  const c = compile(plan, compileEnv(env));
+async function run(asked: Plan, question: string, env: EngineEnv, on: Progress): Promise<Answer> {
+  let plan = asked;
+  let c = compile(plan, compileEnv(env));
   on.status('자료를 조회하고 있습니다');
+  if (plan.topPct && c.groups) {
+    // 몇 %가 몇 곳인지는 세어 보아야 안다. 이어 물으면 다시 센다
+    const all = Number((await env.query(c.groups, 1)).rows[0]?.[0] ?? 0);
+    const last = plan.dims[plan.dims.length - 1];
+    const [noun, unit] = plan.kind === 'list' ? ['', '건'] : [`${DIMS[last].label} `, DIMS[last].unit ?? '개'];
+    const n = Math.max(1, Math.round((all * plan.topPct) / 100));
+    plan = { ...plan, top: Math.min(n, MAX_ROWS) };
+    c = compile(plan, compileEnv(env));
+    if (all) plan = { ...plan, notes: [`자료가 있는 ${noun}${int(all)}${unit} 가운데 ${plan.sort === 'asc' ? '하위' : '상위'} ${plan.topPct}%인 ${josa(`${int(n)}${unit}`, '을', '를')} 골랐습니다.${n > MAX_ROWS ? ` 표에는 앞의 ${int(MAX_ROWS)}${unit}만 보여 드립니다.` : ''}`, ...plan.notes] };
+  }
   const t0 = performance.now();
   const { result, note } = fillTimes(plan, c, await env.query(c.sql, MAX_ROWS), env);
   const { amountAt } = c;
@@ -137,12 +148,26 @@ async function run(plan: Plan, question: string, env: EngineEnv, on: Progress): 
   on.data(data);
   const row = sums?.rows[0];
   const total: Total | null = all ? { n: result.rows.length, total: result.rows.every((r) => r[amountAt] == null) ? null : result.rows.reduce((a, r) => a + Number(r[amountAt] ?? 0), 0) } : row ? { n: Number(row[0] ?? 0), total: row[1] == null ? null : Number(row[1]) } : null;
-  const text = writeAnswer({ ...plan, notes: [...note, ...monthNotes(plan, env), ...plan.notes] }, c, result, columns, total, answerEnv(env));
+  const near = result.rows.length ? null : await nearest(plan, env);
+  const text = writeAnswer({ ...plan, notes: [...note, ...monthNotes(plan, env), ...plan.notes] }, c, result, columns, total, answerEnv(env), near);
   // 찾은 것이 없으면 조건을 푼 질문을 권한다
   const none = !result.rows.length || (!plan.dims.length && result.rows[0].every((v) => !v)) || total?.n === 0;
   const from = none ? { ...plan, conds: [], limits: [], values: [], names: [], ...(plan.kind === 'list' ? { period: null } : {}) } : plan;
   const not = [question, renderQuestion(plan, answerEnv(env))];
   return { sql: c.sql, data, text, followups: fillUp(questions(nextPlans(from, env.codes), env, 3, not), env, 3, plan.base, not), plan };
+}
+
+/** 기준에 맞는 것이 하나도 없을 때 기준에 가장 가까운 것 하나를 찾는다. '70점 넘는 곳은 없고, 가장 높은 곳은 62점' */
+async function nearest(plan: Plan, env: EngineEnv): Promise<Near | null> {
+  const l = plan.limits.length === 1 ? plan.limits[0] : null;
+  const grouped = l?.on === 'group' || l?.on === 'count';
+  if (!l || (l.min != null && l.max != null) || (grouped && (plan.compare || plan.share || !plan.dims.length))) return null;
+  const p: Plan = { ...plan, limits: [], top: 1, topPct: undefined, share: undefined, sort: l.min != null ? 'desc' : 'asc', notes: [], ...(grouped ? {} : { kind: 'list' as const, dims: [] }) };
+  try {
+    const c = compile(p, compileEnv(env));
+    const result = await env.query(c.sql, 1);
+    return result.rows.length ? { plan: p, result, cols: describeResult(result, c.hints, c.sql) } : null;
+  } catch { return null; }
 }
 
 /** 모델이 답한 뒤에도 이어서 물을 것은 해석기가 답할 수 있는 것으로 채운다 */

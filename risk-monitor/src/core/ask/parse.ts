@@ -279,12 +279,15 @@ const NEAR: Record<string, string> = { sales: 'so_amount', purchase: 'order_amou
 const MASTER: Partial<Record<DimKey, string>> = { vendor: 'vendors', customer: 'customers', emp: 'employees', project: 'project_monthly', account: 'user_accounts' };
 /** '10곳', '5명'이 무엇을 세는 말인지. 표마다 앞에 있는 것부터 */
 const UNIT_DIMS: Record<string, DimKey[]> = { 곳: ['vendor', 'customer', 'merchant', 'site', 'warehouse', 'project', 'entity'], 명: ['emp', 'assignee', 'approver'], 사람: ['emp', 'assignee', 'approver'], 개: ['item', 'indicator', 'category'], 군데: ['vendor', 'customer', 'merchant', 'site', 'entity'] };
-const GROUP_NOUN = /^[\s\u0001]*(?:인 |의 |되는 |하는 )?(?:법인|회사|거래처|협력사|업체|고객|직원|사람|부서|팀|가맹점|품목|제품|곳|계정|지표|계열사|업종|창고|담당자|승인자|라인|사업장|공장|요일|시간대|달|월)(?![가-힣]*(?: ?계좌))/;
+const GROUP_NOUN = /^[\s\u0001]*(?:인 |의 |되는 |하는 )?(?:법인|회사|거래처|협력사|업체|고객|직원|사람|부서|팀|가맹점|품목|제품|곳|계정|지표|계열사|업종|창고|담당자|승인자|라인|사업장|공장|요일|시간대|분기|달|월|(?:해|날|주)(?=[은는이가을를도 ]|$))(?![가-힣]*(?: ?계좌))/;
 const WORST = '(?:가장|제일|최고로?|젤|매우|특히|유독)';
 /** 거래 한 건을 가리키는 '가장 큰 지급'. '지급 가장 많이 한 사람'은 사람마다 더한 값을 묻는 말이라 여기에 들지 않는다 */
 const BIGGEST = /(?:가장|제일|젤) ?(?:큰|비싼) ?(?:금액의? ?)?(?:거래처 (?=지급|송금|이체|발주|결제))?(?:(?!거래처|업체|공급사|고객|부서|팀|품목|가맹점|업종|직원|사람|담당)[가-힣A-Za-z]{2,10} ){0,2}?(?:법인 ?)?(?:카드 ?)?(?:지급|발주|구매|송금|이체|출금|결제|사용(?!자)|(?:수기 ?)?전표|(?:재고 ?)?조정|계약|주문|수주|식사|(?:이상 ?)?거래(?!처)|알림|건(?![가-힣]*설)|카드(?![가-힣]))/;
 const BIG = '(?:높은|많은|큰|비싼|긴|많이|크게|높게|높았|많았|컸|높아|많아|커|위험한|심한|잦은|자주|최다|최대|최고|오래)';
 const SMALL = '(?:낮은|적은|작은|짧은|적게|낮게|낮았|적었|작았|낮아|적어|최저|최소|(?<!비)싼)';
+
+/** '판매가 많은 고객'처럼 견줄 대상의 이름으로 끝나는 물음 */
+const ASKS_GROUP = new RegExp(`(?:${BIG}|${SMALL}) ?(?:법인|회사|거래처|업체|고객사?|매출처|직원|사람|부서|팀|가맹점|품목|제품|창고|업종|계정)(?:들)?(?:은|는|이|가|을|를)?(?: ?(?:누구|어디|보여|알려|뽑아|찾아|조회)[가-힣 ]*)?$`);
 
 export function parse(question: string, env: ParseEnv, prev: Plan | null = null): Parsed {
   const text = normalize(question);
@@ -392,7 +395,7 @@ export function parse(question: string, env: ParseEnv, prev: Plan | null = null)
   const times = readTimes(t);
   const timesAhead = times ? t.s.slice(times.at) : '';
   const top = readTop(t);
-  if (top) { plan.top = top.n; if (top.asc) plan.sort = 'asc'; }
+  if (top) { if (top.pct) plan.topPct = top.pct; else plan.top = top.n; if (top.asc) plan.sort = 'asc'; }
 
   // ───── 이름 ─────
   const accounts = alerts || rule ? [] : readAccount(t, env);
@@ -422,7 +425,9 @@ export function parse(question: string, env: ParseEnv, prev: Plan | null = null)
     }
     if (best.length) { by.push(best.map((b) => b.key)); within ??= topicOf(t.s.slice(best[0].at, best[0].end), best.map((b) => b.key)); t.eat(best[0].at, best[0].end); again = true; }
   }
-  if (lossWord && t.take(/(?<=[ \u0001])달(?:은|이|도|을)?(?= |$)/)) by.push(['month']);
+  // '적자 난 달', '영업이익 100억 넘는 분기'
+  const when = lossWord || cash || pct || hours || times ? t.take(/(?<=\u0001 ?)(달|분기|해|날|주|요일|시간대)(?:은|이|도|을)?(?= |$)/) : null;
+  if (when) by.push([({ 달: 'month', 분기: 'quarter', 해: 'year', 날: 'day', 주: 'week', 요일: 'weekday', 시간대: 'hour' } as Record<string, DimKey>)[when[1]]]);
   const trend = t.take(/추이|추세|흐름|변화|변동(?! ?폭)|동향|트렌드|시계열/) !== null;
 
   // ───── 뜻 사전 ─────
@@ -457,7 +462,7 @@ export function parse(question: string, env: ParseEnv, prev: Plan | null = null)
   const ranked = new RegExp(`${WORST} ?[가-힣]{0,3} ?|${BIG}|${SMALL}|순위|랭킹|상위|하위|순(?:서)?(?:대로|으로)|순(?= |$)`).test(t.s);
   const small = new RegExp(`${SMALL}(?! ?순서)|하위|오름차순`).test(t.s);
   const unitNoun = new RegExp(`(?:${BIG}|${SMALL}) ?(?:[가-힣\u0001]{0,5}(?:[쓴한된은는간온난린산판낸준긁]|\u0001) ?)?(곳|데|사람|업체)(?=[은는이가 \u0001]|$)`).exec(t.s)?.[1];
-  t.s = t.s.replace(new RegExp(`${WORST}|${BIG}(?:지|가|나|고)?|${SMALL}(?:지|가|나|고)?|순위|랭킹|상위|하위|오름차순|내림차순|비싼|건당|한 ?건당`, 'g'), (m) => '\u0001'.repeat(m.length));
+  t.s = t.s.replace(new RegExp(`${WORST}|${BIG}(?:지|가|나|고)?|${SMALL}(?:지|가|나|고)?|순위|랭킹|상위|하위|오름차순|내림차순|비싼|한 ?건(?:당|에)|건당`, 'g'), (m) => '\u0001'.repeat(m.length));
 
   // ───── 누가 했는지 ─────
   const asksWho = /누가|누구/.test(t.s);
@@ -553,7 +558,7 @@ export function parse(question: string, env: ParseEnv, prev: Plan | null = null)
     const order = (k: string): number => said.findIndex((h) => h.key === k);
     if (measures.length > 1) measures.sort((a, b) => order(a) - order(b));
   }
-  const missed = new Set(said.filter((h) => !measures.includes(h.key) && MEASURES[h.key].base !== (rule ? ruleBase(rule).table : MEASURES[measures[0]]?.base) && !(rule && h.kind === 'loose')).map((h) => MEASURES[h.key].label));
+  const missed = new Map(said.filter((h) => !measures.includes(h.key) && MEASURES[h.key].base !== (rule ? ruleBase(rule).table : MEASURES[measures[0]]?.base) && !(rule && h.kind === 'loose')).map((h) => [MEASURES[h.key].label, h.dim]));
   // '카드 사용액이랑 접대비'는 전체와 그 가운데 접대비를 함께 보려는 말이다
   if (measures.length === 1 && !compare && /^(?:SUM\(|COUNT\(\*\))/.test(MEASURES[measures[0]].sql) && !MEASURES[measures[0]].ratio && hits.some((h, i) => h.kind === 'value' && !dropped(h.at) && h.values.some((v) => v.on[MEASURES[measures[0]].base]) && ['measure', 'loose'].includes(hits[i - 1]?.kind) && new RegExp(`^ ?${JOIN} ?$`).test(t.s.slice(hits[i - 1].end, h.at)))) shareWord = true;
   const isLoose = !strong.length;
@@ -679,7 +684,7 @@ export function parse(question: string, env: ParseEnv, prev: Plan | null = null)
   if (plan.base === 'journal_entries' && /입력(?:한|된|일|했)/.test(text) && !/손으로/.test(text)) plan.by = 'entered';
   // 퇴사자는 퇴사한 날로 본다. 재직자를 세는 직원 수나 입사한 날로 거르면 한 명도 남지 않는다
   if (plan.base === 'employees' && (!measures.length || measures[0] === 'headcount') && conds.some((c) => c.key === 'resigned' && !c.not)) { measures = ['resign_count']; conds = conds.filter((c) => c.key !== 'resigned'); }
-  if (measures.length > 1 && fits(plan.base)) { for (const k of measures.filter((x) => !fits(MEASURES[x].base))) missed.add(MEASURES[k].label); measures = measures.filter((k) => fits(MEASURES[k].base)); }
+  if (measures.length > 1 && fits(plan.base)) { for (const k of measures.filter((x) => !fits(MEASURES[x].base))) missed.set(MEASURES[k].label, undefined); measures = measures.filter((k) => fits(MEASURES[k].base)); }
 
   // 기한을 물으면서 기간을 말했으면 그 기간에 기한이 드는 것을 찾는다. 앞으로 올 날까지 본다
   const timed = by.some((ks) => ks.some(isTime));
@@ -730,7 +735,7 @@ export function parse(question: string, env: ParseEnv, prev: Plan | null = null)
       const named2 = [...bare].reverse().find((ks) => !(ks.includes('entity') && bare.length > 1));
       const unit = top?.unit && UNIT_DIMS[top.unit] ? top.unit : unitNoun ? (unitNoun === '데' || unitNoun === '업체' ? '곳' : unitNoun) : asks;
       const cd = conds.map((c) => COND[c.key].dim).find((d) => d && base.dims[d]);
-      const isRecordAsk = /(?:높은|큰|많은|넘은|넘는|낮은) ?(?:건|거래(?!처)|내역|송장|전표|판매|지급)/.test(text) && top?.unit !== '곳' && top?.unit !== '명';
+      const isRecordAsk = !ASKS_GROUP.test(text) && /(?:높은|큰|많은|넘은|넘는|낮은) ?(?:건|거래(?!처)|내역|송장|전표|판매|지급)/.test(text) && top?.unit !== '곳' && top?.unit !== '명';
       const person = whoDim(base);
       if (person) { if (!id || ranked || countWord) p.dims.push(person); }
       else if (named2 && !isRecordAsk && top?.unit !== '건') p.dims.push(pickDim(named2, base));
@@ -802,7 +807,12 @@ export function parse(question: string, env: ParseEnv, prev: Plan | null = null)
     else if (avgWord && !per && !(p.measures.length === 1 && (p.measures[0].startsWith('avg:') || m?.ratio))) refused.push('평균');
     if (shareWord && !(p.share && m && /^(?:SUM\(|COUNT\(\*\))/.test(m.sql) && !m.ratio && (groups.length || p.conds.length || p.values.length)) && !(m?.ratio && m.format === 'pct')) refused.push('비중');
     if (rankText && p.kind === 'agg' && !p.dims.length && !p.compare && !p.limits.length) refused.push(rankText.trim());
-    if (top && p.kind === 'agg' && !p.dims.length) refused.push(`${top.n}${top.unit ?? ''}`);
+    if (top?.pct) {
+      const said = `${top.asc ? '하위' : '상위'} ${top.pct}%`;
+      // 묶을 것을 말하지 않았으면 무엇의 몇 %인지 알 수 없다. '금액 상위 5% 지급 건'처럼 건을 말했으면 한 건씩 센다
+      if (!p.dims.length && !(p.kind === 'list' && /(?:건|거래(?!처)|내역|송장|전표|계약|발주|지급|이체|알림|판매|수주)[가-힣]{0,2}(?: ?(?:보여|알려|뽑아|찾아|조회)[가-힣 ]*)?$/.test(text))) { reason = `무엇의 ${said}인지 알지 못했습니다. '카드 사용액 ${said} 직원'처럼 나누어 볼 대상을 함께 적어 주세요.`; refused.push(said); }
+      else if (p.dims.some(isTime) && groups.length) { reason = `때로 나누면서 ${said}만 고르지는 못합니다. 기간을 하나로 적거나 '상위 5곳'처럼 수로 말씀해 주세요.`; refused.push(said); }
+    } else if (top && p.kind === 'agg' && !p.dims.length) refused.push(`${top.n}${top.unit ?? ''}`);
     if ((comparing || /비교|견줘|견주/.test(text)) && !p.compare && !p.dims.length && p.measures.length < 2) refused.push(comparing || '비교');
     if (trend && !p.dims.some(isTime) && !p.compare) refused.push('추이');
     // 대장은 한 줄이 한 곳이라 그 이름으로 묶어 세면 모두 1이다
@@ -813,7 +823,9 @@ export function parse(question: string, env: ParseEnv, prev: Plan | null = null)
     }
     const words = own([...refused, ...unknown]);
     if (!words.length && !reason) {
-      if (missed.size) p.notes.push(`${josa([...missed].join(', '), '은', '는')} 함께 보지 못했습니다. 따로 물어봐 주세요.`);
+      // '로그인 실패가 많은 계정'의 계정은 나누어 볼 기준으로 이미 썼다
+      const left = [...missed].filter(([, d]) => !d?.split(',').some((k) => p.dims.includes(k as DimKey))).map(([label]) => label);
+      if (left.length) p.notes.push(`${josa(left.join(', '), '은', '는')} 함께 보지 못했습니다. 따로 물어봐 주세요.`);
       return null;
     }
     const quoted = own(refused).slice(0, 3).map((w) => `'${w}'`).join(', ');
@@ -879,9 +891,11 @@ export function parse(question: string, env: ParseEnv, prev: Plan | null = null)
       const sum = !counts ? (m0.format === 'krw' && !m0.ratio ? m0.key : null) : base.sum && MEASURES[base.sum].format === 'krw' && !MEASURES[base.sum].ratio ? base.sum : p.base === 'risk_alerts' ? 'alert_amount' : null;
       if (sum) return text.search(/금액|액수|얼마|(?<=[가-힣])액/) < text.search(COUNTING) ? [sum, many] : [many, sum];
     }
+    // '할인율 15% 넘는 판매가 많은 고객'은 그런 판매가 몇 건인지를 견주는 말이다
+    if (!countWord && (isLoose || m0.ratio) && p.dims.some((d) => !isTime(d)) && p.limits.some((l) => l.on === 'row' || l.on === 'value') && /(?:이|가) ?(?:가장 ?|제일 ?)?(?:많|잦|자주)/.test(text)) return [p.limits.some((l) => l.on === 'value') ? `count:${m0.key}` : many];
     if (countWord) return counts ? measures : [...(isLoose && /금액|액수|얼마/.test(text) ? measures : []), many];
     if (avgWord && !per && measures.length === 1 && /^SUM\(/.test(MEASURES[measures[0]].sql)) return [`avg:${measures[0]}`];
-    for (const k of measures.slice(4)) missed.add(MEASURES[k].label);
+    for (const k of measures.slice(4)) missed.set(MEASURES[k].label, undefined);
     return measures.slice(0, 4);
   }
 
@@ -958,14 +972,14 @@ export function parse(question: string, env: ParseEnv, prev: Plan | null = null)
       const time = asked.filter(isTime); const other = asked.filter((d) => !isTime(d));
       const keepOther = !other.length && (oldTime.length > 0 || next.entities.length > 1) && oldOther.length > 0;
       next.dims = [...time, ...(other.length ? other : keepOther ? oldOther : [])].slice(0, 2);
-      if (next.kind === 'list') { next.kind = 'agg'; next.top = undefined; }
-      if (!top) next.top = undefined;
+      if (next.kind === 'list') next.kind = 'agg';
+      if (!top) { next.top = undefined; next.topPct = undefined; }
       if (!ranked) next.sort = undefined;
       if (next.share && !next.dims.some((d) => !isTime(d))) next.share = undefined;
-    } else if (trend && !next.dims.some(isTime)) { next.dims = [timeUnit(next, base.dateType === 'month'), ...next.dims.filter((d) => next.entities.length > 1 && d === 'entity')]; next.kind = 'agg'; next.top = undefined; next.sort = undefined; }
+    } else if (trend && !next.dims.some(isTime)) { next.dims = [timeUnit(next, base.dateType === 'month'), ...next.dims.filter((d) => next.entities.length > 1 && d === 'entity')]; next.kind = 'agg'; next.top = undefined; next.topPct = undefined; next.sort = undefined; }
     // 한 달만 보던 질문을 월별로 나누면 한 줄뿐이라 기간을 넓힌다
     if (asked.some((d) => d === 'month' || d === 'quarter') && !now.period && next.period && (next.period.unit === 'month' || next.period.unit === 'day' || next.period.unit === 'week')) { next.period = null; next.assumed = undefined; }
-    if (top) { next.top = top.n; if (top.asc) next.sort = 'asc'; else if (next.kind === 'agg' && next.sort !== 'asc') next.sort = 'desc'; }
+    if (top) { next.top = top.pct ? undefined : top.n; next.topPct = top.pct; if (top.asc) next.sort = 'asc'; else if (next.kind === 'agg' && next.sort !== 'asc') next.sort = 'desc'; }
     if ((ranked || rankText) && next.sort !== 'delta_up' && next.sort !== 'delta_down') next.sort = small ? 'asc' : 'desc';
     if (shareWord) next.share = next.dims.some((d) => !isTime(d)) ? 'each' : true;
     if (compare) { next.compare = compare; next.kind = 'agg'; next.dims = next.dims.filter((d) => !isTime(d)); }
@@ -1090,7 +1104,7 @@ function finish(p: Plan, env: ParseEnv, h: Hints): string | undefined {
     const late = p.conds.some((c) => c.key.startsWith('overdue'));
     const big = p.limits.some((l) => l.on !== 'count');
     if (h.small) p.sort = 'asc';
-    else if (p.sort !== 'asc') p.sort = h.ranked || (p.top && (h.unitTop !== '건' || p.kind === 'agg') && !h.recent) ? 'desc' : p.kind === 'list' ? (h.recent || !(big || late || m?.now) ? 'recent' : 'desc') : big ? 'desc' : undefined;
+    else if (p.sort !== 'asc') p.sort = h.ranked || ((p.top || p.topPct) && (h.unitTop !== '건' || p.kind === 'agg') && !h.recent) ? 'desc' : p.kind === 'list' ? (h.recent || !(big || late || m?.now) ? 'recent' : 'desc') : big ? 'desc' : undefined;
   }
   if (p.kind === 'list' && isMasterOf(p.base) && p.sort === 'recent' && !h.recent) p.sort = undefined;
   p.per = undefined;
