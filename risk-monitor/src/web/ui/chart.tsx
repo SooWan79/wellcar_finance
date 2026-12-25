@@ -207,10 +207,10 @@ export function Lines({ area, ...p }: PlotProps & { area?: boolean }) {
   );
 }
 
-export interface HBarRow { key: string; label: ReactNode; value: number; /** 이 가운데 예외인 몫(빨간 막대) */ flagged?: number; sub?: ReactNode; onClick?: () => void; title?: string }
+export interface HBarRow { key: string; label: ReactNode; value: number; /** 이 가운데 예외인 몫(빨간 막대) */ flagged?: number; /** 견줄 값(동료 평균 등). 막대 위에 세로 눈금으로 긋는다. 무엇인지는 화면이 글로 적는다 */ mark?: number; sub?: ReactNode; onClick?: () => void; /** 지금 고른 줄 */ on?: boolean; title?: string }
 /** 가로 막대 순위. 값은 막대 끝에 적는다 */
 export function HBars({ rows, format, label, color = PENCIL, max }: { rows: HBarRow[]; format?: ValueFormat; label: string; color?: string; max?: number }) {
-  const top = max ?? Math.max(1e-9, ...rows.map((r) => Math.abs(r.value)));
+  const top = max ?? Math.max(1e-9, ...rows.map((r) => Math.max(Math.abs(r.value), r.mark ?? 0)));
   return (
     <ul className="hbars" aria-label={label}>
       {rows.map((r) => {
@@ -218,11 +218,11 @@ export function HBars({ rows, format, label, color = PENCIL, max }: { rows: HBar
         const inner = (
           <>
             <span className="hb-label">{r.label}{r.sub && <small>{r.sub}</small>}</span>
-            <span className="hb-track"><span className="hb-fill" style={{ width: `${Math.max(0.5, (Math.abs(r.value) / top) * 100)}%` }}>{bad > 0 && <i style={{ flexGrow: bad, background: 'var(--l3)' }} />}{r.value - bad > 0 && <i style={{ flexGrow: r.value - bad, background: color }} />}</span></span>
+            <span className="hb-track"><span className="hb-fill" style={{ width: `${Math.max(0.5, (Math.abs(r.value) / top) * 100)}%` }}>{bad > 0 && <i style={{ flexGrow: bad, background: 'var(--l3)' }} />}{r.value - bad > 0 && <i style={{ flexGrow: r.value - bad, background: color }} />}</span>{r.mark != null && r.mark > 0 && <s style={{ left: `${Math.min(100, (r.mark / top) * 100)}%` }} />}</span>
             <span className="hb-value">{fullText(r.value, format)}</span>
           </>
         );
-        return <li key={r.key} title={r.title}>{r.onClick ? <button type="button" onClick={r.onClick}>{inner}</button> : <div>{inner}</div>}</li>;
+        return <li key={r.key} title={r.title}>{r.onClick ? <button type="button" aria-pressed={r.on} onClick={r.onClick}>{inner}</button> : <div>{inner}</div>}</li>;
       })}
     </ul>
   );
@@ -249,7 +249,7 @@ export function Spark({ values, level = 0, limit, width = 92, height = 26, label
 }
 
 /** 칸 색으로 크기를 보이는 표(요일×시간 등). 한 가지 색의 짙기만 쓴다 */
-export function HeatGrid({ rows, cols, values, format, label, onPick, mark, cell = 26 }: { rows: string[]; cols: string[]; values: (number | null)[][]; format?: ValueFormat; label: string; onPick?: (r: number, c: number) => void; /** 예외가 있는 칸에 빨간 점을 찍는다 */ mark?: (r: number, c: number) => number; cell?: number }) {
+export function HeatGrid({ rows, cols, values, format, label, onPick, mark, cell = 26, unit }: { rows: string[]; cols: string[]; values: (number | null)[][]; format?: ValueFormat; label: string; onPick?: (r: number, c: number) => void; /** 예외가 있는 칸에 빨간 점을 찍는다 */ mark?: (r: number, c: number) => number; cell?: number; /** 값 뒤에 붙일 단위 */ unit?: string }) {
   const flat = values.flat().filter((v): v is number => v != null && v > 0).sort((a, b) => a - b);
   // 큰 값 하나가 나머지를 모두 옅게 만들지 않도록 순위로 단계를 나눈다
   const cuts = [0.2, 0.4, 0.6, 0.8].map((q) => flat[Math.floor(q * (flat.length - 1))] ?? 0);
@@ -267,11 +267,11 @@ export function HeatGrid({ rows, cols, values, format, label, onPick, mark, cell
           <tr key={r + ri}><th scope="row">{r}</th>{cols.map((c, ci) => {
             const v = values[ri]?.[ci] ?? null;
             const m = mark?.(ri, ci) ?? 0;
-            return <td key={ci}><button type="button" tabIndex={onPick ? 0 : -1} className={`q${step(v)}`} style={{ height: cell }} aria-label={`${r} ${c} ${fullText(v, format)}${m ? `, 예외 ${m}건` : ''}`} onPointerEnter={(e) => over(ri, ci, e.currentTarget)} onFocus={(e) => over(ri, ci, e.currentTarget)} onBlur={() => setTip(null)} onClick={() => onPick?.(ri, ci)}>{m > 0 && <i />}</button></td>;
+            return <td key={ci}><button type="button" tabIndex={onPick ? 0 : -1} className={`q${step(v)}`} style={{ height: cell }} aria-label={`${r} ${c} ${unitText(v, format, unit)}${m ? `, 예외 ${m}건` : ''}`} onPointerEnter={(e) => over(ri, ci, e.currentTarget)} onFocus={(e) => over(ri, ci, e.currentTarget)} onBlur={() => setTip(null)} onClick={() => onPick?.(ri, ci)}>{m > 0 && <i />}</button></td>;
           })}</tr>
         ))}</tbody>
       </table>
-      {tip && <Tip x={tip.x} y={tip.y} width={w} title={`${rows[tip.r]} ${cols[tip.c]}`}><p><b>{fullText(values[tip.r]?.[tip.c], format)}</b></p>{(mark?.(tip.r, tip.c) ?? 0) > 0 && <p><i style={{ background: 'var(--l3)' }} /><b>{mark?.(tip.r, tip.c)}건</b>예외</p>}</Tip>}
+      {tip && <Tip x={tip.x} y={tip.y} width={w} title={`${rows[tip.r]} ${cols[tip.c]}`}><p><b>{unitText(values[tip.r]?.[tip.c], format, unit)}</b></p>{(mark?.(tip.r, tip.c) ?? 0) > 0 && <p><i style={{ background: 'var(--l3)' }} /><b>{mark?.(tip.r, tip.c)}건</b>예외</p>}</Tip>}
     </div>
   );
 }

@@ -223,13 +223,18 @@ export type RunEvent =
 export interface CardSummary {
   month: string; months: string[];
   amount: number; prevAmount: number | null; count: number; people: number;
-  flagged: { count: number; amount: number; people: number };
+  /** open은 아직 닫지 않은 알림이 남은 사용 건수 */
+  flagged: { count: number; amount: number; people: number; open?: number };
   unsettled: { count: number; amount: number };
+  /** 법인별. 금액이 큰 순서 */
+  entities?: { entity_code: string; short_name: string; amount: number; count: number; people: number; flagged: number; open: number; unsettled: number }[];
   rules: { id: string; name: string; count: number; amount: number; source: AlertSource }[];
   categories: { category: string; amount: number; count: number; flagged: number }[];
   /** [요일 0~6(월~일)][시 0~23] 사용 건수와 알림 건수 */
   hours: { count: number; flagged: number }[][];
   topPeople: { entity_code: string; short_name: string; emp_id: string; emp_name: string; dept_name: string; position: string; amount: number; count: number; flagged: number; open: number }[];
+  /** 알림이 있는 사용이 많은 사람. 모양은 topPeople과 같다 */
+  flaggedPeople?: CardSummary['topPeople'];
   topMerchants: { merchant_name: string; category: string; amount: number; count: number; people: number; flagged: number }[];
   trend: { month: string; amount: number; flagged: number; basis?: CardBasis }[];
   /** 이 달의 flagged와 rules를 무엇으로 셌는지 */

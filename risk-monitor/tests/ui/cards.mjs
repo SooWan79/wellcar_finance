@@ -1,0 +1,114 @@
+// 법인카드 점검
+const num = (s) => Number((/([\d,]+)건/.exec(s) ?? [])[1]?.replace(/,/g, '') ?? NaN);
+const api = (ui, path) => ui.page.evaluate(async (p) => (await fetch(p)).json().catch(() => null), path);
+/** 데모 파일에는 서버가 없어 숫자 대조를 건너뛴다 */
+const served = (ui) => ui.base.startsWith('http');
+
+export default {
+  name: '법인카드', user: 'risk',
+  steps: [
+    ['첫 문장의 건수가 자료와 같고 동그라미는 하나다', async (ui) => {
+      await ui.goto('#cards');
+      const h1 = await ui.text('.page-head h1');
+      ui.ok(/카드 사용/.test(h1), `첫 문장이 이상합니다: ${h1}`);
+      ui.ok(await ui.count('.circle') === 1, '동그라미는 한 화면에 하나여야 합니다');
+      if (served(ui)) {
+        const d = await api(ui, '/api/cards/summary?scope=ALL');
+        ui.ok(num(await ui.text('.circle')) === d.flagged.count, '알림이 있는 건수가 서버와 다릅니다');
+      }
+      ui.ok(num(await ui.text('.cd-list h2')) === num(await ui.text('.circle')), '목록의 건수가 첫 문장과 다릅니다');
+      await ui.shot('cards');
+    }],
+    ['걸린 까닭을 누르면 그 건만 남고, 다시 누르면 풀린다', async (ui) => {
+      const bar = ui.$('.cd-why-list .hbars button').nth(1);
+      const n = Number((await bar.locator('.hb-value').innerText()).replace(/,/g, ''));
+      await bar.click(); await ui.settle();
+      ui.ok(num(await ui.text('.cd-list h2')) === n, `막대는 ${n}건인데 목록은 ${await ui.text('.cd-list h2')}`);
+      ui.ok(await bar.getAttribute('aria-pressed') === 'true', '고른 줄이 표시되지 않습니다');
+      ui.ok(await ui.count('.cd-picked .chip') === 1, '고른 조건이 위에 적히지 않았습니다');
+      await ui.click('.cd-picked .chip');
+      ui.ok(await ui.count('.cd-picked .chip') === 0, '조건이 풀리지 않았습니다');
+    }],
+    ['모든 사용으로 바꾸고 업종으로 좁히면 건수가 막대와 같다', async (ui) => {
+      await ui.click('.cd-bar .seg button:has-text("모든 사용")');
+      const bar = ui.$('.cd-cats .hbars button').first();
+      const n = num(await bar.locator('small').innerText());
+      await bar.click(); await ui.settle();
+      ui.ok(num(await ui.text('.cd-list h2')) === n, '업종 건수가 다릅니다');
+      const page = await ui.text('.cd-list .pager b');
+      await ui.click('.cd-list .pager button[aria-label="뒤쪽"]');
+      ui.ok(page !== await ui.text('.cd-list .pager b'), '쪽이 넘어가지 않았습니다');
+      ui.ok((await ui.hash).includes('page=2'), '쪽이 주소에 없습니다');
+    }],
+    ['찾기, 없는 결과, 조건 모두 풀기', async (ui) => {
+      await ui.goto('#cards');
+      await ui.fill('.cd-bar input', '없는가게이름');
+      await ui.page.waitForTimeout(450); await ui.settle();
+      ui.ok(await ui.count('.cd-list .empty') === 1, '빈 결과 안내가 없습니다');
+      await ui.click('.cd-list .empty button:has-text("조건 모두 풀기")');
+      ui.ok(await ui.$('.cd-bar input').first().inputValue() === '', '찾기 칸이 비지 않았습니다');
+      ui.ok(await ui.count('.cd-list .empty') === 0, '목록이 돌아오지 않았습니다');
+    }],
+    ['한 건을 열면 까닭과 내용이 나오고, 알림으로 이어진다', async (ui) => {
+      await ui.goto('#cards');
+      await ui.click(ui.phone ? '.cd-list .cards > li .card-title' : '.cd-list tbody tr td:nth-child(3)');
+      ui.ok(await ui.count('dialog[open] .cd-why a') >= 1, '걸린 까닭이 없습니다');
+      await ui.shot('cards-txn');
+      const to = await ui.$('dialog[open] .cd-why a').first().getAttribute('href');
+      ui.ok(/^#alert-A-\d+$/.test(to), `알림 주소가 이상합니다: ${to}`);
+      await ui.click('dialog[open] button:has-text("이 사람의 사용 보기")');
+      ui.ok((await ui.text('dialog[open] .cd-lead')).includes('썼습니다'), '사람 요약이 없습니다');
+      await ui.shot('cards-person');
+      await ui.click('dialog[open] button:has-text("목록에서 이 사람만 보기")');
+      ui.ok(await ui.count('dialog[open]') === 0, '창이 닫히지 않았습니다');
+      ui.ok(await ui.count('.cd-picked .chip') === 1, '사람 조건이 걸리지 않았습니다');
+    }],
+    ['알림이 없던 건을 알림으로 올린다', async (ui) => {
+      await ui.goto('#cards?flag=all&sort=recent');
+      const row = ui.phone ? '.cd-list .cards > li:has-text("없음") .card-title' : '.cd-list tbody tr:has(td:nth-child(4) .muted) td:nth-child(3)';
+      await ui.click(row);
+      await ui.click('dialog[open] .fold summary');
+      ui.ok(await ui.$('dialog[open] .fold .btn-primary').isDisabled(), '까닭을 적지 않아도 눌립니다');
+      await ui.fill('dialog[open] .fold textarea', '휴일 새벽에 결제한 까닭을 확인해 주세요.');
+      if (served(ui) && ui.view === 'wide') {
+        await ui.click('dialog[open] .fold .btn-primary');
+        await ui.page.waitForSelector('.toast-ok');
+        ui.ok(await ui.count('dialog[open]') === 0, '올린 뒤에도 창이 열려 있습니다');
+      } else await ui.page.keyboard.press('Escape');
+    }],
+    ['칸을 누르면 그때 쓴 건을 본다', async (ui) => {
+      await ui.goto('#cards');
+      const cell = ui.$('.heatgrid button:has(i)').first();
+      const n = num(await cell.getAttribute('aria-label'));
+      await cell.click(); await ui.settle();
+      ui.ok((await ui.hash).includes('weekday='), '요일이 주소에 없습니다');
+      await ui.click('.cd-bar .seg button:has-text("모든 사용")');
+      ui.ok(num(await ui.text('.cd-list h2')) === n, '칸의 건수와 목록이 다릅니다');
+    }, 'wide,dark'],
+    ['지난 달을 고르면 그 달만 보이고, 알림을 만들기 전 달은 까닭을 밝힌다', async (ui) => {
+      await ui.goto('#cards');
+      const months = await ui.$('.page-head select option').evaluateAll((l) => l.map((o) => o.value));
+      await ui.$('.page-head select').selectOption(months[1]); await ui.settle();
+      ui.ok((await ui.hash).includes(`month=${months[1]}`), '달이 주소에 없습니다');
+      await ui.$('.page-head select').selectOption(months[8]); await ui.settle();
+      ui.ok(await ui.count('.cd .notice') === 1, '월 건수로 보인다는 안내가 없습니다');
+      ui.ok(await ui.$('.cd-bar .seg button[aria-checked="true"]').innerText() === '모든 사용', '알림이 없는 달은 모든 사용부터 보여야 합니다');
+      await ui.shot('cards-old');
+    }],
+    ['자료가 없는 법인과 한 법인만 볼 때', async (ui) => {
+      await ui.scope('IN14'); await ui.goto('#cards');
+      ui.ok((await ui.text('.page-head h1')).includes('기록이 없습니다'), '빈 상태 문장이 없습니다');
+      await ui.scope('KR40'); await ui.goto('#cards');
+      ui.ok(await ui.count('.cd-list') === 1, '목록이 없습니다');
+      ui.ok(!(await ui.text('main')).includes('법인별 사용'), '한 법인만 볼 때는 법인별 표를 뺍니다');
+      await ui.shot('cards-one');
+      await ui.scope('ALL');
+    }],
+    ['조회만 하는 감사 담당자에게는 올리기가 보이지 않는다', async (ui) => {
+      await ui.as('황보람'); await ui.goto('#cards?flag=all&sort=recent');
+      await ui.click(ui.phone ? '.cd-list .cards > li .card-title' : '.cd-list tbody tr td:nth-child(3)');
+      ui.ok(await ui.count('dialog[open] .fold') === 0, '올리기가 보입니다');
+      await ui.page.keyboard.press('Escape');
+    }],
+  ],
+};

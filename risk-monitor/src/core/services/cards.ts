@@ -155,18 +155,28 @@ export function cardSummary(ctx: AppContext, nodes: EntityNode[], month: string)
 
   const who = (f: Flag): string => `${f.ent}|${f.emp}`;
   const [flaggedOf, openOf, flaggedAt] = [tally(hit, who), tally(mine.filter((f) => f.status !== '종결'), who), tally(hit, (f) => f.merchant)];
-  const topPeople = mart.all<Omit<CardSummary['topPeople'][number], 'flagged' | 'open'>>(`SELECT t.entity_code, e.short_name, t.emp_id, ${NAME} AS emp_name, coalesce(d.dept_name, '') AS dept_name, coalesce(p.position, '') AS position, t.amount, t.count
-    FROM (SELECT t.entity_code, t.emp_id, sum(t.amount_krw) AS amount, count(*) AS count FROM card_transactions t WHERE ${one.sql} AND t.emp_id IS NOT NULL GROUP BY 1, 2 ORDER BY 3 DESC, 1, 2 LIMIT ${TOP}) t
-    JOIN entities e ON e.entity_code = t.entity_code ${WHO} ORDER BY t.amount DESC, 1, 3`, one.params).map((r) => ({ ...r, flagged: flaggedOf.get(`${r.entity_code}|${r.emp_id}`) ?? 0, open: openOf.get(`${r.entity_code}|${r.emp_id}`) ?? 0 }));
+  type PersonRow = CardSummary['topPeople'][number];
+  /** 사람별 합계. people을 주면 그 사람들만('법인|사번') 센다 */
+  const peopleRows = (people?: string[]): PersonRow[] => mart.all<Omit<PersonRow, 'flagged' | 'open'>>(`SELECT t.entity_code, e.short_name, t.emp_id, ${NAME} AS emp_name, coalesce(d.dept_name, '') AS dept_name, coalesce(p.position, '') AS position, t.amount, t.count
+    FROM (SELECT t.entity_code, t.emp_id, sum(t.amount_krw) AS amount, count(*) AS count FROM card_transactions t WHERE ${one.sql} AND t.emp_id IS NOT NULL ${people ? "AND t.entity_code || '|' || t.emp_id IN (SELECT value FROM json_each(:people))" : ''} GROUP BY 1, 2 ORDER BY 3 DESC, 1, 2 LIMIT ${TOP}) t
+    JOIN entities e ON e.entity_code = t.entity_code ${WHO} ORDER BY t.amount DESC, 1, 3`, people ? { ...one.params, people: JSON.stringify(people) } : one.params).map((r) => ({ ...r, flagged: flaggedOf.get(`${r.entity_code}|${r.emp_id}`) ?? 0, open: openOf.get(`${r.entity_code}|${r.emp_id}`) ?? 0 }));
+  const topPeople = peopleRows();
+  const most = [...flaggedOf].filter(([k]) => !k.endsWith('|null')).sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).slice(0, TOP).map(([k]) => k);
+  const flaggedPeople = most.length ? peopleRows(most).sort((a, b) => b.flagged - a.flagged || b.open - a.open || b.amount - a.amount) : [];
+  const waiting = distinctTxns(mine.filter((f) => f.status !== '종결'));
+  const [flaggedIn, openIn] = [tally(hit, (f) => f.ent), tally(waiting, (f) => f.ent)];
+  const nameOf = new Map(nodes.map((e) => [e.entity_code, e.short_name]));
+  const entities = all<{ entity_code: string; amount: number; count: number; people: number; unsettled: number }>(`t.entity_code, sum(t.amount_krw) AS amount, count(*) AS count, count(DISTINCT t.emp_id) AS people, sum(${UNSETTLED}) AS unsettled`, 'GROUP BY 1 ORDER BY 2 DESC, 1')
+    .map((r) => ({ ...r, short_name: nameOf.get(r.entity_code) ?? r.entity_code, flagged: flaggedIn.get(r.entity_code) ?? 0, open: openIn.get(r.entity_code) ?? 0 }));
   const topMerchants = all<Omit<CardSummary['topMerchants'][number], 'flagged'>>(`${MERCHANT} AS merchant_name, max(${CATEGORY}) AS category, sum(t.amount_krw) AS amount, count(*) AS count, count(DISTINCT t.entity_code || '|' || t.emp_id) AS people`, `GROUP BY 1 ORDER BY 3 DESC, 1 LIMIT ${TOP}`)
     .map((r) => ({ ...r, flagged: flaggedAt.get(r.merchant_name) ?? 0 }));
 
   return {
     month, months, amount: total.amount ?? 0, prevAmount, count: total.n, people: total.people,
-    flagged: now.basis === 'kri' ? { count: now.flagged, amount: sum(now.rules.map((r) => r.amount)), people: 0 } : { count: hit.length, amount: sum(hit.map((f) => f.amount)), people: new Set(hit.filter((f) => f.emp).map(who)).size },
-    unsettled: { count: total.un ?? 0, amount: total.un_amount ?? 0 },
+    flagged: now.basis === 'kri' ? { count: now.flagged, amount: sum(now.rules.map((r) => r.amount)), people: 0, open: 0 } : { count: hit.length, amount: sum(hit.map((f) => f.amount)), people: new Set(hit.filter((f) => f.emp).map(who)).size, open: waiting.length },
+    unsettled: { count: total.un ?? 0, amount: total.un_amount ?? 0 }, entities,
     rules: (now.basis === 'kri' ? now.rules : [...rules.values()]).sort((a, b) => b.count - a.count || b.amount - a.amount || (a.id < b.id ? -1 : 1)),
-    categories: folded(categories), hours, topPeople, topMerchants,
+    categories: folded(categories), hours, topPeople, flaggedPeople, topMerchants,
     trend: [...months].reverse().map((m) => { const c = counted(m); return { month: m, amount: spent.get(m) ?? 0, flagged: c.flagged, basis: c.basis }; }),
     basis: now.basis, alertsFrom: start,
   };
