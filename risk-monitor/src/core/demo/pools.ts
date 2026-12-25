@@ -1,6 +1,6 @@
 // 데모 법인의 리스크 Pool. 추천 화면이 미리 골라 두는 것(꼭 필요한 것과 저절로 점검하는 것)을 담고, 사람이 평가할 것을 점수 순으로 더한다.
 import type { Db } from '../db/types.ts';
-import type { Entity, LibProcessCode, LibraryRisk } from '../types.ts';
+import type { Entity, LibraryRisk } from '../types.ts';
 import { allRisks } from '../library/index.ts';
 import { RECOMMEND_CUT, scoreRisk } from '../pool/recommend.ts';
 import type { Scored } from '../pool/recommend.ts';
@@ -9,9 +9,6 @@ import { LIVE_EVENTS, SCENARIOS } from './scenarios.ts';
 
 /** 이어진 지표가 없어 사람이 평가하는 항목의 수. 업종이 복잡하고 현지 사정을 따로 살펴야 할수록 많다. 준비 중인 법인(IN14)은 비워 둔다 */
 const BY_HAND: Record<string, number> = { HQ01: 5, KR10: 11, KR20: 8, KR30: 11, KR40: 9, KR50: 9, KR60: 6, VN11: 13, CN12: 12, US13: 8, DE21: 7, ID61: 8 };
-
-/** 업종으로는 있을 법하지만 이 법인은 하지 않아 견줄 자료가 나오지 않는 업무 */
-const NO_WORK: Record<string, LibProcessCode[]> = { KR40: ['EHS'], US13: ['EHS'], DE21: ['EHS'] };
 
 /** 추천에 있지만 담지 않은 항목. 판매법인에는 공장 이야기가 맞지 않는다. 전자 아메리카의 R-SUB-05는 데모에서 담아 보라고 남겼다(담고 점검하면 AI가 매출총이익률 급락을 새로 찾는다) */
 const LEFT: Record<string, string[]> = { US13: ['R-SUB-05', 'R-CSV-03', 'R-FAM-03', 'R-ITG-09'], DE21: ['R-ITG-09'] };
@@ -54,7 +51,7 @@ function planted(entity: string): Set<string> {
 export function pickPool(e: Entity, risks: LibraryRisk[]): Scored[] {
   const out = new Set((EXCLUDED[e.entity_code] ?? []).map(([id]) => id));
   const ranked = risks.filter((r) => !out.has(r.id)).map((r) => scoreRisk(e, r)).filter((s) => s.score > 0).sort((a, b) => b.score - a.score || a.risk.id.localeCompare(b.risk.id));
-  const skip = (r: LibraryRisk): boolean => !!NO_WORK[e.entity_code]?.includes(r.process) || !!LEFT[e.entity_code]?.includes(r.id);
+  const skip = (r: LibraryRisk): boolean => !!LEFT[e.entity_code]?.includes(r.id);
   const picked = new Map(ranked.filter((s) => s.mandatory || (s.score >= RECOMMEND_CUT && covers(s.risk).length && !skip(s.risk))).map((s) => [s.risk.id, s]));
   const on = new Set([...picked.values()].flatMap((s) => covers(s.risk)));
   // 이야기에 나오는 지표가 추천에 들지 않은 리스크에만 이어져 있으면 그것도 담는다
