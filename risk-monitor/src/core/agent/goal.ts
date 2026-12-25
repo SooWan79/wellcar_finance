@@ -69,7 +69,7 @@ function findPeriod(t: string, today: string): Period | null {
   if (m) {
     const n = Math.min(Number(m[1]), m[2] === '년' ? 2 : 400);
     if (n > 0) {
-      if (m[2] === '일' || m[2] === '주') return { from: addDays(today, -(m[2] === '주' ? n * 7 : n)), to: today, label: `최근 ${n}${m[2]}` };
+      if (m[2] === '일' || m[2] === '주') return { from: addDays(today, 1 - (m[2] === '주' ? n * 7 : n)), to: today, label: `최근 ${n}${m[2]}` };
       const back = m[2] === '년' ? n * 12 : n;
       return { from: `${addMonths(month, -back)}${today.slice(7) > '-28' ? '-28' : today.slice(7)}`, to: today, label: m[2] === '년' ? `최근 ${n}년` : `최근 ${n}개월` };
     }

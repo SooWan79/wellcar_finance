@@ -17,7 +17,7 @@ type Case = [string, string[], string, ('순서' | '집합')?, RegExp?];
 const CASES: Case[] = [
   ['지난달 거래처별 매입 상위 10곳', ['매입액', '건수'], "SELECT SUM(amount_krw), COUNT(*) FROM ap_invoices WHERE posting_date LIKE '2026-11-%' GROUP BY entity_code, vendor_id ORDER BY 1 DESC LIMIT 10", '순서', /도담솔운수.*68억 249만 원.*2026년 11월/],
   ['올해 월별 지급액 추이', ['월', '지급액'], `SELECT substr(paid_at, 1, 7), SUM(amount_krw) FROM payments WHERE paid_at >= '2026-01-01' GROUP BY 1 ORDER BY 1`, '순서', /12월은 아직 끝나지 않아/],
-  ['베트남 법인에서 최근 한 달 동안 1억 원 넘게 나간 지급', ['payment_id'], "SELECT payment_id FROM payments WHERE entity_code = 'VN11' AND date(paid_at) BETWEEN '2026-11-24' AND '2026-12-24' AND amount_krw > 100000000", '집합', /전자 베트남.*17건/],
+  ['베트남 법인에서 최근 한 달 동안 1억 원 넘게 나간 지급', ['payment_id'], "SELECT payment_id FROM payments WHERE entity_code = 'VN11' AND date(paid_at) BETWEEN '2026-11-25' AND '2026-12-24' AND amount_krw > 100000000", '집합', /전자 베트남.*15건/],
   ['계좌를 바꾼 지 30일 안에 지급한 건', ['payment_id'], "SELECT p.payment_id FROM payments p JOIN vendor_changes c ON c.entity_code = p.entity_code AND c.vendor_id = p.vendor_id WHERE c.field = '계좌번호' AND p.payee_account = c.new_value AND p.paid_at >= c.changed_at AND julianday(date(p.paid_at)) - julianday(date(c.changed_at)) <= 30 AND p.amount_krw >= 10000000 GROUP BY p.entity_code, p.payment_id", '집합', /확인이 필요한 건은 21건/],
   ['등록한 사람이 직접 승인한 지급', ['payment_id'], 'SELECT payment_id FROM payments WHERE created_by = approved_by AND amount_krw >= 1000000', '집합'],
   ['전자와 케미칼의 분기별 매입액 비교', ['매입액'], `SELECT SUM(amount_krw) FROM ap_invoices WHERE entity_code IN ('KR10', 'KR20') AND posting_date ${YEAR} GROUP BY (substr(posting_date, 6, 2) + 2) / 3, entity_code`, '집합', /전자, 케미칼/],

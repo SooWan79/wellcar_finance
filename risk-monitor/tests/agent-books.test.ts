@@ -108,10 +108,10 @@ test('바뀐 계좌로 나간 지급: 변경 기록과 지급을 직접 이어 �
 test('법인카드: 가장 많이 겹친 분의 건수와 금액이 원장과 같다', async () => {
   const { report } = await book('risk', 'card', 'KR40');
   const top = a.mart.get<{ name: string; n: number; s: number }>(`SELECT p.emp_name AS name, count(*) AS n, sum(t.amount_krw) AS s FROM card_transactions t JOIN employees p ON p.entity_code = t.entity_code AND p.emp_id = t.emp_id
-    WHERE t.entity_code = 'KR40' AND t.used_at >= date('${TODAY}', '-90 day') AND EXISTS (SELECT 1 FROM risk_alerts a WHERE a.entity_code = t.entity_code AND a.ref_type = 'card_transactions' AND a.ref_id = t.txn_id AND coalesce(a.verdict, '') NOT IN ('오탐', '예외승인'))
+    WHERE t.entity_code = 'KR40' AND t.used_at >= date('${TODAY}', '-89 day') AND EXISTS (SELECT 1 FROM risk_alerts a WHERE a.entity_code = t.entity_code AND a.ref_type = 'card_transactions' AND a.ref_id = t.txn_id AND coalesce(a.verdict, '') NOT IN ('오탐', '예외승인'))
     GROUP BY t.emp_id ORDER BY n DESC LIMIT 1`)!;
   for (const part of [top.name, `${top.n}건`, won(top.s)]) assert.ok(report.headline.includes(part), `${report.headline} / ${part}`);
-  const all = a.mart.get<{ n: number; s: number }>(`SELECT count(*) AS n, sum(amount_krw) AS s FROM card_transactions WHERE entity_code = 'KR40' AND used_at >= date('${TODAY}', '-90 day') AND approval_status IS NOT '취소'`)!;
+  const all = a.mart.get<{ n: number; s: number }>(`SELECT count(*) AS n, sum(amount_krw) AS s FROM card_transactions WHERE entity_code = 'KR40' AND used_at >= date('${TODAY}', '-89 day') AND approval_status IS NOT '취소'`)!;
   assert.ok(report.summary.includes(`${all.n}건`) && report.summary.includes(won(all.s)), report.summary);
 });
 
@@ -137,11 +137,12 @@ test('재고와 폐기: 큰 조정의 합계가 원장과 같다', async () => {
   assert.match(report.headline, /쑤저우/);
 });
 
-test('주간 브리핑: 이번 주에 새로 생긴 알림 수가 원장과 같다', async () => {
+test('주간 브리핑: 새 알림 수가 원장, 상황판의 7일 건수와 같다', async () => {
   const { report } = await book('risk', 'weekly');
-  const period = report.evidence.length && one(`SELECT count(*) FROM risk_alerts WHERE event_date > date('${TODAY}', '-7 day') AND event_date <= '${TODAY}'`);
-  const wide = one(`SELECT count(*) FROM risk_alerts WHERE event_date >= date('${TODAY}', '-7 day') AND event_date <= '${TODAY}'`);
-  assert.ok([period, wide].some((n) => textOf(report).includes(`${n}건`)), textOf(report));
+  const n = one(`SELECT count(*) FROM risk_alerts WHERE detected_at >= date('${TODAY}', '-6 day')`);
+  const board = (await a.call('risk', 'GET', '/api/dashboard?scope=ALL')).json as unknown as { severity: { fresh: number }[] };
+  assert.equal(board.severity.reduce((s, x) => s + x.fresh, 0), n);
+  assert.match(report.summary, new RegExp(`새 알림이 ${n}건`));
 });
 
 test('할 일은 그 법인을 맡은 실제 사용자에게 간다', async () => {

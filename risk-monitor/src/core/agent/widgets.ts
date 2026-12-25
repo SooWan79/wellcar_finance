@@ -15,7 +15,7 @@ const TABLE: ChartSpec = { type: 'table' };
 const w = (title: string, size: Widget['size'], c: ChartSpec, sql: string, note?: string): Omit<Widget, 'id'> => ({ title, size, chart: c, sql, ...(note ? { note } : {}) });
 
 const NAME = 'JOIN entities e ON e.entity_code =';
-const days = (col: string, n: number): string => `${col} >= date(:today, '-${n} day') AND ${col} < date(:today, '+1 day')`;
+const days = (col: string, n: number): string => `${col} >= date(:today, '-${n - 1} day') AND ${col} < date(:today, '+1 day')`;
 /** 이번 달까지 열두 달 */
 const YEAR = (col: string): string => `${col} >= date(:today, 'start of month', '-11 months') AND ${col} < date(:today, '+1 day')`;
 const LAST_MONTH = "(SELECT max(month) FROM monthly_financials WHERE month < substr(:today, 1, 7))";
@@ -70,14 +70,14 @@ FROM risk_alerts a ${NAME} a.entity_code WHERE a.status = '종결' AND ${days('a
       w('확인할 카드 사용', 's', one('건수', 'int'), `SELECT count(DISTINCT a.entity_code || a.ref_id) AS 건수 FROM risk_alerts a WHERE ${FLAGGED} AND a.status <> '종결' AND ${days('a.event_date', 90)}`, '최근 90일 사용 가운데 아직 끝나지 않은 건입니다.'),
       w('정산이 밀린 금액', 's', one('금액', 'krw'), "SELECT sum(CASE WHEN settlement_status = '미정산' AND approval_status IS NOT '취소' AND used_at < date(:today, '-30 day') THEN amount_krw ELSE 0 END) AS 금액 FROM card_transactions", '쓴 지 30일이 넘도록 정산하지 않은 금액입니다.'),
       w('달마다 쓴 법인카드', 'm', chart('line', '월', '사용금액', 'krw'), `SELECT substr(used_at, 1, 7) AS 월, sum(amount_krw) AS 사용금액 FROM card_transactions WHERE ${YEAR('used_at')} AND approval_status IS NOT '취소' GROUP BY 월 ORDER BY 월`, NOW),
-      w('확인할 사용의 유형', 'm', chart('hbar', '유형', '건수', 'int'), `SELECT a.indicator_name AS 유형, count(*) AS 건수 FROM risk_alerts a WHERE ${FLAGGED} AND ${days('a.event_date', 90)} GROUP BY a.indicator_id, a.indicator_name ORDER BY 건수 DESC`),
+      w('확인할 사용의 유형', 'm', chart('hbar', '유형', '건수', 'int'), `SELECT a.indicator_name AS 유형, count(*) AS 건수 FROM risk_alerts a WHERE ${FLAGGED} AND a.status <> '종결' AND ${days('a.event_date', 90)} GROUP BY a.indicator_id, a.indicator_name ORDER BY 건수 DESC`),
       w('요일과 시간대별 사용', 'l', chart('heat', '시간대', '건수', 'int', '요일'), `SELECT CASE strftime('%w', used_at) WHEN '0' THEN '일' WHEN '1' THEN '월' WHEN '2' THEN '화' WHEN '3' THEN '수' WHEN '4' THEN '목' WHEN '5' THEN '금' ELSE '토' END AS 요일,
   CASE WHEN h < 6 THEN '새벽' WHEN h < 11 THEN '아침' WHEN h < 14 THEN '점심' WHEN h < 18 THEN '오후' WHEN h < 22 THEN '저녁' ELSE '밤' END AS 시간대, count(*) AS 건수
 FROM (SELECT used_at, CAST(substr(used_at, 12, 2) AS INTEGER) AS h FROM card_transactions WHERE ${days('used_at', 90)} AND approval_status IS NOT '취소')
 GROUP BY strftime('%w', used_at), 시간대 ORDER BY (strftime('%w', used_at) + 6) % 7, min(h)`, '주말과 밤에 몰린 칸이 있는지 봅니다. 최근 90일입니다.'),
       w('확인할 건이 많은 분', 'l', TABLE, `SELECT e.short_name AS 법인, p.emp_name AS 이름, p.position AS 직위, count(DISTINCT t.txn_id) AS 확인할건수, count(DISTINCT a.indicator_id) AS 유형수, max(t.used_at) AS 마지막사용
 FROM risk_alerts a JOIN card_transactions t ON t.entity_code = a.entity_code AND t.txn_id = a.ref_id JOIN employees p ON p.entity_code = t.entity_code AND p.emp_id = t.emp_id ${NAME} t.entity_code
-WHERE ${FLAGGED} AND ${days('t.used_at', 90)} GROUP BY t.entity_code, t.emp_id ORDER BY 유형수 DESC, 확인할건수 DESC LIMIT 10`),
+WHERE ${FLAGGED} AND a.status <> '종결' AND ${days('t.used_at', 90)} GROUP BY t.entity_code, t.emp_id ORDER BY 유형수 DESC, 확인할건수 DESC LIMIT 10`),
       w('업종별 사용금액', 'm', chart('hbar', '업종', '사용금액', 'krw'), `SELECT merchant_category AS 업종, sum(amount_krw) AS 사용금액 FROM card_transactions WHERE ${days('used_at', 90)} AND approval_status IS NOT '취소' GROUP BY merchant_category ORDER BY 사용금액 DESC LIMIT 12`),
     ],
   },

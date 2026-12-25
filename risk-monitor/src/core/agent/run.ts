@@ -54,7 +54,7 @@ export function prepare(r: Request): Job {
   const outside = r.visible && !read.entities.length ? readGoal(r.goal, r.visible, r.env.today()).entities : [];
   if (outside.length && (!chosen || r.goal.trim() !== chosen.goal)) notes.push(`목표에 적은 ${josa(names(outside.map((c) => r.visible!.find((e) => e.entity_code === c)!.short_name)), '은', '는')} 화면에서 고른 범위 밖이라 보지 않았습니다. 범위를 바꾸고 다시 시작하면 볼 수 있습니다.`);
   const today = r.env.today();
-  const period = read.period ?? { from: addDays(today, -book.days), to: today, label: `최근 ${book.days}일` };
+  const period = read.period ?? { from: addDays(today, 1 - book.days), to: today, label: `최근 ${book.days}일` };
   const narrowed = entities.length < r.entities.length;
   return {
     request: r, book, notes, fields: read.fields,

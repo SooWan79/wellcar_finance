@@ -113,7 +113,7 @@ FROM risk_alerts a JOIN entities e ON e.entity_code = a.entity_code WHERE a.dete
     const score = await q.look<Score>({
       tool: 'compare_entities', as: '법인별 위험도와 변화', title: '위험도가 얼마나 달라졌는지 견줍니다', why: '새 알림이 많아도 예전 건이 함께 정리됐다면 위험도는 오르지 않습니다.', keys: ['entity_code'],
       sql: `SELECT e.entity_code, e.short_name AS 법인, round(n.score, 0) AS 위험도, round(o.score, 0) AS 앞선위험도, round(n.score, 0) - round(coalesce(o.score, 0), 0) AS 변화, n.open_count AS 미해결건수
-FROM risk_scores n JOIN entities e ON e.entity_code = n.entity_code LEFT JOIN risk_scores o ON o.entity_code = n.entity_code AND o.process = 'ALL' AND o.score_date = (SELECT max(score_date) FROM risk_scores WHERE score_date <= ${lit(p.from)})
+FROM risk_scores n JOIN entities e ON e.entity_code = n.entity_code LEFT JOIN risk_scores o ON o.entity_code = n.entity_code AND o.process = 'ALL' AND o.score_date = (SELECT max(score_date) FROM risk_scores WHERE score_date < ${lit(p.from)})
 WHERE n.process = 'ALL' AND n.score_date = (SELECT max(score_date) FROM risk_scores WHERE score_date <= ${lit(p.to)}) ORDER BY n.score DESC, 법인`,
       hints: { 위험도: { format: 'int' }, 앞선위험도: { label: '기간 시작 때 위험도', format: 'int' }, 변화: { format: 'int' } }, chart: { type: 'bar', x: '법인', y: ['위험도', '앞선위험도'], format: 'int' },
       tell: (r) => {

@@ -34,7 +34,7 @@ describe('데모 자료의 상황판', () => {
       assert.equal(codes.length, size);
       const w = `entity_code IN (${inList(codes)})`;
       for (const s of d.severity) {
-        const r = a.mart.get<{ n: number; fresh: number }>(`SELECT count(*) AS n, count(CASE WHEN date(detected_at) > date('${TODAY}', '-7 days') THEN 1 END) AS fresh FROM risk_alerts WHERE ${w} AND status <> '종결' AND severity = ${s.severity}`);
+        const r = a.mart.get<{ n: number; fresh: number }>(`SELECT count(CASE WHEN status <> '종결' THEN 1 END) AS n, count(CASE WHEN date(detected_at) > date('${TODAY}', '-7 days') THEN 1 END) AS fresh FROM risk_alerts WHERE ${w} AND severity = ${s.severity}`);
         assert.deepEqual([s.open, s.fresh], [r?.n, r?.fresh]);
         assert.ok(Math.abs(s.amount - dealAmount(a.mart, `${w} AND status <> '종결' AND severity = ${s.severity}`)) < 1);
       }

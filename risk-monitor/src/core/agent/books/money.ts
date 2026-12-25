@@ -88,11 +88,11 @@ WHERE p.entity_code = ${ent} AND ${q.within('p.paid_at')} AND p.created_by = (SE
 
     interface Odd extends Row { entity_code: string; payment_id: string; 법인: string; 거래처: string; 지급일시: string; 지급금액: number; 변경기록: string }
     const odd = await q.look<Odd>({
-      title: '거래처에 등록된 계좌와 다른 계좌로 나간 지급을 찾습니다', why: top ? '변경 기록을 남기지 않고 지급할 때만 계좌를 바꿔 적는 방법도 있기 때문입니다.' : '계좌 변경 쪽에서 눈에 띄는 건이 없어, 변경 기록 없이 다른 계좌로 보낸 경우를 봅니다.', as: '등록된 계좌와 다른 계좌로 나간 지급', exact: true, keys: ['entity_code'], hints: { payment_id: { label: '지급번호' }, 변경기록: { label: '계좌 변경 기록' } }, chart: { type: 'table' },
-      sql: `SELECT p.entity_code, p.payment_id, e.short_name AS 법인, v.vendor_name AS 거래처, p.paid_at AS 지급일시, p.amount_krw AS 지급금액, CASE WHEN EXISTS (SELECT 1 FROM vendor_changes c WHERE c.entity_code = p.entity_code AND c.vendor_id = p.vendor_id AND c.field = '계좌번호') THEN '있음' ELSE '없음' END AS 변경기록
+      title: '거래처에 등록된 계좌와 다른 계좌로 나간 지급을 찾습니다', why: top ? '변경 기록을 남기지 않고 지급할 때만 계좌를 바꿔 적는 방법도 있기 때문입니다.' : '계좌 변경 쪽에서 눈에 띄는 건이 없어, 변경 기록 없이 다른 계좌로 보낸 경우를 봅니다.', as: '등록된 계좌와 다른 계좌로 나간 지급', exact: true, keys: ['entity_code'], hints: { payment_id: { label: '지급번호' }, 변경기록: { label: '이 계좌의 변경 기록' } }, chart: { type: 'table' },
+      sql: `SELECT p.entity_code, p.payment_id, e.short_name AS 법인, v.vendor_name AS 거래처, p.paid_at AS 지급일시, p.amount_krw AS 지급금액, CASE WHEN EXISTS (SELECT 1 FROM vendor_changes c WHERE c.entity_code = p.entity_code AND c.vendor_id = p.vendor_id AND c.field = '계좌번호' AND digits(p.payee_account) IN (digits(c.old_value), digits(c.new_value))) THEN '있음' ELSE '없음' END AS 변경기록
 FROM payments p JOIN vendors v ON v.entity_code = p.entity_code AND v.vendor_id = p.vendor_id JOIN entities e ON e.entity_code = p.entity_code
 WHERE ${q.within('p.paid_at')} AND p.payee_account IS NOT NULL AND v.bank_account IS NOT NULL AND digits(p.payee_account) <> digits(v.bank_account) ORDER BY 변경기록 DESC, p.amount_krw DESC`,
-      tell: (r) => { const none = r.filter((x) => x.변경기록 === '없음'); return !r.length ? '모든 지급이 등록된 계좌로 나갔습니다.' : none.length ? `변경 기록이 없는데 다른 계좌로 나간 지급이 ${none.length}건 있습니다.` : `${r.length}건이 지금 등록된 계좌와 다르지만, 모두 계좌를 바꾸기 전에 나간 지급입니다.`; },
+      tell: (r) => { const none = r.filter((x) => x.변경기록 === '없음'); return !r.length ? '모든 지급이 등록된 계좌로 나갔습니다.' : none.length ? `변경 기록이 없는데 다른 계좌로 나간 지급이 ${none.length}건 있습니다.` : `${r.length}건이 지금 등록된 계좌와 다르지만, 모두 변경 기록에 있는 예전 계좌로 나간 지급입니다.`; },
     });
     const bare = odd.rows.filter((x) => x.변경기록 === '없음');
 

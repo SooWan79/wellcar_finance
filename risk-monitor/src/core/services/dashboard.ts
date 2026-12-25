@@ -148,8 +148,8 @@ export function buildDashboard(ctx: AppContext, nodes: EntityNode[]): Dashboard 
   const open = "a.status <> '종결'";
   const todo = distinctDeals(ctx, alertItems(ctx, { codes: list, where: open, limit: 60 }), top).slice(0, TODO);
 
-  // 오늘을 넣어 이레 안에 찾은 것
-  const count = new Map(mart.all<{ s: Severity; n: number; fresh: number }>(`SELECT severity AS s, count(*) AS n, sum(detected_at >= :from) AS fresh FROM risk_alerts WHERE ${IN_SCOPE} AND status <> '종결' GROUP BY severity`, { codes, from: addDays(today, -6) }).map((r) => [r.s, r]));
+  // 새로 찾은 것은 오늘을 넣어 이레 동안 나온 모든 알림이다. 그새 처리를 마친 건도 주간 브리핑과 똑같이 센다
+  const count = new Map(mart.all<{ s: Severity; n: number; fresh: number }>(`SELECT severity AS s, sum(status <> '종결') AS n, sum(detected_at >= :from) AS fresh FROM risk_alerts WHERE ${IN_SCOPE} GROUP BY severity`, { codes, from: addDays(today, -6) }).map((r) => [r.s, r]));
   const severity = ([4, 3, 2, 1] as Severity[]).map((s) => {
     const c = count.get(s);
     return { severity: s, open: c?.n ?? 0, fresh: c?.fresh ?? 0, amount: c ? alertTotals(ctx, { codes: list, where: `${open} AND a.severity = :s`, params: { s } }).amount : 0 };

@@ -23,7 +23,8 @@ const half = (y: number, h: number, today: string): Period => make(h === 1 ? `${
 const year = (y: number, today: string, say = `${y}년`): Period => make(`${y}-01-01`, `${y}-12-31`, 'year', say, today);
 /** 이번 달을 포함한 n개 달. 달별로 볼 때 첫 달이 잘리지 않는다 */
 export const recentMonths = (n: number, today: string): Period => make(monthStart(addMonths(monthOf(today), 1 - n)), today, 'range', `최근 ${n}개월`, today);
-const recentDays = (n: number, today: string, say: string): Period => make(addDays(today, -n), today, 'range', say, today);
+/** 오늘을 넣어 센 날수. '최근 7일'은 오늘과 그 앞의 엿새다 */
+const recentDays = (n: number, today: string, say: string): Period => make(addDays(today, 1 - n), today, 'range', say, today);
 
 /** 읽을 때 쓰는 말. 정확한 날짜를 함께 적는다 */
 export function periodText(p: Period, today: string): string {

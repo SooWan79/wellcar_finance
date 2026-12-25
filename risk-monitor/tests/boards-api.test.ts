@@ -64,7 +64,7 @@ test('위젯의 값이 따로 구한 값과 같다', async () => {
   const value = async (title: string): Promise<unknown> => { const x = TOPICS.flatMap((t) => t.widgets).find((w) => w.title === title)!; return (await tryWidget(a.ctx, x.sql, CODES, false)).result.rows[0][0]; };
   const one = (sql: string): unknown => Object.values(a.mart.get(sql) as object)[0];
   assert.equal(await value('기한이 지난 알림'), one("SELECT count(*) FROM risk_alerts WHERE status <> '종결' AND due_date < '2026-12-24'"));
-  assert.equal(await value('최근 30일 지급'), one("SELECT sum(amount_krw) FROM payments WHERE paid_at BETWEEN '2026-11-24' AND '2026-12-24 23:59:59'"));
+  assert.equal(await value('최근 30일 지급'), one("SELECT sum(amount_krw) FROM payments WHERE paid_at BETWEEN '2026-11-25' AND '2026-12-24 23:59:59'"));
   assert.equal(await value('지난달 매출'), one("SELECT sum(revenue_krw) FROM monthly_financials WHERE month = '2026-11'"));
   assert.equal(await value('90일 넘게 받지 못한 돈'), one("SELECT sum(amount_krw - coalesce(collected_krw, 0)) FROM ar_invoices WHERE status <> '완납' AND julianday('2026-12-24') - julianday(due_date) > 90"));
 });

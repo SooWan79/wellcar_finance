@@ -98,6 +98,8 @@ export function seedHistory(o: SeedEnv): void {
         status = s.to;
         verdict = s.verdict ?? null;
         if (s.to === '소명요청') due = addDays(at, ANSWER_DAYS);
+        // 조치를 시작하며 담당자가 끝낼 날을 새로 적는다
+        if (s.to === '조치중') due = addDays(at, new Rng(4023, a.alert_id).int(18, 45));
       }
       if (status === '신규') continue;
       mart.run('UPDATE risk_alerts SET status = :status, verdict = :verdict, closed_at = :closed, updated_at = :at, due_date = coalesce(:due, due_date) WHERE alert_id = :id', { id: a.alert_id, status, verdict, closed: status === '종결' ? at : null, at, due });

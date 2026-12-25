@@ -14,9 +14,9 @@ const call = (name: string, position: string | null): string => (position ? `${n
 // ───────────── 법인카드 ─────────────
 /** 알림이 가리키는 사용 건. 담당자가 문제없다고 닫은 건은 뺀다 */
 const FLAGGED = `f AS MATERIALIZED (SELECT a.entity_code, a.ref_id, count(*) AS n, group_concat(DISTINCT a.indicator_name) AS kinds FROM risk_alerts a WHERE a.ref_type = 'card_transactions' AND coalesce(a.verdict, '') NOT IN ('오탐', '예외승인') GROUP BY a.entity_code, a.ref_id)`;
-interface Use extends Row { entity_code: string; 법인: string; 사용건수: number; 사용금액: number; 확인할건수: number; 확인할금액: number; 비중: number }
+interface Use extends Row { entity_code: string; 법인: string; 사용건수: number; 사용금액: number; 걸린건수: number; 걸린금액: number; 비중: number }
 interface Kind extends Row { indicator_id: string; 유형: string; 건수: number; 인원: number; 금액: number }
-interface Person extends Row { entity_code: string; emp_id: string; 법인: string; 이름: string; 직위: string | null; 부서: string | null; 확인할건수: number; 확인할금액: number; 유형수: number; 유형들: string }
+interface Person extends Row { entity_code: string; emp_id: string; 법인: string; 이름: string; 직위: string | null; 부서: string | null; 걸린건수: number; 걸린금액: number; 유형수: number; 유형들: string }
 interface Txn extends Row { txn_id: string; 사용일시: string; 가맹점: string; 업종: string; 금액: number; 목적: string | null; 메모: string | null; 유형: string }
 interface Mix extends Row { 업종: string; 본인금액: number; 동료평균: number }
 interface Leave extends Row { 휴가종류: string; 시작일: string; 종료일: string; 사용건수: number; 사용금액: number }
@@ -31,43 +31,43 @@ export const card: Book = {
   id: 'card', needs: 'card_transactions', title: '법인카드 이상 사용 점검', minutes: 3, days: 90,
   desc: '확인이 필요한 카드 사용이 어느 법인, 어느 분에게 몰려 있는지 찾고 휴가 기록과 동료의 사용까지 견줍니다.',
   goal: '법인카드 사용 가운데 확인이 필요한 건이 어디에 몰려 있는지 찾고, 업무용이 맞는지 살펴 주세요.',
-  plan: ['법인마다 카드 사용과 확인할 건 견주기', '어떤 유형이 많은지 나누기', '확인할 건이 몰린 분 찾기', '그분의 사용 내역 읽기', '동료의 사용과 견주기', '휴가 기록이나 같은 가맹점 맞춰 보기', '정산이 밀린 건 확인'],
+  plan: ['법인마다 카드 사용과 기준에 걸린 건 견주기', '어떤 유형이 많은지 나누기', '걸린 건이 몰린 분 찾기', '그분의 사용 내역 읽기', '동료의 사용과 견주기', '휴가 기록이나 같은 가맹점 맞춰 보기', '정산이 밀린 건 확인'],
   async run(q): Promise<Draft> {
     const word = q.period.label;
     const use = await q.look<Use>({
-      tool: 'compare_entities', title: `${word} 동안 쓴 법인카드에서 확인이 필요한 건을 ${q.single ? '셉니다' : '법인별로 셉니다'}`, as: '법인카드 사용과 확인할 건', keys: ['entity_code'], chart: { type: 'bar', x: '법인', y: ['확인할금액'], format: 'krw' },
-      hints: { 사용건수: { label: '사용 건수', format: 'int' }, 사용금액: { label: '사용금액' }, 확인할건수: { label: '확인할 건수', format: 'int' }, 확인할금액: { label: '확인할 금액', format: 'krw' }, 비중: { label: '금액 비중', format: 'pct' } },
+      tool: 'compare_entities', title: `${word} 동안 쓴 법인카드에서 기준에 걸린 건을 ${q.single ? '셉니다' : '법인별로 셉니다'}`, as: '법인카드 사용과 기준에 걸린 건', keys: ['entity_code'], chart: { type: 'bar', x: '법인', y: ['걸린금액'], format: 'krw' },
+      hints: { 사용건수: { label: '사용 건수', format: 'int' }, 사용금액: { label: '사용금액' }, 걸린건수: { label: '기준에 걸린 건수', format: 'int' }, 걸린금액: { label: '기준에 걸린 금액', format: 'krw' }, 비중: { label: '금액 비중', format: 'pct' } },
       sql: `WITH ${FLAGGED},
 g AS (SELECT t.entity_code, count(*) AS n, sum(t.amount_krw) AS s FROM f JOIN card_transactions t ON t.entity_code = f.entity_code AND t.txn_id = f.ref_id WHERE ${q.within('t.used_at')} GROUP BY t.entity_code),
 u AS (SELECT entity_code, count(*) AS n, sum(amount_krw) AS s FROM card_transactions WHERE ${q.within('used_at')} AND approval_status IS NOT '취소' GROUP BY entity_code)
-SELECT e.entity_code, e.short_name AS 법인, u.n AS 사용건수, u.s AS 사용금액, coalesce((SELECT n FROM g WHERE g.entity_code = u.entity_code), 0) AS 확인할건수, coalesce((SELECT s FROM g WHERE g.entity_code = u.entity_code), 0) AS 확인할금액, round(100.0 * coalesce((SELECT s FROM g WHERE g.entity_code = u.entity_code), 0) / u.s, 1) AS 비중
-FROM u JOIN entities e ON e.entity_code = u.entity_code WHERE u.s > 0 ORDER BY 확인할금액 DESC, 법인`,
+SELECT e.entity_code, e.short_name AS 법인, u.n AS 사용건수, u.s AS 사용금액, coalesce((SELECT n FROM g WHERE g.entity_code = u.entity_code), 0) AS 걸린건수, coalesce((SELECT s FROM g WHERE g.entity_code = u.entity_code), 0) AS 걸린금액, round(100.0 * coalesce((SELECT s FROM g WHERE g.entity_code = u.entity_code), 0) / u.s, 1) AS 비중
+FROM u JOIN entities e ON e.entity_code = u.entity_code WHERE u.s > 0 ORDER BY 걸린금액 DESC, 법인`,
       tell: (r) => {
-        const n = sum(r, (x) => x.확인할건수);
+        const n = sum(r, (x) => x.걸린건수);
         if (!r.length) return '이 기간에 쓴 법인카드가 없습니다.';
-        return `${int(sum(r, (x) => x.사용건수))}건, ${won(sum(r, (x) => x.사용금액))} 가운데 ${n ? `확인이 필요한 건은 ${int(n)}건, ${won(sum(r, (x) => x.확인할금액))}입니다.${r.length > 1 ? ` ${josa(r[0].법인, '이', '가')} 가장 큽니다.` : ''}` : '확인이 필요한 건은 없습니다.'}`;
+        return `${int(sum(r, (x) => x.사용건수))}건, ${won(sum(r, (x) => x.사용금액))} 가운데 ${n ? `기준에 걸린 건은 ${int(n)}건, ${won(sum(r, (x) => x.걸린금액))}입니다.${r.length > 1 ? ` ${josa(r[0].법인, '이', '가')} 가장 큽니다.` : ''}` : '기준에 걸린 건은 없습니다.'}`;
       },
     });
-    const flagged = sum(use.rows, (x) => x.확인할건수);
-    const limits = ['영수증에 적힌 품목은 자료에 없어 무엇을 샀는지는 알 수 없습니다.', '확인할 건은 정해진 기준에 걸린 사용입니다. 사용한 분의 설명을 듣기 전에는 업무용인지 아닌지 알 수 없습니다.'];
+    const flagged = sum(use.rows, (x) => x.걸린건수);
+    const limits = ['영수증에 적힌 품목은 자료에 없어 무엇을 샀는지는 알 수 없습니다.', '기준에 걸렸다고 잘못 쓴 것은 아닙니다. 사용한 분의 설명을 듣기 전에는 업무용인지 아닌지 알 수 없습니다.', '담당자가 문제없다고 닫은 건은 빼고 셌습니다.'];
 
     let kind: Look<Kind> | null = null;
     let people: Look<Person> | null = null;
     if (flagged) {
       kind = await q.look<Kind>({
-        tool: 'get_alerts', title: '어떤 유형이 많은지 나눕니다', as: '확인할 카드 사용의 유형', keys: ['indicator_id'], chart: { type: 'hbar', x: '유형', y: ['건수'], format: 'int' }, hints: { 건수: { format: 'int' }, 인원: { label: '쓴 사람 수', format: 'int' } },
+        tool: 'get_alerts', title: '어떤 유형이 많은지 나눕니다', as: '기준에 걸린 카드 사용의 유형', keys: ['indicator_id'], chart: { type: 'hbar', x: '유형', y: ['건수'], format: 'int' }, hints: { 건수: { format: 'int' }, 인원: { label: '쓴 사람 수', format: 'int' } },
         sql: `SELECT a.indicator_id, a.indicator_name AS 유형, count(*) AS 건수, count(DISTINCT t.entity_code || t.emp_id) AS 인원, sum(t.amount_krw) AS 금액 FROM risk_alerts a JOIN card_transactions t ON t.entity_code = a.entity_code AND t.txn_id = a.ref_id
 WHERE a.ref_type = 'card_transactions' AND coalesce(a.verdict, '') NOT IN ('오탐', '예외승인') AND ${q.within('t.used_at')} GROUP BY a.indicator_id, a.indicator_name ORDER BY 건수 DESC, 금액 DESC`,
         tell: (r) => (r.length ? `${josa(r[0].유형, '이', '가')} ${r[0].건수}건으로 가장 많습니다.${r[1] ? ` 다음은 ${r[1].유형} ${r[1].건수}건입니다.` : ''}` : '유형을 나눌 건이 없습니다.'),
       });
       people = await q.look<Person>({
-        title: '확인할 건이 누구에게 몰려 있는지 봅니다', why: '여러 사람이 한 건씩이면 규정 안내로 풀 일이고, 한 사람에게 여러 유형이 겹치면 그분의 설명을 들어야 합니다.', as: '확인할 건이 있는 분', keys: ['entity_code', 'emp_id'], chart: { type: 'hbar', x: '이름', y: ['확인할금액'], format: 'krw' },
-        hints: { 확인할건수: { label: '확인할 건수', format: 'int' }, 확인할금액: { label: '확인할 금액', format: 'krw' }, 유형수: { label: '유형 수', format: 'int' }, 유형들: { label: '유형' } },
+        title: '기준에 걸린 건이 누구에게 몰려 있는지 봅니다', why: '여러 사람이 한 건씩이면 규정 안내로 풀 일이고, 한 사람에게 여러 유형이 겹치면 그분의 설명을 들어야 합니다.', as: '기준에 걸린 건이 있는 분', keys: ['entity_code', 'emp_id'], chart: { type: 'hbar', x: '이름', y: ['걸린금액'], format: 'krw' },
+        hints: { 걸린건수: { label: '기준에 걸린 건수', format: 'int' }, 걸린금액: { label: '기준에 걸린 금액', format: 'krw' }, 유형수: { label: '유형 수', format: 'int' }, 유형들: { label: '유형' } },
         sql: `WITH x AS MATERIALIZED (SELECT t.entity_code, t.emp_id, t.txn_id, t.amount_krw, a.indicator_name FROM risk_alerts a JOIN card_transactions t ON t.entity_code = a.entity_code AND t.txn_id = a.ref_id WHERE a.ref_type = 'card_transactions' AND coalesce(a.verdict, '') NOT IN ('오탐', '예외승인') AND ${q.within('t.used_at')}),
 o AS (SELECT DISTINCT entity_code, emp_id, txn_id, amount_krw FROM x), p AS (SELECT entity_code, emp_id, count(*) AS n, sum(amount_krw) AS s FROM o GROUP BY entity_code, emp_id), k AS (SELECT entity_code, emp_id, count(DISTINCT indicator_name) AS c, group_concat(DISTINCT indicator_name) AS w FROM x GROUP BY entity_code, emp_id)
-SELECT p.entity_code, p.emp_id, e.short_name AS 법인, w.emp_name AS 이름, w.position AS 직위, (SELECT d.dept_name FROM departments d WHERE d.entity_code = w.entity_code AND d.dept_code = w.dept_code) AS 부서, p.n AS 확인할건수, p.s AS 확인할금액, k.c AS 유형수, replace(k.w, ',', ', ') AS 유형들
-FROM p JOIN k ON k.entity_code = p.entity_code AND k.emp_id = p.emp_id JOIN employees w ON w.entity_code = p.entity_code AND w.emp_id = p.emp_id JOIN entities e ON e.entity_code = p.entity_code ORDER BY 유형수 DESC, 확인할건수 DESC, 확인할금액 DESC LIMIT 30`,
-        tell: (r) => (r.length ? `${r[0].법인}의 ${call(r[0].이름, r[0].직위)}에게 유형 ${r[0].유형수}가지, ${r[0].확인할건수}건이 겹쳐 있습니다.` : '사용한 분을 알 수 있는 건이 없습니다.'),
+SELECT p.entity_code, p.emp_id, e.short_name AS 법인, w.emp_name AS 이름, w.position AS 직위, (SELECT d.dept_name FROM departments d WHERE d.entity_code = w.entity_code AND d.dept_code = w.dept_code) AS 부서, p.n AS 걸린건수, p.s AS 걸린금액, k.c AS 유형수, replace(k.w, ',', ', ') AS 유형들
+FROM p JOIN k ON k.entity_code = p.entity_code AND k.emp_id = p.emp_id JOIN employees w ON w.entity_code = p.entity_code AND w.emp_id = p.emp_id JOIN entities e ON e.entity_code = p.entity_code ORDER BY 유형수 DESC, 걸린건수 DESC, 걸린금액 DESC LIMIT 30`,
+        tell: (r) => (r.length ? `${r[0].법인}의 ${call(r[0].이름, r[0].직위)}에게 유형 ${r[0].유형수}가지, ${r[0].걸린건수}건이 겹쳐 있습니다.` : '사용한 분을 알 수 있는 건이 없습니다.'),
       });
     }
 
@@ -83,7 +83,7 @@ FROM p JOIN k ON k.entity_code = p.entity_code AND k.emp_id = p.emp_id JOIN empl
       const who = `t.entity_code = ${lit(top.entity_code)} AND t.emp_id = ${lit(top.emp_id)}`;
       const name = call(top.이름, top.직위);
       txns = await q.look<Txn>({
-        title: `${josa(name, '이', '가')} 쓴 건을 하나씩 읽습니다`, why: `유형이 가장 여러 가지로 겹친 분입니다. 같은 때, 같은 곳에 몰려 있는지 봅니다.`, as: `${name}의 확인할 사용 건`, hints: { txn_id: { label: '사용번호' } }, chart: { type: 'table' },
+        title: `${josa(name, '이', '가')} 쓴 건을 하나씩 읽습니다`, why: `유형이 가장 여러 가지로 겹친 분입니다. 같은 때, 같은 곳에 몰려 있는지 봅니다.`, as: `${name}의 기준에 걸린 사용 건`, hints: { txn_id: { label: '사용번호' } }, chart: { type: 'table' },
         sql: `WITH ${FLAGGED} SELECT t.txn_id, t.used_at AS 사용일시, t.merchant_name AS 가맹점, t.merchant_category AS 업종, t.amount_krw AS 금액, t.purpose AS 목적, t.memo AS 메모, replace(f.kinds, ',', ', ') AS 유형 FROM f JOIN card_transactions t ON t.entity_code = f.entity_code AND t.txn_id = f.ref_id WHERE ${who} AND ${q.within('t.used_at')} ORDER BY t.used_at`,
         tell: (r) => { const by = maxBy([...new Set(r.map((x) => x.가맹점))], (m) => r.filter((x) => x.가맹점 === m).length); const n = r.filter((x) => x.가맹점 === by).length; return r.length ? `${q.day(r[0].사용일시)}부터 ${q.day(r.at(-1)?.사용일시)}까지 ${r.length}건, ${won(sum(r, (x) => x.금액))}입니다.${n > 1 ? ` ${by}에서 쓴 것이 ${n}건으로 가장 많습니다.` : ' 가맹점은 모두 다릅니다.'}` : '읽을 사용 건이 없습니다.'; },
       });
@@ -151,15 +151,15 @@ FROM card_transactions t JOIN entities e ON e.entity_code = t.entity_code WHERE 
       const own = sum(mix?.rows ?? [], (x) => x.본인금액);
       const peers = sum(mix?.rows ?? [], (x) => x.동료평균);
       const alone = shared?.rows.length === 1;
-      findings.push(finding(`${top.법인} ${top.부서 ?? ''} ${call(top.이름, top.직위)}${top.확인할건수 >= 5 ? `에게 확인할 건 ${top.확인할건수}건이 몰려 있습니다` : `의 카드 사용 ${top.확인할건수}건을 확인해야 합니다`}`.replace(/ {2,}/g, ' '),
-        `${top.유형수 > 1 ? `${top.유형들}까지 ${top.유형수}가지 유형` : `모두 ${top.유형들} 유형`}이고 합치면 ${won(top.확인할금액)}입니다. ${l ? `${q.day(l.시작일)}부터 ${q.day(l.종료일)}까지 ${l.휴가종류} 기간에도 ${l.사용건수}건, ${josa(won(l.사용금액), '을', '를')} 썼습니다. ` : ''}${peers && own > peers * 1.3 ? `비슷한 자리의 동료는 한 명에 평균 ${josa(won(peers), '을', '를')} 썼는데 이분은 ${won(own)}입니다. ` : ''}${alone && shared && shared.rows[0].사용건수 > 1 ? `${josa(place, '은', '는')} 이 법인에서 이분만 쓴 곳입니다. ` : ''}거래처 접대나 급한 업무였을 수 있으므로 사용한 분의 설명과 영수증을 먼저 봅니다.`,
-        top.유형수 > 1 || top.확인할건수 >= 5 ? 3 : 2, top.확인할금액, [...(people?.ids ?? []), ...txns.ids, ...(mix?.ids ?? []), ...(leave?.ids ?? []), ...(shared?.ids ?? [])], q.alertIds({ refs: refs(top.entity_code, txns.rows.map((x) => x.txn_id)), limit: 12 })));
-      q.act(top.entity_code, 'CRD', 3, `${call(top.이름, top.직위)}에게 ${top.확인할건수}건의 영수증과 만난 상대, 사용 목적을 받아 확인하고, 개인 사용이 섞여 있으면 정산에서 뺍니다.`);
+      findings.push(finding(`${top.법인} ${top.부서 ?? ''} ${call(top.이름, top.직위)}${top.걸린건수 >= 5 ? `에게 기준에 걸린 사용 ${top.걸린건수}건이 몰려 있습니다` : `의 카드 사용 ${top.걸린건수}건을 확인해야 합니다`}`.replace(/ {2,}/g, ' '),
+        `${top.유형수 > 1 ? `${top.유형들}까지 ${top.유형수}가지 유형` : `모두 ${top.유형들} 유형`}이고 합치면 ${won(top.걸린금액)}입니다. ${l ? `${q.day(l.시작일)}부터 ${q.day(l.종료일)}까지 ${l.휴가종류} 기간에도 ${l.사용건수}건, ${josa(won(l.사용금액), '을', '를')} 썼습니다. ` : ''}${peers && own > peers * 1.3 ? `비슷한 자리의 동료는 한 명에 평균 ${josa(won(peers), '을', '를')} 썼는데 이분은 ${won(own)}입니다. ` : ''}${alone && shared && shared.rows[0].사용건수 > 1 ? `${josa(place, '은', '는')} 이 법인에서 이분만 쓴 곳입니다. ` : ''}거래처 접대나 급한 업무였을 수 있으므로 사용한 분의 설명과 영수증을 먼저 봅니다.`,
+        top.유형수 > 1 || top.걸린건수 >= 5 ? 3 : 2, top.걸린금액, [...(people?.ids ?? []), ...txns.ids, ...(mix?.ids ?? []), ...(leave?.ids ?? []), ...(shared?.ids ?? [])], q.alertIds({ refs: refs(top.entity_code, txns.rows.map((x) => x.txn_id)), limit: 12 })));
+      q.act(top.entity_code, 'CRD', 3, `${call(top.이름, top.직위)}에게 ${top.걸린건수}건의 영수증과 만난 상대, 사용 목적을 받아 확인하고, 개인 사용이 섞여 있으면 정산에서 뺍니다.`);
     }
-    const next = people?.rows.slice(1).find((p) => p.확인할건수 >= 3);
+    const next = people?.rows.slice(1).find((p) => p.걸린건수 >= 3);
     if (next) {
-      findings.push(finding(`${next.법인} ${call(next.이름, next.직위)}에게도 ${next.확인할건수}건이 있습니다`, `${next.유형들} 유형이고 합치면 ${won(next.확인할금액)}입니다. ${next.유형수 > 1 ? '유형이 겹치므로 함께 확인합니다.' : '같은 유형이 되풀이되는 것이라 업무상 늘 있는 일인지부터 묻습니다.'}`, next.확인할건수 >= 5 ? 3 : 2, next.확인할금액, people?.ids ?? [], q.alertIds({ refs: refs(next.entity_code, await mine(next)), limit: 8 })));
-      q.act(next.entity_code, 'CRD', 5, `${call(next.이름, next.직위)}의 카드 사용 ${next.확인할건수}건이 규정에 맞는지 확인합니다.`);
+      findings.push(finding(`${next.법인} ${call(next.이름, next.직위)}에게도 ${next.걸린건수}건이 있습니다`, `${next.유형들} 유형이고 합치면 ${won(next.걸린금액)}입니다. ${next.유형수 > 1 ? '유형이 겹치므로 함께 확인합니다.' : '같은 유형이 되풀이되는 것이라 업무상 늘 있는 일인지부터 묻습니다.'}`, next.걸린건수 >= 5 ? 3 : 2, next.걸린금액, people?.ids ?? [], q.alertIds({ refs: refs(next.entity_code, await mine(next)), limit: 8 })));
+      q.act(next.entity_code, 'CRD', 5, `${call(next.이름, next.직위)}의 카드 사용 ${next.걸린건수}건이 규정에 맞는지 확인합니다.`);
     }
     const common = kind?.rows[0];
     if (common) findings.push(finding(`가장 많은 유형은 ${common.유형}입니다`, `${common.인원}명이 ${common.건수}건, ${josa(won(common.금액), '을', '를')} 썼습니다. ${common.인원 >= 4 ? '여러 사람에게서 나오므로 한 분씩 따지기보다 규정을 다시 안내하는 편이 낫습니다.' : '몇 사람에게 몰려 있어 그분들의 업무 상황을 먼저 확인합니다.'}`, 2, common.금액, kind?.ids ?? [], q.alertIds({ indicators: [String(common.indicator_id)], since: q.period.from, limit: 8 })));
@@ -173,16 +173,16 @@ FROM card_transactions t JOIN entities e ON e.entity_code = t.entity_code WHERE 
       findings.push(finding(`쓴 지 한 달이 넘었는데 정산이나 영수증이 빠진 건이 있습니다`, `정산이 밀린 건은 ${int(sum(unpaid.rows, (x) => x.미정산건수))}건, ${won(sum(unpaid.rows, (x) => x.미정산금액))}이고 영수증이 없는 건은 ${int(sum(unpaid.rows, (x) => x.영수증없음))}건입니다. ${unpaid.rows.length > 1 ? `정산이 가장 많이 밀린 곳은 ${u.법인}입니다. ` : ''}시간이 지나면 무엇에 썼는지 확인하기 어렵고 비용으로 인정받지 못할 수 있습니다.`, 2, sum(unpaid.rows, (x) => x.미정산금액) || null, unpaid.ids, q.alertIds({ indicators: ['CRD-08'], limit: 8 })));
       q.act(u.entity_code, 'CRD', 5, `${u.법인}에서 정산이 밀린 ${u.미정산건수}건의 영수증을 받고, 낼 수 없는 건은 까닭을 적어 둡니다.`);
     }
-    if (!findings.length) findings.push(finding(use.rows.length ? '확인이 필요한 카드 사용을 찾지 못했습니다' : '이 기간에 쓴 법인카드가 없습니다', use.rows.length ? `${word} 동안 쓴 ${int(sum(use.rows, (x) => x.사용건수))}건 가운데 기준에 걸린 건도, 정산이 밀린 건도 없었습니다.` : '카드 자료가 아직 들어오지 않았을 수 있으니 데이터 연결 화면에서 마지막 수집을 확인해 주세요.', 1, null, use.ids));
+    if (!findings.length) findings.push(finding(use.rows.length ? '기준에 걸린 카드 사용을 찾지 못했습니다' : '이 기간에 쓴 법인카드가 없습니다', use.rows.length ? `${word} 동안 쓴 ${int(sum(use.rows, (x) => x.사용건수))}건 가운데 기준에 걸린 건도, 정산이 밀린 건도 없었습니다.` : '카드 자료가 아직 들어오지 않았을 수 있으니 데이터 연결 화면에서 마지막 수집을 확인해 주세요.', 1, null, use.ids));
 
     const biggest = use.rows[0];
     return {
       title: '법인카드 이상 사용 점검',
-      headline: top ? `${top.법인} ${call(top.이름, top.직위)}의 법인카드 사용 ${top.확인할건수}건, ${josa(won(top.확인할금액), '이', '가')} ${top.유형수 > 1 ? `${top.유형수}가지 기준에 나뉘어 걸려` : '기준에 걸려'} 사용한 까닭을 확인해야 합니다.` : use.rows.length ? `${word} 동안 쓴 법인카드 ${int(sum(use.rows, (x) => x.사용건수))}건 가운데 기준에 걸린 건은 없습니다.` : `${word} 동안 쓴 법인카드가 없습니다.`,
+      headline: top ? `${top.법인} ${call(top.이름, top.직위)}의 법인카드 사용 ${top.걸린건수}건, ${josa(won(top.걸린금액), '이', '가')} ${top.유형수 > 1 ? `${top.유형수}가지 기준에 나뉘어 걸려` : '기준에 걸려'} 사용한 까닭을 확인해야 합니다.` : use.rows.length ? `${word} 동안 쓴 법인카드 ${int(sum(use.rows, (x) => x.사용건수))}건 가운데 기준에 걸린 건은 없습니다.` : `${word} 동안 쓴 법인카드가 없습니다.`,
       summary: [
-        use.rows.length ? `${word} 동안 법인카드로 ${int(sum(use.rows, (x) => x.사용건수))}건, ${josa(won(sum(use.rows, (x) => x.사용금액)), '을', '를')} 썼고 그 가운데 확인이 필요한 건은 ${flagged ? `${int(flagged)}건입니다` : '없습니다'}.` : `${word} 동안 쓴 법인카드가 없습니다.`,
+        use.rows.length ? `${word} 동안 법인카드로 ${int(sum(use.rows, (x) => x.사용건수))}건, ${josa(won(sum(use.rows, (x) => x.사용금액)), '을', '를')} 썼고 그 가운데 기준에 걸린 건은 ${flagged ? `${int(flagged)}건입니다` : '없습니다'}.` : `${word} 동안 쓴 법인카드가 없습니다.`,
         ...(top ? [`${top.법인}의 ${call(top.이름, top.직위)}에게 가장 많은 유형이 겹쳐 있어 먼저 살폈습니다.`] : []),
-        ...(flagged && biggest && !q.single ? [`확인할 금액은 ${josa(biggest.법인, '이', '가')} ${won(biggest.확인할금액)}으로 가장 크고, 이 법인 사용금액의 ${pct(biggest.비중)}입니다.`] : []),
+        ...(flagged && biggest && !q.single ? [`기준에 걸린 금액은 ${josa(biggest.법인, '이', '가')} ${won(biggest.걸린금액)}으로 가장 크고, 이 법인 사용금액의 ${pct(biggest.비중)}입니다.`] : []),
         ...(common ? [`유형으로는 ${josa(common.유형, '이', '가')} ${common.건수}건으로 가장 많습니다.`] : []),
         ...(sorts?.rows.length && !flagged ? [`가장 많이 쓴 업종은 ${sorts.rows[0].업종}입니다.`] : []),
         unpaid.rows.length ? `쓴 지 한 달이 넘도록 정산하지 않은 건도 ${int(sum(unpaid.rows, (x) => x.미정산건수))}건 있습니다.` : '정산이 밀린 건은 없습니다.',
