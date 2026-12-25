@@ -389,7 +389,7 @@ export interface PoolItem {
   /** auto 지표로 상시 점검, partial 일부 자료 없음, manual 수기 평가 */
   coverage: 'auto' | 'partial' | 'manual';
 }
-export interface PoolSummary { entity_code: string; short_name: string; entity_type: string; industry: string; status: string; total: number; auto: number; manual: number; high: number; open: number; updated_at: string | null }
+export interface PoolSummary { entity_code: string; short_name: string; entity_type: string; industry: string; status: string; total: number; auto: number; manual: number; high: number; /** 그 법인의 닫지 않은 알림 모두. 알림 화면의 수와 같다 */ open: number; updated_at: string | null }
 export interface PoolView { entity: EntityNode; items: PoolItem[]; summary: PoolSummary; readiness: { table: string; label: string; rows: number; last: string | null; needed: number; /** 행이 없어도 수집을 마친 표면 true */ ready?: boolean }[]; owners: Ref[]; canEdit: boolean; /** 현재 점수를 매기는 규칙 설명 */ scoring?: string; /** 바꾸는 요청의 답에만 있다 */ change?: PoolChange }
 /** 이번 요청으로 바뀐 것. on과 off는 다음 탐지부터 새로 켜지거나 꺼지는 지표와 탐지기 */
 export interface PoolChange { added: number; updated: number; removed: number; on: Ref[]; off: Ref[] }

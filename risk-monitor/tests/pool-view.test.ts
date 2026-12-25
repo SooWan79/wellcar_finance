@@ -26,8 +26,7 @@ test('요약의 항목 수와 열린 알림 수가 DB에서 따로 센 값과 �
   let open = 0;
   for (const s of json) {
     const rows = d.sys.all<{ risk_id: string }>("SELECT risk_id FROM pool_items WHERE entity_code = :e AND status = '적용'", { e: s.entity_code });
-    const ids = [...new Set(rows.flatMap((r) => linked(r.risk_id)))];
-    const alerts = d.mart.get<{ n: number }>("SELECT count(*) AS n FROM risk_alerts WHERE entity_code = :e AND status <> '종결' AND indicator_id IN (SELECT value FROM json_each(:ids))", { e: s.entity_code, ids: JSON.stringify(ids) })!.n;
+    const alerts = d.mart.get<{ n: number }>("SELECT count(*) AS n FROM risk_alerts WHERE entity_code = :e AND status <> '종결'", { e: s.entity_code })!.n;
     assert.deepEqual([s.total, s.open, s.auto + s.manual], [rows.length, alerts, rows.length], s.entity_code);
     const v = await view(d, s.entity_code);
     assert.deepEqual(v.summary, s);
@@ -36,6 +35,8 @@ test('요약의 항목 수와 열린 알림 수가 DB에서 따로 센 값과 �
     open += s.open;
   }
   assert.ok(open > 50, `열린 알림 ${open}건`);
+  // 이 수를 누르면 알림 화면이 열린다. 증빙 대사로 만든 알림까지 두 화면의 수가 같아야 한다
+  for (const s of json) assert.equal((await d.call('risk', 'GET', `/api/alerts?scope=${s.entity_code}&entity=${s.entity_code}&status=open`)).json.total, s.open, s.entity_code);
   const empty = json.find((s) => s.entity_code === 'IN14')!;
   assert.deepEqual([empty.status, empty.total, empty.high, empty.updated_at], ['준비', 0, 0, null]);
   assert.deepEqual((await d.call<PoolSummary[]>('risk', 'GET', '/api/pool?scope=KR20')).json.map((s) => s.entity_code), ['KR20', 'DE21']);

@@ -118,17 +118,38 @@ export function seedHistory(o: SeedEnv): void {
   });
 
   sys.insertMany('detector_feedback', ['detector_id', 'entity_code', 'pattern', 'verdict', 'alert_id', 'at', 'user_id'], feedback);
-  for (let i = 9; i >= 1; i -= 1) {
-    const day = addDays(o.today, -i);
-    if (isWeekend(day)) continue;
-    for (const u of DEMO_USERS) {
-      const rng = new Rng(77, `${u.id}${i}`);
-      if (rng.chance(0.6)) audits.push([later(rng, `${day} 08:20:00`, [0, 0]), u.id, u.name, '로그인', null, null, `10.20.${rng.int(1, 9)}.${rng.int(11, 240)}`]);
-    }
-  }
   audits.sort((x, y) => String(x[0]).localeCompare(String(y[0])));
   sys.insertMany('audit_log', ['at', 'user_id', 'user_name', 'action', 'target', 'detail', 'ip'], audits);
   seedNotices(o);
+}
+
+/**
+ * 최근 열흘의 로그인 기록과 사람마다의 마지막 로그인. 일한 날에는 그날 처음 한 일보다 먼저 들어온 것으로 적는다.
+ * 문서와 보고서까지 다 만든 뒤에 부른다.
+ */
+export function seedLogins({ sys, today }: SeedEnv): void {
+  const first = new Map<string, string>();
+  for (const x of sys.all<{ u: string | null; at: string | null }>(`SELECT user_id AS u, at FROM audit_log UNION ALL SELECT uploaded_by, uploaded_at FROM docs UNION ALL SELECT user_id, created_at FROM agent_reports
+    UNION ALL SELECT t.user_id, m.at FROM ask_messages m JOIN ask_threads t ON t.id = m.thread_id UNION ALL SELECT owner_id, updated_at FROM boards`)) {
+    if (!x.u || !x.at) continue;
+    const k = `${x.u}|${x.at.slice(0, 10)}`;
+    if (!first.has(k) || x.at < first.get(k)!) first.set(k, x.at);
+  }
+  const clock = (minute: number, sec: number): string => [Math.floor(minute / 60), minute % 60, sec].map((n) => String(n).padStart(2, '0')).join(':');
+  const rows: (string | null)[][] = [];
+  for (let i = 9; i >= 0; i -= 1) {
+    const day = addDays(today, -i);
+    for (const u of DEMO_USERS) {
+      const rng = new Rng(77, `${u.id}${i}`);
+      const act = first.get(`${u.id}|${day}`);
+      if (!act && (!i || isWeekend(day) || !rng.chance(0.6))) continue;
+      const minute = act ? Number(act.slice(11, 13)) * 60 + Number(act.slice(14, 16)) - rng.int(4, 25) : rng.int(8 * 60 + 5, 9 * 60 + 40);
+      rows.push([`${day} ${clock(minute, rng.int(0, 59))}`, u.id, u.name, '로그인', null, null, `10.20.${rng.int(1, 9)}.${rng.int(11, 240)}`]);
+    }
+  }
+  rows.sort((x, y) => String(x[0]).localeCompare(String(y[0])));
+  sys.insertMany('audit_log', ['at', 'user_id', 'user_name', 'action', 'target', 'detail', 'ip'], rows);
+  sys.run("UPDATE users SET last_login_at = (SELECT max(l.at) FROM audit_log l WHERE l.user_id = users.id AND l.action = '로그인')");
 }
 
 /**

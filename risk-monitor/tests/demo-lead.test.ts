@@ -6,6 +6,7 @@ import { demoApp } from './helpers/demo.ts';
 import type { DemoApp } from './helpers/demo.ts';
 import { SOURCE_TABLES } from '../src/core/dict/tables.ts';
 import { getSetting } from '../src/core/sys/schema.ts';
+import { addDays } from '../src/core/time.ts';
 
 // 성탄절, 월말과 겹친 일요일, 분기 첫날처럼 자료 모양이 달라지는 날
 for (const today of ['2026-12-25', '2027-02-28', '2027-04-01']) describe(`${today}에 만든 데모`, () => {
@@ -55,6 +56,17 @@ for (const today of ['2026-12-25', '2027-02-28', '2027-04-01']) describe(`${toda
       }
     }
     assert.deepEqual(late, []);
+  });
+
+  test('사람마다 마지막 로그인이 있고, 최근에 한 일은 모두 그날 로그인한 뒤의 것이다', () => {
+    const users = a.sys.all<{ id: string; last_login_at: string | null; log: string | null }>("SELECT id, last_login_at, (SELECT max(at) FROM audit_log l WHERE l.user_id = u.id AND l.action = '로그인') AS log FROM users u");
+    assert.equal(users.length, 10);
+    for (const u of users) { assert.ok(u.last_login_at, `${u.id}의 마지막 로그인이 없습니다`); assert.equal(u.last_login_at, u.log); }
+    const acts = a.sys.all<{ u: string; at: string; login: string | null }>(`SELECT x.u, x.at, (SELECT min(l.at) FROM audit_log l WHERE l.user_id = x.u AND l.action = '로그인' AND substr(l.at, 1, 10) = substr(x.at, 1, 10)) AS login
+      FROM (SELECT user_id AS u, at FROM audit_log WHERE action <> '로그인' UNION ALL SELECT uploaded_by, uploaded_at FROM docs UNION ALL SELECT user_id, created_at FROM agent_reports) x
+      WHERE x.u IN (SELECT id FROM users) AND x.at >= :from`, { from: addDays(today, -9) });
+    assert.ok(acts.length > 20, `최근에 한 일 ${acts.length}건`);
+    assert.deepEqual(acts.filter((x) => !x.login || x.login >= x.at), []);
   });
 
   test('알림의 처리 상태는 마지막 기록과 같고, 기록은 알림이 생긴 뒤부터 어제 저녁까지다', () => {

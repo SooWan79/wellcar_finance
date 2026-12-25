@@ -47,6 +47,8 @@ interface Snapshot {
   risks: Map<string, LibraryRisk>;
   metas: Map<string, Meta>;
   rows: Map<string, PoolRow[]>;
+  /** 법인마다 닫지 않은 알림 모두. 증빙 대사와 직접 등록처럼 리스크와 이어지지 않은 것도 센다 */
+  open: Map<string, number>;
   signal(id: string, entity: string): Signal;
   ready(table: string, entity: string): boolean;
 }
@@ -67,6 +69,7 @@ function snapshot(ctx: AppContext, tree: EntityNode[], codes: string[]): Snapsho
   }
 
   const signals = new Map<string, Signal>();
+  const open = new Map<string, number>();
   // 비율형 지표는 끝난 달까지만 값이 있다. 두 달보다 오래된 값은 지금 상태로 보지 않는다
   const from = addMonths(monthOf(ctx.today()), -2);
   for (const k of mart.all<{ entity_code: string; indicator_id: string; value: number; level: Level }>('SELECT entity_code, indicator_id, max(month) AS month, value, level FROM kri_values WHERE entity_code IN (SELECT value FROM json_each(:codes)) AND month >= :from GROUP BY entity_code, indicator_id', { ...p, from })) {
@@ -76,11 +79,12 @@ function snapshot(ctx: AppContext, tree: EntityNode[], codes: string[]): Snapsho
     const key = `${a.entity_code}|${a.indicator_id}`;
     const s = signals.get(key) ?? QUIET;
     signals.set(key, { ...s, open: s.open + a.n, worst: a.severity, worstCount: a.n });
+    open.set(a.entity_code, (open.get(a.entity_code) ?? 0) + a.n);
   }
 
   const ready = readyIn(ctx, tables, codes);
   return {
-    cfg, risks, metas, rows,
+    cfg, risks, metas, rows, open,
     signal: (id, entity) => signals.get(`${entity}|${id}`) ?? QUIET, ready,
   };
 }
@@ -147,12 +151,11 @@ function itemsOf(s: Snapshot, e: EntityNode, names: Map<string, string>): PoolIt
 function summaryOf(ctx: AppContext, e: EntityNode, s: Snapshot, all: PoolItem[]): PoolSummary {
   const items = all.filter((x) => x.status === '적용');
   const manual = items.filter((x) => x.coverage === 'manual').length;
-  const open = new Map(items.flatMap((x) => x.indicators).map((x) => [x.id, x.open]));
   // 항목을 빼면 그 행이 없어지므로 고친 때를 따로 적어 둔다
   const times = [getSetting<string | null>(ctx.sys, touchedKey(e.entity_code), null), ...(s.rows.get(e.entity_code) ?? []).map((r) => r.updated_at ?? r.added_at)].filter((t) => t != null).sort();
   return {
     entity_code: e.entity_code, short_name: e.short_name, entity_type: e.entity_type, industry: e.industry, status: e.status, total: items.length, auto: items.length - manual, manual,
-    high: items.filter((x) => x.level === 3).length, open: [...open.values()].reduce((a, b) => a + b, 0), updated_at: times.at(-1) ?? null,
+    high: items.filter((x) => x.level === 3).length, open: s.open.get(e.entity_code) ?? 0, updated_at: times.at(-1) ?? null,
   };
 }
 const touchedKey = (code: string): string => `poolUpdated:${code}`;
