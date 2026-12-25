@@ -12,6 +12,7 @@ import { periodShort } from './period.ts';
 import type { Period } from './period.ts';
 import { lit, ruleBase, ruleSql } from './rules.ts';
 import { readSide } from './versus.ts';
+import { oneSay } from './each.ts';
 
 export interface CompileEnv {
   today: string;
@@ -57,14 +58,35 @@ const inner = (m: Measure): string => (m.sql === 'COUNT(*)' ? '1' : m.sql.slice(
 export function measureOf(key: string, base: string): Measure {
   if (key === 'rule_count') return { key, label: '건수', words: [], base, sql: 'COUNT(*)', format: 'int', desc: '지표의 조건에 맞는 건의 수입니다.' };
   if (key === 'rule_amount') return { key, label: '관련 금액', words: [], base, sql: `SUM(${ruleBase(base.slice(5)).amount ?? '0'})`, format: 'krw', desc: '지표의 조건에 맞는 건의 금액 합계입니다.' };
-  if (key.startsWith('avg:')) { const m = MEASURES[key.slice(4)]; return { ...m, key, label: `한 건 평균 ${m.label}`, sql: m.sql.replace(/^SUM/, 'AVG'), ratio: true, desc: `${m.label}의 한 건 평균입니다.`, parts: [['건수', 'COUNT(*)', 'int']] }; }
+  // 급여는 한 줄이 한 사람의 한 달 치라 줄의 평균을 그렇게 부른다
+  if (key.startsWith('avg:')) { const m = MEASURES[key.slice(4)]; return { ...m, key, label: `${m.base === 'payroll' ? '직원당 월평균' : '한 건 평균'} ${m.label}`, sql: m.sql.replace(/^SUM/, 'AVG'), ratio: true, desc: `${m.label}의 한 건 평균입니다.`, parts: [['건수', 'COUNT(*)', 'int']] }; }
   // 'per:month:11:sales'는 열한 달로 나눈 월평균이다. 법인마다 결산한 달이 다를 수 있는 월별 재무는 실제로 있는 달로 나눈다
   if (key.startsWith('per:')) {
     const [, unit, n, ...rest] = key.split(':');
     const m = measureOf(rest.join(':'), base);
     const b = BASES[m.base];
     const by = b.dateType === 'month' && unit === 'month' ? `COUNT(DISTINCT ${b.date})` : `${n}.0`;
-    return { ...m, key, label: `${PER_SAY[unit as PerUnit]} ${m.label}`, sql: `${m.sql} / ${by}`, format: m.format === 'int' ? 'num' : m.format, unit: m.format === 'int' ? m.unit ?? b.unit : m.unit, ratio: true, row: undefined, desc: `${josa(m.label, '을', '를')} 기간으로 나눈 값입니다.`, parts: [[`기간 전체 ${m.label}`, m.sql, m.format]] };
+    return { ...m, key, label: rest[0] === 'each' ? m.label.replace(/^(\S+(?: \S+)*?당) /, `$1 ${PER_SAY[unit as PerUnit]} `) : `${PER_SAY[unit as PerUnit]} ${m.label}`, sql: `${m.sql} / ${by}`, format: m.format === 'int' ? 'num' : m.format, unit: m.format === 'int' ? m.unit ?? b.unit : m.unit, ratio: true, row: undefined, desc: `${josa(m.label, '을', '를')} 기간으로 나눈 값입니다.`, parts: [[`기간 전체 ${m.label}`, m.sql, m.format]] };
+  }
+  // 'each:entity:sales'는 매출을 매출이 있는 법인의 수로 나눈 값이다
+  if (key.startsWith('each:')) {
+    const [, d, ...rest] = key.split(':');
+    const m = measureOf(rest.join(':'), base);
+    const b = base.startsWith('rule:') ? ruleBase(base.slice(5)) : BASES[m.base];
+    const c = b.dims[d as DimKey];
+    if (!c) throw new PlanError(`${b.noun} 자료는 ${DIMS[d as DimKey].label}마다 나눌 수 없습니다. 다른 기준으로 바꾸어 물어봐 주세요.`);
+    const cols = (c.key ?? c.sql).split(', ');
+    const n = `COUNT(DISTINCT ${cols.join(" || '|' || ")})`;
+    // 부서나 승인자가 적히지 않은 건을 합계에만 넣으면 나눈 값이 실제보다 커진다
+    const known = BLANK[d as DimKey] ? `${cols[cols.length - 1]} IS NOT NULL` : '';
+    const and = (w: string | undefined): string | undefined => ([w, known].filter(Boolean).join(' AND ') || undefined);
+    const count = m.format === 'int';
+    const say = oneSay(d as DimKey, m.base);
+    return {
+      ...m, key, label: `${say}당 ${m.label}`, sql: `1.0 * ${m.sql} / ${n}`, where: and(m.where), then: m.then && and(m.then), joins: [...(m.joins ?? []), ...(c.joins ?? [])],
+      format: count ? 'num' : m.format, unit: count ? m.unit ?? b.unit : m.unit, ratio: true, row: undefined, desc: `${josa(m.label, '을', '를')} ${say} 수로 나눈 값입니다.`,
+      parts: [[`${m.label} 합계`, m.sql, m.format], [`${say} 수`, n, 'int']],
+    };
   }
   // 'only:leave_type=병가=병가:leave_count'는 휴가 가운데 병가만 센 값이다. 한 줄에서 둘을 견줄 때 쓴다
   if (key.startsWith('only:')) {
@@ -76,6 +98,12 @@ export function measureOf(key: string, base: string): Measure {
   }
   if (key.startsWith('count:')) { const m = MEASURES[key.slice(6)]; return { ...m, key, label: '건수', sql: 'COUNT(*)', format: 'int', ratio: undefined, parts: undefined, once: undefined, desc: `${m.label}에 해당하는 건의 수입니다.` }; }
   return MEASURES[key];
+}
+/** 측정값 앞에 붙은 셈법('avg:', 'count:', 'each:entity:', 'per:month:11:')을 모두 뗀 이름 */
+export function plainKey(key: string): string {
+  let k = key;
+  for (let next = ''; next !== k;) { next = k; k = k.replace(/^(?:avg|count|each:\w+|per:\w+:\d+):/, ''); }
+  return k;
 }
 /** 기간으로 나눈 평균을 부르는 말 */
 const PER_SAY: Record<PerUnit, string> = { day: '하루 평균', week: '주 평균', month: '월평균', quarter: '분기 평균', year: '연평균' };

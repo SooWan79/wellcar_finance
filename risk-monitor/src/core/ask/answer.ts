@@ -8,13 +8,14 @@ import { dateKo, dateTimeKo, dec, int, josa, monthKo, pct, show, won } from '../
 import { monthOf, weekStart } from '../time.ts';
 import { COND, DIMS, MEASURES } from './semantic.ts';
 import type { DimKey, Measure } from './semantic.ts';
-import { AGE, DUE, LIST_LIMIT, additive, baseOf, condSay, dimLabel, exceptOf, measuresOf, shareOfCond, standing } from './compile.ts';
+import { AGE, DUE, LIST_LIMIT, additive, baseOf, condSay, dimLabel, exceptOf, measureOf, measuresOf, plainKey, shareOfCond, standing } from './compile.ts';
 import type { Compiled } from './compile.ts';
 import { RULE_WORDS, ruleDay } from './rules.ts';
 import { isTime, rivalOf, seen } from './plan.ts';
 import type { Limit, Plan } from './plan.ts';
 import { isPartial, periodText } from './period.ts';
 import { BEFORE } from './versus.ts';
+import { oneSay } from './each.ts';
 
 export interface AnswerEnv {
   today: string;
@@ -36,6 +37,10 @@ const DOER: Record<string, string> = {
 const DESK = new Set(['payments', 'ap_invoices', 'journal_entries', 'bank_transactions']);
 /** 비율과 함께 보이는 분자와 분모를 세는 말. 사람은 명, 물건과 계정은 개, 나머지는 건 */
 const partUnit = (label: string, f: ValueFormat): string | undefined => (/수량|계정/.test(label) ? '개' : f !== 'int' ? undefined : /참석자|인원/.test(label) ? '명' : '건');
+/** '법인당 매출'에서 나눌 대상. 기간으로도 나눈 값이면 안쪽에 들어 있다 */
+const oneOf = (key: string): DimKey | undefined => /(?:^|:)each:(\w+):/.exec(key)?.[1] as DimKey | undefined;
+/** '거래처당 건수', '월평균 건수'처럼 무엇을 셌는지 빠진 이름에 그 이름을 넣는다 */
+const counted = (m: Measure, noun: string): string => (/(?:^|:)count:/.test(m.key) && !m.key.startsWith('count:') ? m.label.replace(/건수$/, `${nounOf(m, noun)} 건수`) : m.label);
 /** 문장에 쓰는 값. 금액은 억과 만으로 줄여 읽는다 */
 export function say(v: unknown, f: ValueFormat, unit?: string): string {
   if (v == null) return '없음';
@@ -102,7 +107,7 @@ export function renderQuestion(p: Plan, env: Pick<AnswerEnv, 'names'>): string {
   const { days, min_krw } = p.rule?.params ?? {};
   const told = rule ? [days != null ? `${days}일 ${rule.logic.includes('{days}일 안') ? '안에' : '넘은'}` : '', min_krw != null ? `${won(Number(min_krw))} 이상` : ''].filter(Boolean).join(' ') : '';
   const rows = p.limits.filter((l) => l.on === 'row' || l.on === 'value').map(limitSay);
-  const label = rule ? `${told} ${rule.name}${RULE_WORDS[rule.id].say.some((l) => l.includes('지표')) ? ' 지표' : ''}`.trim() : m && !m.key.startsWith('rule') ? (REVENUE.test(m.key) ? '매출' : m.key.startsWith('count:') ? nounOf(m, base.noun) : m.label) : base.noun;
+  const label = rule ? `${told} ${rule.name}${RULE_WORDS[rule.id].say.some((l) => l.includes('지표')) ? ' 지표' : ''}`.trim() : m && !m.key.startsWith('rule') ? (REVENUE.test(m.key) ? '매출' : m.key.startsWith('count:') ? nounOf(m, base.noun) : counted(m, base.noun)) : base.noun;
   if (p.kind === 'list') {
     if (p.sort === 'oldest') out.push('가장 오래된');
     out.push(...(m?.row && p.limits.some((l) => l.on === 'value') ? [label, ...rows, `${base.noun} 내역`] : [...rows, rule ? label : `${m && m.key !== base.sum && m.key !== base.count && m.key !== 'disposal' ? label : base.noun} 내역`]));
@@ -146,7 +151,7 @@ const NOUN: Record<string, string> = {
   late_inspection: '기한이 지난 안전 점검', bank_out: '이체', bank_in: '입금', resign_count: '퇴직자', hire_count: '입사자', card_canceled: '카드 취소', collected: '수금', per_person: '카드 사용',
   po_canceled: '취소된 발주', po_canceled_krw: '취소된 발주', so_canceled: '취소된 수주', so_canceled_krw: '취소된 수주',
 };
-const nounOf = (m: Measure | undefined, noun: string): string => (m ? NOUN[m.key.replace(/^(?:per:\w+:\d+:)?count:/, '')] ?? noun : noun);
+const nounOf = (m: Measure | undefined, noun: string): string => (m ? NOUN[plainKey(m.key)] ?? noun : noun);
 
 /** '다음 달에 끝나는', '지난주에 기한이 지난' */
 const dueWords = (p: Plan, key: string, today: string): string => {
@@ -280,8 +285,14 @@ export function writeAnswer(asked: Plan, c: Compiled, r: ResultSet, cols: Result
   const mi = at(main.name);
   const values = r.rows.map((x) => x[mi]).filter((v): v is number => typeof v === 'number');
   const counting = f === 'int' && !!m && (m.sql === 'COUNT(*)');
+  /** '영업팀 직원당 주말 카드 사용액'. 누구의 것인지는 앞에, 무엇을 더했는지는 뒤에 둔다 */
+  const perOne = (x: Measure): string => {
+    const [, head, tail] = /^(.*?당(?: \S*평균)?) (.*)$/.exec(counted(x, base.noun)) ?? ['', '', x.label];
+    const whose = conditions({ ...p, conds: [], values: [], limits: [] }, x, env.today);
+    return [whose, head, joined(conditions({ ...p, names: [] }, x, env.today), tail)].filter(Boolean).join(' ');
+  };
   const condShare = shareOfCond(p) && main.label === '비중';
-  const lab = rule ? `'${INDICATOR[rule].name}'에 해당하는 건의 ${f === 'krw' ? '금액' : '수'}` : condShare ? `${m?.label ?? ''}에서 ${cond.replace(/의$/, '')} 건이 차지하는 비중` : m?.key.startsWith('count:') ? `${what} 건수` : /^per:.*:count:/.test(m?.key ?? '') ? (m as Measure).label.replace(/건수$/, `${what} 건수`) : joined(cond, m?.label ?? main.label);
+  const lab = rule ? `'${INDICATOR[rule].name}'에 해당하는 건의 ${f === 'krw' ? '금액' : '수'}` : condShare ? `${m?.label ?? ''}에서 ${cond.replace(/의$/, '')} 건이 차지하는 비중` : m?.key.startsWith('count:') ? `${what} 건수` : m && oneOf(m.key) ? perOne(m) : /^(?:per|each):.*:count:/.test(m?.key ?? '') ? (m as Measure).label.replace(/건수$/, `${what} 건수`) : joined(cond, m?.label ?? main.label);
   /** 생산량처럼 더한 수량은 높고 낮은 것이 아니라 많고 적은 것이다 */
   const heap = f === 'krw' || f === 'int' || (f === 'num' && /^SUM\([^/]*\)$/.test(m?.sql ?? ''));
   const high = f === 'pct' || (f === 'num' && !heap);
@@ -313,7 +324,7 @@ export function writeAnswer(asked: Plan, c: Compiled, r: ResultSet, cols: Result
       if (!v && f === 'int' && !m?.whole) out.push(...empty());
     }
     const more = c.measures.filter((x) => x !== main && x.role !== 'prev' && x.role !== 'delta' && !(p.compare && x.name === '증감률'));
-    if (more.length) out.push(`${more.map((x) => `${topic(x.label)} ${say(row[at(x.name)], x.format, x.role === 'part' ? partUnit(x.label, x.format) : unit)}`).join(', ')}입니다.`);
+    if (more.length) out.push(`${more.map((x) => `${topic(x.label)} ${say(row[at(x.name)], x.format, x.role === 'part' && !/ 합계$/.test(x.label) ? (oneOf(x.key) && / 수$/.test(x.label) ? DIMS[oneOf(x.key) as DimKey].unit ?? '개' : partUnit(x.label, x.format)) : unit)}`).join(', ')}입니다.`);
     return finish(out);
   }
 
@@ -573,6 +584,7 @@ export function writeAnswer(asked: Plan, c: Compiled, r: ResultSet, cols: Result
   /** 범위와 기준을 밝히고 마무리한다 */
   function finish(s: string[]): string {
     const tail: string[] = [];
+    const ones = [...new Set(ms.map((x) => oneOf(x.key)).filter((d): d is DimKey => !!d))];
     if (p.period) {
       const now = periodText(p.period, env.today);
       const by = dateBasis();
@@ -595,6 +607,9 @@ export function writeAnswer(asked: Plan, c: Compiled, r: ResultSet, cols: Result
       tail.push(`찾은 기준은 '${texts[0]}'입니다.${texts.length > 1 ? ' 법인마다 정해 둔 기준이 다르면 그 기준을 따랐습니다.' : ''}${INDICATOR[rule].params.some((x) => x.type !== 'list') ? ' 이 기준에 못 미치는 건은 들어 있지 않습니다.' : ''}`);
       if (!p.period && r.rows.length) tail.push('자료가 있는 기간을 모두 보았으므로, 최근 거래만 올리는 위험 알림보다 건수가 많을 수 있습니다.');
     }
+    // 나눈 수에 들지 않은 것을 밝힌다. 카드를 쓰지 않은 직원까지 넣은 평균으로 읽으면 값이 작게 보인다
+    for (const d of ones) { const x = ms.find((y) => oneOf(y.key) === d) as Measure; const n = measureOf(plainKey(x.key), x.base); tail.push(`${subject(/(?:^|:)count:/.test(x.key) || n.sql === 'COUNT(*)' ? nounOf(x, baseOf(p, x).noun) : n.label)} 없는 ${topic(oneSay(d, x.base))} 세지 않았습니다.`); }
+    if (ms.some((x) => x.key === 'overtime_avg')) tail.push('한 사람이 한 달에 한 시간의 평균입니다.');
     const each = p.dims.find(isTime);
     if (p.period && each && ms.some((x) => standing(x, p))) tail.push(`${topic(ms.filter((x) => standing(x, p)).map((x) => x.label).join(', '))} ${each === 'day' ? '그날' : `${EVERY[each]}마다 마지막 날에`} 있던 수입니다.`);
     if (p.compare && standing(m, p)) tail.push(`${topic(m?.label ?? '')} 두 기간의 마지막 날에 있던 수입니다.`);
@@ -607,15 +622,15 @@ export function writeAnswer(asked: Plan, c: Compiled, r: ResultSet, cols: Result
     if (p.dims.includes('country') && !base.dims.country?.label && !rule) tail.push('국가는 법인이 있는 나라로 나누었습니다.');
     if (p.conds.some((x) => x.key === 'abroad') && !rule) tail.push(`해외는 ${base.table === 'card_transactions' ? '카드를 쓴' : '출장을 간'} 직원의 법인이 있는 나라 밖을 뜻합니다.`);
     // 매출 전표의 금액만 그렇다. 월별 재무의 매출은 반품을 뺀 값이다
-    const told = (d: 'dept' | 'emp'): boolean => p.dims.includes(d) || p.names.some((n) => n.dim === d);
+    const told = (d: 'dept' | 'emp'): boolean => p.dims.includes(d) || p.names.some((n) => n.dim === d) || (d === 'dept' && ones.includes(d));
     // 알림은 거래 상대나 사람이 적힌 것만 이름으로 묶인다
     if (base.table === 'risk_alerts' && r.rows.length) for (const d of ['vendor', 'customer', 'merchant', 'emp', 'dept'] as DimKey[]) if (p.dims.includes(d) || p.names.some((n) => n.dim === d)) { tail.push(ON_ALERT[d] as string); break; }
     if (DOER[base.table] && r.rows.length && !rule && !p.who) {
       if (told('dept')) tail.push(`부서는 ${DOER[base.table]}의 부서${DESK.has(base.table) ? '라 돈을 쓴 부서와 다를 수 있습니다' : '입니다'}.`);
       else if (told('emp') && DESK.has(base.table)) tail.push(`직원은 ${DOER[base.table]}입니다.`);
     }
-    if (r.rows.length && ms.some((x) => /^(avg:|per:\w+:\d+:)?expense$/.test(x.key))) tail.push('비용은 비용 계정으로 적은 전표를 더한 값이고, 매출원가와 급여도 들어 있습니다.');
-    if (r.rows.length && (ms.some((x) => /^(avg:|per:\w+:\d+:)?sales$/.test(x.key)) || (p.kind === 'list' && base.table === 'ar_invoices' && (!m || m.key === 'count:sales')))) tail.push(ms.length > 1 ? '매출은 반품을 빼기 전 금액입니다.' : '반품을 빼기 전 금액입니다.');
+    if (r.rows.length && ms.some((x) => plainKey(x.key) === 'expense')) tail.push('비용은 비용 계정으로 적은 전표를 더한 값이고, 매출원가와 급여도 들어 있습니다.');
+    if (r.rows.length && (ms.some((x) => !/(?:^|:)count:/.test(x.key) && plainKey(x.key) === 'sales') || (p.kind === 'list' && base.table === 'ar_invoices' && (!m || m.key === 'count:sales')))) tail.push(ms.length > 1 ? '매출은 반품을 빼기 전 금액입니다.' : '반품을 빼기 전 금액입니다.');
     // 여러 직급을 나란히 부를 때는 '사원급'이라고 하지 않아도 직급인 줄 안다
     return [...(p.lead ? [p.lead] : []), ...s, ...tail, ...p.notes].filter(Boolean).join(' ').replace(/사원급(?=, )|(?<=, )사원급/g, '사원');
   }
@@ -657,13 +672,15 @@ export function nextPlans(p: Plan, codes: string[]): Plan[] {
   const master = p.base === 'vendors' || p.base === 'customers' || p.base === 'employees';
   const wide = p.entities.length !== 1 && codes.length > 1;
   const rows = p.limits.filter((l) => l.on === 'row');
-  const make = (x: Partial<Plan>): Plan => ({ ...structuredClone(p), notes: [], kind: 'agg', top: undefined, topPct: undefined, sort: undefined, share: undefined, compare: undefined, against: undefined, than: undefined, gap: undefined, limits: rows, measures: p.measures.length ? p.measures.slice(0, 1).map((k) => k.replace(/^only:[^:]*:/, '')) : [rule ? 'rule_count' : base.sum ?? base.count], ...x });
+  const make = (x: Partial<Plan>): Plan => ({ ...structuredClone(p), notes: [], kind: 'agg', top: undefined, topPct: undefined, sort: undefined, share: undefined, compare: undefined, against: undefined, than: undefined, gap: undefined, limits: rows, measures: p.measures.length ? p.measures.slice(0, 1).map((k) => { const one = k.replace(/^only:[^:]*:/, ''); const d = oneOf(one); return x.kind === 'list' ? plainKey(one) : d && x.dims?.includes(d) ? one.replace(`each:${d}:`, '') : one; }) : [rule ? 'rule_count' : base.sum ?? base.count], ...x });
   const free = AXES.filter((d) => base.dims[d] && !base.dims[d]?.quiet && !p.dims.includes(d) && !p.names.some((n) => n.dim === d) && !p.values.some((v) => v.dim === d) && (d !== 'entity' || wide) && (d !== 'emp' || rule || BY_EMP.has(p.base)) && !(master && d !== 'entity'));
-  const by = free.slice(0, 3).map((d) => make({ dims: [d], ...(DIMS[d].local ? { top: 10, sort: 'desc' as const } : {}) }));
+  // '법인당 매출'을 보았으면 법인마다의 값부터 권한다
+  const one = p.measures[0] ? oneOf(p.measures[0]) : undefined;
+  const by = [...free].sort((a, b) => Number(b === one) - Number(a === one)).slice(0, 3).map((d) => make({ dims: [d], ...(DIMS[d].local ? { top: 10, sort: 'desc' as const } : {}) }));
   const now = !!m?.now || p.conds.some((c) => COND[c.key].now) || rule || master || p.base === 'user_roles';
   const monthly = base.dims.month && !p.dims.some(isTime) && !now ? [make({ dims: ['month'], ...(p.period && ['range', 'year', 'half'].includes(p.period.unit) && !/일|주|한 달/.test(p.period.say) ? {} : { period: null }) })] : [];
   if (p.kind === 'list') return [...by.slice(0, 2), ...monthly, ...by.slice(2)];
-  const detail = (p.conds.length || p.values.length || p.names.length || rule) && base.dateType !== 'month' && !p.share && !p.compare ? [make({ kind: 'list', dims: [], sort: 'recent', measures: p.measures.slice(0, rule ? 0 : 1), limits: p.limits.filter((l) => l.on === 'row' || l.on === 'value') })] : [];
+  const detail = (p.conds.length || p.values.length || p.names.length || rule) && base.dateType !== 'month' && !p.share && !p.compare ? [make({ kind: 'list', dims: [], sort: 'recent', ...(rule ? { measures: [] } : {}), limits: p.limits.filter((l) => l.on === 'row' || l.on === 'value') })] : [];
   const versus = p.period && !p.assumed && !p.compare && !m?.latest && !m?.now && ['month', 'quarter'].includes(p.period.unit) && !p.dims.some(isTime) ? [make({ compare: 'prev' })] : [];
   return [...monthly, ...versus, ...detail, ...by];
 }
