@@ -361,6 +361,39 @@ test("'많이 산, 많이 판, 자주 간'은 금액이나 횟수가 큰 순서�
   for (const q of ['가장 큰 거래처에 지급한 사람 누구야', '회식비 많이 쓴 부서']) assert.equal((await ask(q)).turn.data ?? null, null, q);
 });
 
+test("'매출이 제일 많은 달, 언제 제일 많이 썼어'는 때로 나누어 견주고, '많이 쓴 곳'은 가맹점을 견준다", async () => {
+  const SALES = "SELECT sum(amount_krw) v FROM ar_invoices WHERE revenue_date BETWEEN '2026-01-01' AND '2026-12-24' GROUP BY substr(revenue_date, 1, 7) ORDER BY v DESC LIMIT 1";
+  const CARD = `FROM card_transactions WHERE ${CARD_OK}`;
+  for (const [q, name, text] of [
+    ['매출이 제일 많은 달', '매출', SALES], ['매출이 최고였던 달', '매출', SALES], ['몇 월에 매출이 가장 많았어', '매출', SALES], ['언제 매출이 제일 많았어', '매출', SALES],
+    ['법인카드 제일 많이 쓴 날', '카드 사용액', `SELECT sum(amount_krw) v ${CARD} GROUP BY substr(used_at, 1, 10) ORDER BY v DESC LIMIT 1`],
+    ['법인카드 제일 많이 쓴 달은 언제야', '카드 사용액', `SELECT sum(amount_krw) v ${CARD} GROUP BY substr(used_at, 1, 7) ORDER BY v DESC LIMIT 1`],
+    ['법인카드를 가장 많이 쓴 시간대는 언제야', '카드 사용액', `SELECT sum(amount_krw) v ${CARD} GROUP BY substr(used_at, 12, 2) ORDER BY v DESC LIMIT 1`],
+    ['카드 가장 많이 쓴 곳', '카드 사용액', `SELECT sum(amount_krw) v ${CARD} GROUP BY merchant_name ORDER BY v DESC LIMIT 1`],
+    ['카드 가장 자주 쓴 곳', '카드 사용 건수', `SELECT count(*) v ${CARD} GROUP BY merchant_name ORDER BY v DESC LIMIT 1`],
+  ] as const) {
+    const { turn } = await ask(q);
+    assert.ok(turn.data, `${q} ${turn.answer}`);
+    assert.equal(Math.max(...column(turn, name).flat().map(Number)), one(text), `${q}\n${turn.sql}`);
+  }
+});
+
+test("'비용'은 비용 계정으로 적은 전표이고, 가장 많은 비용은 계정끼리 견준다", async () => {
+  const COST = "FROM journal_entries j JOIN accounts a ON a.account_code = j.account_debit WHERE a.account_type = '비용' AND j.posting_date BETWEEN '2026-01-01' AND '2026-12-24'";
+  const all = (await ask('올해 비용 얼마')).turn;
+  assert.equal(all.data!.result.rows[0][0], one(`SELECT sum(j.amount_krw) ${COST}`));
+  assert.match(all.answer, /비용은 비용 계정으로 적은 전표를 더한 값이고, 매출원가와 급여도 들어 있습니다/);
+  for (const q of ['비용 상위 5개', '가장 많이 나간 비용이 뭐야', '비용 항목별 금액']) {
+    const { turn } = await ask(q);
+    assert.deepEqual(column(turn, '비용').flat().slice(0, 5), sql(`SELECT sum(j.amount_krw) v ${COST} GROUP BY a.account_name ORDER BY v DESC LIMIT 5`).flat(), q);
+  }
+  assert.match((await ask('어떤 비용이 제일 많이 늘었어')).turn.answer, /비용을 계정별로 앞선 기간과 비교했습니다/);
+  // 부서로 나눈 전표와 지급은 작성한 사람의 부서라 그렇게 적는다
+  assert.match((await ask('비용 많이 쓴 부서')).turn.answer, /부서는 전표를 작성한 사람의 부서라 돈을 쓴 부서와 다를 수 있습니다/);
+  assert.match((await ask('부서별 지급액')).turn.answer, /부서는 지급을 작성한 사람의 부서라 돈을 쓴 부서와 다를 수 있습니다/);
+  assert.doesNotMatch((await ask('부서별 카드 사용액')).turn.answer, /부서는/);
+});
+
 test('금액이 큰 알림을 물으면 비율 지표의 총액이 아니라 거래가 앞에 온다', async () => {
   const best = sql("SELECT title, amount_krw FROM risk_alerts WHERE ref_type <> 'kri' AND event_date >= '2026-01-01' ORDER BY amount_krw DESC LIMIT 10");
   const { turn } = await ask('금액 큰 이상거래 10개');

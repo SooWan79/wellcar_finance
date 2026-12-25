@@ -25,6 +25,12 @@ export interface AnswerEnv {
 }
 export interface Total { n: number; total: number | null }
 
+/** 이 자료를 사람이나 부서로 나누면 누구인지. 지급액을 부서로 나누면 돈을 쓴 부서가 아니라 지급을 작성한 사람의 부서다 */
+const DOER: Record<string, string> = {
+  payments: '지급을 작성한 사람', ap_invoices: '송장을 입력한 사람', journal_entries: '전표를 작성한 사람', bank_transactions: '이체를 등록한 사람', purchase_orders: '발주를 요청한 사람', inventory_adjustments: '조정을 작성한 사람', goods_receipts: '입고를 검수한 사람', vendor_changes: '정보를 바꾼 사람',
+};
+/** 그 부서가 돈을 쓴 부서가 아닌 자료 */
+const DESK = new Set(['payments', 'ap_invoices', 'journal_entries', 'bank_transactions']);
 /** 비율과 함께 보이는 분자와 분모를 세는 말. 사람은 명, 물건과 계정은 개, 나머지는 건 */
 const partUnit = (label: string, f: ValueFormat): string | undefined => (/수량|계정/.test(label) ? '개' : f !== 'int' ? undefined : /참석자|인원/.test(label) ? '명' : '건');
 /** 문장에 쓰는 값. 금액은 억과 만으로 줄여 읽는다 */
@@ -417,6 +423,12 @@ export function writeAnswer(asked: Plan, c: Compiled, r: ResultSet, cols: Result
     if (p.dims.includes('country') && !base.dims.country?.label && !rule) tail.push('국가는 법인이 있는 나라로 나누었습니다.');
     if (p.conds.some((x) => x.key === 'abroad') && !rule) tail.push(`해외는 ${base.table === 'card_transactions' ? '카드를 쓴' : '출장을 간'} 직원의 법인이 있는 나라 밖을 뜻합니다.`);
     // 매출 전표의 금액만 그렇다. 월별 재무의 매출은 반품을 뺀 값이다
+    const told = (d: 'dept' | 'emp'): boolean => p.dims.includes(d) || p.names.some((n) => n.dim === d);
+    if (DOER[base.table] && r.rows.length && !rule && !p.who) {
+      if (told('dept')) tail.push(`부서는 ${DOER[base.table]}의 부서${DESK.has(base.table) ? '라 돈을 쓴 부서와 다를 수 있습니다' : '입니다'}.`);
+      else if (told('emp') && DESK.has(base.table)) tail.push(`직원은 ${DOER[base.table]}입니다.`);
+    }
+    if (r.rows.length && ms.some((x) => /^(avg:|per:\w+:\d+:)?expense$/.test(x.key))) tail.push('비용은 비용 계정으로 적은 전표를 더한 값이고, 매출원가와 급여도 들어 있습니다.');
     if (r.rows.length && (ms.some((x) => /^(avg:|per:\w+:\d+:)?sales$/.test(x.key)) || (p.kind === 'list' && base.table === 'ar_invoices' && (!m || m.key === 'count:sales')))) tail.push(ms.length > 1 ? '매출은 반품을 빼기 전 금액입니다.' : '반품을 빼기 전 금액입니다.');
     return [...(p.lead ? [p.lead] : []), ...s, ...tail, ...p.notes].join(' ');
   }

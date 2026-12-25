@@ -446,7 +446,7 @@ export function parse(question: string, env: ParseEnv, prev: Plan | null = null)
   const oldest = !recent && t.take(/(?:(?:가장|제일|맨) ?)?(?:오래 ?된|묵은|맨 ?처음|먼저 ?(?:생긴|발생한|잡힌|나간))(?: ?순(?:서)?(?:대로|으로)?)?/) !== null;
   const ranked = new RegExp(`${WORST} ?[가-힣]{0,3} ?|${BIG}|${SMALL}|순위|랭킹|상위|하위|순(?:서)?(?:대로|으로)|순(?= |$)`).test(t.s);
   const small = new RegExp(`${SMALL}(?! ?순서)|하위|오름차순`).test(t.s);
-  const unitNoun = new RegExp(`(?:${BIG}|${SMALL}) ?(곳|데|사람|업체)(?=[은는이가 \u0001]|$)`).exec(t.s)?.[1];
+  const unitNoun = new RegExp(`(?:${BIG}|${SMALL}) ?(?:[가-힣\u0001]{0,5}(?:[쓴한된은는간온난린산판낸준긁]|\u0001) ?)?(곳|데|사람|업체)(?=[은는이가 \u0001]|$)`).exec(t.s)?.[1];
   t.s = t.s.replace(new RegExp(`${WORST}|${BIG}(?:지|가|나|고)?|${SMALL}(?:지|가|나|고)?|순위|랭킹|상위|하위|오름차순|내림차순|비싼|건당|한 ?건당`, 'g'), (m) => '\u0001'.repeat(m.length));
 
   // ───── 누가 했는지 ─────
@@ -727,6 +727,8 @@ export function parse(question: string, env: ParseEnv, prev: Plan | null = null)
       // '금액 큰 이상거래 10개'의 열 개는 지표가 아니라 거래를 센 말이다
       else if (unit && !(unit === '개' && /금액|액수/.test(text))) { const d = (cd && UNIT_DIMS[unit].includes(cd) ? cd : UNIT_DIMS[unit].find((k) => base.dims[k])); if (d) p.dims.push(d); }
     }
+    // '가장 많은 비용, 어떤 비용이 늘었어'는 계정을 견주는 물음이다
+    if (measures[0] === 'expense' && measures.length === 1 && !p.dims.length && (rankedBy || /어떤|무슨|어느|뭐|무엇/.test(text)) && !(list0 && !delta)) p.dims.push('account');
     // 적자는 법인마다, 단가는 품목마다 보아야 뜻이 있다
     if (red && !p.dims.length && env.codes.length > 1 && p.entities.length !== 1) p.dims.push('entity');
     else if (red && !p.dims.length) p.dims.push('month');

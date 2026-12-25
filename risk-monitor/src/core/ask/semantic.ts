@@ -349,6 +349,7 @@ const M: MeasureIn[] = [
   ['unsettled', '미정산액', 'card_transactions', 'SUM(t.amount_krw)', 'krw', ['미정산액', '미정산 금액', '정산(하지| ?안) ?(않은|한|된) (금액|돈)'], '카드로 쓰고 아직 정산을 끝내지 않은 금액의 합계입니다.', { where: "t.approval_status <> '취소' AND t.amount_krw > 0 AND t.settlement_status <> '정산완료'", loose: ['미정산', '정산(하지| ?안) ?(않은|한|된)( 카드)?( 사용)?'] }],
   // 결산과 손익
   ['entry_amount', '전표 금액', 'journal_entries', 'SUM(j.amount_krw)', 'krw', ['전표 금액', '전표액', '전표 총액', '분개 금액'], '회계 전표 금액의 합계입니다.', { loose: ['전표', '회계 전표', '분개'] }],
+  ['expense', '비용', 'journal_entries', 'SUM(j.amount_krw)', 'krw', ['(회사 ?)?비용( ?(금액|총액|합계|처리(한|된) 금액))?', '경비( ?(금액|총액|합계))?'], '차변에 비용 계정을 적은 전표 금액의 합계입니다. 매출원가와 급여도 들어 있습니다.', { where: "ad.account_type = '비용'", joins: ['ad'], loose: ['(비용|경비) ?전표', '비용 ?처리(한|된)( ?전표)?'] }],
   ['entry_count', '전표 건수', 'journal_entries', 'COUNT(*)', 'int', ['전표 건수', '전표 수', '분개 건수'], '회계 전표의 수입니다.'],
   ['operating_profit', '영업이익', 'monthly_financials', 'SUM(f.operating_profit_krw)', 'krw', ['영업 ?이익', '영업 ?손익'], '매출에서 매출원가와 판매관리비를 뺀 금액입니다.'],
   ['gross_profit', '매출총이익', 'monthly_financials', 'SUM(f.revenue_krw - f.cogs_krw)', 'krw', ['매출 ?총 ?이익', '매출 ?총 ?손익'], '매출에서 매출원가를 뺀 금액입니다.'],
@@ -467,7 +468,7 @@ export const DIMS: Record<DimKey, Dim> = {
   approver: { label: '승인자', words: ['승인자', '결재자', '승인한 사람'], unit: '명', desc: '그 거래를 승인한 사람', local: true },
   merchant: { label: '가맹점', words: ['가맹점', '가게', '상호', '사용처', '음식점 이름'], unit: '곳', desc: '카드를 쓴 가게' },
   category: { label: '업종', words: ['업종', '가맹점 ?(업종|유형|종류)'], unit: '개', desc: '카드를 쓴 가게의 업종' },
-  purpose: { label: '사용 목적', words: ['사용 ?목적', '용도', '목적', '비용 ?(종류|유형)', '경비 ?(종류|유형)'], desc: '카드 정산 때 적은 비용 항목' },
+  purpose: { label: '사용 목적', words: ['사용 ?목적', '용도', '목적', '비용 ?(종류|유형|항목)', '경비 ?(종류|유형)'], desc: '카드 정산 때 적은 비용 항목' },
   city: { label: '도시', words: ['도시', '지역', '출장지'], unit: '곳', desc: '카드를 쓰거나 출장 간 도시' },
   method: { label: '지급 방법', words: ['지급 ?(방법|수단)', '결제 ?(수단|방법)'], desc: '계좌이체, 어음, 현금, 카드' },
   contract_method: { label: '계약 방식', words: ['계약 ?(방식|방법)', '입찰 ?방식', '구매 ?방식'], desc: '경쟁입찰, 수의계약, 단가계약' },
