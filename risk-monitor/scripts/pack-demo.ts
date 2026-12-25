@@ -8,8 +8,9 @@ const read = (p: string): string => readFileSync(join(from, p.replace(/^\//, '')
 
 let html = read('demo.html');
 let script = '';
+// 게시하는 곳은 글자가 깨진 자리로 보이는 U+FFFD를 받지 않는다. 묶는 도구가 풀어 쓴 것을 다시 이스케이프로 적는다
 html = html.replace(/<link rel="stylesheet"[^>]*href="(\/assets\/[^"]+\.css)"[^>]*>/g, (_, p: string) => `<style>${read(p).replace(/<\/style/gi, '<\\/style')}</style>`);
-html = html.replace(/<script type="module"[^>]*src="(\/assets\/[^"]+\.js)"[^>]*><\/script>/g, (_, p: string) => { script = read(p).replace(/<\/script/gi, '<\\/script').replace(/<!--/g, '<\\!--'); return ''; });
+html = html.replace(/<script type="module"[^>]*src="(\/assets\/[^"]+\.js)"[^>]*><\/script>/g, (_, p: string) => { script = read(p).replace(/<\/script/gi, '<\\/script').replace(/<!--/g, '<\\!--').replaceAll('\uFFFD', '\\uFFFD'); return ''; });
 if (!script || /(?:src|href)="\/assets\//.test(html)) throw new Error('묶지 못한 파일이 남았습니다. dist/demo-build/demo.html을 확인하세요.');
 // 첫 화면이 먼저 그려지도록 스크립트는 맨 끝에 둔다
 html = html.replace('</body>', () => `<script type="module">${script}</script>\n</body>`);

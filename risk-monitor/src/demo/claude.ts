@@ -15,11 +15,11 @@ export interface ClaudeHost { use(name: string): Promise<unknown> }
 /** 도구 하나가 돌려줄 수 있는 최대 크기(바이트). 넘으면 요청 전체가 실패한다 */
 const MAX_RESULT = 30_000;
 /** 이 화면에서는 더 물어볼 수 없는 오류. 다시 묻지 않고 내장 엔진으로 넘어간다 */
-const GONE = ['not_granted', 'sampling_disabled', 'not_declared', 'capability_disabled', 'capability_removed', 'tools_unavailable', 'images_unavailable'];
+const GONE = ['not_granted', 'sampling_disabled', 'not_declared', 'capability_disabled', 'capability_removed'];
 
 function clip(s: string): string {
   const bytes = new TextEncoder().encode(s);
-  return bytes.length <= MAX_RESULT ? s : `${new TextDecoder().decode(bytes.slice(0, MAX_RESULT)).replace(/�+$/, '')}\n(뒷부분은 길어서 잘랐습니다. 조건을 좁혀 다시 조회하세요.)`;
+  return bytes.length <= MAX_RESULT ? s : `${new TextDecoder().decode(bytes.slice(0, MAX_RESULT)).replace(/\uFFFD+$/, '')}\n(뒷부분은 길어서 잘랐습니다. 조건을 좁혀 다시 조회하세요.)`;
 }
 
 export async function connectSample(host: ClaudeHost | undefined): Promise<(() => LlmProvider | null) | null> {
@@ -32,6 +32,8 @@ export async function connectSample(host: ClaudeHost | undefined): Promise<(() =
     if (e instanceof LlmError) return e;
     const code = (e as { code?: string } | null)?.code ?? '';
     if (GONE.includes(code)) { gone = true; return new LlmError('unavailable', 'Claude 사용이 허용되지 않아 내장 분석 엔진으로 답합니다.'); }
+    // 사진이나 도구만 못 쓰는 화면에서는 글로 묻는 일은 계속 할 수 있다
+    if (code === 'images_unavailable' || code === 'tools_unavailable') return new LlmError('unavailable', '이 화면에서는 Claude에게 이 일을 맡길 수 없습니다.');
     if (code === 'cancelled') return new LlmError('cancelled', '중단했습니다.');
     if (code === 'refused') return new LlmError('refused', 'Claude의 안전 기준 때문에 답하지 못했습니다. 질문을 바꿔서 다시 해 주세요.');
     if (code === 'rate_limited') return new LlmError('rate_limited', 'Claude 사용량이 한도에 닿았습니다. 조금 뒤에 다시 해 주세요.');

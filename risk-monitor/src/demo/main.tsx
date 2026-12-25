@@ -7,6 +7,7 @@ import { App } from '../web/shell/app.tsx';
 import { connectSample } from './claude.ts';
 import type { ClaudeHost } from './claude.ts';
 import { startDemo } from './context.ts';
+import { resume } from './hot.ts';
 
 interface Downloads { save(o: { filename: string; data: Blob }): Promise<unknown> }
 const host = (window as { claude?: Partial<ClaudeHost> }).claude;
@@ -37,8 +38,13 @@ try {
   // 연결 여부는 늦게 알 수도 있어 기다리지 않는다. 그 전에는 내장 엔진이 답한다
   void connectSample(claude).then((f) => { ask = f; });
   void useDownloads();
-  setTransport(await startDemo(() => ask?.() ?? null, report));
+  const api = await startDemo(() => ask?.() ?? null, report);
+  setTransport(api);
+  // 서버가 없는 페이지라, 화면 점검(tests/ui)과 개발자 콘솔은 이 이름으로 API를 부른다
+  Object.assign(window, { riskMonitorApi: api });
+  const refill = await resume();
   createRoot(document.getElementById('root')!).render(<App />);
+  refill();
 } catch (e) {
   console.error(e);
   if (label) label.textContent = '가상 자료를 준비하지 못했습니다. 페이지를 새로 고쳐 주세요. 계속되면 다른 브라우저에서 열어 주세요.';

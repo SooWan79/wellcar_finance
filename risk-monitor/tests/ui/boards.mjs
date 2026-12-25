@@ -145,6 +145,7 @@ export default {
       ui.ok(await ui.count('.bo-bad') === 0, '다시 읽어도 그대로입니다');
     }],
     ['위젯을 바로 빼고, 대시보드를 지우면 사라진다', async (ui) => {
+      await ui.goto(`#boards-${mine}`);
       const n = await ui.count('.bo-w');
       await ui.$('.bo-w').last().locator('[aria-label$="메뉴"]').click();
       await ui.click('[role=menuitem]:has-text("빼기")');

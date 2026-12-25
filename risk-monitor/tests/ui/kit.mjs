@@ -21,8 +21,17 @@ export class Ui {
     page.on('response', (r) => { if (r.status() >= 500) this.errors.push(`서버 오류 ${r.status()}: ${r.url()}`); });
   }
 
-  /** 서버를 쓰는 화면이면 고른 사용자로 들어간다. 데모 파일은 처음부터 들어가 있다 */
+  /** 고른 사용자로 들어간다. 데모 파일에는 서버가 없어 페이지 안의 API를 부르고, 자료가 저장될 때까지 기다렸다가 새로 고친다 */
   async start(user = 'risk') {
+    if (!this.base.startsWith('http')) {
+      await this.page.addInitScript((u) => {
+        if (!sessionStorage.getItem('rm-demo-user')) sessionStorage.setItem('rm-demo-user', u);
+        const real = window.fetch.bind(window);
+        window.fetch = (path, init) => (typeof path === 'string' && path.startsWith('/api/') ? window.riskMonitorApi(path, init) : real(path, init));
+      }, user);
+      const reload = this.page.reload.bind(this.page);
+      this.page.reload = async (o) => { await this.page.waitForTimeout(3600); return reload(o); };
+    }
     await this.page.goto(this.base);
     if (this.base.startsWith('http')) {
       const ok = await this.page.evaluate(async (u) => (await fetch('/api/demo/user', { method: 'POST', headers: { 'content-type': 'application/json', 'x-requested-with': 'risk-monitor' }, body: JSON.stringify({ userId: u }) }).catch(() => ({ ok: false }))).ok, user);

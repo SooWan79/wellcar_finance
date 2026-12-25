@@ -42,14 +42,17 @@ export default {
       await dialog(ui).getByText('감사 조회', { exact: true }).click();
       await dialog(ui).getByText('홀딩스', { exact: true }).click();
       await dialog(ui).locator('[role=switch]').click();
-      await dialog(ui).locator('button:has-text("새로 정하기")').click();
-      await field(ui, '새 비밀번호').fill(login);
-      await dialog(ui).locator('button:has-text("비밀번호 저장")').click();
-      await dialog(ui).locator('[role=alert]').first().waitFor();
-      await field(ui, '새 비밀번호').fill('sokdo-barram-82');
-      await dialog(ui).locator('button:has-text("비밀번호 저장")').click();
-      await dialog(ui).locator('button:has-text("새로 정하기")').waitFor();
-      ui.ok(await field(ui, '직책').inputValue() === '시험 과장', '비밀번호를 정하는 사이에 적던 것이 사라졌습니다');
+      // 데모 파일에는 비밀번호가 없다
+      if (ui.base.startsWith('http')) {
+        await dialog(ui).locator('button:has-text("새로 정하기")').click();
+        await field(ui, '새 비밀번호').fill(login);
+        await dialog(ui).locator('button:has-text("비밀번호 저장")').click();
+        await dialog(ui).locator('[role=alert]').first().waitFor();
+        await field(ui, '새 비밀번호').fill('sokdo-barram-82');
+        await dialog(ui).locator('button:has-text("비밀번호 저장")').click();
+        await dialog(ui).locator('button:has-text("새로 정하기")').waitFor();
+        ui.ok(await field(ui, '직책').inputValue() === '시험 과장', '비밀번호를 정하는 사이에 적던 것이 사라졌습니다');
+      }
       await ui.shot('admin-user');
       await dialog(ui).getByRole('button', { name: '저장', exact: true }).click();
       await ui.page.waitForFunction(() => !document.querySelector('dialog[open]')); await ui.settle();
