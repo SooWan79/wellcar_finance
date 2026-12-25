@@ -1,6 +1,6 @@
 // 질문하기 점검: 묻기, 이어 묻기, 멈추기, SQL 고치기, 데이터 사전, 대시보드에 담기, 지표로 만들기, 지우기, 권한, 자료 없는 법인
 const api = (ui, path, init) => ui.page.evaluate(async ([p, i]) => { const r = await fetch(p, { ...i, headers: { 'x-requested-with': 'risk-monitor', 'content-type': 'application/json' } }); return r.ok ? r.json() : { status: r.status }; }, [path, init]);
-const live = (ui) => ui.base.startsWith('http');
+const live = (ui) => ui.live;
 const Q = '.ak-box textarea';
 const LAST = '.ak-entry:last-child';
 const same = (a, b) => a.replace(/\s+/g, ' ') === b.replace(/\s+/g, ' ');

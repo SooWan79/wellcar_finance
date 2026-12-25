@@ -3,10 +3,8 @@ import { createRequire } from 'node:module';
 import { dirname, join, sep } from 'node:path';
 import { badRequest } from '../core/context.ts';
 import type { PdfProvider } from '../core/context.ts';
+import { READ_SIDE } from '../core/docs/files.ts';
 import { linesOf, pdfProblem } from '../core/docs/pdftext.ts';
-
-/** 그림으로 바꿀 때 긴 쪽의 점 수. 글자 인식은 이보다 작으면 틀리고, 크면 느려지기만 한다 */
-const LONG_SIDE = 2000;
 
 export function nodePdf(): PdfProvider {
   const open = async (data: Uint8Array) => {
@@ -37,7 +35,7 @@ export function nodePdf(): PdfProvider {
         for (let n = 1; n <= Math.min(maxPages, doc.numPages); n += 1) {
           const page = await doc.getPage(n);
           const one = page.getViewport({ scale: 1 });
-          const viewport = page.getViewport({ scale: LONG_SIDE / Math.max(one.width, one.height) });
+          const viewport = page.getViewport({ scale: READ_SIDE / Math.max(one.width, one.height) });
           const canvas = createCanvas(Math.ceil(viewport.width), Math.ceil(viewport.height));
           const g = canvas.getContext('2d');
           g.fillStyle = '#fff';

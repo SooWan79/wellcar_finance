@@ -42,8 +42,8 @@ export function moneyIn(text: string): number | null {
   const xs = numbersIn(text);
   if (!xs.length) return null;
   const s = fixDigits(text);
-  // 칸 나눔과 헷갈리지 않게, 글 전체가 숫자 하나일 때만 빈칸을 천 단위로 본다(1 250 000)
-  if (/^\s*\d{1,3}(?: \d{3}){2,}(?:\s*[₫đA-Z]{0,3})\s*$/.test(s)) return Number(s.replace(/\D/g, ''));
+  // 칸 나눔과 헷갈리지 않게, 글 전체가 숫자 하나일 때만 빈칸을 천 단위로 본다(1 250 000, 사진에서 쉼표를 놓친 23 727원)
+  if (/^\s*\d{1,3}(?: \d{3}){2,}(?:\s*[₫đA-Z]{0,3})\s*$|^\s*[1-9]\d{0,2} \d{3}\s?원\s*$/.test(s)) return Number(s.replace(/\D/g, ''));
   const marked = xs.find((x) => /^\s*(?:원|₫|đ|元|VND|KRW|USD|EUR|CNY|IDR|€|\$)/i.test(s.slice(x.at + x.raw.length)) || /(?:[₩￦\\$€¥£₫]|KRW|VND|USD|EUR|CNY|RMB|IDR|Rp\.?)\s*$/i.test(s.slice(0, x.at)));
   return (marked ?? xs.find((x) => /[.,]/.test(x.raw)) ?? xs[0]).value;
 }

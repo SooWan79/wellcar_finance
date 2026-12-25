@@ -105,8 +105,11 @@ export async function sha256(b: Uint8Array): Promise<string> {
   return Array.from(h, (x) => x.toString(16).padStart(2, '0')).join('');
 }
 
+/** 글자를 읽을 그림의 긴 쪽 화소 수. 이보다 작으면 틀리고, 크면 느려지면서 정확도도 떨어진다 */
+export const READ_SIDE = 2000;
+
 export const DOC_LIMIT = 20 * 1024 * 1024;
-export function fromBase64(s: string): Uint8Array {
+export function fromBase64(s: string): Uint8Array<ArrayBuffer> {
   const tooBig = () => badRequest('파일 하나는 20MB까지 올릴 수 있습니다. 필요한 쪽만 나누거나 사진 크기를 줄여 올려 주세요.');
   if (s.length > DOC_LIMIT * 1.4) throw tooBig();
   let bin: string;

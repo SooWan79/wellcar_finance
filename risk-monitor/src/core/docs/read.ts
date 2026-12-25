@@ -64,12 +64,16 @@ const readText = (ctx: AppContext, text: string, kind: DocKind | null, what: str
 
 async function readImages(ctx: AppContext, u: Upload, pages: LlmFile[], stage: Stage): Promise<Reading> {
   const llm = modelFor(ctx);
-  if (llm?.images || ctx.ocr) stage(u.type === 'pdf' ? '스캔한 PDF에서 글자를 읽고 있습니다.' : '사진에서 글자를 읽고 있습니다.');
-  return modelFirst(ctx, !!llm?.images, (m) => readByModel(m, { files: pages, kind: u.kind }), null, async () => {
+  const what = u.type === 'pdf' ? '스캔한 PDF에서 글자를 읽고 있습니다.' : '사진에서 글자를 읽고 있습니다.';
+  if (llm?.images || ctx.ocr) stage(what);
+  // 줄이지 못하면 원본으로 읽는다
+  const fit = await Promise.all(pages.map((p) => ctx.fitImage?.(p.data, p.mime).catch(() => p) ?? p));
+  return modelFirst(ctx, !!llm?.images, (m) => readByModel(m, { files: fit, kind: u.kind }), null, async () => {
     if (ctx.ocr) {
       try {
+        if (ctx.ocr.cold?.()) stage('글자를 읽는 도구를 받고 있습니다. 처음 한 번만 걸립니다.');
         const read: { text: string; confidence: number }[] = [];
-        for (const p of pages) read.push(await ctx.ocr.read(p.data, p.mime));
+        for (const p of fit) { read.push(await ctx.ocr.read(p.data, p.mime)); stage(what); }
         const sure = Math.round(read.reduce((t, r) => t + r.confidence, 0) / read.length);
         const r = fromText(read.map((x) => x.text).join('\n'), u.kind, 'ocr', `${josa(ctx.ocr.label, '으로', '로')} 읽었습니다`, sure);
         return sure < 60 && r.kind !== 'unknown' ? { ...r, notes: [say('사진이 흐리거나 기울어 글자를 잘못 읽었을 수 있습니다. 읽은 값을 원본과 견줘 주세요.'), ...r.notes] } : r;

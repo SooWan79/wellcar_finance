@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs';
 
 const api = (ui, path, init) => ui.page.evaluate(async ([p, i]) => { const r = await fetch(p, { ...i, headers: { 'x-requested-with': 'risk-monitor', 'content-type': 'application/json' } }); return r.ok ? r.json() : { status: r.status }; }, [path, init]);
-const live = (ui) => ui.base.startsWith('http');
+const live = (ui) => ui.live;
 const start = async (ui, title) => {
   await ui.goto('#agent');
   const b = ui.$(`.ag-books button:has-text("${title}")`);

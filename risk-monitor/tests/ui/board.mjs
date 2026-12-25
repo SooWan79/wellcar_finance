@@ -11,6 +11,16 @@ export default {
       ui.ok((await ui.hash).startsWith('#alert-'), '알림 상세로 가지 않았습니다');
       await ui.goto('#board');
     }],
+    ['창이 좁아도 마지막 전체 열까지 보인다', async (ui) => {
+      if (ui.phone) return;
+      const size = ui.page.viewportSize();
+      for (const width of [1366, 1240, 1200, 1185, 1165, 1100, 1040]) {
+        await ui.page.setViewportSize({ width, height: size.height });
+        const over = await ui.page.evaluate(() => { const e = document.querySelector('.bd-scroll'); return e.scrollWidth - e.clientWidth; });
+        ui.ok(over <= 0, `${width}px에서 표가 ${over}px 넘칩니다`);
+      }
+      await ui.page.setViewportSize(size);
+    }],
     ['위험도 칸의 미해결 수와 알림 목록의 수가 같다', async (ui) => {
       const cell = ui.$('.bd-heat td:not(.bd-total) button.lv-3').first();
       const n = Number(/미해결 ([\d,]+)건/.exec(await cell.getAttribute('aria-label'))[1].replace(/,/g, ''));

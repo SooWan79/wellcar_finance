@@ -12,6 +12,7 @@ import { getSetting } from '../core/sys/schema.ts';
 import { nowKst, todayKst } from '../core/time.ts';
 import type { LlmProvider } from '../core/llm/types.ts';
 import { demoAuth } from './auth.ts';
+import { browserOcr, fitImage } from './ocr.ts';
 import { browserPdf } from './pdf.ts';
 import { keep, loadSaved } from './store.ts';
 
@@ -46,7 +47,7 @@ export async function startDemo(llm: () => LlmProvider | null, report: Report): 
   const ctx: AppContext = {
     mode: 'demo', demoData: true, mart, sys, now, today: () => day, newId,
     llm: () => (getSetting(sys, 'llm', { enabled: true }).enabled ? llm() : null),
-    ocr: null, pdf: browserPdf(),
+    ocr: browserOcr(), pdf: browserPdf(), fitImage,
     query: async (sql, o) => { await pause(); try { return runUserSql(mart, sql, { ...o, maxCost: 2e7 }); } catch (e) { throw new GuardError(explainSqlError(e)); } },
     detect: (opts) => alone(() => runDetection({ mart, sys, now, today: () => day, newId, pause }, opts)),
     seal, unseal: (s) => decodeURIComponent(s.slice(5)),

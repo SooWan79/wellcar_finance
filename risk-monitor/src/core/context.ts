@@ -19,6 +19,8 @@ export interface OcrProvider {
   label: string;
   /** 이미지에서 글자를 읽는다. confidence는 0~100 */
   read(image: Uint8Array, mime: string): Promise<{ text: string; confidence: number }>;
+  /** 처음 쓸 때 도구를 내려받아야 해서 오래 걸리는지 */
+  cold?(): boolean;
 }
 
 export interface PdfProvider {
@@ -53,6 +55,8 @@ export interface AppContext {
   newId(prefix: string): string;
   llm(): LlmProvider | null;
   ocr: OcrProvider | null;
+  /** 큰 사진을 글자 읽기에 알맞은 크기(READ_SIDE)로 줄인다. 휴대폰 사진은 그대로 읽으면 느리고 오히려 더 틀린다 */
+  fitImage?(image: Uint8Array, mime: string): Promise<{ mime: string; data: Uint8Array }>;
   pdf: PdfProvider | null;
   /** 사용자나 AI가 쓴 SQL을 읽기 전용으로 격리해 실행한다. 반드시 sqlguard를 거친다 */
   query(sql: string, opts: QueryOptions): Promise<ResultSet>;

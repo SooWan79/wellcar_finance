@@ -43,7 +43,7 @@ export default {
       await dialog(ui).getByText('홀딩스', { exact: true }).click();
       await dialog(ui).locator('[role=switch]').click();
       // 데모 파일에는 비밀번호가 없다
-      if (ui.base.startsWith('http')) {
+      if (ui.live) {
         await dialog(ui).locator('button:has-text("새로 정하기")').click();
         await field(ui, '새 비밀번호').fill(login);
         await dialog(ui).locator('button:has-text("비밀번호 저장")').click();

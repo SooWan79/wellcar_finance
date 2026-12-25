@@ -251,6 +251,9 @@ function fallback(kind: DocKind, lines: Line[], out: Extracted, base: number): v
     // '합계'를 못 읽었으면 공급가액과 세액으로 채운다
     const [s, v] = [out.values.supply, out.values.vat];
     if (typeof s === 'number' && typeof v === 'number') set('total', s + v, base - 20);
+    // 사진에서 '23,727원'이 '23 7072'처럼 갈라지면 앞 조각만 읽힌다. 합계에 견줘 너무 작고 같은 줄에 숫자가 또 있으면 비워 둔다
+    const t = out.values.total;
+    if (typeof t === 'number' && typeof v === 'number' && v > 0 && v < t * 0.01 && lines.some((l) => /부\s?가\s?세|세\s?액|vat|tax/.test(l.low) && numbersIn(l.raw).length > 1)) { delete out.values.vat; delete out.confidence.vat; delete out.alts.vat; }
   }
 }
 

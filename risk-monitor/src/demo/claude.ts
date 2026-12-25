@@ -31,7 +31,7 @@ export async function connectSample(host: ClaudeHost | undefined): Promise<(() =
   const fail = (e: unknown): LlmError => {
     if (e instanceof LlmError) return e;
     const code = (e as { code?: string } | null)?.code ?? '';
-    if (GONE.includes(code)) { gone = true; return new LlmError('unavailable', 'Claude 사용이 허용되지 않아 내장 분석 엔진으로 답합니다.'); }
+    if (GONE.includes(code)) { gone = true; return new LlmError('unavailable', 'Claude 사용이 허용되지 않아 내장 분석 엔진이 대신합니다.'); }
     // 사진이나 도구만 못 쓰는 화면에서는 글로 묻는 일은 계속 할 수 있다
     if (code === 'images_unavailable' || code === 'tools_unavailable') return new LlmError('unavailable', '이 화면에서는 Claude에게 이 일을 맡길 수 없습니다.');
     if (code === 'cancelled') return new LlmError('cancelled', '중단했습니다.');

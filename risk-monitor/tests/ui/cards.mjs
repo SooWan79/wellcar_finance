@@ -2,7 +2,7 @@
 const num = (s) => Number((/([\d,]+)건/.exec(s) ?? [])[1]?.replace(/,/g, '') ?? NaN);
 const api = (ui, path) => ui.page.evaluate(async (p) => (await fetch(p)).json().catch(() => null), path);
 /** 데모 파일에는 서버가 없어 숫자 대조를 건너뛴다 */
-const served = (ui) => ui.base.startsWith('http');
+const served = (ui) => ui.live;
 
 export default {
   name: '법인카드', user: 'risk',

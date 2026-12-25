@@ -1,7 +1,7 @@
 // 증빙 대사 점검: 올리고, 고치고, 거래를 고르고, 확인하고, 지운 뒤 API가 준 값과 화면이 같은지 본다.
 import { statSync } from 'node:fs';
 
-const live = (ui) => ui.base.startsWith('http');
+const live = (ui) => ui.live;
 const get = (ui, path) => ui.page.evaluate(async (p) => (await fetch(p)).json(), path);
 const STATUS = ['불일치', '원장 없음', '실패', '일치', '확인 완료'];
 const idOf = async (ui) => decodeURIComponent((await ui.hash).slice(5));

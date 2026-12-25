@@ -1,10 +1,10 @@
 // PDF 읽기(데모 링크). pdf.js는 PDF를 올릴 때만 공개 CDN에서 받아 온다.
 import { badRequest } from '../core/context.ts';
 import type { PdfProvider } from '../core/context.ts';
+import { READ_SIDE } from '../core/docs/files.ts';
 import { linesOf, pdfProblem } from '../core/docs/pdftext.ts';
 
 const BASE = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@6.5.438';
-const LONG_SIDE = 1800;
 type PdfJs = typeof import('pdfjs-dist');
 
 let loading: Promise<PdfJs> | null = null;
@@ -39,7 +39,7 @@ export function browserPdf(): PdfProvider {
         for (let n = 1; n <= Math.min(maxPages, doc.numPages); n += 1) {
           const page = await doc.getPage(n);
           const one = page.getViewport({ scale: 1 });
-          const viewport = page.getViewport({ scale: LONG_SIDE / Math.max(one.width, one.height) });
+          const viewport = page.getViewport({ scale: READ_SIDE / Math.max(one.width, one.height) });
           const canvas = document.createElement('canvas');
           canvas.width = Math.ceil(viewport.width); canvas.height = Math.ceil(viewport.height);
           const g = canvas.getContext('2d') as CanvasRenderingContext2D;

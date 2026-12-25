@@ -32,7 +32,9 @@
 .bd-src { display: grid; } .bd-src li { display: flex; gap: 12px; align-items: flex-start; padding: 9px 0; border-top: 1px solid var(--line); } .bd-src li:first-child { border-top: 0; padding-top: 0; } .bd-src .health { width: 58px; flex: none; } .bd-src li > span:last-child { display: grid; min-width: 0; } .bd-src strong { font-weight: 500; }
 .bd .sheet-head .acts a { font-size: 13px; padding-top: 2px; white-space: nowrap; }
 
-@media (max-width: 1240px) { .bd-lead { grid-template-columns: minmax(0, 1fr) 312px; gap: 20px 28px; } .bd-heat table { min-width: 600px; } .bd-heat thead td { width: 112px; } .bd-find h1 { font-size: 27px; } .bd-main { grid-template-columns: minmax(0, 1fr) 300px; } }
+/* 메뉴가 옆에 있는 폭에서도 마지막 '전체' 열까지 한눈에 들어오게 한다 */
+@media (min-width: 1081px) and (max-width: 1180px) { .bd .bd-main { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 1240px) { .bd-lead { grid-template-columns: minmax(0, 1fr) 312px; gap: 20px 28px; } .bd-heat table { min-width: 550px; } .bd-heat thead td { width: 104px; } .bd-find h1 { font-size: 27px; } .bd-main { grid-template-columns: minmax(0, 1fr) 300px; } }
 @media (max-width: 1000px) { .bd-main, .bd-lead { grid-template-columns: minmax(0, 1fr); } .bd-todo { order: -1; } }
 @media (max-width: 760px) {
   .bd-lead { padding: 20px 18px; } .bd-find h1 { font-size: 24px; line-height: 1.42; } .bd-find p { font-size: 14px; margin-bottom: 14px; } .bd-find .btn { width: 100%; } .bd-main { gap: 10px; }

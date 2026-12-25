@@ -1,6 +1,6 @@
 // 내 대시보드 점검: 만들기, 이름 붙이기, 고치기(순서, 크기, 더하기, 빼기, 공유), 취소, 복사, 틀린 위젯, 권한
 const api = (ui, path, init) => ui.page.evaluate(async ([p, i]) => { const r = await fetch(p, { ...i, headers: { 'x-requested-with': 'risk-monitor', 'content-type': 'application/json' } }); return r.ok ? r.json() : { status: r.status }; }, [path, init]);
-const live = (ui) => ui.base.startsWith('http');
+const live = (ui) => ui.live;
 const idOf = async (ui) => (await ui.hash).slice(8).split('?')[0];
 const titles = (ui) => ui.$('.bo-w header h2').allInnerTexts();
 const drafts = (ui) => ui.$('.bo-tools > input').evaluateAll((l) => l.map((x) => x.value));

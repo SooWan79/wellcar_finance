@@ -40,6 +40,15 @@ test('글자를 잘못 읽은 자리는 틀린 값 대신 비우거나 확신을
   assert.deepEqual(r.lines.map((l) => l.amount), [20000]);
 });
 
+test('사진에서 쉼표를 놓쳐 갈라진 금액은 잇거나 비운다', () => {
+  const vat = (line: string) => extractText(`영수증\n상호   가온한식당\n거래일시   2026-12-18 19:42\n${line}\n합계      261,000원`, null, 80).values.vat;
+  assert.equal(vat('부가세     23 727원'), 23727);
+  assert.equal(vat('부가세     23.727원'), 23727);
+  assert.equal(vat('부가세     23 7072]'), undefined);
+  // 면세품과 함께 산 봉투값처럼 정말 작은 세액은 그대로 둔다
+  assert.equal(vat('부가세     9원'), 9);
+});
+
 test('제목만 보고도 종류를 안다', () => {
   for (const [t, k] of [['전자세금계산서', 'tax_invoice'], ['간이영수증', 'receipt'], ['간 이 영 수 증', 'receipt'], ['거래명세표', 'statement'], ['하도급계약서', 'contract'], ['통장사본', 'bankbook'], ['COMMERCIAL INVOICE', 'invoice'], ['HÓA ĐƠN BÁN LẺ', 'receipt'], ['BILL OF LADING', 'bl'], ['회의록', 'unknown']]) assert.equal(extractText(t).kind, k, t);
 });

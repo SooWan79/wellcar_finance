@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs';
 
 const MINE = { wide: ['KR20', '케미칼', '백승아'], phone: ['KR50', '제약', '차은석'], dark: ['KR60', '로지스', '노유진'] };
-const live = (ui) => ui.base.startsWith('http');
+const live = (ui) => ui.live;
 const get = (ui, path) => ui.page.evaluate(async (p) => (await fetch(p)).json(), path);
 const send = (ui, method, path, body) => ui.page.evaluate(async ([m, p, b]) => { const r = await fetch(p, { method: m, headers: { 'content-type': 'application/json', 'x-requested-with': 'risk-monitor' }, body: b && JSON.stringify(b) }); return r.status; }, [method, path, body]);
 const row = (ui) => (ui.phone ? '.pl-list .cards > li' : '.pl-list tbody tr');

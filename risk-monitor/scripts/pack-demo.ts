@@ -1,6 +1,8 @@
-// 데모 빌드 결과를 파일 하나로 묶는다. 링크로 게시할 수도 있고, 받아서 두 번 눌러 열어도 된다.
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+// 데모 빌드 결과를 index.html 하나로 묶는다. 받아서 두 번 눌러 열어도 된다.
+// 링크로 게시할 때는 ocr 폴더도 함께 올린다. 사진에서 글자를 읽는 도구이고, 없으면 공개 CDN에서 받는다.
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { dirname, join } from 'node:path';
 
 const root = join(import.meta.dirname, '..');
 const from = join(root, 'dist/demo-build');
@@ -15,8 +17,14 @@ if (!script || /(?:src|href)="\/assets\//.test(html)) throw new Error('묶지 �
 // 첫 화면이 먼저 그려지도록 스크립트는 맨 끝에 둔다
 html = html.replace('</body>', () => `<script type="module">${script}</script>\n</body>`);
 
-mkdirSync(join(root, 'dist/demo'), { recursive: true });
+mkdirSync(join(root, 'dist/demo/ocr'), { recursive: true });
 writeFileSync(join(root, 'dist/demo/index.html'), html);
 const mb = Buffer.byteLength(html) / 1024 / 1024;
 console.log(`dist/demo/index.html ${mb.toFixed(2)}MB`);
 if (mb > 15.5) throw new Error('게시할 수 있는 크기(16MB)를 넘을 수 있습니다.');
+
+// 이름은 src/demo/ocr.ts와 같아야 한다
+const inPackage = (pkg: string, file: string): string => join(dirname(createRequire(import.meta.url).resolve(`${pkg}/package.json`)), file);
+copyFileSync(inPackage('tesseract.js-core', 'tesseract-core-simd-lstm.wasm.js'), join(root, 'dist/demo/ocr/core.js'));
+copyFileSync(inPackage('tesseract.js', 'dist/worker.min.js'), join(root, 'dist/demo/ocr/worker.js'));
+for (const l of ['kor', 'eng']) writeFileSync(join(root, `dist/demo/ocr/${l}.txt`), readFileSync(inPackage(`@tesseract.js-data/${l}`, `4.0.0_best_int/${l}.traineddata.gz`)).toString('base64'));

@@ -1,6 +1,6 @@
 // 리스크 알림 점검. 세 폭이 함께 돌아도 부딪히지 않게 폭마다 다른 회사를 보고, 고칠 알림은 직접 등록해 쓴다.
 const HOME = { wide: ['KR20', '케미칼'], phone: ['KR50', '제약'], dark: ['KR60', '로지스'] };
-const http = (ui) => ui.base.startsWith('http');
+const http = (ui) => ui.live;
 const get = (ui, path) => (http(ui) ? ui.page.evaluate(async (p) => (await fetch(p)).json(), path) : null);
 const post = (ui, path, body) => ui.page.evaluate(async ([p, b]) => { const r = await fetch(p, { method: 'POST', headers: { 'content-type': 'application/json', 'x-requested-with': 'risk-monitor' }, body: JSON.stringify(b) }); return { status: r.status, ...(await r.json()) }; }, [path, body]);
 const make = async (ui, entity, title, more = {}) => (await post(ui, '/api/alerts', { entity_code: entity, process: 'P2P', severity: 3, title, summary: '점검하려고 만든 알림입니다.', amount_krw: 12_000_000, party: '시험 거래처', ...more })).alert.alert_id;

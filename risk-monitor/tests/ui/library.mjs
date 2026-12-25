@@ -1,6 +1,6 @@
 // 리스크 라이브러리 점검. 세 폭이 함께 돌아도 부딪히지 않게 폭마다 다른 회사를 고친다.
 const TARGET = { wide: ['KR20', '케미칼'], phone: ['KR50', '제약'], dark: ['KR60', '로지스'] };
-const get = (ui, path) => (ui.base.startsWith('http') ? ui.page.evaluate(async (p) => (await fetch(p)).json(), path) : null);
+const get = (ui, path) => (ui.live ? ui.page.evaluate(async (p) => (await fetch(p)).json(), path) : null);
 const send = (ui, method, path, body) => ui.page.evaluate(async ([m, p, b]) => (await fetch(p, { method: m, headers: { 'content-type': 'application/json', 'x-requested-with': 'risk-monitor' }, body: b && JSON.stringify(b) })).status, [method, path, body]);
 const found = async (ui) => Number(/([\d,]+)개/.exec(await ui.text('.lb-list h2'))[1].replace(/,/g, ''));
 const row = (ui) => (ui.phone ? '.lb-list .cards > li' : '.lb-list tbody tr');

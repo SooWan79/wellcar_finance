@@ -25,6 +25,7 @@ import { makeClock } from './clock.ts';
 import { loadConfig } from './config.ts';
 import { hashPassword, loadKey, readableCode, sealer, verifyPassword } from './crypto.ts';
 import { nodeDrivers } from './drivers/index.ts';
+import { fitImage } from './image.ts';
 import { tesseractOcr } from './ocr.ts';
 import { nodePdf } from './pdf.ts';
 import { startScheduler } from './scheduler.ts';
@@ -51,7 +52,7 @@ const clock = { now: () => makeClock(demoDay).now(), today: () => makeClock(demo
 const ctx: AppContext = {
   mode: 'server', demoData: cfg.demo, mart, sys, now: clock.now, today: clock.today, newId,
   llm: () => (claude && getSetting(sys, 'llm', { enabled: true }).enabled ? claude : null),
-  ocr: tesseractOcr(cfg.dataDir), pdf: nodePdf(),
+  ocr: tesseractOcr(cfg.dataDir), pdf: nodePdf(), fitImage,
   query: (sql, o) => queries.run(sql, o),
   async detect({ onEvent, ...opts }) {
     const summary = await detects.run({ opts, frozenDay: demoDay }, onEvent);

@@ -15,7 +15,7 @@ export const launch = () => chromium.launch();
 
 export class Ui {
   constructor(page, { base, view, shots }) {
-    this.page = page; this.base = base; this.view = view; this.phone = view === 'phone'; this.shots = shots; this.errors = [];
+    this.page = page; this.base = base; /** 서버가 있는지. 데모 파일(.html)이면 없다 */ this.live = /^https?:/.test(base) && !/\.html$/.test(base); this.view = view; this.phone = view === 'phone'; this.shots = shots; this.errors = [];
     page.on('console', (m) => { if (m.type() === 'error' && !/status of 4\d\d/.test(m.text())) this.errors.push(`콘솔 오류: ${m.text().slice(0, 300)}`); });
     page.on('pageerror', (e) => this.errors.push(`스크립트 오류: ${e.message}`.slice(0, 300)));
     page.on('response', (r) => { if (r.status() >= 500) this.errors.push(`서버 오류 ${r.status()}: ${r.url()}`); });
@@ -23,7 +23,7 @@ export class Ui {
 
   /** 고른 사용자로 들어간다. 데모 파일에는 서버가 없어 페이지 안의 API를 부르고, 자료가 저장될 때까지 기다렸다가 새로 고친다 */
   async start(user = 'risk') {
-    if (!this.base.startsWith('http')) {
+    if (!this.live) {
       await this.page.addInitScript((u) => {
         if (!sessionStorage.getItem('rm-demo-user')) sessionStorage.setItem('rm-demo-user', u);
         const real = window.fetch.bind(window);
@@ -33,7 +33,7 @@ export class Ui {
       this.page.reload = async (o) => { await this.page.waitForTimeout(3600); return reload(o); };
     }
     await this.page.goto(this.base);
-    if (this.base.startsWith('http')) {
+    if (this.live) {
       const ok = await this.page.evaluate(async (u) => (await fetch('/api/demo/user', { method: 'POST', headers: { 'content-type': 'application/json', 'x-requested-with': 'risk-monitor' }, body: JSON.stringify({ userId: u }) }).catch(() => ({ ok: false }))).ok, user);
       if (ok) await this.page.reload();
     }
