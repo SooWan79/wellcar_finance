@@ -26,8 +26,10 @@ export const pairColumns = (p: LinePair): string[] => [...new Set([...p.entry, p
 
 /** 묶을 때 정해진 열에만 넣을 수 있는 이름. 줄마다 다른 원천 열을 넣으면 전표의 번호와 금액이 어긋난다 */
 const MADE: Record<string, string> = { je_no: PAIR_NO, amount_krw: PAIR_AMOUNT, account_debit: DEBIT, account_credit: CREDIT };
-/** 이 열에 넣을 수 있는 이름인지 */
-export const canHold = (m: TableMapping, column: string, name: string): boolean => (m.pair && MADE[column] ? name.startsWith(MADE[column]) : !isPaired(name));
+/** 이 열에 넣을 수 있는 이름인지. 정리일처럼 한쪽 줄의 값을 콕 집어 넣는 열도 있다 */
+export const canHold = (m: TableMapping, column: string, name: string): boolean => (!m.pair ? !isPaired(name) : MADE[column] ? name.startsWith(MADE[column]) : lineColumn(name) != null);
+/** 고르는 목록에 보일 이름인지. 묶을 때 정해지는 열이 아니면 원천의 열 이름만 보여 목록이 길어지지 않게 한다 */
+export const offers = (m: TableMapping, column: string, name: string): boolean => canHold(m, column, name) && (!!MADE[column] || !isPaired(name));
 
 /** 차대 구분에 적는 값. 앞이 차변, 뒤가 대변이다 */
 const SIDES: [string, string][] = [['S', 'H'], ['D', 'C'], ['DR', 'CR'], ['차변', '대변'], ['차', '대'], ['1', '2'], ['3', '4'], ['Debit', 'Credit'], ['debit', 'credit']];

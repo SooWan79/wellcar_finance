@@ -9,6 +9,7 @@ import type { SqlValue } from '../src/core/db/types.ts';
 import { openSample } from '../src/core/connect/sample.ts';
 import { automap } from '../src/core/connect/automap.ts';
 import { syncAll } from '../src/core/connect/sync.ts';
+import { checkMapping } from '../src/core/services/connectors.ts';
 import type { SyncOutput } from '../src/core/connect/sync.ts';
 import { addDays } from '../src/core/time.ts';
 
@@ -60,6 +61,8 @@ async function collect(f: Fixture, entity: string): Promise<{ out: SyncOutput; m
   const e = f.mart.get<{ entity_code: string; currency: string; timezone: string; country: string; erp_system: string; parent_code: string | null }>('SELECT * FROM entities WHERE entity_code = :entity', { entity })!;
   const source = openSample(f.mart, e);
   const mappings = await automap(source, { entity: e });
+  // 저절로 맞춘 것은 고치지 않고도 저장할 수 있어야 한다
+  mappings.forEach(checkMapping);
   const out = await syncAll({ mart: f.mart, runId: 'R1', entity: e, source, mappings, watermarks: new Map(), today: TODAY, send: () => {} });
   const want = SOURCE_TABLES.filter((t) => t.name !== 'holidays' && (hasEntity(t) || entity === 'HQ01')).map((t) => t.name);
   return { out, missing: want.filter((t) => !mappings.some((m) => m.target === t)), origins: Object.fromEntries(mappings.map((m) => [m.target, m.origin!])) };

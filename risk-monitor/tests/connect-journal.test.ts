@@ -6,10 +6,12 @@ import type { Fixture } from './helpers/fixture.ts';
 import { testApp } from './helpers/app.ts';
 import { automap } from '../src/core/connect/automap.ts';
 import { readFiles } from '../src/core/connect/files.ts';
+import { pairOff, pairUp, pairedAmount } from '../src/core/connect/lines.ts';
 import { memorySource, sampleOf } from '../src/core/connect/memory.ts';
 import type { MemoryTable } from '../src/core/connect/memory.ts';
 import { syncAll } from '../src/core/connect/sync.ts';
 import type { SourceRow, TableMapping } from '../src/core/connect/types.ts';
+import { checkMapping } from '../src/core/services/connectors.ts';
 
 const KR = { entity_code: 'KR10', currency: 'KRW', timezone: 'Asia/Seoul', country: 'KR' };
 type Row = Record<string, string | number | null>;
@@ -167,6 +169,30 @@ test('새것만 받을 때 고쳐진 전표는 앞에 넣은 짝을 지우고 �
   // 다시 한 줄짜리로 고쳐지면 짝도 하나로 돌아온다
   const z = await load(f, db({ GL_SLIP: first }), { mappings });
   assert.deepEqual([z.debit, z.credit, z.rows.length], [{ 811: 50, 830: 100 }, { 103: 50, 253: 100 }, 2]);
+});
+
+test('이름을 알아볼 수 없는 표도 넣을 곳을 고르면 비슷한 열을 이어 주고, 묶는 것과 푸는 것은 서로 되돌린다', async () => {
+  const f = fixture();
+  const cols = (m: TableMapping) => Object.fromEntries(Object.entries(m.columns).map(([k, x]) => [k, x.from?.join('+')]));
+  const book = db({ 장부: [{ 일자: '2026-12-19', 번호: 'A1', 과목: '830', 구분값: '가', 금액란: 5000, 내용: '연말 정리' }, { 일자: '2026-12-19', 번호: 'A1', 과목: '253', 구분값: '나', 금액란: 5000, 내용: '연말 정리' }] });
+  const find = (tables: MemoryTable[], to?: string) => automap(memorySource({ version: '시험', tables: async () => tables }), { entity: KR, only: ['장부'], to });
+  assert.deepEqual(await find(book), []);
+  const [m] = await find(book, 'journal_entries');
+  assert.deepEqual(cols(m), { je_no: '번호', posting_date: '일자', description: '내용' });
+  // 번호 열이 없어도 찾은 열만 이어 준다
+  const [loose] = await find(db({ 장부: [{ 일자: '2026-12-19', 내용: '연말 정리' }] }), 'journal_entries');
+  assert.deepEqual(cols(loose), { posting_date: '일자', description: '내용' });
+  // 화면에서 사람이 고른 대로 묶는다
+  const paired = pairUp(m, { entry: ['번호'], debit: '금액란', credit: '금액란', side: { column: '구분값', debit: '가', credit: '나' } }, ['과목', '과목'], pairedAmount({ name: '금액란' }, 'KRW'));
+  checkMapping(paired);
+  const { rows } = await load(f, book, { mappings: [paired] });
+  assert.deepEqual(rows, [{ no: 'A1', date: '2026-12-19', d: '830', c: '253', n: 5000, t: '연말 정리' }]);
+  assert.deepEqual(cols(pairOff(paired)), cols(m));
+  // 묶을 때 정해진 열이 아닌 것을 전표번호나 금액에 넣으면 저장하지 않는다
+  for (const [column, from] of [['je_no', '번호'], ['amount_krw', '금액란'], ['account_credit', '차변.과목'], ['description', '짝.금액']]) assert.throws(() => checkMapping({ ...paired, columns: { ...paired.columns, [column]: { from: [from] } } }), /넣을 수 없습니다/, column);
+  checkMapping({ ...paired, columns: { ...paired.columns, cleared_date: { from: ['차변.일자'], transform: 'date' } } });
+  assert.equal(pairedAmount({ name: '금액란' }, 'VND').transform, 'fx_krw');
+  assert.equal(pairedAmount({ name: '금액(천원)' }, 'KRW').factor, 1000);
 });
 
 test('분개장 파일을 올려 저장하고 탐지하고 질문한다', async () => {

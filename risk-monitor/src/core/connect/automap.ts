@@ -18,6 +18,8 @@ export interface AutomapOptions {
   company?: string;
   /** 이 원천 표만 본다 */
   only?: string[];
+  /** 사람이 고른 넣을 곳. 표 이름이 낯설고 빠진 열이 있어도 비슷한 열을 이어 준다 */
+  to?: string;
 }
 
 interface Loaded extends SourceTable { columns: SourceColumn[] }
@@ -91,6 +93,7 @@ export async function automap(source: SourceConnection, o: AutomapOptions): Prom
     const more = [...loaded.values()].filter((t) => !used.has(t.name) && heads(t) === heads(main)).map((t) => t.name).sort();
     if (more.length) { m.more = more; for (const n of more) used.add(n); }
   }
+  if (o.to && !out.has(o.to) && tables.length === 1) out.set(o.to, byName(TABLE[o.to], await load(tables[0]), o, true)!);
   await readLines(source, out, all, load, used, o);
   for (const m of out.values()) if (m.origin === BY_NAME) await tune(source, m, loaded);
   evenZeros(out, loaded);
@@ -328,7 +331,7 @@ async function numbering(source: SourceConnection, m: TableMapping, x: Lines): P
 /** 차변과 대변이 줄로 나뉜 전표를 묶어 읽게 한다. 날짜와 작성자가 전표 머리에 따로 있으면 줄을 주 표로 삼고 머리를 붙인다 */
 async function readLines(source: SourceConnection, out: Map<string, TableMapping>, tables: SourceTable[], load: (t: SourceTable) => Promise<Loaded>, used: Set<string>, o: AutomapOptions): Promise<void> {
   const main = out.get('journal_entries');
-  if (main?.origin !== BY_NAME) return;
+  if (main?.origin !== BY_NAME || !main.columns.je_no) return;
   const def = TABLE.journal_entries;
   const own = await load(tables.find((x) => x.name === main.source)!);
   const mine = linesIn(own.columns);
@@ -445,7 +448,8 @@ function evenZeros(out: Map<string, TableMapping>, loaded: Map<string, Loaded>):
 
 const TRANSFORM: Record<ColumnDef['type'], ColumnMapping['transform']> = { text: 'trim', date: 'date', datetime: 'datetime', month: 'month', flag: 'flag', int: 'int', num: 'number', pct: 'number', krw: 'number' };
 
-function byName(def: TableDef, t: Loaded, o: AutomapOptions): TableMapping | null {
+/** loose면 번호 열을 찾지 못해도 찾은 열만 이어 돌려준다 */
+function byName(def: TableDef, t: Loaded, o: AutomapOptions, loose = false): TableMapping | null {
   const pairs: { c: ColumnDef; s: SourceColumn; score: number }[] = [];
   for (const c of def.columns) {
     if (c.name === 'entity_code') continue;
@@ -466,7 +470,7 @@ function byName(def: TableDef, t: Loaded, o: AutomapOptions): TableMapping | nul
   }
   money(def, t, columns, o.entity.currency);
   addKrw(def, columns);
-  if (def.key.some((k) => k !== 'entity_code' && !columns[k])) return null;
+  if (!loose && def.key.some((k) => k !== 'entity_code' && !columns[k])) return null;
 
   return finish(def, ofCompany({
     target: def.name, source: t.name,

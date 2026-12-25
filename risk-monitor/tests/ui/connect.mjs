@@ -11,6 +11,8 @@ const VENDORS = '거래처코드,거래처명,사업자번호,은행,계좌번�
 
 const staff = (n, p = 'T') => `사번,성명,재직구분\n${Array.from({ length: n }, (_, i) => `${p}${i},사원${i},${i % 50 ? 1 : 9}`).join('\n')}\n`;
 const csv = (name, text) => ({ name, mimeType: 'text/csv', buffer: Buffer.from(text) });
+/** 차변과 대변이 줄로 나뉜 전표 둘. 열 이름으로는 분개장인지 알 수 없다 */
+const lines = (p) => `일자,번호,과목,구분값,금액란,내용\n${[['1', '811', '가', 3000000], ['1', '817', '가', 200000], ['1', '103', '나', 3200000], ['2', '830', '가', 50000], ['2', '101', '나', 50000]].map(([no, code, side, won]) => `2026-12-01,${p}-${no},${code},${side},${won},시험 전표`).join('\n')}\n`;
 
 export default {
   name: '데이터 연결', user: 'admin',
@@ -131,6 +133,44 @@ export default {
       await ui.shot('connect-columns');
       await ui.click('dialog[open] button:has-text("다 봤습니다")');
       ui.ok(!(await ui.hash).includes('table='), '창이 닫히지 않았습니다');
+      await clean(ui);
+      await ui.goto('#connect');
+    }],
+    ['이름이 낯선 분개장을 골라 넣고, 차변 줄과 대변 줄을 전표로 묶는다', async (ui) => {
+      const { id } = await call(ui, 'POST', '/api/connectors/upload', { entity_code: 'IN14', name: made(ui), files: [{ name: '장부.csv', data: Buffer.from(lines(ui.view)).toString('base64') }] });
+      await ui.goto(`#connect-${id}?view=map&first=1`);
+      await ui.click('main button:has-text("이어 주기")');
+      await dialog(ui).locator('select').first().selectOption('journal_entries');
+      await dialog(ui).locator('button:has-text("열 맞추기")').click();
+      await dialog(ui).locator('.cn-col').first().waitFor();
+      ui.ok(await dialog(ui).locator('select[aria-label^="전기일에"]').inputValue() === '일자', '이름이 비슷한 열을 먼저 잇지 않았습니다');
+      await dialog(ui).getByText('받는 방식과 함께 읽는 표').click();
+      await dialog(ui).locator('button:has-text("차변 줄과 대변 줄 묶기")').click();
+      const go = dialog(ui).locator('button:has-text("묶어 읽기")');
+      ui.ok(await go.isDisabled(), '고를 것이 남았는데 묶을 수 있습니다');
+      ui.ok(await field(ui, '전표번호가 적힌 열').inputValue() === '번호' && await field(ui, '대변 계정이 적힌 열').inputValue() === '과목', '이어 둔 열이 채워져 있지 않습니다');
+      await field(ui, '차변 금액이 적힌 열').selectOption('금액란');
+      ui.ok(await field(ui, '대변 금액이 적힌 열').inputValue() === '금액란', '금액 열 하나를 고르면 양쪽에 채워지지 않습니다');
+      await dialog(ui).locator('.field:has-text("차변인지 대변인지 적힌 열") select').selectOption('구분값');
+      await field(ui, '차변을 뜻하는 값').fill('가'); await field(ui, '대변을 뜻하는 값').fill('가');
+      ui.ok(await go.isDisabled() && (await dialog(ui).innerText()).includes('두 값이 같으면 가를 수 없습니다'), '두 값이 같은 것을 알리지 않습니다');
+      await field(ui, '대변을 뜻하는 값').fill('나');
+      await ui.shot('connect-pair');
+      await go.click();
+      ui.ok((await dialog(ui).innerText()).includes("'가'이면 차변, '나'이면 대변"), '어떻게 묶는지 보이지 않습니다');
+      ui.ok(await dialog(ui).locator('select[aria-label^="차변 계정에"]').inputValue() === '차변.과목', '차변 계정이 차변 줄의 열로 바뀌지 않았습니다');
+      await dialog(ui).getByText('미리 보기', { exact: true }).click();
+      await dialog(ui).locator('table').waitFor();
+      const t = await dialog(ui).locator('table').innerText();
+      ui.ok(t.includes(`${ui.view}-1[2]`) && t.includes(`${ui.view}-2`) && !t.includes(`${ui.view}-2[`), `전표로 묶이지 않았습니다: ${t.replace(/\s+/g, ' ').slice(0, 300)}`);
+      await ui.shot('connect-pair-look');
+      await ui.click('dialog[open] button:has-text("다 봤습니다")');
+      await ui.click('main button:has-text("저장하고 첫 수집")');
+      await ui.page.waitForFunction(() => /행을 받았습니다|받지 못하고/.test(document.querySelector('main').innerText) && !document.querySelector('.cn-flow'), undefined, { timeout: 60_000 });
+      await ui.settle();
+      const run = (await call(ui, 'GET', `/api/connectors/${id}`)).runs[0];
+      ui.ok(run.checks.some((c) => c.detail.includes('분개장 5줄을 전표 2건으로 묶었습니다')) && !run.error, `수집 결과가 다릅니다: ${JSON.stringify(run)}`);
+      await ui.shot('connect-pair-done');
       await clean(ui);
       await ui.goto('#connect');
     }],

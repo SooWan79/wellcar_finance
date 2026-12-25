@@ -340,7 +340,7 @@ const companyOf = (c: ConnectorRow): string | undefined => { const v = (JSON.par
 
 export const sourceTables = (ctx: AppContext, c: ConnectorRow): Promise<SourceTable[]> => withSource(ctx, c, async (s) => (await s.tables()).slice(0, MAX_TABLES));
 export const sourceColumns = (ctx: AppContext, c: ConnectorRow, table: string): Promise<SourceColumn[]> => withSource(ctx, c, (s) => s.columns(table));
-export const suggestMappings = (ctx: AppContext, c: ConnectorRow, only?: string[]): Promise<TableMapping[]> => withSource(ctx, c, (s) => automap(s, { entity: entityOf(ctx, c.entity_code), company: companyOf(c), only }));
+export const suggestMappings = (ctx: AppContext, c: ConnectorRow, only?: string[], to?: string): Promise<TableMapping[]> => withSource(ctx, c, (s) => automap(s, { entity: entityOf(ctx, c.entity_code), company: companyOf(c), only, to }));
 
 /** 수집하기 전에 매핑이 말이 되는지 본다 */
 export function checkMapping(m: TableMapping): void {

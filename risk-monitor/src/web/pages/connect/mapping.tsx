@@ -1,7 +1,6 @@
 // 표 맞추기. 자동으로 맞춘 결과를 보고 고칠 곳만 고친다. 저장하기 전에는 아무것도 바뀌지 않는다.
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { ConnectorDetail, MapReview, SourceColumn, SourceTable, TableMapping } from '../../../core/api/contract.ts';
-import { ofCompany } from '../../../core/connect/aliases.ts';
+import type { ConnectorDetail, MapReview, SourceTable, TableMapping } from '../../../core/api/contract.ts';
 import { int, josa } from '../../../core/format.ts';
 import { api } from '../../lib/api.ts';
 import { go, href, patchQuery, useRoute } from '../../lib/router.ts';
@@ -43,14 +42,14 @@ function useReview(id: string, list: TableMapping[] | null, on: boolean): MapRev
   return seen;
 }
 
-function AddDialog({ id, company, used, first, from, onClose, onAdd }: { id: string; /** 연결 설정에 적은 이 법인의 회사 코드 */ company?: string; used: string[]; first: string; from?: string; onClose: () => void; onAdd: (m: TableMapping) => void }) {
+function AddDialog({ id, used, first, from, onClose, onAdd }: { id: string; used: string[]; first: string; from?: string; onClose: () => void; onAdd: (m: TableMapping) => void }) {
   const q = useApi<SourceTable[]>(`/api/connectors/${id}/tables`);
   const free = TARGETS.filter((t) => !used.includes(t.name));
   const [target, setTarget] = useState(first || free[0]?.name);
   const [source, setSource] = useState(from ?? '');
   const [add, busy] = useAction(async () => {
-    const found = await api.post<TableMapping[]>(`/api/connectors/${id}/automap`, { tables: [source] });
-    onAdd(found.find((m) => m.target === target) ?? ofCompany({ target, source, columns: {}, mode: 'replace', enabled: true, origin: '직접 지정' }, await api.get<SourceColumn[]>(`/api/connectors/${id}/columns?table=${encodeURIComponent(source)}`), company));
+    const found = await api.post<TableMapping[]>(`/api/connectors/${id}/automap`, { tables: [source], target });
+    onAdd(found.find((m) => m.target === target) ?? { target, source, columns: {}, mode: 'replace', enabled: true, origin: '직접 지정' });
   });
   return (
     <Dialog open onClose={onClose} busy={busy} title="받을 표 더하기" sub="원천 표를 고르면 이름이 비슷한 열을 먼저 이어 드립니다." foot={<><Btn onClick={onClose}>그만두기</Btn><Btn kind="primary" busy={busy} disabled={!source || !target} onClick={() => void add()}>열 맞추기</Btn></>}>
@@ -146,7 +145,7 @@ export function MapPage({ d }: { d: ConnectorDetail }) {
         {edit && list.length > 0 && rest.length > 0 && <Sheet className="cn-rest"><Fold title="받지 않는 표" count={rest.length}><p className="hint cn-gap">이 자료를 쓰는 지표는 자료가 들어올 때까지 쉬거나 다른 연결의 자료로 돕니다. 원천에 있으면 골라 이어 주세요.</p><div className="chips">{rest.map((t) => <button key={t.name} type="button" className="chip" onClick={() => setAdding({ target: t.name })}>{t.label}</button>)}</div></Fold></Sheet>}
       </div>
       {open && <ColumnDialog key={open.target} id={c.id} company={company} m={open} seen={seen} edit={edit} onChange={put} onDrop={() => { patchQuery({ table: null }); change(list.filter((x) => x.target !== open.target)); }} onClose={() => patchQuery({ table: null })} />}
-      {adding && <AddDialog id={c.id} company={company} first={adding.target} from={adding.source} used={list.map((m) => m.target)} onClose={() => setAdding(null)} onAdd={(m) => { put(m); setAdding(null); patchQuery({ table: m.target }); }} />}
+      {adding && <AddDialog id={c.id} first={adding.target} from={adding.source} used={list.map((m) => m.target)} onClose={() => setAdding(null)} onAdd={(m) => { put(m); setAdding(null); patchQuery({ table: m.target }); }} />}
     </>
   );
 }

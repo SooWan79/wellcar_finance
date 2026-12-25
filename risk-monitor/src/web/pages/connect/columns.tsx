@@ -4,7 +4,7 @@ import type { MapReview, Ref, ResultColumn, SourceColumn, SourceTable, TableMapp
 import type { ColumnDef, TableDef } from '../../../core/dict/tables.ts';
 import type { ColumnMapping, Lookup, TransformName } from '../../../core/connect/types.ts';
 import { companyColumn } from '../../../core/connect/aliases.ts';
-import { canHold, pairOff } from '../../../core/connect/lines.ts';
+import { isPaired, offers, pairOff } from '../../../core/connect/lines.ts';
 import { dec, int } from '../../../core/format.ts';
 import { api } from '../../lib/api.ts';
 import { messageOf, useApi } from '../../lib/store.ts';
@@ -117,9 +117,9 @@ function Row({ t, m, col, x, first, sources, seen, needs, edit, onChange }: RowP
     if (first?.from?.length === 1 && first.from[0] === v) return onChange(first);
     onChange({ from: [v], transform: single ? x!.transform : defaultTransform(col), ...(x?.codes && single ? { codes: x.codes } : {}) });
   };
-  const usable = sources.filter((s) => canHold(m, col.name, s.ref));
+  const usable = sources.filter((s) => offers(m, col.name, s.ref) || s.ref === first?.from?.[0]);
   const known = !single || usable.some((s) => s.ref === x!.from![0]);
-  const options: Option[] = [{ value: NONE, label: '넣지 않음' }, ...(rate ? [{ value: RATE, label: '환율로 원화 계산' }] : []), ...(keep ? [{ value: KEEP, label: sayMap(keep, sources) }] : []), { value: FIXED, label: '모든 행에 같은 값' }, ...(known ? [] : [{ value: x!.from![0], label: x!.from![0] }]), ...usable.map((s) => ({ value: s.ref, label: nameOf(sources, s.ref), group: s.table }))];
+  const options: Option[] = [{ value: NONE, label: '넣지 않음' }, ...(rate ? [{ value: RATE, label: '환율로 원화 계산' }] : []), ...(keep ? [{ value: KEEP, label: sayMap(keep, sources) }] : []), { value: FIXED, label: '모든 행에 같은 값' }, ...(known ? [] : [{ value: x!.from![0], label: nameOf(sources, x!.from![0]) }]), ...usable.map((s) => ({ value: s.ref, label: nameOf(sources, s.ref), group: s.table }))];
   const sample = x?.from?.map((f) => sources.find((s) => s.ref === f)?.sample?.slice(0, 2).join(', ')).filter(Boolean).join(' / ');
   const sure = x?.confidence;
   const unknown = unknownValues(t, col, x, seen);
@@ -135,7 +135,7 @@ function Row({ t, m, col, x, first, sources, seen, needs, edit, onChange }: RowP
       {undated && <p className="hint">날짜가 없으면 기간을 보는 지표가 이 자료를 보지 못합니다. 원천에 날짜가 있으면 골라 이어 주세요.</p>}
       {!has && needs && <p className="hint">비어 있으면 제대로 점검하지 못하는 지표: {refText(needs, 4)}</p>}
       {(x?.transform === 'code' || unknown.length > 0) && <Codes t={t} col={col} x={x!} seen={seen} edit={edit} onChange={onChange} />}
-      {edit && single && <Extra key={x!.transform} col={col} isKey={t.key.includes(col.name)} x={x!} sources={sources.filter((s) => canHold({ ...m, pair: undefined }, col.name, s.ref))} onChange={onChange} />}
+      {edit && single && <Extra key={x!.transform} col={col} isKey={t.key.includes(col.name)} x={x!} sources={sources.filter((s) => !isPaired(s.ref))} onChange={onChange} />}
     </li>
   );
 }

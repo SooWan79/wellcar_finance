@@ -7,6 +7,7 @@ import { can } from '../../auth/permissions.ts';
 import { badRequest, notFound } from '../../context.ts';
 import { CONNECTOR_KINDS } from '../../connect/kinds.ts';
 import { TRANSFORM_LABEL } from '../../connect/transform.ts';
+import { SOURCE_TABLES } from '../../dict/tables.ts';
 import type { ConnectorKind, TableMapping, TransformName } from '../../connect/types.ts';
 import * as S from '../../services/connectors.ts';
 
@@ -98,8 +99,8 @@ connectors.get('/:id/columns', allow('connector.sync'), async (c) => {
 
 connectors.post('/:id/automap', allow('connector.edit'), async (c) => {
   const r = target(c);
-  const b = await readBody(c, z.object({ tables: z.array(z.string()).max(1000).optional() }));
-  return c.json(await S.suggestMappings(c.get('ctx'), r, b.tables));
+  const b = await readBody(c, z.object({ tables: z.array(z.string()).max(1000).optional(), target: z.enum(SOURCE_TABLES.map((t) => t.name) as [string, ...string[]]).optional() }));
+  return c.json(await S.suggestMappings(c.get('ctx'), r, b.tables, b.target));
 });
 
 connectors.put('/:id/mappings', allow('connector.edit'), async (c) => {

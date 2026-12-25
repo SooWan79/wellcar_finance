@@ -24,7 +24,7 @@ export const marksOf = (m: TableMapping): string[] => [...(m.pair?.entry ?? []),
 
 /** 어떻게 묶는지를 문장으로 */
 export function pairSay(p: LinePair, name: (ref: string) => string): string {
-  const side = p.side ? `${name(p.side.column)} 값이 ${p.side.debit}이면 차변, ${p.side.credit}이면 대변입니다.` : p.debit === p.credit ? `${name(p.debit)} 값이 양수면 차변, 음수면 대변입니다.` : `${name(p.debit)}에 적힌 줄은 차변, ${name(p.credit)}에 적힌 줄은 대변입니다.`;
+  const side = p.side ? `${name(p.side.column)} 열이 '${p.side.debit}'이면 차변, '${p.side.credit}'이면 대변입니다.` : p.debit === p.credit ? `${name(p.debit)} 값이 양수면 차변, 음수면 대변입니다.` : `${name(p.debit)}에 적힌 줄은 차변, ${name(p.credit)}에 적힌 줄은 대변입니다.`;
   return `${p.entry.map(name).join(', ')} 값이 같은 줄을 전표 한 건으로 봅니다. ${side}${p.down ? ' 번호가 빈 줄은 바로 위 전표에 넣습니다.' : ''}`;
 }
 
@@ -35,10 +35,11 @@ const has = (c: SourceColumn, re: RegExp): boolean => [c.name, c.label ?? ''].so
 export function PairForm({ m, sources, currency, name, onDone, onClose }: { m: TableMapping; /** 묶기 전의 열 */ sources: Source[]; currency: string; name: (ref: string) => string; onDone: (m: TableMapping) => void; onClose: () => void }) {
   const p = m.pair;
   const now = (column: string): string => lineColumn(m.columns[column]?.from?.[0] ?? '') ?? '';
-  const guess = (re: RegExp): string => sources.find((c) => has(c, re) && !has(c, /계정|과목|acct|account/i))?.ref ?? '';
+  const guess = (re: RegExp, not: RegExp): string => sources.find((c) => has(c, re) && !has(c, not))?.ref ?? '';
+  const ledger = (own: string, other: string): string => now(own) || now(other) || guess(/계정|과목|acct|account/i, /명$|이름|name|금액|amount/i);
   const [entry, setEntry] = useState<string[]>(p?.entry ?? [now('je_no')].filter(Boolean));
-  const [account, setAccount] = useState<[string, string]>([now('account_debit') || now('account_credit'), now('account_credit') || now('account_debit')]);
-  const [money, setMoney] = useState<[string, string]>([p?.debit ?? (guess(/차변|debit/i) || now('amount_krw')), p?.credit ?? (guess(/대변|credit/i) || now('amount_krw'))]);
+  const [account, setAccount] = useState<[string, string]>([ledger('account_debit', 'account_credit'), ledger('account_credit', 'account_debit')]);
+  const [money, setMoney] = useState<[string, string]>([p?.debit ?? (guess(/차변|debit/i, /계정|과목|acct|account/i) || now('amount_krw')), p?.credit ?? (guess(/대변|credit/i, /계정|과목|acct|account/i) || now('amount_krw'))]);
   const [side, setSide] = useState(p?.side ?? null);
   const [down, setDown] = useState(!!p?.down);
 
