@@ -4,6 +4,7 @@ import type { Db, Params, Row, SqlValue } from '../db/types.ts';
 import { dateKo, dateTimeKo, int } from '../format.ts';
 import { diffDays } from '../time.ts';
 import type { FieldValue } from './extract.ts';
+import { PARTY_KEY, TOTAL_KEY } from './kinds.ts';
 import { around, digitSlip, digitsOf, lookalike, nameKey, nameLike, plain, wholeMoney } from './values.ts';
 
 /** 대사에 쓰는 문서 값. 통화를 모르면 null */
@@ -21,7 +22,7 @@ export interface Ledger {
 export const REF_TABLES: Record<DocKind, string[]> = {
   receipt: ['card_transactions'], tax_invoice: ['ap_invoices'], invoice: ['ap_invoices'], statement: ['goods_receipts', 'purchase_orders'], contract: ['contracts'], bankbook: ['vendors'], bl: ['ar_invoices'], unknown: [],
 };
-export const REF_KEY: Record<string, string> = { card_transactions: 'txn_id', ap_invoices: 'invoice_id', goods_receipts: 'gr_no', purchase_orders: 'po_no', contracts: 'contract_no', vendors: 'vendor_id', ar_invoices: 'ar_id' };
+const REF_KEY: Record<string, string> = { card_transactions: 'txn_id', ap_invoices: 'invoice_id', goods_receipts: 'gr_no', purchase_orders: 'po_no', contracts: 'contract_no', vendors: 'vendor_id', ar_invoices: 'ar_id' };
 
 const VENDOR = 'v.vendor_name, v.biz_no, v.status AS vendor_status, v.bank_name, v.bank_account, v.account_holder';
 const ON_VENDOR = 'LEFT JOIN vendors v ON v.entity_code = a.entity_code AND v.vendor_id = a.vendor_id';
@@ -59,6 +60,8 @@ function toLedger(table: string, r: Row, today: string): Ledger {
   }
 }
 
+/** 글자 인식은 PO2610을 P02610이나 PO261O로 읽는다. 번호로 찾을 때 두 모양을 다 넣는다 */
+const variants = (v: FieldValue): string => { const t = String(v ?? ''); return JSON.stringify([...new Set([t, t.toUpperCase(), t.replace(/(?<=^[A-Za-z]*)0/, 'O'), t.replace(/(?<=\d)[Oo]/g, '0')])]); };
 const inCodes = 'a.entity_code IN (SELECT value FROM json_each(:codes))';
 
 /** 번호로 한 건을 꺼낸다. 법인마다 같은 번호를 쓰므로 여러 건이 나올 수 있다 */
@@ -136,6 +139,8 @@ function points(d: DocValues, l: Ledger): Point[] {
       if (v.biz_no && digitsOf(v.biz_no) === digitsOf(e.biz_no)) out.push([15, '사업자번호가 같습니다']);
       if (v.card_last4 && v.card_last4 === e.card_last4) out.push([10, '카드 끝자리가 같습니다']);
       if (v.approval_no && sameApproval(v.approval_no, e.approval_no)) out.push([45, '승인번호가 같습니다']);
+      // 날짜와 시각만 같은 것은 같은 때에 카드를 쓴 다른 사람일 뿐이다
+      if (out.filter(Boolean).length === 1 && at) return [];
       break;
     }
     case 'tax_invoice': case 'invoice':
@@ -158,7 +163,11 @@ function points(d: DocValues, l: Ledger): Point[] {
       break;
     default:
   }
-  return out.filter((x): x is Point => x != null);
+  const all = out.filter((x): x is Point => x != null);
+  // 승인번호나 발주번호는 법인마다 따로 매겨 다른 법인에 같은 번호가 있다. 상대도 금액도 다르면 번호가 같은 것을 절반만 믿는다
+  const told = v[PARTY_KEY[d.kind] ?? ''] != null || v[TOTAL_KEY[d.kind] ?? ''] != null;
+  const near = all.some((p) => /이름이|금액이|사업자번호가/.test(p[1]));
+  return !told || near || d.kind === 'bankbook' || d.kind === 'bl' ? all : all.map((p): Point => (/번호가/.test(p[1]) ? [p[0] / 2, p[1]] : p));
 }
 
 export const minutesApart = (a: string, b: string): number => {
@@ -206,8 +215,8 @@ function pool(mart: Db, d: DocValues, codes: string[], today: string): Ledger[] 
     }
     case 'tax_invoice': case 'invoice': {
       const no = v.invoice_no ?? v.approval_no;
-      if (no) add('ap_invoices', `${inCodes} AND a.vendor_invoice_no = :no`, { no: String(no) });
-      if (v.po_no) add('ap_invoices', `${inCodes} AND a.po_no = :no`, { no: String(v.po_no) });
+      if (no) add('ap_invoices', `${inCodes} AND a.vendor_invoice_no IN (SELECT value FROM json_each(:no))`, { no: variants(no) });
+      if (v.po_no) add('ap_invoices', `${inCodes} AND a.po_no IN (SELECT value FROM json_each(:no))`, { no: variants(v.po_no) });
       const vendors = vendorsLike(mart, codes, v.supplier, v.biz_no);
       const [from, to] = spans('issue_date', 62).reduce<[string, string]>((a, b) => [a[0] < b[0] ? a[0] : b[0], a[1] > b[1] ? a[1] : b[1]], spans('issue_date', 62)[0] ?? around(today, 400));
       for (const x of vendors) add('ap_invoices', 'a.entity_code = :e AND a.vendor_id = :v AND a.posting_date BETWEEN :from AND :to ORDER BY abs(a.amount - :total)', { e: x.entity_code, v: x.vendor_id, from, to, total: total ?? 0 });
@@ -216,7 +225,7 @@ function pool(mart: Db, d: DocValues, codes: string[], today: string): Ledger[] 
       break;
     }
     case 'statement': {
-      if (v.po_no) { add('goods_receipts', `${inCodes} AND a.po_no = :no`, { no: String(v.po_no) }); if (!seen.size) add('purchase_orders', `${inCodes} AND a.po_no = :no`, { no: String(v.po_no) }); }
+      if (v.po_no) { add('goods_receipts', `${inCodes} AND a.po_no IN (SELECT value FROM json_each(:no))`, { no: variants(v.po_no) }); if (!seen.size) add('purchase_orders', `${inCodes} AND a.po_no IN (SELECT value FROM json_each(:no))`, { no: variants(v.po_no) }); }
       if (seen.size) break;
       const [from, to] = spans('delivery_date', 90)[0] ?? around(today, 200);
       for (const x of vendorsLike(mart, codes, v.supplier, null)) {
@@ -226,7 +235,7 @@ function pool(mart: Db, d: DocValues, codes: string[], today: string): Ledger[] 
       break;
     }
     case 'contract':
-      if (v.contract_no) add('contracts', `${inCodes} AND a.contract_no = :no`, { no: String(v.contract_no) });
+      if (v.contract_no) add('contracts', `${inCodes} AND a.contract_no IN (SELECT value FROM json_each(:no))`, { no: variants(v.contract_no) });
       for (const x of vendorsLike(mart, codes, v.party, null)) add('contracts', 'a.entity_code = :e AND a.vendor_id = :v', { e: x.entity_code, v: x.vendor_id });
       break;
     case 'bankbook':
@@ -235,7 +244,7 @@ function pool(mart: Db, d: DocValues, codes: string[], today: string): Ledger[] 
       for (const x of vendorsLike(mart, codes, v.holder, null)) add('vendors', 'a.entity_code = :e AND a.vendor_id = :v', { e: x.entity_code, v: x.vendor_id });
       break;
     case 'bl':
-      if (v.bl_no) add('ar_invoices', `${inCodes} AND a.bl_no = :no`, { no: String(v.bl_no) });
+      if (v.bl_no) add('ar_invoices', `${inCodes} AND a.bl_no IN (SELECT value FROM json_each(:no))`, { no: variants(v.bl_no) });
       if (!seen.size) for (const [from, to] of spans('ship_date', 3)) add('ar_invoices', `${inCodes} AND a.ship_date BETWEEN :from AND :to AND a.bl_no IS NOT NULL`, { from, to });
       break;
     default:
@@ -263,7 +272,8 @@ export const scoreOf = (d: DocValues, l: Ledger): { score: number; reasons: stri
 export function docKrw(mart: Db, d: DocValues, key: string | undefined, l: Ledger | null, day: string): number | null {
   const n = key ? d.values[key] : null;
   if (typeof n !== 'number') return null;
-  const cur = d.currency ?? l?.currency ?? 'KRW';
+  // 계약금액은 외화 계약도 원화로 적는다
+  const cur = d.currency ?? (l && key ? ledgerCurrency(l, key) : 'KRW');
   const rate = rateOf(mart, cur, day);
   return rate == null ? null : Math.round(n * rate);
 }

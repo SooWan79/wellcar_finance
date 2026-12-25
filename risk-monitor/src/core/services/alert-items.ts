@@ -39,7 +39,7 @@ export interface AlertQuery {
 const FROM = 'FROM risk_alerts a JOIN entities e ON e.entity_code = a.entity_code';
 const scoped = (q: Pick<AlertQuery, 'where'>): string => `a.entity_code IN (SELECT value FROM json_each(:codes))${q.where ? ` AND (${q.where})` : ''}`;
 
-export function alertItems(ctx: AppContext, q: AlertQuery): AlertItem[] {
+export function alertItems(ctx: Pick<AppContext, 'mart' | 'sys' | 'today'>, q: AlertQuery): AlertItem[] {
   const names = userNames(ctx.sys);
   return ctx.mart.all<Omit<AlertItem, 'assignee_name'>>(`SELECT ${COLUMNS}, e.short_name, e.entity_name, CAST(julianday(:today) - julianday(a.event_date) AS INTEGER) AS age_days, ${PRIORITY} AS priority
     ${FROM} WHERE ${scoped(q)} ORDER BY ${ORDER[q.order ?? 'priority']} LIMIT :limit OFFSET :offset`,

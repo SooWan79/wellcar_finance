@@ -6,7 +6,7 @@ import { testApp } from './helpers/app.ts';
 import { writeXlsx } from '../src/core/connect/xlsx-write.ts';
 import type { SheetData } from '../src/core/connect/xlsx-write.ts';
 import { readFiles } from '../src/core/connect/files.ts';
-import { parseRcm, pickRcm, rcmSheet } from '../src/core/services/pool.ts';
+import { parseRcm, pickRcm, rcmSheet } from '../src/core/pool/rcm.ts';
 import type { PoolImportResult, PoolImportRow, PoolView } from '../src/core/api/contract.ts';
 
 const read = async (sheets: SheetData[]): Promise<PoolImportRow[]> => {

@@ -1,0 +1,150 @@
+// 언어 모델 없이 질문 하나에 답한다: 거절할 것 고르기, 해석, 실행, 답 문장, 이어서 물을 것.
+import type { Db } from '../db/types.ts';
+import type { ResultSet } from '../types.ts';
+import type { EntityNode, SqlResult } from '../api/contract.ts';
+import { INDICATOR } from '../detect/catalog.ts';
+import type { DetectConfig } from '../detect/config.ts';
+import { josa } from '../format.ts';
+import { nextPlans, renderQuestion, writeAnswer } from './answer.ts';
+import type { AnswerEnv, Total } from './answer.ts';
+import { PlanError, chartFor, compile } from './compile.ts';
+import { explainSqlError } from './execute.ts';
+import { parse } from './parse.ts';
+import type { ParseEnv } from './parse.ts';
+import { isTime } from './plan.ts';
+import type { Plan } from './plan.ts';
+import { describeResult } from './present.ts';
+import { refuse } from './refuse.ts';
+import { MEASURES } from './semantic.ts';
+import { GuardError } from './sqlguard.ts';
+import { samples } from './suggest.ts';
+import { normalize } from './text.ts';
+
+export interface EngineEnv {
+  mart: Db;
+  today: string;
+  /** 이번에 볼 법인 */
+  codes: string[];
+  /** 볼 수 있는 모든 법인과 볼 수 없는 법인 */
+  entities: EntityNode[];
+  hidden: EntityNode[];
+  /** 범위를 부르는 말 */
+  scope: string;
+  users: Map<string, string>;
+  cfg: () => DetectConfig;
+  /** 가드를 거쳐 실행한다 */
+  query(sql: string, maxRows: number): Promise<ResultSet>;
+}
+export interface Answer {
+  sql: string | null;
+  data: SqlResult | null;
+  text: string;
+  followups: string[];
+  options?: string[];
+  error?: string;
+  /** 이어 묻기에 쓴다 */
+  plan: Plan | null;
+}
+export interface Progress { status(text: string): void; sql(sql: string): void; data(d: SqlResult): void }
+
+export const MAX_ROWS = 1000;
+const parseEnv = (env: EngineEnv): ParseEnv => ({ mart: env.mart, today: env.today, codes: env.codes, entities: env.entities, hidden: env.hidden });
+const answerEnv = (env: EngineEnv): AnswerEnv => ({ today: env.today, scope: env.scope, cfg: env.cfg, names: new Map(env.entities.filter((e) => env.codes.includes(e.entity_code)).map((e) => [e.entity_code, e.short_name])) });
+const compileEnv = (env: EngineEnv) => ({ today: env.today, codes: env.codes, users: env.users, cfg: env.cfg });
+
+/** 해석기가 되묻지 않고 답할 수 있는 질문인지 */
+export function answerable(q: string, env: EngineEnv, prev: Plan | null = null): Plan | null {
+  if (refuse(normalize(q))) return null;
+  const r = parse(q, parseEnv(env), prev);
+  if (r.type !== 'plan') return null;
+  try { compile(r.plan, compileEnv(env)); return r.plan; } catch (e) { if (e instanceof PlanError) return null; throw e; }
+}
+/** 계획을 질문으로 바꾸고, 다시 물었을 때 정말 답할 수 있는 것만 남긴다 */
+function questions(plans: Plan[], env: EngineEnv, max: number, not: string[] = []): string[] {
+  const names = answerEnv(env).names;
+  const out: string[] = [];
+  for (const p of plans) {
+    if (out.length >= max) break;
+    const q = renderQuestion(p, { names });
+    if (!out.includes(q) && !not.includes(q) && answerable(q, env)) out.push(q);
+  }
+  return out;
+}
+const fillUp = (list: string[], env: EngineEnv, max: number, near?: string, not: string[] = []): string[] => {
+  for (const q of samples(env, near)) { if (list.length >= max) break; if (!list.includes(q) && !not.includes(q)) list.push(q); }
+  return list;
+};
+
+const reply = (text: string, options: string[], plan: Plan | null = null): Answer => ({ sql: null, data: null, text, followups: [], options: options.slice(0, 4), plan });
+
+/** 답하지 않을 물음이면 까닭과 대신 할 수 있는 것을 돌려준다. 모델이 있어도 먼저 거친다 */
+export function refusal(q: string, env: EngineEnv, prev: Plan | null): Answer | null {
+  const r = refuse(normalize(q));
+  return r && reply(r.message, fillUp(r.options.filter((o) => answerable(o, env)), env, 3), prev);
+}
+
+export async function answer(question: string, prev: Plan | null, env: EngineEnv, on: Progress): Promise<Answer> {
+  const no = refusal(question, env, prev);
+  if (no) return no;
+  const r = parse(question, parseEnv(env), prev);
+  if (r.type === 'define') {
+    const m = MEASURES[r.key];
+    return { ...reply(`${josa(m.label, '은', '는')} ${m.desc}`, []), options: undefined, followups: fillUp([`법인별 ${m.label}`, `월별 ${m.label} 추이`].filter((x) => answerable(x, env)), env, 3, m.base), plan: prev };
+  }
+  if (r.type === 'unknown') {
+    const said = [...new Set(r.words)].slice(0, 3).map((w) => `'${w}'`).join(', ');
+    // '매입액'처럼 한 낱말뿐이면 권할 질문이 되지 못한다
+    const near = r.plan ? questions([r.plan], env, 1).filter((q) => q.includes(' ')) : [];
+    const options = fillUp(near, env, 3, r.plan?.base);
+    if (said) return reply(`${josa(said, '이라는', '라는')} 말을 볼 수 있는 자료에서 찾지 못했습니다. 이름이라면 정확한 이름인지 확인해 주시고, 다른 말로 바꾸어 물어봐 주셔도 됩니다. 아래 질문에는 바로 답할 수 있습니다.`, options, prev);
+    return reply(r.plan && prev ? '앞 질문에서 무엇을 바꾸어 볼지 알아듣지 못했습니다. 기간이나 법인, 나누어 볼 기준을 말씀해 주세요.' : '무엇을 보고 싶으신지 알아듣지 못했습니다. 매입, 지급, 매출, 카드, 전표, 재고, 알림처럼 볼 자료와 기간을 함께 적어 주세요.', options, prev);
+  }
+  let plan = r.plan;
+  // 볼 수는 있지만 지금 고른 범위에는 없는 법인
+  const inside = plan.entities.filter((c) => env.codes.includes(c));
+  if (plan.entities.length > inside.length) {
+    const out = plan.entities.filter((c) => !inside.includes(c)).map((c) => env.entities.find((e) => e.entity_code === c)?.short_name ?? c).join(', ');
+    if (!inside.length) return reply(`${josa(out, '은', '는')} 지금 고른 범위에 들어 있지 않습니다. 화면 위쪽에서 범위를 넓힌 뒤 다시 물어봐 주세요.`, fillUp(questions([{ ...plan, entities: [] }], env, 1), env, 3, plan.base), prev);
+    plan = { ...plan, entities: inside, notes: [...plan.notes, `${josa(out, '은', '는')} 지금 고른 범위에 없어 뺐습니다.`] };
+  }
+  try { return await run(plan, question, env, on); } catch (e) {
+    if (e instanceof PlanError) return reply(e.message, fillUp(questions(nextPlans({ ...plan, dims: [], values: [], conds: [] }, env.codes), env, 3), env, 3, plan.base), prev);
+    // 지표의 규칙을 다시 돌리기에 자료가 너무 많으면 이미 찾아 둔 알림으로 답한다
+    if (plan.base.startsWith('rule:') && (e instanceof GuardError || /시간/.test(explainSqlError(e)))) return run(fromAlerts(plan), question, env, on);
+    const why = explainSqlError(e);
+    return { ...reply(why, fillUp([], env, 3, plan.base), prev), error: why };
+  }
+}
+
+const fromAlerts = (p: Plan): Plan => {
+  const name = INDICATOR[p.base.slice(5)].name;
+  return { ...p, base: 'risk_alerts', measures: [p.kind === 'agg' && p.measures[0] === 'rule_amount' ? 'alert_amount' : 'alert_count'], dims: p.dims.filter((d) => isTime(d) || d === 'entity'), conds: [], values: [], limits: [], rule: undefined, names: [{ dim: 'indicator', names: [name], say: name }], notes: [...p.notes, '원장을 모두 다시 훑기에는 자료가 많아, 이 지표가 이미 찾아 둔 알림으로 답했습니다. 오래된 거래는 빠져 있을 수 있습니다.'] };
+};
+
+async function run(plan: Plan, question: string, env: EngineEnv, on: Progress): Promise<Answer> {
+  const c = compile(plan, compileEnv(env));
+  on.status('자료를 조회하고 있습니다');
+  const t0 = performance.now();
+  const result = await env.query(c.sql, MAX_ROWS);
+  const { amountAt } = c;
+  const all = amountAt !== undefined && result.rows.length > 0 && result.rows.length < c.limit && !result.truncated;
+  const sums = c.totals && !all ? await env.query(c.totals, 1) : null;
+  const columns = describeResult(result, c.hints, c.sql);
+  const data: SqlResult = { sql: c.sql, result, columns, chart: chartFor(plan, c, result), ms: Math.round(performance.now() - t0) };
+  on.sql(c.sql);
+  on.data(data);
+  const row = sums?.rows[0];
+  const total: Total | null = all ? { n: result.rows.length, total: result.rows.every((r) => r[amountAt] == null) ? null : result.rows.reduce((a, r) => a + Number(r[amountAt] ?? 0), 0) } : row ? { n: Number(row[0] ?? 0), total: row[1] == null ? null : Number(row[1]) } : null;
+  const text = writeAnswer(plan, c, result, columns, total, answerEnv(env));
+  // 찾은 것이 없으면 조건을 푼 질문을 권한다
+  const none = !result.rows.length || (!plan.dims.length && result.rows[0].every((v) => !v)) || total?.n === 0;
+  const from = none ? { ...plan, conds: [], limits: [], values: [], names: [], ...(plan.kind === 'list' ? { period: null } : {}) } : plan;
+  const not = [question, renderQuestion(plan, answerEnv(env))];
+  return { sql: c.sql, data, text, followups: fillUp(questions(nextPlans(from, env.codes), env, 3, not), env, 3, plan.base, not), plan };
+}
+
+/** 모델이 답한 뒤에도 이어서 물을 것은 해석기가 답할 수 있는 것으로 채운다 */
+export function followupsOf(plan: Plan | null, env: EngineEnv, own: string[]): string[] {
+  const list = plan ? questions(nextPlans(plan, env.codes), env, 3) : own.filter((q) => answerable(q, env)).slice(0, 3);
+  return fillUp(list, env, 3, plan?.base);
+}

@@ -1,8 +1,7 @@
 // 리스크 라이브러리 경로
 import { z } from 'zod';
 import { allow, audit, myCodes, readBody, router } from '../kit.ts';
-import { allRisks } from '../../library/index.ts';
-import { createRisk, findCustom, removeRisk, updateRisk } from '../../services/library.ts';
+import { createRisk, findCustom, libraryItems, removeRisk, updateRisk } from '../../services/library.ts';
 import type { RiskInput } from '../../services/library.ts';
 
 export const library = router();
@@ -17,7 +16,7 @@ const body = z.object({
   indicators: list.default([]), detectors: list.default([]), regulations: list.default([]), overseas: z.boolean().optional(), domestic: z.boolean().optional(),
 }) as unknown as z.ZodType<RiskInput>;
 
-library.get('/', (c) => c.json(allRisks(c.get('ctx').sys)));
+library.get('/', (c) => c.json(libraryItems(c.get('ctx'), myCodes(c))));
 
 library.post('/', allow('library.edit'), async (c) => {
   const r = createRisk(c.get('ctx'), await readBody(c, body), c.get('user').id);

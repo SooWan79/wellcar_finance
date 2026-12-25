@@ -11,7 +11,7 @@ import { notifyUsers, usersFor } from './notify.ts';
 export interface NewAlert {
   entity_code: string;
   source: Extract<AlertSource, 'DOC' | 'MANUAL'>;
-  /** 증빙 대사는 'DOC-영수증'처럼 종류, 직접 등록은 'MANUAL' */
+  /** 증빙 대사는 'DOC-receipt'처럼 문서 종류, 직접 등록은 'MANUAL' */
   indicator_id: string;
   indicator_name: string;
   process: ProcessCode;

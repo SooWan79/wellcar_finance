@@ -2,6 +2,7 @@
 import { useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import type { Session } from '../../core/api/contract.ts';
+import { PASSWORD_MIN } from '../../core/auth/password.ts';
 import { api } from '../lib/api.ts';
 import { messageOf } from '../lib/store.ts';
 import { Btn, Dialog, Field, Fold, Input, Notice } from '../ui/index.ts';
@@ -60,7 +61,7 @@ export function Setup({ onDone }: { onDone: (s: Session) => void }) {
         <Field label="회사 또는 그룹 이름"><Input value={v.groupName} onChange={set('groupName')} required /></Field>
         <Field label="이름"><Input value={v.name} onChange={set('name')} autoComplete="name" required /></Field>
         <Field label="아이디"><Input value={v.login} onChange={set('login')} autoComplete="username" autoCapitalize="none" required /></Field>
-        <Field label="비밀번호" hint="10자 이상. 기억하기 쉬운 짧은 문장을 권합니다."><Input type="password" value={v.password} onChange={set('password')} autoComplete="new-password" required /></Field>
+        <Field label="비밀번호" hint={`${PASSWORD_MIN}자 이상. 기억하기 쉬운 짧은 문장을 권합니다.`}><Input type="password" value={v.password} onChange={set('password')} autoComplete="new-password" required /></Field>
         <Field label="비밀번호 다시"><Input type="password" value={v.again} onChange={set('again')} autoComplete="new-password" required /></Field>
         <Btn kind="primary" type="submit" busy={busy}>관리자 만들고 시작하기</Btn>
       </form>
@@ -82,7 +83,7 @@ export function PasswordDialog({ open, onClose, onDone }: { open: boolean; onClo
     <Dialog open={open} onClose={onClose} busy={busy} size="sm" title="비밀번호 바꾸기" sub="바꾸면 다른 기기에서는 다시 로그인해야 합니다." foot={<><Btn onClick={onClose}>그만두기</Btn><Btn kind="primary" busy={busy} onClick={save}>바꾸기</Btn></>}>
       {error && <Notice tone="bad">{error}</Notice>}
       <Field label="지금 비밀번호"><Input type="password" autoComplete="current-password" value={v.current} onChange={(e) => setV({ ...v, current: e.target.value })} /></Field>
-      <Field label="새 비밀번호" hint="10자 이상"><Input type="password" autoComplete="new-password" value={v.next} onChange={(e) => setV({ ...v, next: e.target.value })} /></Field>
+      <Field label="새 비밀번호" hint={`${PASSWORD_MIN}자 이상`}><Input type="password" autoComplete="new-password" value={v.next} onChange={(e) => setV({ ...v, next: e.target.value })} /></Field>
       <Field label="새 비밀번호 다시"><Input type="password" autoComplete="new-password" value={v.again} onChange={(e) => setV({ ...v, again: e.target.value })} /></Field>
     </Dialog>
   );

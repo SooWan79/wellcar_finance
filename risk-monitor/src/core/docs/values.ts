@@ -7,8 +7,13 @@ const pad = (n: number): string => String(n).padStart(2, '0');
 
 /** 숫자 사이에 낀 O, l, | 같은 글자를 숫자로 바꾼다. 낱말 속 글자는 건드리지 않는다 */
 export function fixDigits(s: string): string {
-  return s.replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0)).replace(/，/g, ',').replace(/．/g, '.')
-    .replace(/(?<=\d[.,]?)[OoQ](?=[\d.,OoQ]|\b)/g, '0').replace(/(?<=\d[.,]?)[lI|](?=[\d.,]|\b)/g, '1').replace(/\b[lI|](?=[\d,.]*\d)/g, '1');
+  return s
+    // 글자 인식은 7의 획을 따옴표로 읽곤 한다(2,4'73,028). 1'234'567처럼 천 단위로 쓴 따옴표만 남긴다
+    .replace(/["'’‘](?=\d)/g, (q, at: number, all: string) => (/\d$/.test(all.slice(0, at)) && /^\d{3}(?!\d)/.test(all.slice(at + 1)) && !/,\d{1,3}$/.test(all.slice(0, at)) ? q : ''))
+    .replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0)).replace(/，/g, ',').replace(/．/g, '.')
+    .replace(/(?<=\d[.,]?)[OoQ](?=[\d.,OoQ]|\b)/g, '0').replace(/(?<=\d[.,]?)[lI|](?=[\d.,]|\b)/g, '1').replace(/\b[lI|](?=[\d,.]*\d)/g, '1')
+    // 맨 뒤의 '원'을 숫자 하나로 읽은 것(22,7279). 쉼표 뒤에 네 자리가 오는 금액은 없다
+    .replace(/(?<![\d.,])(\d{1,3}(?:,\d{3})*,\d{3})\d(?![\d,.])/g, '$1');
 }
 
 const NUMBER = /\d{1,3}(?:[ ]?[.,'][ ]?\d{3})+(?:[.,]\d{1,2})?(?!\d)|\d+(?:[.,]\d{1,2}(?!\d))?/;
@@ -37,6 +42,8 @@ export function moneyIn(text: string): number | null {
   const xs = numbersIn(text);
   if (!xs.length) return null;
   const s = fixDigits(text);
+  // 칸 나눔과 헷갈리지 않게, 글 전체가 숫자 하나일 때만 빈칸을 천 단위로 본다(1 250 000)
+  if (/^\s*\d{1,3}(?: \d{3}){2,}(?:\s*[₫đA-Z]{0,3})\s*$/.test(s)) return Number(s.replace(/\D/g, ''));
   const marked = xs.find((x) => /^\s*(?:원|₫|đ|元|VND|KRW|USD|EUR|CNY|IDR|€|\$)/i.test(s.slice(x.at + x.raw.length)) || /(?:[₩￦\\$€¥£₫]|KRW|VND|USD|EUR|CNY|RMB|IDR|Rp\.?)\s*$/i.test(s.slice(0, x.at)));
   return (marked ?? xs.find((x) => /[.,]/.test(x.raw)) ?? xs[0]).value;
 }
@@ -62,7 +69,9 @@ export interface ReadDate { value: string; /** 다르게 읽을 수도 있는 �
 
 /** 글에서 첫 날짜를 읽는다. 03/04/2026처럼 두 가지로 읽히면 alt에 다른 쪽을 담는다 */
 export function dateIn(text: string, withTime = false): ReadDate | null {
-  const s = fixDigits(text).replace(/\s+/g, ' ');
+  const s = fixDigits(text).replace(/\s+/g, ' ')
+    // 날짜와 시각이 붙은 것(2026-11-1118:14), Oct를 0ct로 읽은 것
+    .replace(/(\d{4}[-./]\d{2}[-./]\d{2})(?=\d{2} ?:)/, '$1 ').replace(/0ct(?![a-z])/i, 'oct');
   let found: (string | null)[] = [];
   let end = 0;
   const hit = (re: RegExp, make: (m: RegExpExecArray) => (string | null)[]): boolean => {
@@ -81,7 +90,9 @@ export function dateIn(text: string, withTime = false): ReadDate | null {
     || hit(/(?<!\d)(\d{1,2}) ?([-./]) ?(\d{1,2}) ?\2 ?(\d{4})(?!\d)/, (m) => [valid(+m[4], +m[3], +m[1]), valid(+m[4], +m[1], +m[3])])
     // 국내 전표는 26/12/14처럼 연도를 두 자리로 적는다. 해외 전표는 같은 자리에 날이 올 수 있다
     || hit(/(?<![\d.,])(\d{2}) ?([-./]) ?(\d{1,2}) ?\2 ?(\d{2})(?![\d.,]\d|\d)/, (m) => [valid(y2(m[1]), +m[3], +m[4]), valid(y2(m[4]), +m[3], +m[1]), valid(y2(m[4]), +m[1], +m[3])])
-    || hit(/(?<!\d)(20\d{2})(\d{2})(\d{2})(?!\d)/, (m) => [valid(+m[1], +m[2], +m[3])]);
+    || hit(/(?<!\d)(20\d{2})(\d{2})(\d{2})(?!\d)/, (m) => [valid(+m[1], +m[2], +m[3])])
+    // '년'과 '월'을 4나 %로 읽은 것(20264 12% 18%)
+    || hit(/(?<!\d)(20\d{2})\d? ?(\d{1,2}) ?[월%] ?(\d{1,2}) ?[일%]/, (m) => [valid(+m[1], +m[2], +m[3])]);
   if (!ok) return null;
   const days = [...new Set(found as string[])];
   let time = '';
@@ -114,7 +125,7 @@ export function bizNoValid(v: unknown): boolean | null {
   return (10 - (sum % 10)) % 10 === n[9];
 }
 
-const LEGAL = /주식회사|유한회사|\(주\)|㈜|\(유\)|công ty|cong ty|\btnhh\b|cổ phần|co phan|\bcp\b|有限公司|股份|有限责任公司|\bco\b\.?|\bltd\b\.?|\bcorporation\b|\bcorp\b\.?|\binc\b\.?|\bgmbh\b|\bllc\b|\blimited\b|\bcompany\b|\bjsc\b|\bpt\b\.?|\btbk\b/g;
+const LEGAL = /주식회사|유한회사|\([주쥐즈]\)?|㈜|\(유\)|công ty|cong ty|\btnhh\b|cổ phần|co phan|\bcp\b|有限公司|股份|有限责任公司|\bco\b\.?|\bltd\b\.?|\bcorporation\b|\bcorp\b\.?|\binc\b\.?|\bgmbh\b|\bllc\b|\blimited\b|\bcompany\b|\bjsc\b|\bpt\b\.?|\btbk\b/g;
 /** 상호를 견줄 때 쓰는 열쇠. 법인격 표기, 띄어쓰기, 성조 표시를 뺀다. 글자 인식은 성조를 자주 놓친다 */
 export function nameKey(v: unknown): string {
   return String(v ?? '').normalize('NFC').toLowerCase().replace(LEGAL, ' ').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').normalize('NFC').replace(/[^0-9a-z가-힣\u4e00-\u9fff]/g, '');
@@ -152,3 +163,23 @@ export function digitSlip(a: number, b: number): '자리 바뀜' | '한 자리' 
 
 /** 앞뒤 n일 */
 export const around = (day: string, n: number): [string, string] => [addDays(day, -n), addDays(day, n)];
+
+/** 사람이 고친 값이나 모델이 준 값을 항목의 형식에 맞춘다. 읽을 수 없으면 null */
+export function cleanValue(type: string, key: string, v: string | number | null): string | number | null {
+  const s = String(v ?? '').normalize('NFC').replace(/\s+/g, ' ').trim();
+  if (!s) return null;
+  switch (type) {
+    case 'money': case 'qty': {
+      const found = numbersIn(s);
+      const n = typeof v === 'number' ? v : /^-?\d+(\.\d+)?$/.test(s) ? Number(s) : found.length === 1 || /^[\d ]+$/.test(s) ? moneyIn(s) : null;
+      return n != null && Number.isFinite(n) && Math.abs(n) < 1e15 ? n : null;
+    }
+    case 'date': return dateIn(s)?.value ?? null;
+    case 'datetime': return dateIn(s.replace('T', ' '), true)?.value ?? null;
+    case 'currency': return /^[A-Za-z]{3}$/.test(s) ? s.toUpperCase() : currencyIn(s);
+    case 'bizno': { const d = digitsOf(s); return d.length === 10 && !/[A-Za-z]/.test(s) ? `${d.slice(0, 3)}-${d.slice(3, 5)}-${d.slice(5)}` : s.slice(0, 30); }
+    case 'code': return key === 'card_last4' ? (/(\d{4})\D*$/.exec(s)?.[1] ?? null) : s.slice(0, 60);
+    case 'account': return digitsOf(s).length >= 6 ? s.slice(0, 40) : null;
+    default: return s.slice(0, 120);
+  }
+}

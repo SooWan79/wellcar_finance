@@ -18,12 +18,11 @@ export default {
         ui.ok(h1.includes(`${list.length}개`) && h1.includes(`${auto}개`), `첫 문장의 수가 다릅니다: ${h1}`);
         ui.ok(await found(ui) === list.length, '목록의 수가 다릅니다');
       }
-      await ui.page.waitForFunction(() => !document.querySelector('.lb-list')?.innerText.includes('읽는 중'));
       await ui.shot('library');
     }],
     ['매트릭스의 칸을 누르면 적힌 수만큼 남고 주소에 남는다', async (ui) => {
       const cell = ui.$('.lb-matrix .heatgrid button.q5').first();
-      const n = Number(await cell.getAttribute('data-n'));
+      const n = Number(await cell.innerText());
       await cell.click(); await ui.settle();
       ui.ok(await found(ui) === n, `칸에는 ${n}개인데 목록은 ${await found(ui)}개입니다`);
       const q = new URLSearchParams((await ui.hash).split('?')[1]);
@@ -88,7 +87,6 @@ export default {
     ['여러 건을 골라 회사 Pool에 담고, 다시 보면 담김으로 보인다', async (ui) => {
       const [code, name] = TARGET[ui.view];
       await ui.goto(`#library?to=${code}&is=new`);
-      await ui.page.waitForFunction(() => !document.querySelector('.lb-list')?.innerText.includes('읽는 중'));
       const boxes = ui.$(`${row(ui)} input[type=checkbox]`);
       const names = [await ui.text(`${row(ui)} >> nth=0 >> strong`), await ui.text(`${row(ui)} >> nth=1 >> strong`)];
       await boxes.nth(0).check(); await boxes.nth(1).check();

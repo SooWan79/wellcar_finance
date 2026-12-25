@@ -1,13 +1,15 @@
 // Pool에 담은 리스크 하나를 옆 창에서 본다: 점수를 매긴 까닭, 지표 상태, 고치기, 제외하기
 import { useEffect, useState } from 'react';
 import type { PoolItem, PoolView } from '../../../core/api/contract.ts';
+import { kriText } from '../../../core/detect/kri.ts';
 import { dateKo, int, josa } from '../../../core/format.ts';
+import { PROCESS_SHORT } from '../../../core/library/axes.ts';
 import { api } from '../../lib/api.ts';
 import { href } from '../../lib/router.ts';
 import { useSession } from '../../lib/session.tsx';
 import { refreshAll, toast, useAction } from '../../lib/store.ts';
-import { Area, Btn, Dialog, Empty, Field, Fold, Kv, LevelTag, Menu, Notice, Select, Tag, ask, unitText } from '../../ui/index.ts';
-import { Controls, Lines, Part, ScorePick, ScoreTag, Stopped, plain, processName, running, signalHref, tellChange } from './shared.tsx';
+import { Area, Btn, Dialog, Empty, Field, Fold, Kv, LevelTag, Menu, Notice, Select, Sev, Tag, ask } from '../../ui/index.ts';
+import { Controls, Lines, Part, ScorePick, ScoreTag, Stopped, plain, running, signalHref, tellChange } from './shared.tsx';
 
 const NOTE_MAX = 500;
 
@@ -47,9 +49,10 @@ function Panel({ v, x, onClose }: { v: PoolView; x: PoolItem; onClose: () => voi
   });
   const close = async () => { if (!dirty || await ask({ title: '바꾼 내용을 버릴까요?', text: '아직 저장하지 않은 점수나 메모가 있습니다.', ok: '버리기', danger: true })) onClose(); };
   const gap = x.current - x.inherent;
+  const alarmed = x.indicators.filter((d) => d.open > 0);
   return (
     <>
-      <Dialog side open onClose={() => void close()} busy={saving} title={x.risk.name} sub={<>{v.entity.short_name}, {processName(x.risk.process)}{x.risk.subprocess && `, ${x.risk.subprocess}`}</>}
+      <Dialog side open onClose={() => void close()} busy={saving} title={x.risk.name} sub={<>{v.entity.short_name}의 {PROCESS_SHORT[x.risk.process]} 업무{x.risk.subprocess && `, ${plain(x.risk.subprocess)}`}</>}
         foot={v.canEdit ? <div className="pl-foot">
           {off ? <Btn busy={returning} onClick={() => void back()}>다시 적용하기</Btn> : <Btn onClick={() => setOut(true)}>제외하기</Btn>}
           <Menu label="더 보기" align="left" items={[{ label: 'Pool에서 빼기', sub: '잘못 담았을 때 기록까지 지웁니다', icon: 'trash', danger: true, run: () => void drop() }]} />
@@ -66,10 +69,10 @@ function Panel({ v, x, onClose }: { v: PoolView; x: PoolItem; onClose: () => voi
             <li key={d.id}>
               {running(d) ? <LevelTag value={d.level} /> : <Stopped i={d} />}
               <span><a href={signalHref(d.id, d.kind)}>{plain(d.name)}</a>
-                <small>{!d.enabled ? '이 회사에서 꺼져 있습니다.' : !d.ready ? '필요한 자료가 아직 없습니다.' : d.kind === 'AI' ? 'AI가 평소와 다른 거래를 찾습니다.' : d.value == null ? '아직 점검한 값이 없습니다.' : `최근 값 ${unitText(d.value, d.format, d.unit)}`}</small></span>
-              {d.open > 0 && <a className="pl-toalert" href={href('alerts', { status: 'open', entity: code, indicator: d.id })}>알림 {int(d.open)}건 보기</a>}
+                <small>{!d.enabled ? '이 회사에서 꺼져 있습니다.' : !d.ready ? '필요한 자료가 아직 없습니다.' : d.kind === 'AI' ? 'AI가 평소와 다른 거래를 찾습니다.' : d.value == null ? '아직 점검한 값이 없습니다.' : `최근 값 ${kriText(d, d.value)}`}</small></span>
+              {d.open > 0 && <span className="pl-toalert">{d.worst && <Sev value={d.worst} />}<a href={href('alerts', { status: 'open', entity: code, indicator: d.id })}>알림 {int(d.open)}건 보기</a></span>}
             </li>
-          ))}</ul> : <p className="muted">지표가 없어 담당자가 직접 평가해야 합니다. 아래 점수를 상황에 맞게 고쳐 주세요.</p>}
+          ))}{alarmed.length > 1 && <li className="pl-all"><a href={href('alerts', { status: 'open', entity: code, indicator: alarmed.map((d) => d.id).join(',') })}>이 리스크의 알림 {int(alarmed.reduce((n, d) => n + d.open, 0))}건을 한꺼번에 보기</a></li>}</ul> : <p className="muted">지표가 없어 담당자가 직접 평가해야 합니다. 아래 점수를 상황에 맞게 고쳐 주세요.</p>}
         </Part>
         {v.canEdit ? (
           <Part title="이 회사에 맞게 고치기" className="pl-edit">

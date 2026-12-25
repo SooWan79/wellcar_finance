@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 import type { PoolChange, PoolIndicator, PoolView, Ref } from '../../../core/api/contract.ts';
 import { int } from '../../../core/format.ts';
 import { CHAIN_NAME, INDUSTRY_NAME, PROCESS_NAME } from '../../../core/library/axes.ts';
+import { poolLevel } from '../../../core/pool/bands.ts';
 import { LEVEL_LABEL } from '../../../core/types.ts';
 import type { Level, LibraryRisk, RiskControl } from '../../../core/types.ts';
 import { currentRoute, goTo, href, patchQuery, useRoute } from '../../lib/router.ts';
@@ -18,11 +19,8 @@ export const processName = (c: LibraryRisk['process']): string => plain(PROCESS_
 export const chainName = (c: LibraryRisk['chains'][number]): string => plain(CHAIN_NAME[c]);
 export const industryName = (c: LibraryRisk['industries'][number]): string => plain(INDUSTRY_NAME[c]);
 
-// services/pool.ts의 BANDS와 같다. 그 파일은 탐지 엔진 전체를 끌고 와서 화면에서 바로 부르지 않는다
-export const BANDS: [min: number, level: Level][] = [[16, 3], [10, 2], [5, 1], [1, 0]];
-export const levelOf = (score: number): Level => BANDS.find(([min]) => score >= min)?.[1] ?? 0;
 export function ScoreTag({ score }: { score: number }) {
-  const level = levelOf(score);
+  const level = poolLevel(score);
   return <LevelTag value={level}>{LEVEL_LABEL[level]} {score}점</LevelTag>;
 }
 

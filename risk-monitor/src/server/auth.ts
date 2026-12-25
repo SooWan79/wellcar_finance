@@ -6,6 +6,7 @@ import { z } from 'zod';
 import type { AuthAdapter } from '../core/api/app.ts';
 import { readBody, writeAudit } from '../core/api/kit.ts';
 import type { Env } from '../core/api/kit.ts';
+import { weakPassword } from '../core/auth/password.ts';
 import { ApiError, badRequest } from '../core/context.ts';
 import type { AppContext } from '../core/context.ts';
 import { buildSession } from '../core/services/session.ts';
@@ -32,14 +33,6 @@ class Limiter {
   }
   reset(key: string): void { this.hits.delete(key); }
 }
-
-export const passwordProblem = (p: string, login = ''): string | null => {
-  if (p.length < 10) return '비밀번호는 10자 이상으로 정해 주세요.';
-  if (p.length > 200) return '비밀번호가 너무 깁니다.';
-  if (new Set(p).size < 4) return '같은 글자를 되풀이한 비밀번호는 쓸 수 없습니다.';
-  if (login && p.toLowerCase().includes(login.toLowerCase())) return '비밀번호에 아이디를 넣지 말아 주세요.';
-  return null;
-};
 
 const LoginBody = z.object({ login: z.string().trim().min(1).max(100), password: z.string().min(1).max(500) });
 const SetupBody = z.object({ code: z.string().trim().max(50), login: z.string().trim().regex(/^[A-Za-z0-9._@-]{3,50}$/, '아이디는 영문, 숫자, 점, 밑줄, @만 써서 3자 이상으로 정해 주세요.'), name: z.string().trim().min(1, '이름을 적어 주세요.').max(50), password: z.string(), groupName: z.string().trim().max(50).optional() });
@@ -130,7 +123,7 @@ export function serverAuth(ctx: AppContext, opts: { trustProxy: boolean; setupCo
         if (!want || Number(sys.get<{ n: number }>('SELECT count(*) AS n FROM users')?.n)) throw new ApiError(409, '이미 설정을 마쳤습니다. 로그인해 주세요.', 'conflict');
         if (limiter.blocked(`s:${from}`, 5)) throw new ApiError(429, '여러 번 틀렸습니다. 10분 뒤에 다시 시도해 주세요.', 'too_many');
         if (sha256(b.code.toUpperCase()) !== sha256(want)) { limiter.fail(`s:${from}`); throw badRequest('설정 코드가 맞지 않습니다. 서버를 켠 화면에 나온 코드를 확인해 주세요.'); }
-        const bad = passwordProblem(b.password, b.login);
+        const bad = weakPassword(b.password, b.login);
         if (bad) throw badRequest(bad);
         const id = ctx.newId('user');
         const hash = await ctx.hashPassword(b.password);
@@ -153,7 +146,7 @@ export function serverAuth(ctx: AppContext, opts: { trustProxy: boolean; setupCo
         if (limiter.blocked(key, 5)) throw new ApiError(429, '여러 번 틀렸습니다. 10분 뒤에 다시 시도해 주세요.', 'too_many');
         const row = sys.get<{ pass_hash: string }>('SELECT pass_hash FROM users WHERE id = :id', { id: user.id });
         if (!row || !await ctx.verifyPassword(current, row.pass_hash)) { limiter.fail(key); throw badRequest('지금 비밀번호가 맞지 않습니다.'); }
-        const bad = passwordProblem(next, user.login);
+        const bad = weakPassword(next, user.login);
         if (bad) throw badRequest(bad);
         sys.run('UPDATE users SET pass_hash = :h WHERE id = :id', { h: await ctx.hashPassword(next), id: user.id });
         // 다른 기기의 로그인은 모두 끊는다

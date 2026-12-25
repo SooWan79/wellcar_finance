@@ -55,9 +55,13 @@ CREATE TABLE IF NOT EXISTS agent_reports (id TEXT PRIMARY KEY, user_id TEXT, tit
 CREATE TABLE IF NOT EXISTS boards (id TEXT PRIMARY KEY, name TEXT, owner_id TEXT, shared INTEGER DEFAULT 0, widgets TEXT, created_at TEXT, updated_at TEXT);
 
 CREATE TABLE IF NOT EXISTS docs (
-  id TEXT PRIMARY KEY, name TEXT, mime TEXT, kind TEXT, entity_code TEXT, status TEXT, engine TEXT, data BLOB, payload TEXT,
+  id TEXT PRIMARY KEY, name TEXT, mime TEXT, kind TEXT, entity_code TEXT, status TEXT, engine TEXT, payload TEXT,
   ref_type TEXT, ref_id TEXT, alert_id TEXT, uploaded_by TEXT, uploaded_at TEXT, updated_at TEXT
 );
+-- 원본과 읽은 글은 따로 둔다. 문서 목록을 읽을 때 수십 MB의 파일을 지나가지 않게 하기 위해서다
+CREATE TABLE IF NOT EXISTS doc_files (doc_id TEXT PRIMARY KEY, hash TEXT, raw_text TEXT, data BLOB);
+CREATE INDEX IF NOT EXISTS ix_doc_files_hash ON doc_files (hash);
+
 CREATE TABLE IF NOT EXISTS notifications (
   id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, at TEXT, kind TEXT, title TEXT, body TEXT, link TEXT, read_at TEXT
 );

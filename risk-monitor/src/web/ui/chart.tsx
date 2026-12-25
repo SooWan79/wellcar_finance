@@ -258,7 +258,7 @@ export function Spark({ values, level = 0, limit, width = 92, height = 26, label
 }
 
 /** 칸 색으로 크기를 보이는 표(요일×시간 등). 한 가지 색의 짙기만 쓴다 */
-export function HeatGrid({ rows, cols, values, format, label, onPick, mark, cell = 26, unit }: { rows: string[]; cols: string[]; values: (number | null)[][]; format?: ValueFormat; label: string; onPick?: (r: number, c: number) => void; /** 예외가 있는 칸에 빨간 점을 찍는다 */ mark?: (r: number, c: number) => number; cell?: number; /** 값 뒤에 붙일 단위 */ unit?: string }) {
+export function HeatGrid({ rows, cols, values, format, label, onPick, mark, cell = 26, unit, numbers, picked }: { rows: string[]; cols: string[]; values: (number | null)[][]; format?: ValueFormat; label: string; onPick?: (r: number, c: number) => void; /** 예외가 있는 칸에 빨간 점을 찍는다 */ mark?: (r: number, c: number) => number; cell?: number; /** 값 뒤에 붙일 단위 */ unit?: string; /** 칸 안에 값을 적는다. 빈 칸은 누를 수 없게 한다 */ numbers?: boolean; /** 지금 고른 칸인지 */ picked?: (r: number, c: number) => boolean }) {
   const flat = values.flat().filter((v): v is number => v != null && v > 0).sort((a, b) => a - b);
   // 큰 값 하나가 나머지를 모두 옅게 만들지 않도록 순위로 단계를 나눈다
   const cuts = [0.2, 0.4, 0.6, 0.8].map((q) => flat[Math.floor(q * (flat.length - 1))] ?? 0);
@@ -270,13 +270,14 @@ export function HeatGrid({ rows, cols, values, format, label, onPick, mark, cell
   const over = (r: number, c: number, el: HTMLElement) => { const [a, b] = [el.getBoundingClientRect(), box.current!.getBoundingClientRect()]; setTip({ r, c, x: a.left - b.left + a.width / 2, y: a.bottom - b.top + 4 }); };
   return (
     <div className="heatgrid-box" ref={box} onPointerLeave={() => setTip(null)}>
-      <table className="heatgrid" aria-label={label}>
+      <table className={cx('heatgrid', numbers && 'heatgrid-n')} aria-label={label}>
         <thead><tr><td />{cols.map((c, i) => <th key={c + i} scope="col">{i % every === 0 ? c : ''}</th>)}</tr></thead>
         <tbody>{rows.map((r, ri) => (
           <tr key={r + ri}><th scope="row">{r}</th>{cols.map((c, ci) => {
             const v = values[ri]?.[ci] ?? null;
             const m = mark?.(ri, ci) ?? 0;
-            return <td key={ci}><button type="button" tabIndex={onPick ? 0 : -1} className={`q${step(v)}`} style={{ height: cell }} aria-label={`${r} ${c} ${unitText(v, format, unit)}${m ? `, 예외 ${m}건` : ''}`} onPointerEnter={(e) => over(ri, ci, e.currentTarget)} onFocus={(e) => over(ri, ci, e.currentTarget)} onBlur={() => setTip(null)} onClick={() => onPick?.(ri, ci)}>{m > 0 && <i />}</button></td>;
+            const none = numbers && !v;
+            return <td key={ci}><button type="button" tabIndex={onPick && !none ? 0 : -1} disabled={none || undefined} aria-pressed={picked && !none ? picked(ri, ci) : undefined} className={`q${step(v)}`} style={{ height: cell }} aria-label={`${r} ${c} ${unitText(v, format, unit)}${m ? `, 예외 ${m}건` : ''}`} onPointerEnter={(e) => over(ri, ci, e.currentTarget)} onFocus={(e) => over(ri, ci, e.currentTarget)} onBlur={() => setTip(null)} onClick={() => onPick?.(ri, ci)}>{numbers && v ? show(v, format) : null}{m > 0 && <i />}</button></td>;
           })}</tr>
         ))}</tbody>
       </table>

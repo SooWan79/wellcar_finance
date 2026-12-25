@@ -54,21 +54,22 @@ export const refreshAll = (): void => { cache.clear(); version.set(version.get()
 export function useApi<T>(path: string | null): Query<T> {
   const v = version.use();
   const [n, setN] = useState(0);
-  const [st, setSt] = useState<{ path: string | null; data: T | undefined; error: ApiFail | null; loading: boolean }>(() => ({ path, data: path ? cache.get(path) as T | undefined : undefined, error: null, loading: !!path }));
+  // of는 data가 어느 주소의 것인지. 새 조건으로 읽다가 실패하면 앞 조건의 자료를 그 조건의 것처럼 두지 않는다
+  const [st, setSt] = useState<{ of: string | null; data: T | undefined; error: ApiFail | null; loading: boolean }>(() => ({ of: path, data: path ? cache.get(path) as T | undefined : undefined, error: null, loading: !!path }));
   const alive = useRef(0);
   useEffect(() => {
-    if (!path) { setSt({ path, data: undefined, error: null, loading: false }); return; }
+    if (!path) { setSt({ of: path, data: undefined, error: null, loading: false }); return; }
     const my = ++alive.current;
     const ac = new AbortController();
-    setSt((s) => ({ path, data: (cache.get(path) as T | undefined) ?? s.data, error: null, loading: true }));
+    setSt((s) => (cache.has(path) ? { of: path, data: cache.get(path) as T, error: null, loading: true } : { ...s, error: null, loading: true }));
     api.get<T>(path, ac.signal).then(
-      (data) => { if (my === alive.current) { if (cache.size > 80) cache.clear(); cache.set(path, data); setSt({ path, data, error: null, loading: false }); } },
-      (e) => { if (my === alive.current && !ac.signal.aborted) setSt((s) => ({ path, data: s.path === path ? s.data : undefined, error: e instanceof ApiFail ? e : new ApiFail(0, 'x', messageOf(e)), loading: false })); },
+      (data) => { if (my === alive.current) { if (cache.size > 80) cache.clear(); cache.set(path, data); setSt({ of: path, data, error: null, loading: false }); } },
+      (e) => { if (my === alive.current && !ac.signal.aborted) setSt((s) => ({ of: path, data: s.of === path ? s.data : undefined, error: e instanceof ApiFail ? e : new ApiFail(0, 'x', messageOf(e)), loading: false })); },
     );
     return () => ac.abort();
   }, [path, v, n]);
   const reload = useCallback(() => setN((x) => x + 1), []);
-  const set = useCallback((data: T) => { alive.current += 1; if (path) cache.set(path, data); setSt({ path, data, error: null, loading: false }); }, [path]);
+  const set = useCallback((data: T) => { alive.current += 1; if (path) cache.set(path, data); setSt({ of: path, data, error: null, loading: false }); }, [path]);
   return { data: st.data, error: st.error, loading: st.loading, reload, set };
 }
 

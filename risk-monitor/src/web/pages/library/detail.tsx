@@ -1,16 +1,16 @@
 // 리스크 하나를 옆 창에서 본다. 여기서 회사 Pool에 담고, 직접 만든 것은 고치거나 지운다.
 import { useState } from 'react';
-import type { DetectorCard, IndicatorCard } from '../../../core/api/contract.ts';
+import type { DetectorCard, IndicatorCard, LibraryItem } from '../../../core/api/contract.ts';
 import { int, josa } from '../../../core/format.ts';
+import { PROCESS_SHORT } from '../../../core/library/axes.ts';
 import type { LibraryRisk } from '../../../core/types.ts';
 import { api } from '../../lib/api.ts';
 import { href } from '../../lib/router.ts';
 import { useSession } from '../../lib/session.tsx';
 import { refreshAll, toast, useAction, useApi } from '../../lib/store.ts';
 import { Btn, Dialog, Empty, Menu, Select, Tag, ask } from '../../ui/index.ts';
-import { Controls, Lines, Part, ScoreTag, chainName, industryName, processName, signalHref } from '../pool/shared.tsx';
+import { Controls, Lines, Part, ScoreTag, chainName, industryName, signalHref } from '../pool/shared.tsx';
 import { inherent, linkCount } from './filter.ts';
-import type { Places } from './places.ts';
 import { useAdd, useTargets } from './add.ts';
 
 /** 지표와 탐지기 번호를 이름으로. 이름을 아직 모르면 번호를 보인다 */
@@ -20,20 +20,19 @@ export function useSignalNames(): (id: string) => string {
   return (id) => a?.find((x) => x.id === id)?.name ?? b?.find((x) => x.meta.id === id)?.meta.name ?? id;
 }
 
-export function Detail({ risk, open, missing, places, to, onClose, onEdit }: { risk: LibraryRisk | undefined; open: boolean; /** 주소의 번호가 라이브러리에 없다 */ missing: boolean; places: Places | undefined; to: string; onClose: () => void; onEdit: (r: LibraryRisk, copy: boolean) => void }) {
+export function Detail({ risk, open, missing, to, onClose, onEdit }: { risk: LibraryItem | undefined; open: boolean; /** 주소의 번호가 라이브러리에 없다 */ missing: boolean; to: string; onClose: () => void; onEdit: (r: LibraryRisk, copy: boolean) => void }) {
   const { can } = useSession();
   if (missing) return <Dialog side open={open} onClose={onClose} title="찾는 리스크가 없습니다"><Empty title="라이브러리에서 지워졌거나 주소가 잘못됐습니다" action={<Btn onClick={onClose}>라이브러리 보기</Btn>} /></Dialog>;
   return (
-    <Dialog side open={open && !!risk} onClose={onClose} title={risk?.name ?? ''} sub={risk && <>{processName(risk.process)}{risk.subprocess && `, ${risk.subprocess}`}</>} foot={risk && can('pool.edit') ? <AddOne key={risk.id} risk={risk} places={places} to={to} /> : undefined}>
-      {risk && <Body risk={risk} places={places} onClose={onClose} onEdit={onEdit} />}
+    <Dialog side open={open && !!risk} onClose={onClose} title={risk?.name ?? ''} sub={risk && <>{PROCESS_SHORT[risk.process]} 업무{risk.subprocess && `, ${risk.subprocess}`}</>} foot={risk && can('pool.edit') ? <AddOne key={risk.id} risk={risk} to={to} /> : undefined}>
+      {risk && <Body risk={risk} onClose={onClose} onEdit={onEdit} />}
     </Dialog>
   );
 }
 
-function Body({ risk: r, places, onClose, onEdit }: { risk: LibraryRisk; places: Places | undefined; onClose: () => void; onEdit: (r: LibraryRisk, copy: boolean) => void }) {
+function Body({ risk: r, onClose, onEdit }: { risk: LibraryItem; onClose: () => void; onEdit: (r: LibraryRisk, copy: boolean) => void }) {
   const { can, nameOf } = useSession();
   const nameFor = useSignalNames();
-  const at = places?.get(r.id);
   const [remove] = useAction(async () => {
     if (!(await ask({ title: `${josa(`'${r.name}'`, '을', '를')} 지울까요?`, text: '라이브러리에서 사라지며 되돌릴 수 없습니다. 어느 회사 Pool에든 들어 있으면 지워지지 않습니다.', ok: '지우기', danger: true }))) return;
     await api.del(`/api/library/${encodeURIComponent(r.id)}`);
@@ -53,9 +52,9 @@ function Body({ risk: r, places, onClose, onEdit }: { risk: LibraryRisk; places:
       <Part title="통제"><Controls list={r.controls} /></Part>
       <div className="pl-pair"><Part title="원인"><Lines list={r.causes} /></Part><Part title="영향"><Lines list={r.impacts} /></Part></div>
       {r.regulations.length > 0 && <Part title="관련 법규"><Lines list={r.regulations} /></Part>}
-      <Part title={at?.on.length ? `${int(at.on.length)}개 회사가 Pool에 담았습니다` : '담은 회사'}>
-        {!places ? <p className="muted">회사별 Pool을 읽고 있습니다.</p> : at?.on.length || at?.off.length
-          ? <div className="lb-where">{at.on.map((c) => <a key={c} href={href('pool', { risk: r.id }, c)}>{nameOf(c)}</a>)}{at.off.map((c) => <a key={c} className="off" href={href('pool', { risk: r.id, state: 'off' }, c)}>{nameOf(c)}(제외함)</a>)}</div>
+      <Part title={r.on.length ? `${int(r.on.length)}개 회사가 Pool에 담았습니다` : '담은 회사'}>
+        {r.on.length || r.off.length
+          ? <div className="lb-where">{r.on.map((c) => <a key={c} href={href('pool', { risk: r.id }, c)}>{nameOf(c)}</a>)}{r.off.map((c) => <a key={c} className="off" href={href('pool', { risk: r.id, state: 'off' }, c)}>{nameOf(c)}(제외함)</a>)}</div>
           : <p className="muted">아직 담은 회사가 없습니다.</p>}
       </Part>
       {can('library.edit') && (
@@ -68,10 +67,9 @@ function Body({ risk: r, places, onClose, onEdit }: { risk: LibraryRisk; places:
   );
 }
 
-function AddOne({ risk, places, to }: { risk: LibraryRisk; places: Places | undefined; to: string }) {
+function AddOne({ risk, to }: { risk: LibraryItem; to: string }) {
   const targets = useTargets();
-  const at = places?.get(risk.id);
-  const has = (c: string) => !!at?.on.includes(c);
+  const has = (c: string) => risk.on.includes(c);
   const [pick, setPick] = useState(to);
   const [add, busy] = useAdd();
   const code = pick || (targets.length === 1 ? targets[0].value : '');

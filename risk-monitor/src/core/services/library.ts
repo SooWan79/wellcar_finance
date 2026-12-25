@@ -1,7 +1,7 @@
 // 직접 만든 리스크 항목의 저장과 검사. 기본 라이브러리는 코드에 있어 고치지 않는다.
 import type { AppContext } from '../context.ts';
 import { badRequest, conflict, forbidden, notFound } from '../context.ts';
-import type { EntityNode } from '../api/contract.ts';
+import type { EntityNode, LibraryItem } from '../api/contract.ts';
 import type { LibraryRisk, RiskType } from '../types.ts';
 import { DETECTOR, INDICATOR } from '../detect/catalog.ts';
 import { customIndicators } from '../detect/config.ts';
@@ -14,6 +14,17 @@ export type RiskInput = Omit<LibraryRisk, 'id' | 'custom'>;
 const RISK_TYPES: RiskType[] = ['부정', '재무보고', '운영', '컴플라이언스', '전략'];
 /** 한 항목에 이을 수 있는 지표와 탐지기의 수 */
 const MAX_LINKS = 20;
+
+/** 라이브러리 전체와, 볼 수 있는 법인 가운데 어디에 담겨 있는지 */
+export function libraryItems(ctx: AppContext, codes: string[]): LibraryItem[] {
+  const at = new Map<string, { on: string[]; off: string[] }>();
+  for (const r of ctx.sys.all<{ risk_id: string; entity_code: string; status: string }>('SELECT risk_id, entity_code, status FROM pool_items WHERE entity_code IN (SELECT value FROM json_each(:codes)) ORDER BY entity_code', { codes: JSON.stringify(codes) })) {
+    const x = at.get(r.risk_id) ?? { on: [], off: [] };
+    (r.status === '적용' ? x.on : x.off).push(r.entity_code);
+    at.set(r.risk_id, x);
+  }
+  return allRisks(ctx.sys).map((r) => ({ ...r, ...(at.get(r.id) ?? { on: [], off: [] }) }));
+}
 
 const isBase = (id: string): boolean => BASE_RISKS.some((r) => r.id === id);
 const same = (a: string, b: string): boolean => a.replace(/\s/g, '') === b.replace(/\s/g, '');

@@ -46,6 +46,8 @@ export function makeInventory(c: Ctx, cogs: number[]): void {
 }
 
 const REASONS = ['실사차이', '실사차이', '파손', '폐기', '샘플', '단위오류'];
+/** 재고가 늘 수 없는 사유 */
+const ONLY_OUT = ['파손', '폐기', '샘플'];
 export function adjust(c: Ctx, item: { code: string; spec: { cost: number } }, date: string, krw: number, reason: string, approver = c.role.exec[1]): Rec {
   const qty = Math.trunc(krw / item.spec.cost);
   return c.w.add('inventory_adjustments', { entity_code: c.code, adj_date: date, item_code: item.code, warehouse: mainWarehouse(c), qty_diff: qty, value_krw: qty * item.spec.cost, reason, created_by: c.role.store[0].id, approved_by: approver.id });
@@ -58,7 +60,10 @@ export function makeAdjustments(c: Ctx): void {
     const d = nextBiz(c, addDays(`${m}-01`, rng.int(0, 27)));
     const it = rng.pick(items);
     const value = clamp(1_900_000 * rng.factor(0.8), 2 * it.spec.cost, 14_000_000);
-    if (d <= w.yesterday) adjust(c, it, d, rng.chance(0.76) ? -value : value, rng.pick(REASONS));
+    if (d > w.yesterday) continue;
+    const down = rng.chance(0.76);
+    const reason = rng.pick(REASONS);
+    adjust(c, it, d, down || ONLY_OUT.includes(reason) ? -value : value, reason);
   }
 }
 

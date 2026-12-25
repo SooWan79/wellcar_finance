@@ -2,7 +2,7 @@
 import type { Row } from '../../db/types.ts';
 import { dateTimeKo, int, josa, pct, won } from '../../format.ts';
 import type { AgentFinding } from '../../api/contract.ts';
-import { finding, lit } from '../inquiry.ts';
+import { finding, inList, lit } from '../inquiry.ts';
 import type { Draft, Look, Period } from '../inquiry.ts';
 import { emp, maxBy, names, sum } from '../say.ts';
 import type { Book } from './book.ts';
@@ -18,7 +18,7 @@ const RISK_DAYS = 14;
 const RISK_KRW = 10_000_000;
 
 export const bank: Book = {
-  id: 'bank', title: '바뀐 계좌로 나간 지급 추적', minutes: 3, days: 180,
+  id: 'bank', needs: 'payments', title: '바뀐 계좌로 나간 지급 추적', minutes: 3, days: 180,
   desc: '거래처 계좌를 바꾼 기록에서 출발해, 그 뒤 나간 돈과 처리한 사람을 따라갑니다.',
   goal: '최근 계좌를 바꾼 거래처에 나간 지급을 찾아, 거래처를 사칭한 송금 요청이었을 가능성을 살펴 주세요.',
   plan: ['계좌를 바꾼 거래처 찾기', '바뀐 계좌로 나간 지급 찾기', '의심되는 지급의 앞뒤 과정 맞추기', '처리한 사람의 다른 거래 보기', '등록된 계좌와 다른 곳으로 나간 지급 찾기', '계좌 변경 통제 확인'],
@@ -157,7 +157,7 @@ interface Order extends Row { po_no: string; 발주일: string; 계약방식: st
 interface Late extends Row { entity_code: string; po_no: string; 법인: string; 거래처: string; 발주일: string; 송장일: string; 발주금액: number }
 
 export const purchase: Book = {
-  id: 'purchase', title: '구매와 지급 통제 점검', minutes: 4, days: 90,
+  id: 'purchase', needs: 'purchase_orders', title: '구매와 지급 통제 점검', minutes: 4, days: 90,
   desc: '발주 없는 송장, 나눠 낸 발주, 혼자 처리한 지급을 찾고 가장 눈에 띄는 거래처를 파고듭니다.',
   goal: '구매와 지급 과정에서 통제를 건너뛴 거래가 있는지 살펴 주세요. 발주 없는 송장, 분할 발주, 직무 분리를 중심으로 봐 주세요.',
   plan: ['발주 없이 받은 송장 찾기', '전결 한도를 피해 나눈 발주 찾기', '한 사람이 작성하고 승인한 건 세기', '경쟁 없이 맺은 계약 비중 견주기', '가장 눈에 띄는 거래처 파고들기', '임직원과의 관계 확인', '송장보다 늦은 발주 찾기'],
@@ -195,7 +195,7 @@ FROM r JOIN entities e ON e.entity_code = r.entity_code JOIN vendors v ON v.enti
 c AS (SELECT x.entity_code, count(DISTINCT x.account_id) AS n FROM sod_rules s JOIN user_roles x ON x.role_name = s.role_a JOIN user_roles y ON y.entity_code = x.entity_code AND y.account_id = x.account_id AND y.role_name = s.role_b GROUP BY x.entity_code)
 SELECT e.entity_code, e.short_name AS 법인, coalesce(p.n, 0) AS 혼자처리한지급, coalesce(p.s, 0) AS 혼자처리금액, coalesce(o.n, 0) AS 혼자처리한발주, coalesce(c.n, 0) AS 충돌권한계정 FROM entities e LEFT JOIN p ON p.entity_code = e.entity_code LEFT JOIN o ON o.entity_code = e.entity_code LEFT JOIN c ON c.entity_code = e.entity_code
 WHERE coalesce(p.n, 0) + coalesce(o.n, 0) + coalesce(c.n, 0) > 0 ORDER BY 혼자처리금액 DESC, 혼자처리한발주 DESC, 충돌권한계정 DESC`,
-      tell: (r) => { const n = sum(r, (x) => x.혼자처리한지급); const o = sum(r, (x) => x.혼자처리한발주); return n || o ? `혼자 처리한 지급이 ${n}건(${won(sum(r, (x) => x.혼자처리금액))}), 발주가 ${o}건입니다.` : r.length ? `혼자 처리한 건은 없지만, 그렇게 할 수 있는 계정이 ${sum(r, (x) => x.충돌권한계정)}개 있습니다.` : '작성과 승인이 모두 나뉘어 있습니다.'; },
+      tell: (r) => { const n = sum(r, (x) => x.혼자처리한지급); const o = sum(r, (x) => x.혼자처리한발주); return n || o ? `${n ? `혼자 처리한 지급이 ${n}건, ${won(sum(r, (x) => x.혼자처리금액))}입니다.` : '혼자 처리한 지급은 없습니다.'} ${o ? `혼자 처리한 발주는 ${o}건입니다.` : '발주는 모두 다른 사람이 승인했습니다.'}` : r.length ? `혼자 처리한 건은 없지만, 그렇게 할 수 있는 계정이 ${sum(r, (x) => x.충돌권한계정)}개 있습니다.` : '작성과 승인이 모두 나뉘어 있습니다.'; },
     });
 
     const method = await q.look<Method>({
@@ -240,7 +240,7 @@ WHERE ${q.within('o.po_date')} AND o.amount_krw >= 1000000 GROUP BY o.entity_cod
     if (s) {
       const t = tie?.rows[0];
       findings.push(finding(`${s.법인}에서 ${josa(s.거래처, '으로', '로')} 나간 발주가 한도 아래로 나뉘어 있습니다`,
-        `${josa(s.요청자 ?? '한 직원', '이', '가')} ${q.day(s.시작일)}부터 ${q.day(s.마지막일)}까지 ${s.나눈건수}번 발주했고 합치면 ${won(s.합계금액)}입니다. 가장 큰 한 건은 ${won(s.가장큰금액)}으로, 전결 한도 ${won(s.전결한도)}를 넘지 않습니다. ${t ? `이 거래처의 ${josa(t.같은정보, '은', '는')} ${t.부서 ?? ''} ${t.직원} ${t.직위 ?? ''}의 것과 같습니다. 우연인지, 신고된 관계인지 확인해야 합니다.` : '한 번에 발주했다면 더 윗사람의 승인을 받아야 했던 금액입니다.'}`,
+        `${josa(s.요청자 ?? '한 직원', '이', '가')} ${q.day(s.시작일)}부터 ${q.day(s.마지막일)}까지 ${s.나눈건수}번 발주했고 합치면 ${won(s.합계금액)}입니다. 가장 큰 한 건은 ${won(s.가장큰금액)}으로, 전결 한도 ${won(s.전결한도)}을 넘지 않습니다. ${t ? `이 거래처의 ${josa(t.같은정보, '은', '는')} ${t.부서 ?? ''} ${t.직원} ${t.직위 ?? ''}의 것과 같습니다. 우연인지, 신고된 관계인지 확인해야 합니다.` : '한 번에 발주했다면 더 윗사람의 승인을 받아야 했던 금액입니다.'}`,
         t ? 4 : 3, s.합계금액, [...split.ids, ...(orders?.ids ?? []), ...(tie?.ids ?? [])], q.alertIds({ refs: [...(orders?.rows ?? []).map((o) => ({ table: 'purchase_orders', entity: s.entity_code, id: o.po_no })), { table: 'vendors', entity: s.entity_code, id: s.vendor_id }], limit: 8 })));
       q.act(s.entity_code, 'P2P', t ? 2 : 3, `${s.거래처}에 나눠 낸 발주 ${s.나눈건수}건의 견적서와 승인 기록을 모으고, 확인이 끝날 때까지 이 거래처의 지급을 멈춥니다.`);
       if (split.rows.length > 1) findings.push(finding(`나눠 낸 것으로 보이는 발주가 ${split.rows.length - 1}묶음 더 있습니다`, `${names(split.rows.slice(1).map((x) => `${x.법인}의 ${x.거래처}`))}입니다. 자주 사는 소모품이라면 자연스러운 일일 수 있어, 연간 단가계약으로 묶을 수 있는지도 함께 보면 됩니다.`, 2, sum(split.rows.slice(1), (x) => x.합계금액), split.ids));
@@ -253,7 +253,7 @@ WHERE ${q.within('o.po_date')} AND o.amount_krw >= 1000000 GROUP BY o.entity_cod
     }
     const alone = self.rows.filter((x) => x.혼자처리한지급 + x.혼자처리한발주 > 0);
     if (alone.length) {
-      findings.push(finding(`작성한 사람이 직접 승인한 건이 ${sum(alone, (x) => x.혼자처리한지급 + x.혼자처리한발주)}건 있습니다`, `${names(alone.map((x) => x.법인))}에서 지급 ${sum(alone, (x) => x.혼자처리한지급)}건, 발주 ${sum(alone, (x) => x.혼자처리한발주)}건이 다른 사람의 확인 없이 처리됐습니다. 지급 금액은 ${won(sum(alone, (x) => x.혼자처리금액))}입니다.`, 3, sum(alone, (x) => x.혼자처리금액) || null, self.ids, q.alertIds({ indicators: ['P2P-06'], since: q.period.from, limit: 8 })));
+      findings.push(finding(`작성한 사람이 직접 승인한 건이 ${sum(alone, (x) => x.혼자처리한지급 + x.혼자처리한발주)}건 있습니다`, `${names(alone.map((x) => x.법인))}에서 ${[['지급', sum(alone, (x) => x.혼자처리한지급)], ['발주', sum(alone, (x) => x.혼자처리한발주)]].filter(([, n]) => n).map(([k, n]) => `${k} ${n}건`).join('과 ')}이 다른 사람의 확인 없이 처리됐습니다.${sum(alone, (x) => x.혼자처리금액) ? ` 나간 돈은 ${won(sum(alone, (x) => x.혼자처리금액))}입니다.` : ''}`, 3, sum(alone, (x) => x.혼자처리금액) || null, self.ids, q.alertIds({ indicators: ['P2P-06'], since: q.period.from, limit: 8 })));
       q.act(alone[0].entity_code, 'P2P', 5, `${alone[0].법인}에서 혼자 처리한 건을 윗사람이 다시 검토하고, 작성자와 승인자가 같으면 저장되지 않게 시스템을 바꿉니다.`);
     } else if (sum(self.rows, (x) => x.충돌권한계정)) {
       findings.push(finding(`함께 가지면 안 되는 권한을 가진 계정이 ${sum(self.rows, (x) => x.충돌권한계정)}개 있습니다`, `${names(self.rows.map((x) => x.법인))}입니다. 이 기간에 실제로 혼자 처리한 건은 없지만 언제든 그렇게 할 수 있습니다.`, 2, null, self.ids, q.alertIds({ indicators: ['ITG-02'], limit: 6 })));
@@ -265,9 +265,9 @@ WHERE ${q.within('o.po_date')} AND o.amount_krw >= 1000000 GROUP BY o.entity_cod
 
     return {
       title: '구매와 지급 통제 점검',
-      headline: s ? `${s.법인}에서 ${josa(s.요청자 ?? '한 직원', '이', '가')} ${s.거래처}에 ${s.나눈건수}번 나눠 낸 발주가 합쳐 ${won(s.합계금액)}이고, 전결 한도 ${won(s.전결한도)}를 넘습니다.` : worst ? `${word} 동안 발주 없이 받은 고액 송장이 ${int(sum(noPo.rows, (x) => x.발주없는송장))}건, ${won(sum(noPo.rows, (x) => x.발주없는금액))}입니다.` : alone.length ? `작성한 사람이 직접 승인한 건이 ${sum(alone, (x) => x.혼자처리한지급 + x.혼자처리한발주)}건 있습니다.` : '이 기간에 구매와 지급 통제를 건너뛴 거래는 찾지 못했습니다.',
+      headline: s ? `${s.법인}에서 ${josa(s.요청자 ?? '한 직원', '이', '가')} ${s.거래처}에 ${s.나눈건수}번 나눠 낸 발주가 합쳐 ${won(s.합계금액)}이고, 전결 한도 ${won(s.전결한도)}을 넘습니다.` : worst ? `${word} 동안 발주 없이 받은 고액 송장이 ${int(sum(noPo.rows, (x) => x.발주없는송장))}건, ${won(sum(noPo.rows, (x) => x.발주없는금액))}입니다.` : alone.length ? `작성한 사람이 직접 승인한 건이 ${sum(alone, (x) => x.혼자처리한지급 + x.혼자처리한발주)}건 있습니다.` : '이 기간에 구매와 지급 통제를 건너뛴 거래는 찾지 못했습니다.',
       summary: [
-        worst ? `${word} 동안 발주 없이 받은 500만 원 이상 송장은 ${int(sum(noPo.rows, (x) => x.발주없는송장))}건, ${won(sum(noPo.rows, (x) => x.발주없는금액))}입니다.` : `${word} 동안 500만 원이 넘는 송장은 모두 발주가 있었습니다.`,
+        worst ? `${word} 동안 발주 없이 받은 500만 원 이상 송장은 ${int(sum(noPo.rows, (x) => x.발주없는송장))}건, ${won(sum(noPo.rows, (x) => x.발주없는금액))}입니다.` : `${word} 동안 받은 고액 송장에는 모두 발주가 있었습니다.`,
         split.rows.length ? `전결 한도 아래로 나눠 낸 것으로 보이는 발주는 ${split.rows.length}묶음입니다.` : '전결 한도를 피해 나눈 발주는 없었습니다.',
         ...(tie?.rows.length ? [`${focus?.name}의 ${josa(tie.rows[0].같은정보, '이', '가')} ${josa(tie.rows[0].직원, '과', '와')} 같아 이 거래처를 가장 먼저 봐야 합니다.`] : []),
         alone.length ? `작성자와 승인자가 같은 지급과 발주도 ${sum(alone, (x) => x.혼자처리한지급 + x.혼자처리한발주)}건 있습니다.` : '작성자와 승인자가 같은 지급이나 발주는 없었습니다.',
@@ -289,7 +289,7 @@ interface Watch extends Row { entity_code: string; vendor_id: string; 법인: st
 interface Fresh extends Row { entity_code: string; vendor_id: string; 법인: string; 거래처: string; 등록일: string; 지급건수: number; 지급금액: number }
 
 export const links: Book = {
-  id: 'links', title: '거래처와 임직원의 연결 고리', minutes: 4, days: 365,
+  id: 'links', needs: 'vendors', title: '거래처와 임직원의 연결 고리', minutes: 4, days: 365,
   desc: '계좌, 전화번호, 주소가 같은 거래처와 임직원을 잇고 그 거래에 누가 관여했는지 봅니다.',
   goal: '거래처와 임직원이 이어져 있는 곳이 있는지, 그 거래처에 얼마나 발주하고 지급했는지 확인해 주세요.',
   plan: ['임직원과 계좌나 전화번호가 같은 거래처 찾기', '서로 정보가 같은 거래처 찾기', '이어진 거래처에 나간 돈 보기', '특수관계 거래처의 계약 방식 보기', '한 계좌로 받는 급여 찾기', '주의 명단과 이름 맞추기'],
@@ -378,7 +378,14 @@ FROM vendors v JOIN entities e ON e.entity_code = v.entity_code WHERE ${cond.joi
     }
     if (rel.rows.length && findings.length < 5) findings.push(finding(`특수관계 거래처와 맺은 수의계약이 ${rel.rows.length}건 있습니다`, `${names(rel.rows.map((x) => x.거래처))}에 모두 ${josa(won(sum(rel.rows, (x) => x.발주금액)), '을', '를')} 경쟁 없이 발주했습니다. 다른 업체의 견적과 견준 기록이 있는지 확인해야 합니다.`, 3, sum(rel.rows, (x) => x.발주금액), rel.ids, q.alertIds({ refs: rel.rows.map((x) => ({ table: 'purchase_orders', entity: x.entity_code, id: x.po_no })), limit: 8 })));
     if (fresh?.rows.length && findings.length < 5) findings.push(finding(`등록하자마자 큰돈이 나간 새 거래처가 ${fresh.rows.length}곳 있습니다`, `${josa(fresh.rows[0].거래처, '은', '는')} ${q.day(fresh.rows[0].등록일)}에 등록했고 60일 안에 ${josa(won(fresh.rows[0].지급금액), '을', '를')} 받았습니다. 실제로 영업하는 업체인지 사업자등록 상태와 납품 기록을 확인하면 됩니다.`, 2, sum(fresh.rows, (x) => x.지급금액), fresh.ids, q.alertIds({ indicators: ['P2P-09'], since: q.period.from, limit: 4 })));
-    if (!findings.length) findings.push(finding('거래처와 임직원을 잇는 정보를 찾지 못했습니다', '계좌, 전화번호, 주소, 급여 계좌, 주의 명단을 모두 맞춰 봤지만 겹치는 곳이 없었습니다.', 1, null, []));
+    if (!findings.length) {
+      const all = await q.look<{ 법인: string; 거래처수: number; 임직원수: number }>({
+        title: '맞춰 본 거래처와 임직원의 수를 셉니다', as: '맞춰 본 거래처와 임직원', chart: { type: 'table' }, hints: { 거래처수: { label: '거래처 수', format: 'int' }, 임직원수: { label: '임직원 수', format: 'int' } },
+        sql: `SELECT e.short_name AS 법인, (SELECT count(*) FROM vendors v WHERE v.entity_code = e.entity_code) AS 거래처수, (SELECT count(*) FROM employees w WHERE w.entity_code = e.entity_code) AS 임직원수 FROM entities e WHERE e.entity_code IN ${inList(q.codes)} ORDER BY 거래처수 DESC`,
+        tell: (r) => `거래처 ${int(sum(r, (x) => x.거래처수))}곳과 임직원 ${int(sum(r, (x) => x.임직원수))}명을 맞춰 봤습니다.`,
+      });
+      findings.push(finding('거래처와 임직원을 잇는 정보를 찾지 못했습니다', `거래처 ${int(sum(all.rows, (x) => x.거래처수))}곳과 임직원 ${int(sum(all.rows, (x) => x.임직원수))}명의 계좌, 전화번호, 주소, 급여 계좌를 맞춰 보고 주의 명단까지 살폈지만 겹치는 곳이 없었습니다.`, 1, null, all.ids));
+    }
 
     const first = people[0];
     return {

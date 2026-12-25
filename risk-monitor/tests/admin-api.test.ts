@@ -5,7 +5,8 @@ import { testApp } from './helpers/app.ts';
 import type { TestApp } from './helpers/app.ts';
 import { demoApp } from './helpers/demo.ts';
 import type { AuditItem, Notice, Page, Session, Settings, UserRow } from '../src/core/api/contract.ts';
-import { settingsOf, weakPassword } from '../src/core/services/admin.ts';
+import { weakPassword } from '../src/core/auth/password.ts';
+import { settingsOf } from '../src/core/services/admin.ts';
 import { writeAudit } from '../src/core/api/kit.ts';
 
 const PASS = '파란 우산 셋 77';
@@ -35,7 +36,7 @@ test('사용자 입력이 잘못되면 받지 않는다', async () => {
     [{ login: 'ab' }, 400, /3자 이상/], [{ login: '한글이름' }, 400, /영문/], [{ login: 'a b c' }, 400, /영문/], [{ login: 'ADMIN' }, 409, /이미 쓰고 있는/],
     [{ name: ' ' }, 400, /이름을 적어/], [{ name: '가'.repeat(51) }, 400, /50자/], [{ title: '가\n나' }, 400, /줄바꿈/], [{ role: 'boss' }, 400, /역할을 목록에서/],
     [{ scope: [] }, 400, /한 곳 이상/], [{ scope: ['KR30', 'ZZ99'] }, 400, /ZZ99 법인을 찾을 수 없습니다/],
-    [{ password: '짧은비밀' }, 400, /8자 이상/], [{ password: 'password123' }, 400, /알아맞히기 쉬운/], [{ password: 'my-han.sora-1' }, 400, /아이디를 넣지/],
+    [{ password: '짧은비밀' }, 400, /10자 이상/], [{ password: 'password123' }, 400, /알아맞히기 쉬운/], [{ password: 'my-han.sora-1' }, 400, /아이디를 넣지/],
   ];
   for (const [x, status, re] of bad) {
     const r = await a.call('admin', 'POST', '/api/users', { ...HAN, ...x });
@@ -45,8 +46,8 @@ test('사용자 입력이 잘못되면 받지 않는다', async () => {
   // 비밀번호를 섞는 동안 같은 아이디로 두 번 눌러도 한 명만 생긴다
   const twice = await Promise.all([a.call('admin', 'POST', '/api/users', HAN), a.call('admin', 'POST', '/api/users', { ...HAN, login: 'HAN.sora' })]);
   assert.deepEqual(twice.map((r) => r.status).sort(), [200, 409]);
-  for (const p of ['12345678', '11111111', 'abcabcabc', 'qwertyui', 'abcdefgh', 'Welcome1!', '2026-12-24', 'admin12345', '1q2w3e4r']) assert.ok(weakPassword(p, 'kim'), p);
-  for (const p of ['kx7-moon', '파란 우산 셋 77', 'correct horse battery']) assert.equal(weakPassword(p, 'kim'), null, p);
+  for (const p of ['1234567890', '1111111111', 'abcabcabcabc', 'qwertyuiop', 'abcdefghij', 'Welcome2026!', '2026-12-24', 'admin12345', '1q2w3e4r5t', 'kx7-moon']) assert.ok(weakPassword(p, 'kim'), p);
+  for (const p of ['kx7-moon-42', '파란 우산 셋 77', 'correct horse battery']) assert.equal(weakPassword(p, 'kim'), null, p);
 });
 
 test('사용자 관리는 시스템 관리자만 한다', async () => {

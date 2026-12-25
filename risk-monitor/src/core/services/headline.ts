@@ -3,6 +3,7 @@ import type { AppContext } from '../context.ts';
 import type { AlertItem, Headline } from '../api/contract.ts';
 import type { Evidence, Fact } from '../types.ts';
 import { TABLE } from '../dict/tables.ts';
+import { DETECTORS, INDICATORS } from '../detect/catalog.ts';
 import { isState } from '../detect/refs.ts';
 import { dateKo, dateTimeKo, int, josa, show, won } from '../format.ts';
 import { alertItems } from './alert-items.ts';
@@ -193,9 +194,11 @@ function weightOf(a: AlertItem): number {
   return isState(a.indicator_id) || !TABLE[a.ref_type]?.dateColumn ? 0.8 : 1;
 }
 
-export function pickHeadline(ctx: AppContext, codes: string[]): AlertItem | null {
+/** 점수가 같으면 지표 목록에서 앞선 것. 같은 돈을 두 지표가 잡았을 때 어느 것이 첫 줄인지 흔들리지 않게 한다 */
+const TURN = new Map([...INDICATORS, ...DETECTORS].map((x, i) => [x.id, i]));
+export function pickHeadline(ctx: Pick<AppContext, 'mart' | 'sys' | 'today'>, codes: string[]): AlertItem | null {
   for (const where of [PENDING, "a.status <> '종결'"]) {
-    const best = alertItems(ctx, { codes, where, limit: 60 }).map((a) => ({ a, w: a.priority * weightOf(a) })).sort((x, y) => y.w - x.w)[0];
+    const best = alertItems(ctx, { codes, where, limit: 60 }).map((a) => ({ a, w: a.priority * weightOf(a) })).sort((x, y) => y.w - x.w || (TURN.get(x.a.indicator_id) ?? 999) - (TURN.get(y.a.indicator_id) ?? 999))[0];
     if (best) return best.a;
   }
   return null;

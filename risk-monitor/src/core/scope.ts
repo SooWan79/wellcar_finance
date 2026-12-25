@@ -3,6 +3,7 @@ import type { Db } from './db/types.ts';
 import type { Entity, User } from './types.ts';
 import type { EntityNode } from './api/contract.ts';
 import { forbidden } from './context.ts';
+import { josa } from './format.ts';
 
 /** 법인을 나무 순서(상위 다음에 그 하위)로 돌려준다. 같은 층에서는 본사, 국내, 해외, 코드 순 */
 export function entityTree(db: Db): EntityNode[] {
@@ -58,5 +59,5 @@ export function scopeLabel(tree: EntityNode[], user: User, scope: string | undef
   if (!scope || scope === 'ALL') return allowedCodes(tree, user).length === tree.length ? `${groupName} 전체` : '담당 법인 전체';
   const e = tree.find((x) => x.entity_code === scope);
   if (!e) return scope;
-  return e.children.length ? `${e.entity_name}과(와) 하위 법인` : e.entity_name;
+  return e.children.length ? `${josa(e.entity_name, '과', '와')} 하위 법인` : e.entity_name;
 }

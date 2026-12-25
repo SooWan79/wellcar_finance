@@ -1,0 +1,304 @@
+// 사람이 쓰는 것을 살피는 절차 둘: 법인카드, 계정과 권한
+import type { Row } from '../../db/types.ts';
+import { dateTimeKo, int, josa, pct, won } from '../../format.ts';
+import type { AgentFinding } from '../../api/contract.ts';
+import { addDays, diffDays } from '../../time.ts';
+import { finding, lit } from '../inquiry.ts';
+import type { Draft, Look } from '../inquiry.ts';
+import { maxBy, names, spoken, sum } from '../say.ts';
+import type { Book } from './book.ts';
+
+/** 한 사람을 부르는 말. '함정담 부장' */
+const call = (name: string, position: string | null): string => (position ? `${name} ${position}` : name);
+
+// ───────────── 법인카드 ─────────────
+/** 알림이 가리키는 사용 건. 담당자가 문제없다고 닫은 건은 뺀다 */
+const FLAGGED = `f AS MATERIALIZED (SELECT a.entity_code, a.ref_id, count(*) AS n, group_concat(DISTINCT a.indicator_name) AS kinds FROM risk_alerts a WHERE a.ref_type = 'card_transactions' AND coalesce(a.verdict, '') NOT IN ('오탐', '예외승인') GROUP BY a.entity_code, a.ref_id)`;
+interface Use extends Row { entity_code: string; 법인: string; 사용건수: number; 사용금액: number; 확인할건수: number; 확인할금액: number; 비중: number }
+interface Kind extends Row { indicator_id: string; 유형: string; 건수: number; 인원: number; 금액: number }
+interface Person extends Row { entity_code: string; emp_id: string; 법인: string; 이름: string; 직위: string | null; 부서: string | null; 확인할건수: number; 확인할금액: number; 유형수: number; 유형들: string }
+interface Txn extends Row { txn_id: string; 사용일시: string; 가맹점: string; 업종: string; 금액: number; 목적: string | null; 메모: string | null; 유형: string }
+interface Mix extends Row { 업종: string; 본인금액: number; 동료평균: number }
+interface Leave extends Row { 휴가종류: string; 시작일: string; 종료일: string; 사용건수: number; 사용금액: number }
+interface Shared extends Row { 이름: string; 직위: string | null; 사용건수: number; 사용금액: number }
+interface Unpaid extends Row { entity_code: string; 법인: string; 미정산건수: number; 미정산금액: number; 영수증없음: number; 가장오래된날: string }
+interface Sort extends Row { 업종: string; 사용건수: number; 사용금액: number }
+interface Grown extends Row { entity_code: string; emp_id: string; 법인: string; 이름: string; 직위: string | null; 이번금액: number; 앞금액: number; 늘어난금액: number }
+
+const limited = (x: Sort): boolean => ['유흥주점', '노래연습장', '골프장', '사우나·마사지', '상품권', '귀금속'].includes(x.업종);
+
+export const card: Book = {
+  id: 'card', needs: 'card_transactions', title: '법인카드 이상 사용 점검', minutes: 3, days: 90,
+  desc: '확인이 필요한 카드 사용이 어느 법인, 어느 분에게 몰려 있는지 찾고 휴가 기록과 동료의 사용까지 견줍니다.',
+  goal: '법인카드 사용 가운데 확인이 필요한 건이 어디에 몰려 있는지 찾고, 업무용이 맞는지 살펴 주세요.',
+  plan: ['법인마다 카드 사용과 확인할 건 견주기', '어떤 유형이 많은지 나누기', '확인할 건이 몰린 분 찾기', '그분의 사용 내역 읽기', '동료의 사용과 견주기', '휴가 기록이나 같은 가맹점 맞춰 보기', '정산이 밀린 건 확인'],
+  async run(q): Promise<Draft> {
+    const word = q.period.label;
+    const use = await q.look<Use>({
+      tool: 'compare_entities', title: `${word} 동안 쓴 법인카드에서 확인이 필요한 건을 ${q.single ? '셉니다' : '법인별로 셉니다'}`, as: '법인카드 사용과 확인할 건', keys: ['entity_code'], chart: { type: 'bar', x: '법인', y: ['확인할금액'], format: 'krw' },
+      hints: { 사용건수: { label: '사용 건수', format: 'int' }, 사용금액: { label: '사용금액' }, 확인할건수: { label: '확인할 건수', format: 'int' }, 확인할금액: { label: '확인할 금액', format: 'krw' }, 비중: { label: '금액 비중', format: 'pct' } },
+      sql: `WITH ${FLAGGED},
+g AS (SELECT t.entity_code, count(*) AS n, sum(t.amount_krw) AS s FROM f JOIN card_transactions t ON t.entity_code = f.entity_code AND t.txn_id = f.ref_id WHERE ${q.within('t.used_at')} GROUP BY t.entity_code),
+u AS (SELECT entity_code, count(*) AS n, sum(amount_krw) AS s FROM card_transactions WHERE ${q.within('used_at')} AND approval_status IS NOT '취소' GROUP BY entity_code)
+SELECT e.entity_code, e.short_name AS 법인, u.n AS 사용건수, u.s AS 사용금액, coalesce((SELECT n FROM g WHERE g.entity_code = u.entity_code), 0) AS 확인할건수, coalesce((SELECT s FROM g WHERE g.entity_code = u.entity_code), 0) AS 확인할금액, round(100.0 * coalesce((SELECT s FROM g WHERE g.entity_code = u.entity_code), 0) / u.s, 1) AS 비중
+FROM u JOIN entities e ON e.entity_code = u.entity_code WHERE u.s > 0 ORDER BY 확인할금액 DESC, 법인`,
+      tell: (r) => {
+        const n = sum(r, (x) => x.확인할건수);
+        if (!r.length) return '이 기간에 쓴 법인카드가 없습니다.';
+        return `${int(sum(r, (x) => x.사용건수))}건, ${won(sum(r, (x) => x.사용금액))} 가운데 ${n ? `확인이 필요한 건은 ${int(n)}건, ${won(sum(r, (x) => x.확인할금액))}입니다.${r.length > 1 ? ` ${josa(r[0].법인, '이', '가')} 가장 큽니다.` : ''}` : '확인이 필요한 건은 없습니다.'}`;
+      },
+    });
+    const flagged = sum(use.rows, (x) => x.확인할건수);
+    const limits = ['영수증에 적힌 품목은 자료에 없어 무엇을 샀는지는 알 수 없습니다.', '확인할 건은 정해진 기준에 걸린 사용입니다. 사용한 분의 설명을 듣기 전에는 업무용인지 아닌지 알 수 없습니다.'];
+
+    let kind: Look<Kind> | null = null;
+    let people: Look<Person> | null = null;
+    if (flagged) {
+      kind = await q.look<Kind>({
+        tool: 'get_alerts', title: '어떤 유형이 많은지 나눕니다', as: '확인할 카드 사용의 유형', keys: ['indicator_id'], chart: { type: 'hbar', x: '유형', y: ['건수'], format: 'int' }, hints: { 건수: { format: 'int' }, 인원: { label: '쓴 사람 수', format: 'int' } },
+        sql: `SELECT a.indicator_id, a.indicator_name AS 유형, count(*) AS 건수, count(DISTINCT t.entity_code || t.emp_id) AS 인원, sum(t.amount_krw) AS 금액 FROM risk_alerts a JOIN card_transactions t ON t.entity_code = a.entity_code AND t.txn_id = a.ref_id
+WHERE a.ref_type = 'card_transactions' AND coalesce(a.verdict, '') NOT IN ('오탐', '예외승인') AND ${q.within('t.used_at')} GROUP BY a.indicator_id, a.indicator_name ORDER BY 건수 DESC, 금액 DESC`,
+        tell: (r) => (r.length ? `${josa(r[0].유형, '이', '가')} ${r[0].건수}건으로 가장 많습니다.${r[1] ? ` 다음은 ${r[1].유형} ${r[1].건수}건입니다.` : ''}` : '유형을 나눌 건이 없습니다.'),
+      });
+      people = await q.look<Person>({
+        title: '확인할 건이 누구에게 몰려 있는지 봅니다', why: '여러 사람이 한 건씩이면 규정 안내로 풀 일이고, 한 사람에게 여러 유형이 겹치면 그분의 설명을 들어야 합니다.', as: '확인할 건이 있는 분', keys: ['entity_code', 'emp_id'], chart: { type: 'hbar', x: '이름', y: ['확인할금액'], format: 'krw' },
+        hints: { 확인할건수: { label: '확인할 건수', format: 'int' }, 확인할금액: { label: '확인할 금액', format: 'krw' }, 유형수: { label: '유형 수', format: 'int' }, 유형들: { label: '유형' } },
+        sql: `WITH x AS MATERIALIZED (SELECT t.entity_code, t.emp_id, t.txn_id, t.amount_krw, a.indicator_name FROM risk_alerts a JOIN card_transactions t ON t.entity_code = a.entity_code AND t.txn_id = a.ref_id WHERE a.ref_type = 'card_transactions' AND coalesce(a.verdict, '') NOT IN ('오탐', '예외승인') AND ${q.within('t.used_at')}),
+o AS (SELECT DISTINCT entity_code, emp_id, txn_id, amount_krw FROM x), p AS (SELECT entity_code, emp_id, count(*) AS n, sum(amount_krw) AS s FROM o GROUP BY entity_code, emp_id), k AS (SELECT entity_code, emp_id, count(DISTINCT indicator_name) AS c, group_concat(DISTINCT indicator_name) AS w FROM x GROUP BY entity_code, emp_id)
+SELECT p.entity_code, p.emp_id, e.short_name AS 법인, w.emp_name AS 이름, w.position AS 직위, (SELECT d.dept_name FROM departments d WHERE d.entity_code = w.entity_code AND d.dept_code = w.dept_code) AS 부서, p.n AS 확인할건수, p.s AS 확인할금액, k.c AS 유형수, replace(k.w, ',', ', ') AS 유형들
+FROM p JOIN k ON k.entity_code = p.entity_code AND k.emp_id = p.emp_id JOIN employees w ON w.entity_code = p.entity_code AND w.emp_id = p.emp_id JOIN entities e ON e.entity_code = p.entity_code ORDER BY 유형수 DESC, 확인할건수 DESC, 확인할금액 DESC LIMIT 30`,
+        tell: (r) => (r.length ? `${r[0].법인}의 ${call(r[0].이름, r[0].직위)}에게 유형 ${r[0].유형수}가지, ${r[0].확인할건수}건이 겹쳐 있습니다.` : '사용한 분을 알 수 있는 건이 없습니다.'),
+      });
+    }
+
+    const top = people?.rows[0];
+    let txns: Look<Txn> | null = null;
+    let mix: Look<Mix> | null = null;
+    let leave: Look<Leave> | null = null;
+    let shared: Look<Shared> | null = null;
+    let grown: Look<Grown> | null = null;
+    let sorts: Look<Sort> | null = null;
+    let place = '';
+    if (top) {
+      const who = `t.entity_code = ${lit(top.entity_code)} AND t.emp_id = ${lit(top.emp_id)}`;
+      const name = call(top.이름, top.직위);
+      txns = await q.look<Txn>({
+        title: `${josa(name, '이', '가')} 쓴 건을 하나씩 읽습니다`, why: `유형이 가장 여러 가지로 겹친 분입니다. 같은 때, 같은 곳에 몰려 있는지 봅니다.`, as: `${name}의 확인할 사용 건`, hints: { txn_id: { label: '사용번호' } }, chart: { type: 'table' },
+        sql: `WITH ${FLAGGED} SELECT t.txn_id, t.used_at AS 사용일시, t.merchant_name AS 가맹점, t.merchant_category AS 업종, t.amount_krw AS 금액, t.purpose AS 목적, t.memo AS 메모, replace(f.kinds, ',', ', ') AS 유형 FROM f JOIN card_transactions t ON t.entity_code = f.entity_code AND t.txn_id = f.ref_id WHERE ${who} AND ${q.within('t.used_at')} ORDER BY t.used_at`,
+        tell: (r) => { const by = maxBy([...new Set(r.map((x) => x.가맹점))], (m) => r.filter((x) => x.가맹점 === m).length); const n = r.filter((x) => x.가맹점 === by).length; return r.length ? `${q.day(r[0].사용일시)}부터 ${q.day(r.at(-1)?.사용일시)}까지 ${r.length}건, ${won(sum(r, (x) => x.금액))}입니다.${n > 1 ? ` ${by}에서 쓴 것이 ${n}건으로 가장 많습니다.` : ' 가맹점은 모두 다릅니다.'}` : '읽을 사용 건이 없습니다.'; },
+      });
+      // 팀장처럼 그 직무가 한 사람뿐이면 같은 직위와 견준다
+      const peer = (q.env.mart.get<{ n: number }>("SELECT count(*) AS n FROM employees w JOIN employees x ON x.entity_code = w.entity_code AND x.job = w.job AND x.emp_id <> w.emp_id AND x.status = '재직' WHERE w.entity_code = :code AND w.emp_id = :emp", { code: top.entity_code, emp: top.emp_id })?.n ?? 0) > 0 ? { col: 'job', word: '직무' } : { col: 'position', word: '직위' };
+      mix = await q.look<Mix>({
+        title: `같은 ${peer.word}의 동료들은 어디에 썼는지 견줍니다`, why: '비슷한 자리에 있는 분이면 누구나 그렇게 쓰는지, 이분만 다른지 가려야 합니다.', as: `${name}과 같은 ${peer.word} 동료의 업종별 사용금액`.replace(`${name}과`, josa(name, '과', '와')), chart: { type: 'bar', x: '업종', y: ['본인금액', '동료평균'], format: 'krw' },
+        hints: { 본인금액: { label: '본인' }, 동료평균: { label: '동료 한 명 평균', format: 'krw' } },
+        sql: `WITH m AS MATERIALIZED (SELECT w.entity_code, w.emp_id FROM employees w WHERE w.entity_code = ${lit(top.entity_code)} AND w.emp_id <> ${lit(top.emp_id)} AND w.status = '재직' AND w.${peer.col} = (SELECT ${peer.col} FROM employees WHERE entity_code = ${lit(top.entity_code)} AND emp_id = ${lit(top.emp_id)}) AND EXISTS (SELECT 1 FROM cards k WHERE k.entity_code = w.entity_code AND k.emp_id = w.emp_id)),
+z AS (SELECT t.merchant_category AS c, t.amount_krw AS mine, 0 AS theirs FROM card_transactions t WHERE ${who} AND ${q.within('t.used_at')} AND t.approval_status IS NOT '취소' UNION ALL SELECT t.merchant_category, 0, t.amount_krw FROM m JOIN card_transactions t ON t.entity_code = m.entity_code AND t.emp_id = m.emp_id WHERE ${q.within('t.used_at')} AND t.approval_status IS NOT '취소')
+SELECT c AS 업종, sum(mine) AS 본인금액, round(sum(theirs) * 1.0 / max(1, (SELECT count(*) FROM m)), 0) AS 동료평균 FROM z GROUP BY c ORDER BY 본인금액 DESC, 동료평균 DESC LIMIT 12`,
+        tell: (r) => {
+          const [a, b] = [sum(r, (x) => x.본인금액), sum(r, (x) => x.동료평균)];
+          const odd = maxBy(r.filter((x) => x.본인금액 > 0), (x) => x.본인금액 - x.동료평균);
+          if (!b) return `같은 ${peer.word}에서 카드를 쓴 동료가 없어 견줄 수 없습니다.`;
+          return `본인은 ${won(a)}, 동료는 한 명에 평균 ${josa(won(b), '을', '를')} 썼습니다.${odd && odd.본인금액 > odd.동료평균 ? ` ${odd.업종}에서 차이가 가장 큽니다.` : ''}`;
+        },
+      });
+      if (txns.rows.some((x) => x.유형.includes('휴가'))) leave = await q.look<Leave>({
+        title: '휴가 기록과 사용한 날짜를 맞춰 봅니다', why: '휴가 중 사용으로 잡힌 건이 있어, 휴가가 도중에 취소되지 않았는지 기록을 봅니다.', as: `${name}의 휴가와 그 기간의 카드 사용`, chart: { type: 'table' }, hints: { 휴가종류: { label: '휴가' }, 사용건수: { label: '그 기간 사용 건수', format: 'int' }, 사용금액: { label: '그 기간 사용금액' } },
+        sql: `SELECT l.leave_type AS 휴가종류, l.start_date AS 시작일, l.end_date AS 종료일, (SELECT count(*) FROM card_transactions t WHERE ${who} AND t.used_at >= l.start_date AND t.used_at < date(l.end_date, '+1 day') AND t.approval_status IS NOT '취소') AS 사용건수, (SELECT coalesce(sum(t.amount_krw), 0) FROM card_transactions t WHERE ${who} AND t.used_at >= l.start_date AND t.used_at < date(l.end_date, '+1 day') AND t.approval_status IS NOT '취소') AS 사용금액
+FROM leaves l WHERE l.entity_code = ${lit(top.entity_code)} AND l.emp_id = ${lit(top.emp_id)} AND l.end_date >= ${lit(q.period.from)} AND l.start_date <= ${lit(q.period.to)} ORDER BY l.start_date`,
+        tell: (r) => { const x = maxBy(r.filter((y) => y.사용건수 > 0), (y) => y.사용건수); return x ? `${q.day(x.시작일)}부터 ${q.day(x.종료일)}까지 ${x.휴가종류}였고 그동안 ${x.사용건수}건, ${josa(won(x.사용금액), '을', '를')} 썼습니다.` : '이 기간에 등록된 휴가와 겹치는 사용은 없습니다.'; },
+      });
+      place = maxBy([...new Set(txns.rows.map((x) => x.가맹점))], (m) => txns!.rows.filter((x) => x.가맹점 === m).length) ?? '';
+      if (place) shared = await q.look<Shared>({
+        title: `${place}에서 다른 직원도 썼는지 봅니다`, why: '여럿이 쓰는 단골 가게라면 회식일 가능성이 크고, 한 사람만 쓰는 곳이면 까닭을 물어야 합니다.', as: `${place}에서 카드를 쓴 직원`, chart: { type: 'hbar', x: '이름', y: ['사용금액'], format: 'krw' }, hints: { 사용건수: { label: '사용 건수', format: 'int' } },
+        sql: `SELECT w.emp_name AS 이름, w.position AS 직위, count(*) AS 사용건수, sum(t.amount_krw) AS 사용금액 FROM card_transactions t JOIN employees w ON w.entity_code = t.entity_code AND w.emp_id = t.emp_id WHERE t.entity_code = ${lit(top.entity_code)} AND t.merchant_name = ${lit(place)} AND ${q.within('t.used_at')} AND t.approval_status IS NOT '취소' GROUP BY t.emp_id ORDER BY 사용금액 DESC`,
+        tell: (r) => (r.length > 1 ? `${r.length}명이 썼습니다. ${josa(call(r[0].이름, r[0].직위), '이', '가')} ${won(r[0].사용금액)}으로 가장 많습니다.` : r.length ? `이 법인에서는 ${josa(call(r[0].이름, r[0].직위), '이', '가')} 혼자 ${r[0].사용건수}번 썼습니다.` : '이 가맹점의 다른 사용은 없습니다.'),
+      });
+    } else if (use.rows.length) {
+      const span = diffDays(q.period.from, q.period.to) + 1;
+      const before = { from: addDays(q.period.from, -span), to: addDays(q.period.from, -1), label: '바로 앞 같은 기간' };
+      grown = await q.look<Grown>({
+        title: '기준에 걸린 건이 없어, 사용금액이 갑자기 늘어난 분이 있는지 봅니다', as: '사용금액이 늘어난 분', keys: ['entity_code', 'emp_id'], chart: { type: 'bar', x: '이름', y: ['이번금액', '앞금액'], format: 'krw' }, hints: { 이번금액: { label: '이 기간' }, 앞금액: { label: '바로 앞 같은 기간' }, 늘어난금액: { label: '늘어난 금액' } },
+        sql: `SELECT t.entity_code, t.emp_id, e.short_name AS 법인, w.emp_name AS 이름, w.position AS 직위, sum(CASE WHEN ${q.within('t.used_at')} THEN t.amount_krw ELSE 0 END) AS 이번금액, sum(CASE WHEN ${q.within('t.used_at', before)} THEN t.amount_krw ELSE 0 END) AS 앞금액, sum(CASE WHEN ${q.within('t.used_at')} THEN t.amount_krw ELSE -t.amount_krw END) AS 늘어난금액
+FROM card_transactions t JOIN employees w ON w.entity_code = t.entity_code AND w.emp_id = t.emp_id JOIN entities e ON e.entity_code = t.entity_code WHERE t.used_at >= ${lit(before.from)} AND t.used_at < ${lit(addDays(q.period.to, 1))} AND t.approval_status IS NOT '취소' GROUP BY t.entity_code, t.emp_id HAVING 늘어난금액 > 0 ORDER BY 늘어난금액 DESC LIMIT 12`,
+        tell: (r) => (r.length ? `${r[0].법인}의 ${josa(call(r[0].이름, r[0].직위), '이', '가')} 앞 기간보다 ${won(r[0].늘어난금액)} 더 썼습니다.` : '앞 기간보다 사용금액이 늘어난 분은 없습니다.'),
+      });
+      sorts = await q.look<Sort>({
+        title: '어느 업종에 썼는지 나눕니다', why: '유흥주점이나 상품권처럼 규정에서 막아 둔 업종이 있는지 봅니다.', as: '업종별 사용금액', chart: { type: 'hbar', x: '업종', y: ['사용금액'], format: 'krw' }, hints: { 사용건수: { label: '사용 건수', format: 'int' } },
+        sql: `SELECT merchant_category AS 업종, count(*) AS 사용건수, sum(amount_krw) AS 사용금액 FROM card_transactions WHERE ${q.within('used_at')} AND approval_status IS NOT '취소' GROUP BY merchant_category ORDER BY 사용금액 DESC`,
+        tell: (r) => { const bad = r.filter(limited); return `${josa(r[0]?.업종 ?? '기타', '이', '가')} ${won(r[0]?.사용금액 ?? 0)}으로 가장 큽니다. ${bad.length ? `눈여겨볼 업종은 ${names(bad.map((x) => x.업종), '가지')}입니다.` : '유흥주점이나 상품권처럼 막아 둔 업종은 없습니다.'}`; },
+      });
+      await q.look<Row & { 때: string; 사용건수: number; 사용금액: number }>({
+        title: '주말이나 늦은 밤에 쓴 건이 있는지 봅니다', as: '사용한 때', chart: { type: 'bar', x: '때', y: ['사용건수'], format: 'int' }, hints: { 때: { label: '사용한 때' }, 사용건수: { label: '사용 건수', format: 'int' } },
+        sql: `SELECT CASE WHEN CAST(substr(used_at, 12, 2) AS INTEGER) >= 23 OR CAST(substr(used_at, 12, 2) AS INTEGER) < 5 THEN '밤 11시부터 새벽 5시' WHEN strftime('%w', used_at) IN ('0', '6') THEN '주말 낮과 저녁' ELSE '평일 낮과 저녁' END AS 때, count(*) AS 사용건수, sum(amount_krw) AS 사용금액 FROM card_transactions WHERE ${q.within('used_at')} AND approval_status IS NOT '취소' GROUP BY 때 ORDER BY 사용건수 DESC`,
+        tell: (r) => { const odd = r.filter((x) => !x.때.startsWith('평일')); return odd.length ? `${odd.map((x) => `${josa(x.때, '이', '가')} ${x.사용건수}건`).join(', ')}입니다. 알림이 된 건은 없습니다.` : '모두 평일 낮과 저녁에 썼습니다.'; },
+      });
+    }
+
+    const unpaid = await q.look<Unpaid>({
+      tool: 'compare_entities', title: '한 달이 넘도록 정산하지 않았거나 영수증이 없는 건을 셉니다', as: '정산이 밀렸거나 영수증이 없는 건', keys: ['entity_code'], chart: { type: 'bar', x: '법인', y: ['미정산건수', '영수증없음'], format: 'int' },
+      hints: { 미정산건수: { label: '정산이 밀린 건', format: 'int' }, 미정산금액: { label: '정산이 밀린 금액' }, 영수증없음: { label: '영수증 없는 건', format: 'int' }, 가장오래된날: { label: '가장 오래된 사용일', format: 'date' } },
+      sql: `SELECT t.entity_code, e.short_name AS 법인, sum(t.settlement_status = '미정산') AS 미정산건수, sum(CASE WHEN t.settlement_status = '미정산' THEN t.amount_krw ELSE 0 END) AS 미정산금액, sum(t.receipt_attached = 0) AS 영수증없음, substr(min(t.used_at), 1, 10) AS 가장오래된날
+FROM card_transactions t JOIN entities e ON e.entity_code = t.entity_code WHERE t.used_at >= ${lit(q.period.from)} AND t.used_at < ${lit(addDays(q.today, -30) < q.period.to ? addDays(q.today, -30) : addDays(q.period.to, 1))} AND t.approval_status IS NOT '취소' AND t.amount_krw >= 50000 AND (t.settlement_status = '미정산' OR t.receipt_attached = 0) GROUP BY t.entity_code ORDER BY 미정산건수 DESC, 영수증없음 DESC, 법인`,
+      tell: (r) => (r.length ? `정산이 밀린 건이 ${int(sum(r, (x) => x.미정산건수))}건, 영수증이 없는 건이 ${int(sum(r, (x) => x.영수증없음))}건입니다.${r.length > 1 ? ` ${josa(r[0].법인, '이', '가')} 가장 많습니다.` : ''}` : '5만 원이 넘는 사용은 모두 제때 정산했고 영수증도 있습니다.'),
+    });
+
+    const refs = (code: string, ids: string[]) => ids.map((id) => ({ table: 'card_transactions', entity: code, id }));
+    const mine = async (p: Person): Promise<string[]> => q.env.mart.all<{ id: string }>(`SELECT t.txn_id AS id FROM risk_alerts a JOIN card_transactions t ON t.entity_code = a.entity_code AND t.txn_id = a.ref_id WHERE a.ref_type = 'card_transactions' AND t.entity_code = :code AND t.emp_id = :emp AND t.used_at >= :from ORDER BY t.used_at DESC LIMIT 60`, { code: p.entity_code, emp: p.emp_id, from: q.period.from }).map((x) => x.id);
+    const findings: AgentFinding[] = [];
+    if (top && txns) {
+      const l = leave?.rows.filter((x) => x.사용건수 > 0).sort((a, b) => b.사용건수 - a.사용건수)[0];
+      const own = sum(mix?.rows ?? [], (x) => x.본인금액);
+      const peers = sum(mix?.rows ?? [], (x) => x.동료평균);
+      const alone = shared?.rows.length === 1;
+      findings.push(finding(`${top.법인} ${top.부서 ?? ''} ${call(top.이름, top.직위)}${top.확인할건수 >= 5 ? `에게 확인할 건 ${top.확인할건수}건이 몰려 있습니다` : `의 카드 사용 ${top.확인할건수}건을 확인해야 합니다`}`.replace(/ {2,}/g, ' '),
+        `${top.유형수 > 1 ? `${spoken(top.유형들)}까지 ${top.유형수}가지 유형` : `모두 ${spoken(top.유형들)} 유형`}이고 합치면 ${won(top.확인할금액)}입니다. ${l ? `${q.day(l.시작일)}부터 ${q.day(l.종료일)}까지 ${l.휴가종류} 기간에도 ${l.사용건수}건, ${josa(won(l.사용금액), '을', '를')} 썼습니다. ` : ''}${peers && own > peers * 1.3 ? `비슷한 자리의 동료는 한 명에 평균 ${josa(won(peers), '을', '를')} 썼는데 이분은 ${won(own)}입니다. ` : ''}${alone && shared && shared.rows[0].사용건수 > 1 ? `${josa(place, '은', '는')} 이 법인에서 이분만 쓴 곳입니다. ` : ''}거래처 접대나 급한 업무였을 수 있으므로 사용한 분의 설명과 영수증을 먼저 봅니다.`,
+        top.유형수 > 1 || top.확인할건수 >= 5 ? 3 : 2, top.확인할금액, [...(people?.ids ?? []), ...txns.ids, ...(mix?.ids ?? []), ...(leave?.ids ?? []), ...(shared?.ids ?? [])], q.alertIds({ refs: refs(top.entity_code, txns.rows.map((x) => x.txn_id)), limit: 12 })));
+      q.act(top.entity_code, 'CRD', 3, `${call(top.이름, top.직위)}에게 ${top.확인할건수}건의 영수증과 만난 상대, 사용 목적을 받아 확인하고, 개인 사용이 섞여 있으면 정산에서 뺍니다.`);
+    }
+    const next = people?.rows.slice(1).find((p) => p.확인할건수 >= 3);
+    if (next) {
+      findings.push(finding(`${next.법인} ${call(next.이름, next.직위)}에게도 ${next.확인할건수}건이 있습니다`, `${spoken(next.유형들)} 유형이고 합치면 ${won(next.확인할금액)}입니다. ${next.유형수 > 1 ? '유형이 겹치므로 함께 확인합니다.' : '같은 유형이 되풀이되는 것이라 업무상 늘 있는 일인지부터 묻습니다.'}`, next.확인할건수 >= 5 ? 3 : 2, next.확인할금액, people?.ids ?? [], q.alertIds({ refs: refs(next.entity_code, await mine(next)), limit: 8 })));
+      q.act(next.entity_code, 'CRD', 5, `${call(next.이름, next.직위)}의 카드 사용 ${next.확인할건수}건이 규정에 맞는지 확인합니다.`);
+    }
+    const common = kind?.rows[0];
+    if (common) findings.push(finding(`가장 많은 유형은 ${spoken(common.유형)}입니다`, `${common.인원}명이 ${common.건수}건, ${josa(won(common.금액), '을', '를')} 썼습니다. ${common.인원 >= 4 ? '여러 사람에게서 나오므로 한 분씩 따지기보다 규정을 다시 안내하는 편이 낫습니다.' : '몇 사람에게 몰려 있어 그분들의 업무 상황을 먼저 확인합니다.'}`, 2, common.금액, kind?.ids ?? [], q.alertIds({ indicators: [String(common.indicator_id)], since: q.period.from, limit: 8 })));
+    if (grown?.rows.length) {
+      const g = grown.rows[0];
+      findings.push(finding(`${g.법인} ${call(g.이름, g.직위)}의 사용금액이 가장 많이 늘었습니다`, `이 기간에 ${josa(won(g.이번금액), '을', '를')} 써서 바로 앞 같은 기간의 ${won(g.앞금액)}보다 ${won(g.늘어난금액)} 많습니다. 기준에 걸린 건은 없으므로 맡은 일이 바뀌었는지 정도만 확인하면 됩니다.`, 1, g.늘어난금액, grown.ids));
+    }
+    if (sorts?.rows.length && !flagged) findings.push(finding(`가장 많이 쓴 업종은 ${sorts.rows[0].업종}입니다`, `${int(sorts.rows[0].사용건수)}건, ${won(sorts.rows[0].사용금액)}입니다. ${sorts.rows[1] ? `다음은 ${sorts.rows[1].업종} ${won(sorts.rows[1].사용금액)}입니다. ` : ''}${sorts.rows.some(limited) ? '유흥주점이나 상품권처럼 눈여겨볼 업종도 조금 섞여 있으니 표에서 확인해 주세요.' : '유흥주점이나 상품권처럼 눈여겨볼 업종에 쓴 건은 없습니다.'}`, 1, null, sorts.ids));
+    if (unpaid.rows.length) {
+      const u = unpaid.rows[0];
+      findings.push(finding(`쓴 지 한 달이 넘었는데 정산이나 영수증이 빠진 건이 있습니다`, `정산이 밀린 건은 ${int(sum(unpaid.rows, (x) => x.미정산건수))}건, ${won(sum(unpaid.rows, (x) => x.미정산금액))}이고 영수증이 없는 건은 ${int(sum(unpaid.rows, (x) => x.영수증없음))}건입니다. ${unpaid.rows.length > 1 ? `정산이 가장 많이 밀린 곳은 ${u.법인}입니다. ` : ''}시간이 지나면 무엇에 썼는지 확인하기 어렵고 비용으로 인정받지 못할 수 있습니다.`, 2, sum(unpaid.rows, (x) => x.미정산금액) || null, unpaid.ids, q.alertIds({ indicators: ['CRD-08'], limit: 8 })));
+      q.act(u.entity_code, 'CRD', 5, `${u.법인}에서 정산이 밀린 ${u.미정산건수}건의 영수증을 받고, 낼 수 없는 건은 까닭을 적어 둡니다.`);
+    }
+    if (!findings.length) findings.push(finding(use.rows.length ? '확인이 필요한 카드 사용을 찾지 못했습니다' : '이 기간에 쓴 법인카드가 없습니다', use.rows.length ? `${word} 동안 쓴 ${int(sum(use.rows, (x) => x.사용건수))}건 가운데 기준에 걸린 건도, 정산이 밀린 건도 없었습니다.` : '카드 자료가 아직 들어오지 않았을 수 있으니 데이터 연결 화면에서 마지막 수집을 확인해 주세요.', 1, null, use.ids));
+
+    const biggest = use.rows[0];
+    return {
+      title: '법인카드 이상 사용 점검',
+      headline: top ? `${top.법인} ${call(top.이름, top.직위)}의 법인카드 사용 ${top.확인할건수}건, ${josa(won(top.확인할금액), '이', '가')} ${top.유형수 > 1 ? `${top.유형수}가지 기준에 나뉘어 걸려` : '기준에 걸려'} 사용한 까닭을 확인해야 합니다.` : use.rows.length ? `${word} 동안 쓴 법인카드 ${int(sum(use.rows, (x) => x.사용건수))}건 가운데 기준에 걸린 건은 없습니다.` : `${word} 동안 쓴 법인카드가 없습니다.`,
+      summary: [
+        use.rows.length ? `${word} 동안 법인카드로 ${int(sum(use.rows, (x) => x.사용건수))}건, ${josa(won(sum(use.rows, (x) => x.사용금액)), '을', '를')} 썼고 그 가운데 확인이 필요한 건은 ${flagged ? `${int(flagged)}건입니다` : '없습니다'}.` : `${word} 동안 쓴 법인카드가 없습니다.`,
+        ...(top ? [`${top.법인}의 ${call(top.이름, top.직위)}에게 가장 많은 유형이 겹쳐 있어 먼저 살폈습니다.`] : []),
+        ...(flagged && biggest && !q.single ? [`확인할 금액은 ${josa(biggest.법인, '이', '가')} ${won(biggest.확인할금액)}으로 가장 크고, 이 법인 사용금액의 ${pct(biggest.비중)}입니다.`] : []),
+        ...(common ? [`유형으로는 ${josa(spoken(common.유형), '이', '가')} ${common.건수}건으로 가장 많습니다.`] : []),
+        ...(sorts?.rows.length && !flagged ? [`가장 많이 쓴 업종은 ${sorts.rows[0].업종}입니다.`] : []),
+        unpaid.rows.length ? `쓴 지 한 달이 넘도록 정산하지 않은 건도 ${int(sum(unpaid.rows, (x) => x.미정산건수))}건 있습니다.` : '정산이 밀린 건은 없습니다.',
+      ],
+      findings: findings.slice(0, 5), limits,
+    };
+  },
+};
+
+// ───────────── 계정과 권한 ─────────────
+interface Alive extends Row { entity_code: string; account_id: string; emp_id: string; 법인: string; 이름: string; 직위: string | null; 시스템: string; 권한등급: string; 퇴사일: string; 지난날수: number; 퇴사뒤접속: number; 마지막접속: string | null }
+interface Down extends Row { entity_code: string; log_id: string; emp_id: string; 법인: string; 이름: string | null; 시스템: string; 접속일시: string; 건수: number; 평소건수: number | null; 퇴사일: string | null }
+interface Trace extends Row { 일시: string; 일: string; 대상: string | null; 건수: number | null }
+interface Sod extends Row { entity_code: string; account_id: string; emp_id: string; 법인: string; 이름: string; 직위: string | null; 충돌권한: string; 까닭: string; 받은날: string; 혼자처리한지급: number }
+interface Fail extends Row { entity_code: string; log_id: string; 법인: string; 이름: string | null; 시스템: string; 날짜: string; 실패횟수: number; 첫시각: string; 뒤이은로그인: string }
+interface Priv extends Row { entity_code: string; 법인: string; 활성계정: number; 특권계정: number; 특권비중: number; 오래안쓴계정: number }
+
+export const access: Book = {
+  id: 'access', needs: 'user_accounts', title: '퇴직자 계정과 권한 점검', minutes: 3, days: 90,
+  desc: '퇴사한 뒤에도 살아 있는 계정, 대량 다운로드, 함께 가지면 안 되는 권한, 로그인 실패를 차례로 봅니다.',
+  goal: '퇴직한 분의 계정이 남아 있는지, 자료를 한꺼번에 내려받은 기록과 함께 가지면 안 되는 권한이 있는지 확인해 주세요.',
+  plan: ['퇴사한 뒤에도 쓸 수 있는 계정 찾기', '한꺼번에 많이 내려받은 기록 보기', '가장 급한 건의 앞뒤 기록 맞추기', '함께 가지면 안 되는 권한 찾기', '로그인 실패가 몰린 계정 찾기', '특권 계정과 쓰지 않는 계정 세기'],
+  async run(q): Promise<Draft> {
+    const alive = await q.look<Alive>({
+      title: '퇴사했는데 아직 쓸 수 있는 계정을 찾습니다', as: '퇴사한 분의 쓸 수 있는 계정', keys: ['entity_code', 'emp_id'], chart: { type: 'table' }, hints: { account_id: { label: '계정' }, 지난날수: { label: '퇴사 뒤 지난 날', format: 'days' }, 퇴사뒤접속: { label: '퇴사 뒤 접속 기록', format: 'int' }, 마지막접속: { label: '마지막 로그인' } },
+      sql: `SELECT u.entity_code, u.account_id, u.emp_id, e.short_name AS 법인, w.emp_name AS 이름, w.position AS 직위, u.system_name AS 시스템, u.privilege AS 권한등급, w.resign_date AS 퇴사일, days_between(w.resign_date, ${lit(q.today)}) AS 지난날수, (SELECT count(*) FROM access_logs g WHERE g.entity_code = u.entity_code AND g.emp_id = u.emp_id AND g.account_id = u.account_id AND g.accessed_at >= date(w.resign_date, '+1 day')) AS 퇴사뒤접속, u.last_login_date AS 마지막접속
+FROM user_accounts u JOIN employees w ON w.entity_code = u.entity_code AND w.emp_id = u.emp_id JOIN entities e ON e.entity_code = u.entity_code WHERE u.status = '활성' AND w.resign_date < ${lit(q.today)} ORDER BY 퇴사뒤접속 DESC, 지난날수 DESC`,
+      tell: (r) => { const used = r.filter((x) => x.퇴사뒤접속 > 0); return r.length ? `계정 ${r.length}개가 남아 있습니다. ${used.length ? `그 가운데 ${used.length}개는 퇴사한 뒤에 쓴 기록이 있습니다.` : '퇴사한 뒤에 쓴 기록은 없습니다.'}` : '퇴사한 분의 계정은 모두 잠기거나 지워졌습니다.'; },
+    });
+    const down = await q.look<Down>({
+      title: `${q.period.label} 동안 자료를 한꺼번에 많이 내려받은 기록을 봅니다`, why: alive.rows.length ? '남아 있는 계정이 실제로 쓰였다면 자료를 내려받은 기록으로 드러납니다.' : '계정 관리는 괜찮아 보이므로, 재직 중인 분의 내려받기로 눈을 돌립니다.', as: '많이 내려받은 기록', keys: ['entity_code', 'log_id', 'emp_id'], chart: { type: 'table' },
+      hints: { 건수: { label: '내려받은 건수', format: 'int' }, 평소건수: { label: '이 법인의 평소 건수', format: 'int' } },
+      sql: `WITH k AS (SELECT entity_code, record_count, row_number() OVER (PARTITION BY entity_code ORDER BY record_count) AS i, count(*) OVER (PARTITION BY entity_code) AS c FROM access_logs WHERE action = '다운로드'), m AS MATERIALIZED (SELECT entity_code, record_count AS n FROM k WHERE i = (c + 1) / 2)
+SELECT g.entity_code, g.log_id, g.emp_id, e.short_name AS 법인, w.emp_name AS 이름, g.system_name AS 시스템, g.accessed_at AS 접속일시, g.record_count AS 건수, (SELECT m.n FROM m WHERE m.entity_code = g.entity_code) AS 평소건수, w.resign_date AS 퇴사일
+FROM access_logs g JOIN entities e ON e.entity_code = g.entity_code JOIN employees w ON w.entity_code = g.entity_code AND w.emp_id = g.emp_id WHERE g.action = '다운로드' AND ${q.within('g.accessed_at')} ORDER BY g.record_count DESC LIMIT 15`,
+      tell: (r) => { const x = r[0]; return x ? `가장 많은 것은 ${x.법인} ${josa(x.이름 ?? '이름을 알 수 없는 분', '이', '가')} ${dateTimeKo(x.접속일시, q.today)}에 내려받은 ${int(x.건수)}건입니다.${x.평소건수 ? ` 이 법인에서는 보통 ${int(x.평소건수)}건쯤 받습니다.` : ''}` : '내려받은 기록이 없습니다.'; },
+    });
+    const big = down.rows.find((x) => x.건수 >= 5000);
+    const after = !!big?.퇴사일 && big.접속일시.slice(0, 10) > big.퇴사일;
+    const used = alive.rows.find((x) => x.퇴사뒤접속 > 0) ?? alive.rows[0];
+    const focus = big ? { code: big.entity_code, emp: big.emp_id, name: big.이름 ?? '이 계정', why: '평소보다 훨씬 많은 자료를 받은 건이라, 그 앞뒤에 무슨 일이 있었는지 맞춰 봅니다.' } : used ? { code: used.entity_code, emp: used.emp_id, name: used.이름, why: '가장 먼저 닫아야 할 계정이라, 퇴사 앞뒤의 기록을 봅니다.' } : null;
+    let trace: Look<Trace> | null = null;
+    if (focus) {
+      const at = `entity_code = ${lit(focus.code)} AND emp_id = ${lit(focus.emp)}`;
+      trace = await q.look<Trace>({
+        title: `${focus.name} 계정의 기록을 시간순으로 맞춰 봅니다`, why: focus.why, as: `${focus.name} 계정에 얽힌 기록`, chart: { type: 'table' }, hints: { 일: { label: '있었던 일' }, 건수: { format: 'int' } },
+        sql: `SELECT 일시, 일, 대상, 건수 FROM (SELECT resign_date AS 일시, '퇴사' AS 일, NULL AS 대상, NULL AS 건수 FROM employees WHERE ${at} AND resign_date IS NOT NULL
+  UNION ALL SELECT accessed_at, action, system_name, record_count FROM access_logs WHERE ${at}
+  UNION ALL SELECT max(used_at), '법인카드 마지막 사용', max(merchant_name), count(*) FROM card_transactions WHERE ${at} HAVING count(*) > 0
+  UNION ALL SELECT last_login_date, '마지막 로그인', system_name || ' (' || status || ')', NULL FROM user_accounts WHERE ${at} AND last_login_date IS NOT NULL) ORDER BY 일시 DESC LIMIT 40`,
+        tell: (r) => { const open = r.filter((x) => x.일 === '마지막 로그인' && String(x.대상).includes('활성')); return `${r.length}개의 기록을 찾았습니다. ${open.length ? `지금도 쓸 수 있는 시스템은 ${names(open.map((x) => String(x.대상).split(' (')[0]))}입니다.` : '지금 쓸 수 있는 계정은 없습니다.'}`; },
+      });
+    }
+
+    const sod = await q.look<Sod>({
+      title: '한 계정에 함께 주면 안 되는 권한이 있는지 봅니다', why: '거래처를 만들고 돈까지 보낼 수 있으면 중간에서 확인할 사람이 없습니다.', as: '함께 가지면 안 되는 권한을 가진 계정', keys: ['entity_code', 'emp_id'], chart: { type: 'table' }, hints: { account_id: { label: '계정' }, 충돌권한: { label: '함께 가진 권한' }, 까닭: { label: '왜 나눠야 하는가' }, 받은날: { label: '둘 다 갖게 된 날', format: 'date' }, 혼자처리한지급: { label: '혼자 작성하고 승인한 지급', format: 'int' } },
+      sql: `SELECT x.entity_code, x.account_id, u.emp_id, e.short_name AS 법인, w.emp_name AS 이름, w.position AS 직위, min(s.role_a || ', ' || s.role_b) AS 충돌권한, min(s.risk_desc) AS 까닭, max(max(x.granted_date, y.granted_date)) AS 받은날, (SELECT count(*) FROM payments p WHERE p.entity_code = u.entity_code AND ${q.within('p.paid_at')} AND p.created_by = u.emp_id AND p.approved_by = u.emp_id) AS 혼자처리한지급
+FROM sod_rules s JOIN user_roles x ON x.role_name = s.role_a JOIN user_roles y ON y.entity_code = x.entity_code AND y.account_id = x.account_id AND y.role_name = s.role_b JOIN user_accounts u ON u.entity_code = x.entity_code AND u.account_id = x.account_id AND u.status = '활성' JOIN employees w ON w.entity_code = u.entity_code AND w.emp_id = u.emp_id JOIN entities e ON e.entity_code = x.entity_code
+GROUP BY x.entity_code, x.account_id ORDER BY 혼자처리한지급 DESC, 받은날 DESC`,
+      tell: (r) => (r.length ? `${names(r.map((x) => x.법인))}에서 계정 ${r.length}개를 찾았습니다. ${r[0].혼자처리한지급 ? `${josa(r[0].이름, '은', '는')} 실제로 지급 ${r[0].혼자처리한지급}건을 혼자 처리했습니다.` : '이 권한으로 지급을 혼자 처리한 기록은 없습니다.'}` : '함께 가지면 안 되는 권한을 가진 계정은 없습니다.'),
+    });
+    const fail = await q.look<Fail>({
+      title: '하루에 로그인 실패가 몰린 계정을 찾습니다', as: '로그인 실패가 몰린 날', keys: ['entity_code', 'log_id'], chart: { type: 'hbar', x: '이름', y: ['실패횟수'], format: 'int' }, hints: { 실패횟수: { label: '실패 횟수', format: 'int' }, 뒤이은로그인: { label: '한 시간 안에 로그인 성공' } },
+      sql: `WITH d AS MATERIALIZED (SELECT entity_code, account_id, max(emp_id) AS emp_id, max(system_name) AS system_name, substr(accessed_at, 1, 10) AS day, count(*) AS n, min(accessed_at) AS a, max(accessed_at) AS b, min(log_id) AS log_id FROM access_logs WHERE action = '로그인실패' AND ${q.within('accessed_at')} GROUP BY entity_code, account_id, day HAVING n >= 10)
+SELECT d.entity_code, d.log_id, e.short_name AS 법인, (SELECT w.emp_name FROM employees w WHERE w.entity_code = d.entity_code AND w.emp_id = d.emp_id) AS 이름, d.system_name AS 시스템, d.day AS 날짜, d.n AS 실패횟수, d.a AS 첫시각, CASE WHEN EXISTS (SELECT 1 FROM access_logs g WHERE g.entity_code = d.entity_code AND g.account_id = d.account_id AND g.action = '로그인' AND g.accessed_at > d.b AND g.accessed_at <= datetime(d.b, '+1 hour')) THEN '있음' ELSE '없음' END AS 뒤이은로그인
+FROM d JOIN entities e ON e.entity_code = d.entity_code ORDER BY d.n DESC`,
+      tell: (r) => { const hit = r.filter((x) => x.뒤이은로그인 === '있음'); return r.length ? `하루 열 번 넘게 실패한 경우가 ${r.length}번 있습니다. ${hit.length ? `그 가운데 ${hit.length}번은 곧이어 로그인에 성공했습니다.` : '곧이어 로그인에 성공한 기록은 없습니다.'}` : '하루 열 번 넘게 실패한 계정은 없습니다.'; },
+    });
+    const priv = await q.look<Priv>({
+      tool: 'compare_entities', title: '특권 계정과 90일 넘게 쓰지 않은 계정을 셉니다', as: '계정 관리 상태', keys: ['entity_code'], chart: { type: 'hbar', x: '법인', y: ['특권비중'], format: 'pct' }, hints: { 활성계정: { label: '쓸 수 있는 계정', format: 'int' }, 특권계정: { label: '특권 계정', format: 'int' }, 특권비중: { label: '특권 계정 비중', format: 'pct' }, 오래안쓴계정: { label: '오래 쓰지 않은 계정', format: 'int' } },
+      sql: `SELECT u.entity_code, e.short_name AS 법인, count(*) AS 활성계정, sum(u.privilege = '특권') AS 특권계정, round(100.0 * sum(u.privilege = '특권') / count(*), 1) AS 특권비중, sum(coalesce(u.last_login_date, u.created_date) < ${lit(addDays(q.today, -90))}) AS 오래안쓴계정 FROM user_accounts u JOIN entities e ON e.entity_code = u.entity_code WHERE u.status = '활성' GROUP BY u.entity_code ORDER BY 특권비중 DESC, 법인`,
+      tell: (r) => (r.length ? `${r.length > 1 ? `특권 계정 비중은 ${josa(r[0].법인, '이', '가')} ${pct(r[0].특권비중)}로 가장 높습니다.` : `특권 계정 비중은 ${pct(r[0].특권비중)}입니다.`} 오래 쓰지 않은 계정은 ${int(sum(r, (x) => x.오래안쓴계정))}개입니다.` : '계정 자료가 없습니다.'),
+    });
+
+    const findings: AgentFinding[] = [];
+    if (big) {
+      const days = after && big.퇴사일 ? diffDays(big.퇴사일, big.접속일시.slice(0, 10)) : 0;
+      const hour = Number(big.접속일시.slice(11, 13));
+      findings.push(finding(after ? `${big.법인}에서 퇴사한 분의 계정으로 자료 ${int(big.건수)}건이 내려받아졌습니다` : `${big.법인}에서 자료 ${int(big.건수)}건을 한 번에 내려받은 기록이 있습니다`,
+        `${after ? `${josa(big.이름 ?? '이 직원', '은', '는')} ${q.day(big.퇴사일)}에 퇴사했는데, ${days}일 뒤인 ` : `${big.이름 ?? '이 직원'}의 계정으로 `}${dateTimeKo(big.접속일시, q.today)}에 ${big.시스템} 자료를 내려받은 기록이 있습니다. ${hour < 6 || hour >= 22 ? '업무 시간이 아닌 밤에 있었던 일입니다. ' : ''}${big.평소건수 ? `이 법인에서 한 번에 받는 자료는 보통 ${int(big.평소건수)}건쯤입니다. ` : ''}본인이 썼는지, 다른 사람이 계정을 썼는지는 접속 기록만으로 알 수 없습니다. 개인정보가 들어 있다면 신고 기한이 있어 가장 먼저 확인합니다.`,
+        4, null, [...down.ids, ...(trace?.ids ?? []), ...(after ? alive.ids : [])], q.alertIds({ refs: [{ table: 'access_logs', entity: big.entity_code, id: big.log_id }, ...alive.rows.filter((x) => x.emp_id === big.emp_id && x.entity_code === big.entity_code).map((x) => ({ table: 'user_accounts', entity: x.entity_code, id: x.account_id }))] })));
+      q.act(big.entity_code, 'ITG', 1, `${big.이름 ?? '해당'} 계정을 바로 잠그고, 내려받은 ${int(big.건수)}건에 개인정보가 있는지 확인한 뒤 신고할 일인지 정합니다.`);
+    }
+    const rest = alive.rows.filter((x) => !(big && x.entity_code === big.entity_code && x.emp_id === big.emp_id));
+    if (rest.length) {
+      const old = maxBy(rest, (x) => x.지난날수)!;
+      findings.push(finding(`퇴사한 분의 계정 ${rest.length}개가 ${big && after ? '더 ' : ''}살아 있습니다`, `${names(rest.map((x) => x.법인))}입니다. 가장 오래된 것은 ${old.법인} ${old.이름}의 ${old.시스템} 계정으로, 퇴사한 지 ${old.지난날수}일이 지났습니다. ${rest.some((x) => x.퇴사뒤접속 > 0) ? '퇴사한 뒤에 쓴 기록이 있는 계정도 섞여 있습니다.' : '퇴사한 뒤에 쓴 기록은 아직 없지만, 밖에서 회사 자료를 볼 수 있는 상태입니다.'}`, 3, null, alive.ids, q.alertIds({ refs: rest.map((x) => ({ table: 'user_accounts', entity: x.entity_code, id: x.account_id })) })));
+      q.act(old.entity_code, 'ITG', 1, `${names(rest.map((x) => x.이름), '명')}의 계정 ${rest.length}개를 잠그고, 퇴사 처리와 계정 정리가 같은 날 끝나게 절차를 잇습니다.`);
+    }
+    if (sod.rows.length) {
+      const s = sod.rows[0];
+      findings.push(finding(`함께 가지면 안 되는 권한을 가진 계정이 ${sod.rows.length}개 있습니다`, `${names(sod.rows.map((x) => `${x.법인} ${x.이름}`), '명')}입니다. ${josa(s.이름, '은', '는')} ${josa(s.충돌권한.split(', ').map((x, i) => (i ? x : josa(x, '과', '와'))).join(' '), '을', '를')} 함께 갖고 있습니다. ${s.까닭 ? `${s.까닭.replace(/[.]$/, '')}. ` : ''}${s.혼자처리한지급 ? `실제로 지급 ${s.혼자처리한지급}건을 혼자 작성하고 승인했습니다.` : `${q.period.label} 동안 지급을 혼자 처리한 기록은 없습니다.`}`, 3, null, sod.ids, q.alertIds({ refs: sod.rows.map((x) => ({ table: 'user_accounts', entity: x.entity_code, id: x.account_id })), limit: 8 })));
+      q.act(s.entity_code, 'ITG', 5, `${call(s.이름, s.직위)}의 권한 가운데 하나를 거두거나, 남겨 둘 까닭과 대신할 점검 방법을 문서로 남깁니다.`);
+    }
+    if (fail.rows.length) {
+      const f = fail.rows[0];
+      findings.push(finding(`${f.법인} ${f.이름 ?? '한'} 계정에서 하루에 로그인을 ${f.실패횟수}번 실패했습니다`, `${dateTimeKo(f.첫시각, q.today)}부터 ${f.시스템}에 들어오려다 실패한 기록입니다.${fail.rows.length > 1 ? ` 하루 열 번 넘게 실패한 경우는 모두 ${fail.rows.length}번입니다.` : ''} ${f.뒤이은로그인 === '있음' ? '바로 뒤에 로그인에 성공했으므로 본인이 맞는지 꼭 확인해야 합니다.' : '비밀번호를 잊은 것일 수도 있고, 밖에서 비밀번호를 맞혀 보는 시도일 수도 있습니다.'}`, f.뒤이은로그인 === '있음' ? 4 : 3, null, fail.ids, q.alertIds({ refs: fail.rows.map((x) => ({ table: 'access_logs', entity: x.entity_code, id: x.log_id })) })));
+      q.act(f.entity_code, 'ITG', 2, `${f.이름 ?? '해당'} 계정의 비밀번호를 바꾸고, 본인이 시도한 것인지 확인합니다.`);
+    }
+    const idle = sum(priv.rows, (x) => x.오래안쓴계정);
+    const high = priv.rows.filter((x) => x.특권비중 >= 8);
+    if ((idle || high.length) && findings.length < 5) findings.push(finding(high.length ? `${names(high.map((x) => x.법인))}의 특권 계정 비중이 높습니다` : `90일 넘게 쓰지 않은 계정이 ${idle}개 있습니다`, `${high.length ? `${josa(high[0].법인, '은', '는')} 쓸 수 있는 계정 ${int(high[0].활성계정)}개 가운데 ${high[0].특권계정}개, ${pct(high[0].특권비중)}가 특권 계정입니다. ` : ''}${idle ? `90일 넘게 로그인하지 않은 계정은 모두 ${idle}개입니다. 휴직처럼 까닭이 있는 계정만 남기고 잠그면 됩니다.` : '꼭 필요한 사람에게만 남아 있는지 확인하면 됩니다.'}`, 2, null, priv.ids, q.alertIds({ indicators: ['ITG-06', 'ITG-03'], limit: 6 })));
+    if (!findings.length) findings.push(finding(priv.rows.length ? '바로 손봐야 할 계정을 찾지 못했습니다' : '계정 자료가 없습니다', priv.rows.length ? '퇴사한 분의 계정, 대량 다운로드, 함께 가지면 안 되는 권한, 몰린 로그인 실패를 모두 봤지만 해당하는 건이 없었습니다.' : '이 범위에는 시스템 계정 자료가 들어와 있지 않습니다. 데이터 연결 화면에서 수집 상태를 확인해 주세요.', 1, null, priv.ids));
+
+    return {
+      title: '퇴직자 계정과 권한 점검',
+      headline: big ? (after && big.퇴사일 ? `${big.법인}에서 퇴사한 지 ${diffDays(big.퇴사일, big.접속일시.slice(0, 10))}일 지난 ${big.이름 ?? '직원'}의 계정으로 ${big.시스템} 자료 ${int(big.건수)}건이 내려받아졌습니다.` : `${big.법인}에서 ${big.이름 ?? '한 직원'}의 계정으로 ${big.시스템} 자료 ${int(big.건수)}건을 한 번에 내려받았습니다.`) : alive.rows.length ? `퇴사한 분의 계정 ${alive.rows.length}개가 아직 살아 있어 바로 잠가야 합니다.` : sod.rows.length ? `함께 가지면 안 되는 권한을 가진 계정이 ${sod.rows.length}개 있습니다.` : fail.rows.length ? `하루에 로그인을 ${fail.rows[0].실패횟수}번 실패한 계정이 있어 확인해야 합니다.` : priv.rows.length ? '퇴직자 계정과 권한에서 바로 손봐야 할 것은 찾지 못했습니다.' : '이 범위에는 살펴볼 계정 자료가 없습니다.',
+      summary: [
+        alive.rows.length ? `퇴사했지만 아직 쓸 수 있는 계정은 ${alive.rows.length}개이고, ${alive.rows.some((x) => x.퇴사뒤접속 > 0) ? `그 가운데 ${alive.rows.filter((x) => x.퇴사뒤접속 > 0).length}개는 퇴사한 뒤에 쓴 기록이 있습니다` : '퇴사한 뒤에 쓴 기록은 없습니다'}.` : '퇴사한 분의 계정은 모두 정리돼 있습니다.',
+        ...(big ? [`가장 급한 것은 ${josa(int(big.건수), '건', '건')}을 한 번에 내려받은 기록입니다.`] : down.rows.length ? ['평소보다 훨씬 많은 자료를 한꺼번에 내려받은 기록은 없습니다.'] : []),
+        sod.rows.length ? `함께 가지면 안 되는 권한을 가진 계정은 ${sod.rows.length}개입니다.` : '함께 가지면 안 되는 권한을 가진 계정은 없습니다.',
+        fail.rows.length ? `로그인 실패가 하루 열 번 넘게 몰린 경우는 ${fail.rows.length}번입니다.` : '로그인 실패가 몰린 계정은 없습니다.',
+        ...(idle ? [`90일 넘게 쓰지 않은 계정도 ${idle}개 남아 있습니다.`] : []),
+      ],
+      findings: findings.slice(0, 5),
+      limits: ['사내 시스템의 접속 기록만 봤습니다. 이메일이나 이동식 저장장치로 나간 자료는 알 수 없습니다.', '인수인계 때문에 회사가 계정을 잠시 남겨 둔 것일 수도 있습니다. 승인 기록이 있으면 정상입니다.'],
+    };
+  },
+};

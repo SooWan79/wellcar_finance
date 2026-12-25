@@ -1,0 +1,36 @@
+// 데모를 언제 열어도 상황판은 준비한 이야기(베트남 송금)로 시작한다. 그러려고 손댄 처리 이력도 앞뒤가 맞아야 한다.
+import { after, before, describe, test } from 'node:test';
+import assert from 'node:assert/strict';
+import type { Dashboard } from '../src/core/api/contract.ts';
+import { demoApp } from './helpers/demo.ts';
+import type { DemoApp } from './helpers/demo.ts';
+
+// 성탄절, 월말과 겹친 일요일, 분기 첫날처럼 자료 모양이 달라지는 날
+for (const today of ['2026-12-25', '2027-02-28', '2027-04-01']) describe(`${today}에 만든 데모`, () => {
+  let a: DemoApp;
+  before(async () => { a = await demoApp({ today }); });
+  after(() => a.close());
+
+  test('첫 줄은 바뀐 계좌로 나간 베트남 송금이다', async () => {
+    const h = (await a.call<Dashboard>('admin', 'GET', '/api/dashboard')).json.headline;
+    assert.equal(h.before + h.mark + h.after, '전자 베트남에서 바뀐 계좌로 3억 8,200만 원이 나갔습니다.');
+    assert.equal(a.mart.get<{ s: string }>('SELECT status AS s FROM risk_alerts WHERE alert_id = :id', { id: h.alertId })?.s, '신규');
+  });
+
+  test('알림의 처리 상태는 마지막 기록과 같고, 기록은 알림이 생긴 뒤부터 어제 저녁까지다', () => {
+    const steps = a.mart.all<{ alert_id: string; at: string; meta: string }>("SELECT alert_id, at, meta FROM alert_events WHERE kind = '상태변경' ORDER BY alert_id, at, event_id");
+    assert.ok(steps.length > 200);
+    const last = new Map<string, { at: string; to: string }>();
+    for (const s of steps) {
+      const m = JSON.parse(s.meta) as { from: string; to: string };
+      const prev = last.get(s.alert_id);
+      assert.equal(m.from, prev?.to ?? '신규', `${s.alert_id} ${s.at}`);
+      last.set(s.alert_id, { at: s.at, to: m.to });
+    }
+    for (const x of a.mart.all<{ alert_id: string; status: string; detected_at: string; updated_at: string }>('SELECT alert_id, status, detected_at, updated_at FROM risk_alerts')) {
+      const l = last.get(x.alert_id);
+      assert.equal(x.status, l?.to ?? '신규', x.alert_id);
+      if (l) { assert.equal(l.at, x.updated_at, x.alert_id); assert.ok(l.at > x.detected_at && l.at < today, `${x.alert_id} ${l.at}`); }
+    }
+  });
+});

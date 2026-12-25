@@ -2,6 +2,7 @@
 import { useState } from 'react';
 import type { UserRow } from '../../../core/api/contract.ts';
 import type { Role } from '../../../core/types.ts';
+import { PASSWORD_MIN } from '../../../core/auth/password.ts';
 import { josa } from '../../../core/format.ts';
 import { api } from '../../lib/api.ts';
 import { useSession } from '../../lib/session.tsx';
@@ -40,7 +41,7 @@ function Password({ user }: { user: UserRow }) {
   if (!open) return <div className="ad-line"><span>비밀번호<small>{user.has_password === false ? '아직 정하지 않았습니다.' : '정해 두었습니다. 다시 볼 수는 없습니다.'}</small></span><Btn size="sm" onClick={() => setOpen(true)}>{user.has_password === false ? '비밀번호 정하기' : '새로 정하기'}</Btn></div>;
   return (
     <form className="stack-s" onSubmit={(e) => { e.preventDefault(); void save(); }}>
-      <Field label="새 비밀번호" error={fail} hint={me ? '저장하면 이 화면에서도 다시 로그인해야 합니다.' : '8자 이상으로 정하고, 본인에게 직접 알려 주세요.'}><Input type="password" autoComplete="new-password" autoFocus value={pw} onChange={(e) => setPw(e.target.value)} /></Field>
+      <Field label="새 비밀번호" error={fail} hint={me ? '저장하면 이 화면에서도 다시 로그인해야 합니다.' : `${PASSWORD_MIN}자 이상으로 정하고, 본인에게 직접 알려 주세요.`}><Input type="password" autoComplete="new-password" autoFocus value={pw} onChange={(e) => setPw(e.target.value)} /></Field>
       <div className="row"><Btn type="submit" busy={busy} disabled={!pw}>비밀번호 저장</Btn><Btn kind="quiet" onClick={() => { setOpen(false); setPw(''); setFail(null); }}>그만두기</Btn></div>
     </form>
   );

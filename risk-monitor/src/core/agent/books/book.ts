@@ -12,6 +12,8 @@ export interface Book {
   minutes: number;
   /** 목표에 기간이 없을 때 보는 날수 */
   days: number;
+  /** 이 표에 자료가 없는 법인은 볼 것이 없다 */
+  needs: string;
   plan: string[];
   run(q: Inquiry, fields: ProcessCode[]): Promise<Draft>;
 }

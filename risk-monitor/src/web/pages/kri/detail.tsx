@@ -61,7 +61,7 @@ function Body({ d }: { d: IndicatorDetail }) {
   const few = running.length <= 7;
   const idle = rows.filter((r) => stateOf(r) !== '켬');
   const recent = (
-    <Sheet title={d.recent.length ? '최근 알림' : '이 지표로 만들어진 알림이 없습니다'} actions={d.recent.length > 0 && <a href={href('alerts', { indicator: meta.id })}>모두 보기</a>}>
+    <Sheet title={d.recent.length ? '최근 알림' : '이 지표로 만들어진 알림이 없습니다'} actions={d.recent.length > 0 && <a href={href('alerts', { indicator: meta.id, status: 'all' })}>모두 보기</a>}>
       {d.recent.length ? <AlertLines list={d.recent.slice(0, 6)} status hideEntity={!many} /> : <p className="muted">점검에서 조건에 맞는 건이 나오면 여기에 보입니다.</p>}
     </Sheet>
   );

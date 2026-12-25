@@ -17,10 +17,10 @@ import { KINDS, formatOf } from './kinds.ts';
 import type { FieldSpec } from './kinds.ts';
 import { ledgerCurrency, minutesApart, moneyText, nearestDate, rateOf, sameApproval } from './match.ts';
 import type { DocValues, Ledger } from './match.ts';
-import { bizNoValid, digitSlip, digitsOf, lookalike, nameLike, plain, wholeMoney } from './values.ts';
+import { bizNoValid, digitSlip, digitsOf, distance, lookalike, nameLike, plain, wholeMoney } from './values.ts';
 
 /** row가 있으면 그 항목의 불일치를 풀어 적은 것이라 확인할 것을 셀 때 한 번만 센다 */
-export interface Finding { level: Level; text: string; row?: string }
+export interface Finding { level: Level; text: string; row?: string; /** 돈이 엉뚱한 곳으로 나갈 수 있는 일. 알림을 만들면 '위험'이 된다 */ critical?: true }
 
 export interface CompareEnv { mart: Db; sys: Db; today: string; tree: EntityNode[] }
 
@@ -63,8 +63,12 @@ function name(a: FieldValue, b: SqlValue, sure: string | null): Verdict {
 
 function number(a: FieldValue, b: SqlValue): Verdict {
   if (plain(a) === plain(b)) return same(String(a) === String(b) ? undefined : '기호와 띄어쓰기만 다릅니다.');
-  return lookalike(a) === lookalike(b) ? near('0과 O, 1과 l처럼 헷갈리는 글자만 다릅니다.') : differ();
+  if (lookalike(a) === lookalike(b)) return near('0과 O, 1과 l처럼 헷갈리는 글자만 다릅니다.');
+  const [x, y] = [digitsOf(a).replace(/^0+/, ''), digitsOf(b).replace(/^0+/, '')];
+  return x.length >= 8 && x === y ? near('숫자는 모두 같고 앞에 붙은 글자만 다릅니다.') : differ();
 }
+/** 사진에서 글자 하나를 잘못 읽거나 옮겨 적다가 틀린 모양 */
+const oneOff = (a: unknown, b: unknown): boolean => { const [x, y] = [digitsOf(a), digitsOf(b)]; return x.length === y.length && x !== y && distance(x, y) <= 1; };
 
 function date(kind: DocKind, a: string, b: string): Verdict {
   const gap = diffDays(b, a);
@@ -122,7 +126,7 @@ function verdictOf(env: CompareEnv, d: DocValues, l: Ledger, f: FieldSpec, doc: 
     case 'datetime': return time(String(doc), String(erp));
     case 'currency': return String(doc).toUpperCase() === String(erp).toUpperCase() ? same() : differ();
     case 'bizno': return digitsOf(doc) === digitsOf(erp) ? same() : differ();
-    case 'account': return digitsOf(doc) === digitsOf(erp) ? same() : differ();
+    case 'account': return digitsOf(doc) === digitsOf(erp) ? same() : differ(oneOff(doc, erp) ? '숫자 한 자리만 다릅니다.' : undefined);
     case 'qty': {
       if (Number(doc) === Number(erp)) return same();
       const all = l.ref_type === 'goods_receipts' ? receivedOf(env.mart, l.entity_code, l.values.po_no) : null;
@@ -147,8 +151,15 @@ function verdictOf(env: CompareEnv, d: DocValues, l: Ledger, f: FieldSpec, doc: 
 
 // ───────────── 함께 보아 알 수 있는 것 ─────────────
 
+/** 다른 거래에 같은 번호로 올라 있는 곳이면 번호를 잘못 읽은 것이 아니다 */
+function knownBizNo(mart: Db, d: DocValues, codes: string[]): boolean {
+  const p = { codes: JSON.stringify(codes), biz: d.values.biz_no };
+  const at = 'entity_code IN (SELECT value FROM json_each(:codes))';
+  return !!(d.kind === 'receipt' ? d.values.merchant && mart.get(`SELECT 1 FROM card_transactions WHERE ${at} AND merchant_name = :name AND merchant_biz_no = :biz LIMIT 1`, { ...p, name: d.values.merchant }) : mart.get(`SELECT 1 FROM vendors WHERE ${at} AND biz_no = :biz LIMIT 1`, p));
+}
+
 /** 문서만으로 알 수 있는 것 */
-export function docFindings(d: DocValues, today: string, l: Ledger | null, lineTotal: number | null): Finding[] {
+export function docFindings(env: CompareEnv, d: DocValues, l: Ledger | null, lineTotal: number | null, codes: string[]): Finding[] {
   const out: Finding[] = [];
   const v = d.values;
   const cur = d.currency ?? l?.currency ?? 'KRW';
@@ -161,14 +172,12 @@ export function docFindings(d: DocValues, today: string, l: Ledger | null, lineT
   }
   if (d.kind === 'receipt') { const [t, sum] = [n('vat'), n('total')]; if (t != null && sum && t > sum / 5) out.push({ level: 1, text: '부가세가 합계에 비해 큽니다. 금액을 다시 확인해 주세요.' }); }
   const total = n('total');
-  // 품목 합계에는 부가세가 빠져 있기도 하다
-  if (lineTotal && total && Math.abs(lineTotal - total) > slack * 2 && Math.abs(lineTotal * 1.1 - total) > slack * 2 && Math.abs(lineTotal + (n('vat') ?? 0) - total) > slack * 2 && Math.abs(lineTotal * 1.08 - total) > slack * 2) {
-    out.push({ level: 1, text: `품목 금액을 더하면 ${moneyText(lineTotal, cur)}인데 합계는 ${moneyText(total, cur)}입니다.` });
-  }
+  // 품목 합계에는 세금이나 운송비가 빠져 있기도 하다(부가세율은 나라에 따라 27%까지 있다). 품목이 합계보다 많거나 그보다 더 벌어질 때만 알린다
+  if (lineTotal && total && (lineTotal - total > slack * 2 || total - lineTotal * 1.27 > slack * 2)) out.push({ level: 1, text: `품목 금액을 더하면 ${moneyText(lineTotal, cur)}인데 합계는 ${moneyText(total, cur)}입니다.` });
   // 원장에 같은 번호가 있으면 잘못 읽은 것이 아니다
-  if (bizNoValid(v.biz_no) === false && (!l || digitsOf(l.values.biz_no) !== digitsOf(v.biz_no))) out.push({ level: 1, text: '사업자번호의 검증 숫자가 맞지 않습니다. 잘못 읽었거나 실제로 없는 번호일 수 있습니다.' });
+  if (bizNoValid(v.biz_no) === false && (!l || digitsOf(l.values.biz_no) !== digitsOf(v.biz_no)) && !knownBizNo(env.mart, d, codes)) out.push({ level: 1, text: '사업자번호의 검증 숫자가 맞지 않습니다. 잘못 읽었거나 실제로 없는 번호일 수 있습니다.' });
   for (const k of ['used_at', 'issue_date', 'delivery_date', 'signed_date', 'ship_date']) {
-    if (typeof v[k] === 'string' && String(v[k]).slice(0, 10) > addDays(today, 1)) out.push({ level: 1, text: `문서의 날짜(${dateKo(String(v[k]))})가 오늘보다 뒤입니다. 날짜를 다시 확인해 주세요.` });
+    if (typeof v[k] === 'string' && String(v[k]).slice(0, 10) > addDays(env.today, 1)) out.push({ level: 1, text: `문서의 날짜(${dateKo(String(v[k]))})가 오늘보다 뒤입니다. 날짜를 다시 확인해 주세요.` });
   }
   return out;
 }
@@ -216,6 +225,10 @@ export function ledgerFindings(env: CompareEnv, d: DocValues, l: Ledger, rows: D
     }
   }
   if (l.ref_type === 'purchase_orders') out.push({ level: 2, text: '이 발주의 입고 기록이 원장에 없습니다. 물건을 받았는지, 입고 처리가 늦은 것인지 확인해 주세요.' });
+  if (l.ref_type === 'ap_invoices' && l.row.vendor_invoice_no) {
+    const twin = env.mart.get<{ invoice_id: string; posting_date: string }>('SELECT invoice_id, posting_date FROM ap_invoices WHERE entity_code = :e AND vendor_invoice_no = :no AND vendor_id = :v AND invoice_id <> :id ORDER BY posting_date DESC LIMIT 1', { e: l.entity_code, no: l.row.vendor_invoice_no, v: l.row.vendor_id, id: l.ref_id });
+    if (twin) out.push({ level: 2, text: `같은 송장번호로 ${dateKo(twin.posting_date, env.today)}에 올린 매입 ${josa(twin.invoice_id, '이', '가')} 원장에 하나 더 있습니다. 같은 청구를 두 번 올린 것인지 확인해 주세요.` });
+  }
   if (l.ref_type === 'ap_invoices' && l.row.po_no && Number(l.row.qty) > 0) {
     const got = receivedOf(env.mart, l.entity_code, l.row.po_no);
     const billed = Number(l.row.qty);
@@ -243,13 +256,14 @@ function accountFindings(env: CompareEnv, d: DocValues, l: Ledger, different: bo
     const before = changes.find((c) => digitsOf(c.old_value) === mine);
     if (before) {
       const paid = env.mart.get<{ krw: number | null; at: string | null }>('SELECT sum(amount_krw) AS krw, max(paid_at) AS at FROM payments WHERE entity_code = :e AND vendor_id = :v AND paid_at >= :at', { ...who, at: before.at });
-      out.push({ level: 3, row: 'account', text: `문서에 적힌 계좌는 거래처 정보를 ${dateKo(before.at, env.today)}에 바꾸기 전의 계좌와 같습니다.${paid?.krw ? ` 바꾼 뒤 ${dateTimeKo(paid.at, env.today)}까지 ${won(paid.krw)}이 나갔습니다.` : ''} 계좌를 바꿔 달라고 한 사람이 정말 그 거래처인지, 알고 있던 전화번호로 확인해 주세요.` });
-    } else out.push({ level: 3, row: 'account', text: '문서에 적힌 계좌가 원장에 등록된 거래처 계좌와 다릅니다. 송금하기 전에 거래처에 알고 있던 전화번호로 확인해 주세요.' });
+      out.push({ level: 3, critical: true, row: 'account', text: `문서에 적힌 계좌는 거래처 정보를 ${dateKo(before.at, env.today)}에 바꾸기 전의 계좌와 같습니다.${paid?.krw ? ` 바꾼 뒤 ${dateTimeKo(paid.at, env.today)}까지 ${won(paid.krw)}이 나갔습니다.` : ''} 계좌를 바꿔 달라고 한 사람이 정말 그 거래처인지, 알고 있던 전화번호로 확인해 주세요.` });
+    } else if (oneOff(d.values.account, l.values.account)) out.push({ level: 2, row: 'account', text: '문서에 적힌 계좌가 등록된 거래처 계좌와 숫자 한 자리만 다릅니다. 글자를 잘못 읽었거나 등록할 때 잘못 적었을 수 있으니 원본과 견줘 주세요.' });
+    else out.push({ level: 3, critical: true, row: 'account', text: '문서에 적힌 계좌가 원장에 등록된 거래처 계좌와 다릅니다. 송금하기 전에 거래처에 알고 있던 전화번호로 확인해 주세요.' });
   } else {
     const recent = changes.find((c) => digitsOf(c.new_value) === mine && diffDays(c.at, env.today) <= days);
     if (recent) out.push({ level: 1, text: `이 거래처의 계좌는 ${dateKo(recent.at, env.today)}에 바뀌었습니다. 바꿔 달라고 한 사람이 정말 그 거래처인지 확인해 주세요.` });
   }
-  if (env.mart.get('SELECT 1 AS x FROM employees WHERE entity_code = :e AND bank_account IN (:raw, :erp) LIMIT 1', { e: l.entity_code, raw: String(d.values.account), erp: different ? null : (l.values.account ?? null) })) out.push({ level: 3, text: '이 계좌번호는 같은 법인 임직원의 급여 계좌와 같습니다. 거래처와 임직원의 관계를 확인해 주세요.' });
+  if (env.mart.get('SELECT 1 AS x FROM employees WHERE entity_code = :e AND bank_account IN (:raw, :erp) LIMIT 1', { e: l.entity_code, raw: String(d.values.account), erp: different ? null : (l.values.account ?? null) })) out.push({ level: 3, critical: true, text: '이 계좌번호는 같은 법인 임직원의 급여 계좌와 같습니다. 거래처와 임직원의 관계를 확인해 주세요.' });
   return out;
 }
 

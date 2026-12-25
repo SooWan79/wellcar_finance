@@ -7,6 +7,8 @@ import type { BtnProps } from './basic.tsx';
 import { Icon } from './icon.tsx';
 import type { IconName } from './icon.tsx';
 
+/** 휴대폰에서는 창을 열자마자 자판이 올라오지 않게 입력칸에 초점을 주지 않는다 */
+const onPhone = (): boolean => matchMedia('(max-width: 760px)').matches;
 /** 가운데 창(dialog)과 오른쪽 서랍(drawer). 휴대폰에서는 화면을 채운다 */
 export function Dialog({ open, onClose, title, sub, children, foot, size = 'md', side, busy }: { open: boolean; onClose: () => void; title: ReactNode; sub?: ReactNode; children: ReactNode; foot?: ReactNode; size?: 'sm' | 'md' | 'lg'; /** 오른쪽에서 나오는 서랍 */ side?: boolean; /** 일하는 중에는 닫히지 않는다 */ busy?: boolean }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -14,14 +16,21 @@ export function Dialog({ open, onClose, title, sub, children, foot, size = 'md',
   useEffect(() => {
     const d = ref.current;
     if (!d) return;
-    if (open && !d.open) d.showModal();
+    if (open && !d.open) {
+      d.showModal();
+      // 브라우저는 맨 앞의 닫기 단추에 초점을 준다. data-focus가 붙은 것, 없으면 첫 입력칸, 그것도 없으면 창으로 옮긴다
+      if (document.activeElement?.closest('.dlg-head')) {
+        const first = d.querySelector<HTMLElement>('[data-focus]') ?? (side || onPhone() ? null : d.querySelector<HTMLElement>('.dlg-body :is(input:not([type=checkbox], [type=radio], [type=file]), textarea):not(:disabled)'));
+        (first ?? d).focus({ preventScroll: true });
+      }
+    }
     if (!open && d.open) d.close();
-  }, [open]);
+  }, [open, side]);
   // 열린 채로 화면이 바뀌어도 뒤쪽이 잠긴 채 남지 않게 한다
   useEffect(() => { const d = ref.current; return () => { if (d?.open) d.close(); }; }, []);
   const down = useRef(false);
   return (
-    <dialog ref={ref} className={cx('dlg', side ? 'dlg-side' : 'dlg-mid', `dlg-${size}`)} aria-labelledby={id} onCancel={(e) => { e.preventDefault(); if (!busy) onClose(); }} onMouseDown={(e) => { down.current = e.target === ref.current; }} onClick={(e) => { if (down.current && e.target === ref.current && !busy) onClose(); }}>
+    <dialog ref={ref} tabIndex={-1} className={cx('dlg', side ? 'dlg-side' : 'dlg-mid', `dlg-${size}`)} aria-labelledby={id} onCancel={(e) => { e.preventDefault(); if (!busy) onClose(); }} onMouseDown={(e) => { down.current = e.target === ref.current; }} onClick={(e) => { if (down.current && e.target === ref.current && !busy) onClose(); }}>
       {open && (
         <div className="dlg-box">
           <div className="dlg-head"><div><h2 id={id}>{title}</h2>{sub && <p>{sub}</p>}</div><Btn kind="quiet" icon="close" aria-label="닫기" disabled={busy} onClick={onClose} /></div>
@@ -36,13 +45,13 @@ export function Dialog({ open, onClose, title, sub, children, foot, size = 'md',
 // ───────────── 확인 묻기 ─────────────
 interface Ask { title: string; text?: ReactNode; ok: string; danger?: boolean; done: (v: boolean) => void }
 const asks = store<Ask | null>(null);
-/** 되돌리기 어려운 일 앞에서 묻는다. if (!(await ask({...}))) return; */
+/** 되돌리기 어려운 일 앞에서 묻는다. if (!(await ask({...}))) return; danger면 Enter로 바로 실행되지 않게 '그만두기'에 초점을 둔다 */
 export const ask = (o: Omit<Ask, 'done'>): Promise<boolean> => new Promise((done) => asks.set({ ...o, done }));
 export function AskHost() {
   const a = asks.use();
   const end = (v: boolean) => { asks.set(null); a?.done(v); };
   return (
-    <Dialog open={!!a} onClose={() => end(false)} title={a?.title ?? ''} size="sm" foot={<><Btn onClick={() => end(false)}>그만두기</Btn><Btn kind={a?.danger ? 'danger' : 'primary'} onClick={() => end(true)} autoFocus>{a?.ok ?? '확인'}</Btn></>}>
+    <Dialog open={!!a} onClose={() => end(false)} title={a?.title ?? ''} size="sm" foot={<><Btn onClick={() => end(false)} data-focus={a?.danger || undefined}>그만두기</Btn><Btn kind={a?.danger ? 'danger' : 'primary'} onClick={() => end(true)} data-focus={!a?.danger || undefined}>{a?.ok ?? '확인'}</Btn></>}>
       {a?.text && <div className="dlg-text">{a.text}</div>}
     </Dialog>
   );
@@ -73,7 +82,17 @@ export function ToastHost() {
 export function Popover({ button, children, align = 'left', width, className }: { button: (p: { open: boolean; toggle: () => void }) => ReactNode; children: (close: () => void) => ReactNode; align?: 'left' | 'right'; width?: number; className?: string }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+  const box = useRef<HTMLDivElement>(null);
   const close = useCallback(() => setOpen(false), []);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!open || !el) return;
+    // 옆으로 넘치면 넘친 만큼 안으로 민다. 창 안에 있으면 창의 폭을 기준으로 본다
+    const host = ref.current?.closest('.dlg-box')?.getBoundingClientRect() ?? { left: 0, right: document.documentElement.clientWidth };
+    const r = el.getBoundingClientRect();
+    const shift = r.right > host.right - 8 ? host.right - 8 - r.right : r.left < host.left + 8 ? host.left + 8 - r.left : 0;
+    if (shift) el.style.translate = `${Math.max(shift, host.left + 8 - r.left)}px 0`;
+  }, [open]);
   useEffect(() => {
     if (!open) return;
     const out = (e: PointerEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
@@ -85,7 +104,7 @@ export function Popover({ button, children, align = 'left', width, className }: 
   return (
     <div className={cx('pop', className)} ref={ref}>
       {button({ open, toggle: () => setOpen((v) => !v) })}
-      {open && <div className={cx('pop-box', align === 'right' && 'pop-right')} style={width ? { width } : undefined}>{children(close)}</div>}
+      {open && <div ref={box} className={cx('pop-box', align === 'right' && 'pop-right')} style={width ? { width } : undefined}>{children(close)}</div>}
     </div>
   );
 }

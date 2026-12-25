@@ -1,6 +1,6 @@
 // 라이브러리의 조건. 모두 주소에 두고, 표와 매트릭스와 건수가 같은 함수로 걸러진다.
+import type { LibraryItem } from '../../../core/api/contract.ts';
 import type { LibraryRisk } from '../../../core/types.ts';
-import type { Places } from './places.ts';
 
 export const SIZE = 20;
 export const MARKS = ['auto', 'manual', 'overseas', 'custom', 'new'] as const;
@@ -18,7 +18,7 @@ export const inIndustry = (r: LibraryRisk, industry: string, only: boolean): boo
 
 type Key = 'industry' | 'chain' | 'process' | 'type' | 'q' | 'is';
 /** skip에 적은 조건은 보지 않는다. 고르는 칸 옆의 건수를 셀 때 쓴다 */
-export function matches(r: LibraryRisk, f: Filter, places: Places | undefined, skip: Key[] = []): boolean {
+export function matches(r: LibraryItem, f: Filter, skip: Key[] = []): boolean {
   const use = (k: Key) => !skip.includes(k);
   if (use('industry') && !inIndustry(r, f.industry, f.only)) return false;
   if (use('chain') && f.chain && !(r.chains as string[]).includes(f.chain)) return false;
@@ -30,7 +30,7 @@ export function matches(r: LibraryRisk, f: Filter, places: Places | undefined, s
     if (f.is.includes('overseas') && !r.overseas) return false;
     if (f.is.includes('custom') && !r.custom) return false;
     // 담을 만한 것: 아직 없고, 국내 법령이나 해외 사정 때문에 맞지 않는 것이 아닌 것
-    if (f.is.includes('new') && f.to && (places?.get(r.id)?.on.includes(f.to) || (f.abroad ? r.domestic : f.abroad === false && r.overseas))) return false;
+    if (f.is.includes('new') && f.to && (r.on.includes(f.to) || (f.abroad ? r.domestic : f.abroad === false && r.overseas))) return false;
   }
   if (use('q') && f.q.trim()) {
     const text = [r.id, r.name, r.statement, r.subprocess, ...r.causes, ...r.impacts, ...r.regulations].join(' ').toLowerCase();
@@ -38,7 +38,6 @@ export function matches(r: LibraryRisk, f: Filter, places: Places | undefined, s
   }
   return true;
 }
-export function sorted(list: LibraryRisk[], sort: string, places: Places | undefined): LibraryRisk[] {
-  const used = (r: LibraryRisk) => places?.get(r.id)?.on.length ?? 0;
-  return [...list].sort((a, b) => (sort === 'name' ? a.name.localeCompare(b.name, 'ko') : sort === 'used' ? used(b) - used(a) || inherent(b) - inherent(a) : inherent(b) - inherent(a) || linkCount(b) - linkCount(a)) || a.id.localeCompare(b.id));
+export function sorted(list: LibraryItem[], sort: string): LibraryItem[] {
+  return [...list].sort((a, b) => (sort === 'name' ? a.name.localeCompare(b.name, 'ko') : sort === 'used' ? b.on.length - a.on.length || inherent(b) - inherent(a) : inherent(b) - inherent(a) || linkCount(b) - linkCount(a)) || a.id.localeCompare(b.id));
 }

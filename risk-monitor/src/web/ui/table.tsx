@@ -31,6 +31,8 @@ export interface TableProps<T> {
   /** 고르기 칸을 붙인다 */
   picked?: Set<string>;
   onPick?: (next: Set<string>) => void;
+  /** 고르기 칸을 읽어 줄 이름. 그 줄을 알아볼 수 있는 말을 돌려준다 */
+  pickLabel?: (row: T) => string;
   empty?: ReactNode;
   /** 표의 내용(읽어 주는 프로그램용) */
   label: string;
@@ -40,12 +42,18 @@ export interface TableProps<T> {
   /** 휴대폰에서도 표로 두고 옆으로 민다 */
   keepTable?: boolean;
   maxHeight?: number | string;
-  defaultSort?: { key: string; dir: 1 | -1 };
+  defaultSort?: TableSort;
+  /** 정렬을 바깥에서 들고 있을 때(주소에 두는 경우). onSort와 함께 쓴다 */
+  sort?: TableSort | null;
+  onSort?: (next: TableSort | null) => void;
 }
+export interface TableSort { key: string; dir: 1 | -1 }
 
-export function Table<T>({ cols, rows, rowKey, onRow, picked, onPick, empty, label, dense, active, keepTable, maxHeight, defaultSort }: TableProps<T>) {
+export function Table<T>({ cols, rows, rowKey, onRow, picked, onPick, pickLabel, empty, label, dense, active, keepTable, maxHeight, defaultSort, sort: given, onSort }: TableProps<T>) {
   const phone = usePhone();
-  const [sort, setSort] = useState<{ key: string; dir: 1 | -1 } | null>(defaultSort ?? null);
+  const [own, setOwn] = useState<TableSort | null>(defaultSort ?? null);
+  const sort = onSort ? given ?? null : own;
+  const setSort = onSort ?? setOwn;
   const list = useMemo(() => {
     const f = cols.find((c) => c.key === sort?.key)?.sort;
     if (!sort || !f) return rows;
@@ -56,6 +64,7 @@ export function Table<T>({ cols, rows, rowKey, onRow, picked, onPick, empty, lab
     });
   }, [rows, cols, sort]);
   if (!rows.length) return <>{empty ?? <p className="none">해당하는 자료가 없습니다.</p>}</>;
+  const pickName = (r: T) => `${pickLabel ? pickLabel(r) : rowKey(r)} 고르기`;
   const toggle = (id: string) => { const n = new Set(picked); if (!n.delete(id)) n.add(id); onPick?.(n); };
   const rowProps = (r: T) => (onRow ? { onClick: (e: { target: EventTarget }) => { if (!(e.target as HTMLElement).closest('a,button,input,label')) onRow(r); }, onKeyDown: (e: KeyboardEvent) => { if (e.key === 'Enter' && e.target === e.currentTarget) onRow(r); }, tabIndex: 0 } : {});
 
@@ -68,7 +77,7 @@ export function Table<T>({ cols, rows, rowKey, onRow, picked, onPick, empty, lab
           const id = rowKey(r);
           return (
             <li key={id} className={cx(onRow && 'tap', active === id && 'on')} {...rowProps(r)}>
-              <div className="card-top">{picked && <Check checked={picked.has(id)} onToggle={() => toggle(id)} />}<div className="card-title">{title.render(r, i)}</div>{side && <div className="card-side">{side.render(r, i)}</div>}</div>
+              <div className="card-top">{picked && <Check checked={picked.has(id)} label={pickName(r)} onToggle={() => toggle(id)} />}<div className="card-title">{title.render(r, i)}</div>{side && <div className="card-side">{side.render(r, i)}</div>}</div>
               {rest.length > 0 && <dl>{rest.map((c) => <div key={c.key}><dt>{c.label}</dt><dd>{c.render(r, i)}</dd></div>)}</dl>}
             </li>
           );
@@ -81,10 +90,10 @@ export function Table<T>({ cols, rows, rowKey, onRow, picked, onPick, empty, lab
     <div className="table-wrap" style={maxHeight ? { maxHeight } : undefined} tabIndex={maxHeight ? 0 : undefined}>
       <table className={cx('table', dense && 'table-dense')} aria-label={label}>
         <thead><tr>
-          {picked && <th className="pick"><Check checked={all} some={list.some((r) => picked.has(rowKey(r)))} onToggle={(v) => onPick?.(v ? new Set([...picked, ...list.map(rowKey)]) : new Set([...picked].filter((id) => !list.some((r) => rowKey(r) === id))))} /></th>}
+          {picked && <th className="pick"><Check checked={all} label="보이는 줄 모두 고르기" some={list.some((r) => picked.has(rowKey(r)))} onToggle={(v) => onPick?.(v ? new Set([...picked, ...list.map(rowKey)]) : new Set([...picked].filter((id) => !list.some((r) => rowKey(r) === id))))} /></th>}
           {cols.map((c) => (
             <th key={c.key} style={{ width: c.width }} className={cx(c.align === 'right' && 'r', c.align === 'center' && 'c')} aria-sort={sort?.key === c.key ? (sort.dir === 1 ? 'ascending' : 'descending') : undefined}>
-              {c.sort ? <button type="button" onClick={() => setSort((s) => (s?.key === c.key ? (s.dir === -1 ? { key: c.key, dir: 1 } : null) : { key: c.key, dir: -1 }))}>{c.label}<Icon name={sort?.key === c.key ? (sort.dir === 1 ? 'up' : 'down') : 'sort'} size={13} /></button> : c.label}
+              {c.sort ? <button type="button" onClick={() => setSort(sort?.key === c.key ? (sort.dir === -1 ? { key: c.key, dir: 1 } : null) : { key: c.key, dir: -1 })}>{c.label}<Icon name={sort?.key === c.key ? (sort.dir === 1 ? 'up' : 'down') : 'sort'} size={13} /></button> : c.label}
             </th>
           ))}
         </tr></thead>
@@ -93,7 +102,7 @@ export function Table<T>({ cols, rows, rowKey, onRow, picked, onPick, empty, lab
             const id = rowKey(r);
             return (
               <tr key={id} className={cx(onRow && 'tap', active === id && 'on', picked?.has(id) && 'picked')} {...rowProps(r)}>
-                {picked && <td className="pick"><Check checked={picked.has(id)} onToggle={() => toggle(id)} /></td>}
+                {picked && <td className="pick"><Check checked={picked.has(id)} label={pickName(r)} onToggle={() => toggle(id)} /></td>}
                 {cols.map((c) => <td key={c.key} className={cx(c.align === 'right' && 'r', c.align === 'center' && 'c', c.wrap && 'wrap')}>{c.render(r, i)}</td>)}
               </tr>
             );

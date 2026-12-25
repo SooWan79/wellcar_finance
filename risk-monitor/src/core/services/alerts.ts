@@ -20,6 +20,7 @@ import { checklistFor } from './checklists.ts';
 import { NEXT } from './flow.ts';
 import { usersFor } from './notify.ts';
 import { seesPii } from './pii.ts';
+import { userNames } from './users.ts';
 import { recordsOf } from './records.ts';
 
 export const GONE = '찾는 알림이 없습니다.';
@@ -43,8 +44,8 @@ type Group = Record<(typeof DIMS)[Dim], string | number> & { name: string; n: nu
 const like = (s: string): string => `%${s.replace(/[\\%_]/g, '\\$&')}%`;
 const SEARCHED = "a.title || char(10) || a.summary || char(10) || coalesce(a.party, '') || char(10) || a.alert_id || char(10) || a.ref_id || char(10) || a.indicator_name || char(10) || a.indicator_id";
 
-/** 묶음이 아닌 조건. 띄어 쓴 말은 모두 들어 있어야 한다 */
-function common(user: User, f: AlertFilter): { where: string[]; params: Params } {
+/** 묶음이 아닌 조건. 띄어 쓴 말은 모두 들어 있어야 한다. 담당자 조건은 담당자별로 셀 때 빼야 해 따로 더한다 */
+function common(f: AlertFilter): { where: string[]; params: Params } {
   const where: string[] = [];
   const params: Params = {};
   const add = (sql: string, name?: string, value?: string) => { where.push(sql); if (name) params[name] = value; };
@@ -52,16 +53,22 @@ function common(user: User, f: AlertFilter): { where: string[]; params: Params }
   if (f.from) add('a.event_date >= :from', 'from', f.from);
   if (f.to) add('a.event_date <= :to', 'to', f.to);
   if (f.party) add('a.party = :party', 'party', f.party);
-  if (f.assignee === 'none') add('a.assignee_id IS NULL');
-  else if (f.assignee) add('a.assignee_id = :assignee', 'assignee', f.assignee === 'me' ? user.id : f.assignee);
   return { where, params };
 }
 
 export function listAlerts(ctx: AppContext, tree: EntityNode[], user: User, codes: string[], f: AlertFilter, page: number, size: number, sort: AlertOrder): AlertList {
-  const { where, params } = common(user, f);
+  const { where, params } = common(f);
   const status = f.status?.flatMap((s) => (s === 'open' ? ALERT_STATUSES.filter((x) => x !== '종결') : [s]));
   const picked: Partial<Record<Dim, Set<string>>> = {};
   for (const d of dims) { const v = d === 'status' ? status : f[d]; if (v?.length) picked[d] = new Set(v.map(String)); }
+  const chosen = dims.filter((d) => picked[d]).map((d) => `CAST(a.${DIMS[d]} AS TEXT) IN (SELECT value FROM json_each(:${d}))`);
+  const picks: Params = Object.fromEntries(dims.filter((d) => picked[d]).map((d) => [d, JSON.stringify([...picked[d]!])]));
+
+  const who = f.assignee === 'none' ? null : f.assignee === 'me' ? user.id : f.assignee || undefined;
+  const people = ctx.mart.all<{ id: string | null; n: number; late: number }>(`SELECT a.assignee_id AS id, count(*) AS n, sum(coalesce(a.due_date < :today AND a.status <> '종결', 0)) AS late FROM risk_alerts a
+    WHERE a.entity_code IN (SELECT value FROM json_each(:codes))${[...where, ...chosen].map((w) => ` AND ${w}`).join('')} GROUP BY 1 ORDER BY n DESC, id`, { ...params, ...picks, codes: JSON.stringify(codes), today: ctx.today() });
+  if (who === null) where.push('a.assignee_id IS NULL');
+  else if (who !== undefined) { where.push('a.assignee_id = :assignee'); params.assignee = who; }
 
   // 묶음마다 자기 조건만 빼고 세야 하므로, 공통 조건으로 한 번만 읽어 여섯 갈래로 나눠 센다
   const groups = ctx.mart.all<Group>(`SELECT ${Object.values(DIMS).join(', ')}, max(indicator_name) AS name, count(*) AS n FROM risk_alerts a
@@ -75,16 +82,17 @@ export function listAlerts(ctx: AppContext, tree: EntityNode[], user: User, code
   }
   const most = (d: Dim): [string, number][] => [...counts[d]].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
   const short = new Map(tree.map((e) => [e.entity_code, e.short_name]));
+  const users = userNames(ctx.sys);
   const facets: AlertFacets = {
     status: Object.fromEntries(counts.status), severity: Object.fromEntries(counts.severity), source: Object.fromEntries(counts.source), process: Object.fromEntries(counts.process),
     entity: most('entity').map(([entity_code, count]) => ({ entity_code, short_name: short.get(entity_code) ?? entity_code, count })),
     indicator: most('indicator').map(([id, count]) => ({ id, name: names.get(id) ?? id, count })),
+    assignee: people.map((p) => ({ id: p.id, name: p.id ? users.get(p.id) ?? null : null, count: p.n, late: p.late })),
   };
 
-  for (const d of dims) if (picked[d]) { where.push(`CAST(a.${DIMS[d]} AS TEXT) IN (SELECT value FROM json_each(:${d}))`); params[d] = JSON.stringify([...picked[d]]); }
-  const cond = { codes, where: where.join(' AND ') || undefined, params };
+  const cond = { codes, where: [...where, ...chosen].join(' AND ') || undefined, params: { ...params, ...picks } };
   const { total, amount } = alertTotals(ctx, cond);
-  return { rows: total > (page - 1) * size ? alertItems(ctx, { ...cond, order: sort, limit: size, offset: (page - 1) * size }) : [], total, page, size, facets, amount };
+  return { rows: total > (page - 1) * size ? alertItems(ctx, { ...cond, order: sort, limit: size, offset: (page - 1) * size }) : [], total, page, size, facets, amount, late: people.reduce((n, p) => n + (who === undefined || p.id === who ? p.late : 0), 0) };
 }
 
 // ───────────── 상세 ─────────────

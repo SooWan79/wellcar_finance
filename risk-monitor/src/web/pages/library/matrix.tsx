@@ -1,5 +1,5 @@
 // 밸류체인과 업무 프로세스가 만나는 칸마다 리스크가 몇 개인지. 칸을 누르면 그 리스크만 남는다.
-import { useEffect, useMemo, useRef } from 'react';
+import { useMemo } from 'react';
 import type { LibraryRisk } from '../../../core/types.ts';
 import { CHAINS, LIB_PROCESSES } from '../../../core/library/axes.ts';
 import { int } from '../../../core/format.ts';
@@ -8,19 +8,7 @@ import { Btn, HeatGrid, Sheet } from '../../ui/index.ts';
 import type { Filter } from './filter.ts';
 
 export function Matrix({ list, f }: { /** 밸류체인과 업무만 뺀 나머지 조건으로 거른 것 */ list: LibraryRisk[]; f: Filter }) {
-  const box = useRef<HTMLDivElement>(null);
   const values = useMemo(() => CHAINS.map((c) => LIB_PROCESSES.map((p) => list.filter((r) => r.process === p.code && r.chains.includes(c.code)).length)), [list]);
-  // HeatGrid는 진하기만 보인다. 칸에 숫자를 적고, 고른 칸을 표시하고, 빈 칸은 건너뛰게 한다
-  useEffect(() => {
-    box.current?.querySelectorAll<HTMLButtonElement>('.heatgrid tbody button').forEach((b, i) => {
-      const [r, c] = [Math.floor(i / LIB_PROCESSES.length), i % LIB_PROCESSES.length];
-      const n = values[r][c];
-      b.dataset.n = n ? String(n) : '';
-      b.tabIndex = n ? 0 : -1;
-      b.disabled = !n;
-      b.setAttribute('aria-pressed', String(f.chain === CHAINS[r].code && f.process === LIB_PROCESSES[c].code));
-    });
-  });
   const pick = (r: number, c: number) => {
     const [chain, process] = [CHAINS[r].code, LIB_PROCESSES[c].code];
     patchQuery(f.chain === chain && f.process === process ? { chain: null, process: null, page: null } : { chain, process, page: null });
@@ -37,7 +25,7 @@ export function Matrix({ list, f }: { /** 밸류체인과 업무만 뺀 나머�
   return (
     <Sheet className="lb-matrix" title={title} sub={on ? '아래 목록에 그 리스크만 보입니다.' : '세로는 밸류체인 단계, 가로는 업무 프로세스입니다. 칸을 누르면 그 리스크만 남습니다.'}
       actions={on ? <Btn size="sm" onClick={() => patchQuery({ chain: null, process: null, page: null })}>칸 고르기 풀기</Btn> : undefined}>
-      <div ref={box}><HeatGrid label="밸류체인별, 업무 프로세스별 리스크 수" rows={CHAINS.map((c) => c.short)} cols={LIB_PROCESSES.map((p) => p.short)} values={values} format="int" onPick={pick} cell={25} /></div>
+      <HeatGrid label="밸류체인별, 업무 프로세스별 리스크 수" rows={CHAINS.map((c) => c.short)} cols={LIB_PROCESSES.map((p) => p.short)} values={values} format="int" unit="개" numbers picked={(r, c) => f.chain === CHAINS[r].code && f.process === LIB_PROCESSES[c].code} onPick={pick} cell={25} />
     </Sheet>
   );
 }

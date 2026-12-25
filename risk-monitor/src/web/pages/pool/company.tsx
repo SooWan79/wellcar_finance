@@ -27,7 +27,7 @@ type Add = 'recommend' | 'copy' | 'excel';
 function Lead({ v, alone, add }: { v: PoolView; alone: boolean; add: (a: Add) => void }) {
   const { entity: e, summary: s, items } = v;
   const [excel, busy] = useAction(async () => {
-    const { rcmSheet } = await import('../../../core/services/pool.ts');
+    const { rcmSheet } = await import('../../../core/pool/rcm.ts');
     await saveSheets(`${e.entity_name} 통제기술서`, rcmSheet(v));
   });
   const top = items.find((x) => x.status === '적용');

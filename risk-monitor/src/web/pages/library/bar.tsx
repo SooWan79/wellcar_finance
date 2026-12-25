@@ -1,20 +1,19 @@
 // 고른 리스크를 한꺼번에 담는 아래 고정 줄
 import { useEffect, useState } from 'react';
-import type { LibraryRisk } from '../../../core/types.ts';
+import type { LibraryItem } from '../../../core/api/contract.ts';
 import { int } from '../../../core/format.ts';
 import { useSession } from '../../lib/session.tsx';
 import { Btn, Select } from '../../ui/index.ts';
 import { useAdd, useTargets } from './add.ts';
-import type { Places } from './places.ts';
 
-export function PickBar({ all, places, picked, setPicked, to }: { all: LibraryRisk[]; places: Places | undefined; picked: Set<string>; setPicked: (s: Set<string>) => void; to: string }) {
+export function PickBar({ all, picked, setPicked, to }: { all: LibraryItem[]; picked: Set<string>; setPicked: (s: Set<string>) => void; to: string }) {
   const { nameOf } = useSession();
   const targets = useTargets();
   const [code, setCode] = useState(to);
   useEffect(() => { if (to) setCode(to); }, [to]);
   const [add, busy] = useAdd();
-  const ids = all.filter((r) => picked.has(r.id)).map((r) => r.id);
-  const fresh = ids.filter((id) => !code || !places?.get(id)?.on.includes(code));
+  const ids = all.filter((r) => picked.has(r.id));
+  const fresh = ids.filter((r) => !code || !r.on.includes(code)).map((r) => r.id);
   const had = ids.length - fresh.length;
   return (
     <div className="lb-bar" role="region" aria-label="고른 리스크 담기">

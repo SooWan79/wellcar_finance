@@ -4,6 +4,7 @@ import { after, before, describe, test } from 'node:test';
 import type { AlertList } from '../src/core/api/contract.ts';
 import { testApp } from './helpers/app.ts';
 import { demoApp } from './helpers/demo.ts';
+import { TODAY } from './helpers/fixture.ts';
 import type { DemoApp } from './helpers/demo.ts';
 
 const enc = encodeURIComponent;
@@ -32,6 +33,8 @@ describe('데모 자료의 알림 목록', () => {
     ['지표와 출처와 법인', '?source=RULE&indicator=P2P-04,CRD-01&entity=KR10,KR30,KR40', { source: "source = 'RULE'", indicator_id: "indicator_id IN ('P2P-04','CRD-01')", entity_code: "entity_code IN ('KR10','KR30','KR40')" }],
     ['상태 둘과 기간', '?status=신규,종결&from=2026-11-01&to=2026-11-30', { status: "status IN ('신규','종결')", span: "event_date BETWEEN '2026-11-01' AND '2026-11-30'" }],
     ['맡은 사람 없음', '?assignee=none&severity=4', { assignee: 'assignee_id IS NULL', severity: 'severity = 4' }],
+    ['내가 맡은 것', '?assignee=me&status=open', { assignee: "assignee_id = 'admin'", status: "status <> '종결'" }],
+    ['다른 사람이 맡은 것', '?assignee=kr40&status=open', { assignee: "assignee_id = 'kr40'", status: "status <> '종결'" }],
     ['낱말', `?q=송장&source=RULE`, { q: "(title LIKE '%송장%' OR summary LIKE '%송장%' OR party LIKE '%송장%' OR ref_id LIKE '%송장%' OR indicator_name LIKE '%송장%')", source: "source = 'RULE'" }],
   ];
   for (const [name, query, conds] of CASES) {
@@ -47,6 +50,11 @@ describe('데모 자료의 알림 목록', () => {
       assert.deepEqual(Object.fromEntries(r.facets.entity.map((e) => [e.entity_code, e.count])), tally('entity_code', conds));
       assert.deepEqual(Object.fromEntries(r.facets.indicator.map((i) => [i.id, i.count])), tally('indicator_id', conds));
       assert.ok(r.facets.entity.every((e, i, all) => e.short_name && (!i || all[i - 1].count >= e.count)));
+      const late = `due_date < '${TODAY}' AND status <> '종결'`;
+      const { assignee: _, ...rest } = conds;
+      assert.equal(r.late, n(`${w} AND ${late}`));
+      assert.deepEqual(Object.fromEntries(r.facets.assignee.map((p) => [String(p.id), p.count])), Object.fromEntries(a.mart.all<{ k: string | null; n: number }>(`SELECT assignee_id AS k, count(*) AS n FROM risk_alerts WHERE ${Object.values(rest).join(' AND ') || '1'} GROUP BY 1`).map((x) => [String(x.k), x.n])));
+      assert.deepEqual(r.facets.assignee.reduce((s, p) => s + p.late, 0), n(`${Object.values(rest).join(' AND ') || '1'} AND ${late}`));
       // 같은 거래를 여러 지표가 잡았으면 한 번만, 비율형 지표의 금액은 넣지 않는다
       const seen = new Map<string, number>();
       for (const x of a.mart.all<{ k: string; v: number }>(`SELECT entity_code || '/' || ref_type || '/' || ref_id AS k, abs(coalesce(amount_krw, 0)) AS v FROM risk_alerts WHERE ${w} AND ref_type <> 'kri'`)) seen.set(x.k, Math.max(x.v, seen.get(x.k) ?? 0));
@@ -118,5 +126,5 @@ describe('데모 자료의 알림 목록', () => {
 
 test('알림이 하나도 없어도 빈 목록을 돌려준다', async () => {
   const r = await testApp().call<AlertList>('admin', 'GET', '/api/alerts?status=open');
-  assert.deepEqual([r.status, r.json], [200, { rows: [], total: 0, page: 1, size: 50, amount: 0, facets: { status: {}, severity: {}, source: {}, process: {}, entity: [], indicator: [] } }]);
+  assert.deepEqual([r.status, r.json], [200, { rows: [], total: 0, page: 1, size: 50, amount: 0, facets: { status: {}, severity: {}, source: {}, process: {}, entity: [], indicator: [], assignee: [] }, late: 0 }]);
 });

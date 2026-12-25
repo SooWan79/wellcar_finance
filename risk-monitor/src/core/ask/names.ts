@@ -1,0 +1,102 @@
+// 질문 속 이름(거래처, 고객, 직원, 가맹점, 품목 등)을 자료에서 찾는다. 볼 수 있는 법인의 이름만 읽는다.
+import type { Db } from '../db/types.ts';
+import type { EntityNode } from '../api/contract.ts';
+import type { NameUse } from './plan.ts';
+import { EATEN, endsWell, nameKey, stems } from './text.ts';
+import type { Reading } from './text.ts';
+
+type Kind = NameUse['dim'];
+interface Known { name: string; key: string; entity: string }
+
+/** 이름을 읽는 SQL. sig는 자료가 바뀌었는지 보는 값이다. 가맹점은 사용 내역에만 있어 색인을 건너뛰며 읽는다 */
+const SOURCES: { dim: Kind; sql: string; sig: string }[] = [
+  { dim: 'vendor', sql: 'SELECT DISTINCT entity_code AS e, vendor_name AS n FROM vendors', sig: 'SELECT count(*) || max(rowid) AS s FROM vendors' },
+  { dim: 'customer', sql: 'SELECT DISTINCT entity_code AS e, customer_name AS n FROM customers', sig: 'SELECT count(*) || max(rowid) AS s FROM customers' },
+  { dim: 'emp', sql: 'SELECT DISTINCT entity_code AS e, emp_name AS n FROM employees', sig: 'SELECT count(*) || max(rowid) AS s FROM employees' },
+  { dim: 'merchant', sql: `WITH RECURSIVE m(e, n) AS (
+      SELECT entity_code, (SELECT min(merchant_name) FROM card_transactions t WHERE t.entity_code = entities.entity_code) FROM entities
+      UNION ALL SELECT m.e, (SELECT min(merchant_name) FROM card_transactions t WHERE t.entity_code = m.e AND t.merchant_name > m.n) FROM m WHERE m.n IS NOT NULL
+    ) SELECT e, n FROM m WHERE n IS NOT NULL LIMIT 50000`, sig: 'SELECT max(rowid) AS s FROM card_transactions' },
+  { dim: 'item', sql: 'SELECT DISTINCT entity_code AS e, item_name AS n FROM items', sig: 'SELECT count(*) || max(rowid) AS s FROM items' },
+  { dim: 'dept', sql: 'SELECT DISTINCT entity_code AS e, dept_name AS n FROM departments', sig: 'SELECT count(*) || max(rowid) AS s FROM departments' },
+  { dim: 'project', sql: 'SELECT DISTINCT entity_code AS e, project_name AS n FROM project_monthly', sig: 'SELECT count(*) || max(rowid) AS s FROM project_monthly' },
+  { dim: 'site', sql: 'SELECT DISTINCT entity_code AS e, site AS n FROM safety_inspections UNION SELECT DISTINCT entity_code, site FROM safety_incidents', sig: 'SELECT count(*) || max(rowid) AS s FROM safety_inspections' },
+  { dim: 'warehouse', sql: 'SELECT DISTINCT entity_code AS e, warehouse AS n FROM inventory_balances WHERE month = (SELECT max(month) FROM inventory_balances)', sig: 'SELECT max(rowid) AS s FROM inventory_balances' },
+  { dim: 'indicator', sql: "SELECT DISTINCT entity_code AS e, indicator_name AS n FROM risk_alerts", sig: 'SELECT count(*) || max(rowid) AS s FROM risk_alerts' },
+];
+const MIN: Partial<Record<Kind, number>> = { merchant: 3, emp: 3, indicator: 4 };
+
+/** 표마다 한 번만 읽고 자료가 바뀌면 다시 읽는다 */
+const cache = new WeakMap<Db, Map<Kind, { sig: string; list: Known[] }>>();
+function known(db: Db, dim: Kind): Known[] {
+  const src = SOURCES.find((s) => s.dim === dim) as (typeof SOURCES)[number];
+  const all = cache.get(db) ?? new Map();
+  cache.set(db, all);
+  const sig = String(db.get<{ s: string }>(src.sig)?.s ?? '');
+  const hit = all.get(dim);
+  if (hit && hit.sig === sig) return hit.list;
+  const list = db.all<{ e: string; n: string }>(src.sql).filter((r) => r.n).map((r) => ({ name: r.n, entity: r.e, key: nameKey(r.n) }));
+  all.set(dim, { sig, list });
+  return list;
+}
+
+export class Names {
+  private db: Db;
+  private codes: Set<string>;
+  private entityNames: Set<string>;
+  constructor(db: Db, codes: string[], entities: EntityNode[]) {
+    this.db = db; this.codes = new Set(codes);
+    this.entityNames = new Set(entities.flatMap((e) => [nameKey(e.entity_name), nameKey(e.short_name)]));
+  }
+  /** 법인 이름과 같은 거래처(내부거래 상대)는 이름만으로는 법인을 말하는 것으로 본다 */
+  private list(dim: Kind): Known[] { return known(this.db, dim).filter((k) => this.codes.has(k.entity) && !this.entityNames.has(k.key)); }
+
+  /** 질문에 온전한 이름이 들어 있으면 찾아 지운다. 긴 이름부터 */
+  take(t: Reading, alerts: boolean): { say: string; at: number; dims: { dim: Kind; names: string[] }[] }[] {
+    const out: { say: string; at: number; dims: { dim: Kind; names: string[] }[] }[] = [];
+    for (let round = 0; round < 6; round += 1) {
+      const at: number[] = [];
+      let flat = '';
+      for (let i = 0; i < t.s.length; i += 1) if (/[0-9a-z가-힣]/.test(t.s[i])) { flat += t.s[i]; at.push(i); } else if (t.s[i] === EATEN) { flat += EATEN; at.push(i); }
+      let best: { from: number; to: number; key: string } | null = null;
+      const found = new Map<string, { dim: Kind; names: Set<string> }[]>();
+      for (const { dim } of SOURCES) {
+        // 지표 이름은 업무 용어와 겹쳐('수의계약 비중') 알림을 물을 때만 이름으로 본다
+        if (dim === 'indicator' && !alerts) continue;
+        for (const k of this.list(dim)) {
+          if (k.key.length < (MIN[dim] ?? 2) || (/^[a-z0-9]+$/.test(k.key) && k.key.length < 4)) continue;
+          const i = flat.indexOf(k.key);
+          if (i < 0) continue;
+          const from = at[i]; const to = at[i + k.key.length - 1] + 1;
+          if (from > 0 && /[0-9a-z가-힣]/.test(t.s[from - 1])) continue;
+          if (!endsWell(t.s, to)) continue;
+          const list = found.get(k.key) ?? [];
+          const same = list.find((x) => x.dim === dim);
+          if (same) same.names.add(k.name); else list.push({ dim, names: new Set([k.name]) });
+          found.set(k.key, list);
+          if (!best || k.key.length > best.key.length) best = { from, to, key: k.key };
+        }
+      }
+      if (!best) break;
+      out.push({ say: t.s.slice(best.from, best.to), at: best.from, dims: (found.get(best.key) ?? []).map((x) => ({ dim: x.dim, names: [...x.names] })) });
+      t.eat(best.from, best.to);
+    }
+    return out;
+  }
+
+  /** 이름의 일부만 말했을 때. 너무 흔한 말이면 이름으로 보지 않는다 */
+  partial(word: string): { say: string; dims: { dim: Kind; names: string[] }[] } | null {
+    for (const w of stems(word)) {
+      const key = nameKey(w);
+      if (key.length < 2 || (/^[a-z0-9]+$/.test(key) && key.length < 3)) continue;
+      const dims: { dim: Kind; names: string[] }[] = [];
+      for (const { dim } of SOURCES) {
+        if (dim === 'indicator') continue;
+        const names = [...new Set(this.list(dim).filter((k) => (dim === 'emp' && !/[a-z]/.test(key) ? k.key === key : k.key.includes(key))).map((k) => k.name))];
+        if (names.length && names.length <= 30) dims.push({ dim, names });
+      }
+      if (dims.length) return { say: w, dims };
+    }
+    return null;
+  }
+}

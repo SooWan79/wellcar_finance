@@ -1,0 +1,138 @@
+// 알림 목록. 지금 조건에서 계산한 사실로 시작하고, 상태별 건수로 하루 일을 나눈다.
+import { useEffect, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
+import type { AlertFacets, AlertItem, AlertList } from '../../../core/api/contract.ts';
+import { int, won } from '../../../core/format.ts';
+import { ALERT_STATUSES, SEVERITY_LABEL, SOURCE_LABEL } from '../../../core/types.ts';
+import type { AlertStatus } from '../../../core/types.ts';
+import { go, href, patchQuery, useRoute } from '../../lib/router.ts';
+import { useScoped, useSession } from '../../lib/session.tsx';
+import { saveSheets } from '../../lib/sheet.ts';
+import { toast, useAction, usePhone } from '../../lib/store.ts';
+import { ageText } from '../../views/alerts.tsx';
+import { Btn, Circle, Empty, LinkBtn, Load, PageHead, Pager, Sev, Sheet, SourceTag, StatusTag, Table, Tabs } from '../../ui/index.ts';
+import type { Col } from '../../ui/index.ts';
+import { BulkBar } from './bulk.tsx';
+import type { Picks } from './bulk.tsx';
+import { Create } from './create.tsx';
+import { SIZE, clearAll, enter, fetchAll, narrow, trail, useConditions, useWhole } from './data.ts';
+import type { Conditions } from './data.ts';
+import { FilterBar } from './filters.tsx';
+import { COUNTED, dueShort, isLate, processShort } from './text.ts';
+
+const openOne = (id: string): void => { enter(id); go('alert', {}, id); };
+const sum = (f: AlertFacets['status'], skip?: AlertStatus): number => ALERT_STATUSES.reduce((n, s) => n + (s === skip ? 0 : f[s] ?? 0), 0);
+
+/** 지금 조건에서 세어 본 사실 */
+function Lead({ d, c, actions }: { d: AlertList; c: Conditions; actions: ReactNode }) {
+  const { session, scope, scopeLabel } = useSession();
+  const where = scope === 'ALL' ? '' : `${scopeLabel}에 `;
+  const name = COUNTED[c.status as AlertStatus] ?? COUNTED.all;
+  const mine = c.get('assignee') === 'me' ? '내가 맡은 ' : '';
+  const { late } = d;
+  // 다른 담당자로 걸러 보는 중이면 내 건수는 이 목록의 일이 아니다
+  const my = c.get('assignee') ? undefined : d.facets.assignee.find((p) => p.id === session.user!.id);
+  const title = !d.total ? <>{where}{mine}{name.replace(/^확인할/, '지금 확인할')}이 없습니다</>
+    : late > 0 && late === d.total ? <>{where}{mine}{name}이 {int(d.total)}건이고, <Circle>모두</Circle> 기한이 지났습니다</>
+    : late > 0 ? <>{where}{mine}{name}이 {int(d.total)}건이고, 그중 <Circle>{int(late)}건</Circle>은 기한이 지났습니다</>
+    : <>{where}{mine}{name}이 {int(d.total)}건 있습니다</>;
+  const sub = [d.amount > 0 && `관련 금액은 모두 ${won(d.amount)}입니다.`, my && my.count < d.total && `내가 맡은 것은 ${int(my.count)}건${my.late ? `이고, 그중 ${int(my.late)}건의 기한이 지났습니다` : '입니다'}.`].filter(Boolean).join(' ') || undefined;
+  return <PageHead title={title} sub={sub} actions={actions} />;
+}
+
+const EXPORT = ['알림 번호', '심각도', '제목', '내용', '법인', '업무', '찾은 방법', '지표', '발생일', '찾은 시각', '금액(원)', '상대', '처리 상태', '판단', '담당자', '기한', '닫은 시각'];
+const exportRow = (a: AlertItem): (string | number | null)[] => [a.alert_id, SEVERITY_LABEL[a.severity], a.title, a.summary, a.entity_name, processShort(a.process), SOURCE_LABEL[a.source], a.indicator_name, a.event_date, a.detected_at, a.amount_krw, a.party, a.status, a.verdict, a.assignee_name, a.due_date, a.closed_at];
+
+function useCols(): Col<AlertItem>[] {
+  const { session, scope, entity } = useSession();
+  const phone = usePhone();
+  const due = (a: AlertItem) => { const t = dueShort(a, session.today); return t && <small className={isLate(a, session.today) ? 'red' : undefined}>{t}</small>; };
+  const link = (a: AlertItem) => <a className="al-title" href={href('alert', {}, a.alert_id)} tabIndex={-1} onClick={() => enter(a.alert_id)}><strong>{a.title}</strong></a>;
+  if (phone) return [
+    { key: 'title', label: '알림', phone: 'title', render: (a) => (
+      <span className="al-card">
+        <span className="al-card-top"><Sev value={a.severity} /><StatusTag value={a.status} verdict={a.verdict} /><small>{ageText(a.age_days)}</small></span>
+        {link(a)}
+        <span className="al-card-sub"><span>{a.short_name}</span>{a.amount_krw != null && <b className="num">{won(a.amount_krw)}</b>}{a.source !== 'RULE' && <SourceTag value={a.source} />}</span>
+        <span className="al-card-sub"><small>{a.assignee_name ?? '담당자 없음'}</small>{due(a)}</span>
+      </span>
+    ) },
+  ];
+  const single = scope !== 'ALL' && !entity(scope)?.children.length;
+  return [
+    { key: 'severity', label: '심각도', width: 66, render: (a) => <Sev value={a.severity} /> },
+    { key: 'title', label: '알림', wrap: true, render: (a) => <span className="al-two">{link(a)}<small>{a.source === 'RULE' ? `Rule 지표, ${a.indicator_name}` : <><SourceTag value={a.source} /> {a.source === 'AI' ? a.indicator_name : ''}</>}</small></span> },
+    ...(single ? [] : [{ key: 'entity', label: '법인', render: (a: AlertItem) => a.short_name }]),
+    { key: 'amount', label: '금액', align: 'right', render: (a) => (a.amount_krw == null ? <span className="muted">-</span> : <strong>{won(a.amount_krw)}</strong>) },
+    { key: 'status', label: '상태', render: (a) => <StatusTag value={a.status} verdict={a.verdict} /> },
+    { key: 'who', label: '담당자', render: (a) => (a.assignee_name ? <span className="al-who" title={a.assignee_name}>{a.assignee_name}</span> : <span className="muted">없음</span>) },
+    { key: 'age', label: '지난 날', align: 'right', render: (a) => <span className="al-two"><span>{ageText(a.age_days)}</span>{due(a)}</span> },
+  ];
+}
+
+export function List() {
+  const { raw, q: urlQ } = useRoute();
+  const { session, can, scope, entity, scopeLabel } = useSession();
+  const phone = usePhone();
+  const c = useConditions();
+  const q = useScoped<AlertList>('/api/alerts', { ...c.params, page: c.page, size: SIZE });
+  const whole = useWhole(q.data, c.params, raw);
+  const cols = useCols();
+  const box = useRef<HTMLDivElement>(null);
+  const [picks, setPicks] = useState<Picks>(new Map());
+  const [picking, setPicking] = useState(false);
+  const act = can('alert.act');
+  const pick = act && (!phone || picking);
+  // 조건이 바뀌면 보이지 않는 건이 골라진 채 남지 않게 한다(쪽을 넘길 때는 그대로)
+  const key = JSON.stringify(c.params);
+  useEffect(() => { setPicks(new Map()); }, [key]);
+
+  // 상세에서 돌아오면 보던 줄로 간다. 틀이 맨 위로 올린 다음에 옮긴다
+  const back = useRef(trail.get()?.hash === raw ? trail.get()?.last ?? null : null);
+  const ready = !!q.data;
+  useEffect(() => {
+    if (!ready || !back.current) return;
+    const t = setTimeout(() => box.current?.querySelector('tr.on, li.on')?.scrollIntoView({ block: 'center' }), 60);
+    return () => clearTimeout(t);
+  }, [ready]);
+
+  const onPick = (next: Set<string>, rows: AlertItem[]) => { const m: Picks = new Map(); for (const id of next) { const a = rows.find((r) => r.alert_id === id) ?? picks.get(id); if (a) m.set(id, a); } setPicks(m); };
+  const all = (rows: AlertItem[]) => setPicks(new Map(rows.map((a) => [a.alert_id, a])));
+  const [save, saving] = useAction(async () => {
+    const { rows, total } = await fetchAll(c.params);
+    await saveSheets(`리스크 알림 ${session.today}`, [{ name: '알림', columns: EXPORT.map((header) => ({ header })), rows: rows.map(exportRow) }]);
+    toast(rows.length < total ? `앞의 ${int(rows.length)}건을 엑셀로 저장했습니다. 조건을 좁히면 나머지도 받을 수 있습니다.` : `${int(rows.length)}건을 엑셀로 저장했습니다.`);
+  });
+  const [reg, setReg] = useState(false);
+  const actions = <><Btn icon="download" busy={saving} disabled={!q.data?.total} onClick={() => void save()}>엑셀로 받기</Btn>{act && <Btn icon="plus" onClick={() => setReg(true)}>직접 등록</Btn>}</>;
+  const preparing = scope !== 'ALL' && entity(scope)?.status === '준비';
+  const filtered = ['severity', 'process', 'source', 'entity', 'indicator', 'assignee', 'party', 'q', 'from', 'to'].some((k) => urlQ.get(k));
+
+  return (
+    <div className="al" ref={box}>
+      <Load q={q} lines={10}>{(d) => {
+        if (preparing && !sum(d.facets.status) && !filtered) return <><PageHead title={`${scopeLabel}는 아직 점검을 시작하지 않았습니다`} actions={actions} /><Sheet><Empty icon="pool" title="리스크 Pool을 정하고 자료를 연결하면 알림이 생깁니다" action={<LinkBtn href={href('pool', {}, scope)}>리스크 Pool 정하기</LinkBtn>} /></Sheet></>;
+        const f = d.facets;
+        const tabs = [{ value: 'open', label: '진행 중', count: sum(f.status, '종결') }, ...ALERT_STATUSES.map((s) => ({ value: s as string, label: s as string, count: f.status[s] ?? 0 })), { value: 'all', label: '모두', count: sum(f.status) }];
+        const pageAll = d.rows.length > 0 && d.rows.every((r) => picks.has(r.alert_id));
+        return (
+          <>
+            <Lead d={d} c={c} actions={actions} />
+            <Sheet className="al-list">
+              <Tabs label="처리 상태" value={c.status} options={tabs} onPick={(v) => narrow({ status: v === 'open' ? null : v })} />
+              <FilterBar f={f} c={c} total={d.total} />
+              {act && phone && d.total > 0 && <div className="al-tools">{picking && whole && picks.size < d.total && <Btn size="sm" kind="quiet" onClick={() => all(whole)}>{int(whole.length)}건 모두 고르기</Btn>}<Btn size="sm" kind="quiet" onClick={() => { setPicking(!picking); setPicks(new Map()); }}>{picking ? '고르기 끝내기' : '여러 건 고르기'}</Btn></div>}
+              {pick && !phone && whole && pageAll && picks.size < d.total && <p className="al-all">이 쪽의 {int(d.rows.length)}건을 골랐습니다. <button type="button" onClick={() => all(whole)}>조건에 맞는 {int(whole.length)}건 모두 고르기</button></p>}
+              <Table<AlertItem> label="알림 목록" rows={d.rows} rowKey={(a) => a.alert_id} cols={cols} onRow={(a) => openOne(a.alert_id)} active={trail.get()?.last ?? null}
+                {...(pick ? { picked: new Set(picks.keys()), onPick: (s: Set<string>) => onPick(s, d.rows), pickLabel: (a: AlertItem) => a.title } : {})}
+                empty={<Empty title={filtered ? '조건에 맞는 알림이 없습니다' : c.status === 'open' ? '확인할 알림을 모두 처리했습니다' : '이 상태의 알림이 없습니다'} action={filtered ? <Btn onClick={clearAll}>조건 모두 지우기</Btn> : c.status !== 'all' ? <Btn onClick={() => narrow({ status: 'all' })}>종결한 알림까지 보기</Btn> : undefined} />} />
+              <Pager page={d.page} size={d.size} total={d.total} onPage={(p) => { patchQuery({ page: p === 1 ? null : p }); window.scrollTo(0, 0); }} />
+              {picks.size > 0 && <BulkBar picks={picks} clear={() => { setPicks(new Map()); setPicking(false); }} />}
+            </Sheet>
+          </>
+        );
+      }}</Load>
+      {act && <Create open={reg} onClose={() => setReg(false)} />}
+    </div>
+  );
+}

@@ -6,7 +6,7 @@ import { patchQuery } from '../../lib/router.ts';
 import { Segment, Sheet, cx } from '../../ui/index.ts';
 import { spot } from './filter.ts';
 import type { Filter } from './filter.ts';
-import { BANDS, levelOf } from './shared.tsx';
+import { BANDS, poolLevel } from '../../../core/pool/bands.ts';
 
 const FIVE = [5, 4, 3, 2, 1];
 export function RiskMap({ items, f, onPicked }: { items: PoolItem[]; f: Filter; onPicked: () => void }) {
@@ -24,7 +24,7 @@ export function RiskMap({ items, f, onPicked }: { items: PoolItem[]; f: Filter; 
             {l === 5 && <td rowSpan={5} className="pl-axis"><span>발생가능성</span></td>}
             <th scope="row">{l}</th>
             {[1, 2, 3, 4, 5].map((i) => {
-              const [k, n, level] = [`${l}x${i}`, at.get(`${l}x${i}`) ?? 0, levelOf(l * i)];
+              const [k, n, level] = [`${l}x${i}`, at.get(`${l}x${i}`) ?? 0, poolLevel(l * i)];
               return <td key={i}><button type="button" className={cx(`lv-${level}`, !n && 'zero')} disabled={!n && f.at !== k} aria-pressed={f.at === k} aria-label={`발생가능성 ${l}점, 영향 ${i}점, ${l * i}점 ${LEVEL_LABEL[level]}, 리스크 ${n}개`} onClick={() => { patchQuery({ at: f.at === k ? null : k, page: null }); if (f.at !== k) onPicked(); }}>{n || ''}</button></td>;
             })}
           </tr>

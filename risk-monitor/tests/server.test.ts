@@ -12,7 +12,8 @@ import { GuardError } from '../src/core/ask/sqlguard.ts';
 import { backupFiles } from '../src/server/backup.ts';
 import { QueryRunner, detectRunner, previewRunner } from '../src/server/children.ts';
 import { hashPassword, loadKey, sealer, verifyPassword } from '../src/server/crypto.ts';
-import { passwordProblem, serverAuth } from '../src/server/auth.ts';
+import { weakPassword } from '../src/core/auth/password.ts';
+import { serverAuth } from '../src/server/auth.ts';
 import { isDue } from '../src/server/scheduler.ts';
 import { testApp } from './helpers/app.ts';
 import { fixture } from './helpers/fixture.ts';
@@ -168,7 +169,7 @@ test('역할 바꿔 보기: 가상 자료 서버에만 있고, 실제 자료 서
 });
 
 test('쉬운 비밀번호는 받지 않는다', () => {
-  assert.ok(passwordProblem('1111111111'));
-  assert.ok(passwordProblem('boss-2026-pass', 'boss'));
-  assert.equal(passwordProblem('바람 부는 언덕 위 집'), null);
+  assert.ok(weakPassword('1111111111'));
+  assert.ok(weakPassword('boss-2026-pass', 'boss'));
+  assert.equal(weakPassword('바람 부는 언덕 위 집'), null);
 });

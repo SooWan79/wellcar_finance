@@ -62,7 +62,7 @@ export const RULE_WORDS: Record<string, RuleWord> = {
   'CRD-01': { say: [['휴일 ?사용( ?건)?', '지표']], show: `${CARD} day_off:쉬는날` },
   'CRD-03': { say: [['(제한|금지) ?(된 ?)?업종(에서|의|에)?( ?(사용|결제|쓴)[가-힣]{0,2})?'], ['(쓰면 ?안 ?되는|막아 ?둔) ?(업종|곳)[가-힣]{0,2}']], show: CARD },
   'CRD-04': { say: [['(분할|쪼개기|나눠서?) ?(결제|긁은|쓴)(한|된)?( ?(건|내역))?'], ['(같은 ?(가맹점|가게|곳)(에서)?)', '(나눠|쪼개|여러 ?번)[가-힣]{0,2}', '(결제|긁|쓴|사용)[가-힣]{0,2}']], show: `used_at:첫결제일시 last_at:마지막결제일시 ${BY} merchant_name:가맹점 merchant_category:업종 n:결제횟수 total_krw:합계금액`, amount: 'total_krw' },
-  'CRD-05': { say: [['((카드|월) ?)?(월 ?)?한도(를|가)? ?(넘은|넘긴|넘게|초과한?|초과된?|초과해)[가-힣 ]{0,3}', '(카드|사용|쓴|결제)[가-힣]{0,2}']], show: `used_at:한도를넘긴일시 ${BY} month_krw:그달사용액 monthly_limit_krw:월한도 merchant_name:가맹점 amount_krw:그때사용금액`, amount: 'month_krw' },
+  'CRD-05': { say: [['법인 ?카드', '한도(를|가)? ?(넘은|넘긴|넘게|초과한?|초과된?|초과해)[가-힣]{0,3}'], ['((카드|월) ?)?(월 ?)?한도(를|가)? ?(넘은|넘긴|넘게|초과한?|초과된?|초과해)[가-힣 ]{0,3}', '(카드|사용|쓴|결제)[가-힣]{0,2}']], show: `used_at:한도를넘긴일시 ${BY} month_krw:그달사용액 monthly_limit_krw:월한도 merchant_name:가맹점 amount_krw:그때사용금액`, amount: 'month_krw' },
   'CRD-06': { say: [['(휴가|휴직|연차|병가)( ?(중|기간|때|날))(에|인데)?', '(법인 ?)?(카드|사용|결제|쓴)[가-힣]{0,2}( ?(건|내역|사용))?']], show: `${CARD} leave_type:휴가종류` },
   'CRD-07': { say: [['출장( ?(기록|신청|승인))?(이|도|을)? ?(없이|없는|안 ?갔는데)', '(해외|외국)[가-힣]{0,2}', '(카드|사용|결제|쓴)[가-힣]{0,2}'], ['출장( ?(기록|신청|승인))?(이|도|을)? ?(없이|없는|안 ?갔는데)', '(해외|외국) ?(카드 ?)?(사용|결제|에서 ?쓴)[가-힣]{0,2}']], show: `used_at:사용일시 ${BY} merchant_name:가맹점 country:사용국가 city:사용도시 amount_krw:사용금액` },
   'CRD-08': { say: [['(오래|장기)( ?된)? ?미 ?정산( ?(건|내역|카드))?'], ['(장기 ?미정산|증빙 ?누락)']], show: `used_at:사용일시 elapsed:지난날수 ${BY} merchant_name:가맹점 amount_krw:사용금액 settlement_status:정산상태 memo:정산메모` },
@@ -83,7 +83,7 @@ export const RULE_WORDS: Record<string, RuleWord> = {
 const DIM_OF: Record<string, DimKey> = { vendor_name: 'vendor', customer_name: 'customer', item_name: 'item', item_group: 'item_group', dept_name: 'dept', emp_name: 'emp', creator_name: 'emp', creator: 'emp', requester_name: 'emp', initiator: 'emp', salesperson: 'emp', approver_name: 'approver', approver: 'approver', merchant_name: 'merchant', merchant_category: 'category', purpose: 'purpose', contract_method: 'contract_method', system_name: 'system', account_id: 'account', site: 'site', position: 'position', description: 'reason' };
 
 export interface RuleBase extends Base { id: string }
-export const shownColumns = (id: string): [string, string][] => RULE_WORDS[id].show.split(' ').map((s) => s.split(':') as [string, string]);
+const shownColumns = (id: string): [string, string][] => RULE_WORDS[id].show.split(' ').map((s) => s.split(':') as [string, string]);
 
 /** 지표를 표처럼 쓰기 위한 모양. 별칭은 x다 */
 export function ruleBase(id: string, amount?: string): Base {

@@ -16,7 +16,7 @@
   --q0: #f1f3ef; --q1: #dbe7fa; --q2: #aecbf5; --q3: #6fa4ea; --q4: #2f74d3; --q5: #174a9c; --on-q4: #ffffff;
   --logo-blue: #1f43c7; --logo-red: #c8281e;
   --shadow: 0 1px 2px rgb(23 33 27 / .06), 0 12px 32px -6px rgb(23 33 27 / .18);
-  --scrim: rgb(23 33 27 / .34);
+  --scrim: rgb(23 33 27 / .34); --desk-dim: #a4a8a4;
   --sans: 'IBM Plex Sans KR', 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans KR', system-ui, sans-serif;
   --mono: 'IBM Plex Mono', 'IBM Plex Sans KR', ui-monospace, Menlo, Consolas, monospace;
   --r-sheet: 14px; --r-ctl: 8px; --r-cell: 5px;
@@ -38,7 +38,7 @@
     --q0: #212a25; --q1: #1c3252; --q2: #1f4a82; --q3: #2a6cc0; --q4: #5a9bec; --q5: #a5cbfa; --on-q4: #0b1a2e;
     --logo-blue: #8fa5ff; --logo-red: #ff7f70;
     --shadow: 0 1px 2px rgb(0 0 0 / .4), 0 16px 40px -6px rgb(0 0 0 / .6);
-    --scrim: rgb(0 0 0 / .58);
+    --scrim: rgb(0 0 0 / .58); --desk-dim: #060807;
   }
 }
 :root[data-theme='dark'] {
@@ -57,5 +57,5 @@
   --q0: #212a25; --q1: #1c3252; --q2: #1f4a82; --q3: #2a6cc0; --q4: #5a9bec; --q5: #a5cbfa; --on-q4: #0b1a2e;
   --logo-blue: #8fa5ff; --logo-red: #ff7f70;
   --shadow: 0 1px 2px rgb(0 0 0 / .4), 0 16px 40px -6px rgb(0 0 0 / .6);
-  --scrim: rgb(0 0 0 / .58);
+  --scrim: rgb(0 0 0 / .58); --desk-dim: #060807;
 }

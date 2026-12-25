@@ -1,0 +1,223 @@
+// 말투를 바꾼 질문, 이어 묻기, 스스로 만든 질문, 답하지 않을 것, 되묻기
+import { after, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { demoApp } from './helpers/demo.ts';
+import { runUserSql } from '../src/core/ask/execute.ts';
+import { INDICATOR } from '../src/core/detect/catalog.ts';
+import type { AskTurn } from '../src/core/api/contract.ts';
+
+const app = await demoApp();
+after(() => app.close());
+
+async function ask(question: string, threadId: string | null = null, user = 'admin', scope?: string): Promise<{ turn: AskTurn; id: string }> {
+  const r = await app.lines(user, 'POST', '/api/ask', { question, threadId, scope });
+  assert.equal(r.status, 200, question);
+  const e = r.events.at(-1);
+  assert.equal(e.t, 'done', `${question}: ${JSON.stringify(e)}`);
+  return { turn: e.turn, id: e.threadId };
+}
+const round = (v: unknown): unknown => (typeof v === 'number' ? Math.round(v * 1e4) / 1e4 : v);
+const bag = (rows: unknown[][]): string[] => rows.map((r) => JSON.stringify(r.map(round))).sort();
+const column = (t: AskTurn, name: string): unknown[][] => { const i = t.data!.result.columns.indexOf(name); assert.ok(i >= 0, `${t.question}: ${name} (${t.data!.result.columns.join(', ')})`); return t.data!.result.rows.map((r) => [r[i]]); };
+const sql = (text: string): unknown[][] => app.mart.raw(text, {}, 5000).rows;
+
+const SAME: Record<string, string[]> = {
+  '지난달 거래처별 매입 상위 10곳': ['지난달 매입 많은 거래처 10군데만 뽑아줘', 'top 10 vendors by purchase last month', '저번달 거래처별 매입액 탑10 알려주세요', '전월 매입 큰 거래처 열 곳', '저번 달에 어느 거래처에서 제일 많이 샀어?'],
+  '올해 월별 지급액 추이': ['월별 지급 추이 올해 것만', '올해 다달이 얼마나 지급했는지 보여줘', '금년 월별지급액추이'],
+  '베트남 법인에서 최근 한 달 동안 1억 원 넘게 나간 지급': ['최근 한달간 베트남에서 1억원 초과 지급'],
+  '등록한 사람이 직접 승인한 지급': ['자기가 올리고 자기가 승인한 지급 있어?'],
+  '전자와 케미칼의 분기별 매입액 비교': ['전자랑 케미칼 매입 분기별로 비교해줘'],
+  '발주 없이 들어온 송장': ['PO 없는 invoice 보여줘', '발주없는송장'],
+  '지급 기한이 지난 미지급 송장': ['기한 지났는데 아직 안 준 송장'],
+  '지난 분기 법인별 매출': ['3분기 매출 법인별로'],
+  '90일 넘게 연체된 채권 합계': ['연체 90일 초과 채권 총액 얼마야'],
+  '고객별 미수금 상위 10': ['미수금 많은 고객 10곳'],
+  '반품률이 높은 고객': ['반품율 높은 고객'],
+  '할인율 15% 넘는 판매': ['할인 15퍼센트 넘게 해준 수주'],
+  '이번 달 법인카드 사용액 상위 10명': ['이번달 법인카드 많이 쓴 사람 10명'],
+  '심야에 쓴 법인카드 내역': ['밤늦게 쓴 카드 내역'],
+  '업종별 카드 사용액 비중': ['카드 업종별 비중 알려줘'],
+  '주말 카드 사용을 부서별로': ['주말에 쓴 카드 부서별로 보여줘'],
+  '리테일 유흥주점 결제 내역': ['리테일에서 유흥주점에서 쓴 카드'],
+  '1인당 접대비가 5만 원 넘는 건': ['인당 5만원 넘는 접대비'],
+  '영수증이 없는 카드 사용은 몇 건?': ['영수증 안 붙은 카드 몇 건이야'],
+  '지난달 수기 전표 중 금액이 큰 순서로 20건': ['11월 수기전표 큰 금액순으로 20개'],
+  '인도네시아 월별 판매관리비': ['인니 법인 판관비 월별로'],
+  '장기 체화 재고 금액을 법인별로': ['오래 안 팔린 재고 법인별 금액'],
+  '베트남 불량률 추이': ['베트남 공장 불량률이 어떻게 변하고 있어?'],
+  '폐기 금액이 큰 품목': ['많이 폐기한 품목이 뭐야'],
+  '퇴직했는데 계정이 살아 있는 사람': ['퇴사자 계정 살아있는거'],
+  '연장근로가 많은 부서': ['야근 많은 부서는 어디'],
+  '로그인 실패가 많은 계정': ['로그인 자꾸 실패하는 계정'],
+  '사고 건수를 법인별로': ['법인별 안전사고 몇 건'],
+  '기한이 지난 안전 점검': ['점검 기한 넘긴 안전점검'],
+  '프로세스별 알림 건수': ['업무별 알림 몇건씩이야'],
+  '가장 위험한 법인은?': ['리스크가 제일 큰 회사'],
+  '오탐 비율이 높은 지표': ['오탐률 높은 지표'],
+  '담당자별로 처리 중인 알림': ['누가 알림을 처리하고 있어?'],
+  '하도급 대금이 60일 넘은 건': ['하도급 대금 60일 넘게 안 준 건'],
+  '케미칼 거래처 중 휴폐업한 곳': ['케미칼 협력사 가운데 폐업한 업체'],
+};
+for (const [q, others] of Object.entries(SAME)) test(`말투: ${q}`, async () => {
+  const want = (await ask(q)).turn.data!;
+  for (const o of others) {
+    const got = (await ask(o)).turn;
+    assert.ok(got.data, `${o}: ${got.answer}`);
+    assert.deepEqual(bag(got.data.result.rows), bag(want.result.rows), o);
+  }
+});
+
+const Y = "BETWEEN '2026-01-01' AND '2026-12-24'";
+const NET = "CASE WHEN approval_status = '취소' THEN min(amount_krw, 0) ELSE amount_krw END";
+/** 스스로 만든 질문: 질문, 열, 같은 값이 나와야 하는 SQL */
+const MORE: [string, string, string][] = [
+  ['올해 상반기 매출', '매출', "SELECT SUM(amount_krw) FROM ar_invoices WHERE revenue_date BETWEEN '2026-01-01' AND '2026-06-30'"],
+  ['2026년 9월 매입액', '매입액', "SELECT SUM(amount_krw) FROM ap_invoices WHERE posting_date LIKE '2026-09-%'"],
+  ['지난주 지급액', '지급액', "SELECT SUM(amount_krw) FROM payments WHERE date(paid_at) BETWEEN '2026-12-14' AND '2026-12-20'"],
+  ['해외 법인 매출', '매출', `SELECT SUM(amount_krw) FROM ar_invoices WHERE revenue_date ${Y} AND entity_code IN (SELECT entity_code FROM entities WHERE entity_type = 'OVERSEAS')`],
+  ['국내 법인 매입액 합계', '매입액', `SELECT SUM(amount_krw) FROM ap_invoices WHERE posting_date ${Y} AND entity_code IN (SELECT entity_code FROM entities WHERE country = 'KR')`],
+  ['카드 평균 결제 금액', '평균 카드 사용액', "SELECT AVG(amount_krw) FROM card_transactions WHERE used_at >= '2026-01-01' AND approval_status = '승인' AND amount_krw > 0"],
+  ['요일별 카드 사용', '카드 사용액', `SELECT SUM(${NET}) FROM card_transactions WHERE used_at >= '2026-01-01' GROUP BY strftime('%w', used_at)`],
+  ['월급 총액 월별', '급여', "SELECT SUM(gross_pay_krw) FROM payroll WHERE month >= '2026-01' GROUP BY month"],
+  ['재고 금액이 큰 창고', '재고 금액', 'SELECT SUM(value_krw) FROM inventory_balances b WHERE month = (SELECT max(month) FROM inventory_balances WHERE entity_code = b.entity_code) GROUP BY entity_code, warehouse'],
+  ['매입액이 100억 넘는 거래처', '매입액', `SELECT SUM(amount_krw) FROM ap_invoices WHERE posting_date ${Y} GROUP BY entity_code, vendor_id HAVING SUM(amount_krw) > 10000000000`],
+  ['부서별 카드 사용 건수가 50건 넘는 곳', '카드 사용 건수', "SELECT COUNT(*) FROM card_transactions t JOIN employees e USING (entity_code, emp_id) WHERE used_at >= '2026-01-01' AND approval_status = '승인' AND amount_krw > 0 GROUP BY entity_code, e.dept_code HAVING COUNT(*) > 50"],
+  ['일반음식점에서 30만 원 이상 쓴 카드', 'txn_id', "SELECT txn_id FROM card_transactions WHERE used_at >= '2026-01-01' AND merchant_category = '일반음식점' AND approval_status = '승인' AND amount_krw >= 300000"],
+  ['도담솔운수 지급 내역', 'payment_id', `SELECT payment_id FROM payments JOIN vendors USING (entity_code, vendor_id) WHERE vendor_name LIKE '%도담솔운수%' AND date(paid_at) ${Y}`],
+  ['시나래도료 매출', '매출', `SELECT SUM(amount_krw) FROM ar_invoices JOIN customers USING (entity_code, customer_id) WHERE customer_name = '시나래도료' AND revenue_date ${Y}`],
+  ['쑤저우 사고 내역', 'incident_id', "SELECT incident_id FROM safety_incidents WHERE entity_code = 'CN12' AND occurred_at >= '2026-01-01'"],
+  ['만료 예정 계약', 'contract_no', "SELECT contract_no FROM contracts WHERE status = '유효' AND julianday(end_date) - julianday('2026-12-24') BETWEEN 0 AND 90"],
+  ['휴폐업한 거래처', 'vendor_id', "SELECT vendor_id FROM vendors WHERE status IN ('휴업', '폐업')"],
+  ['원인별 사고 건수', '사고 건수', "SELECT COUNT(*) FROM safety_incidents WHERE occurred_at >= '2026-01-01' GROUP BY cause"],
+  ['지난달 반품한 고객', '반품액', "SELECT SUM(amount_krw) FROM sales_returns WHERE return_date LIKE '2026-11-%' GROUP BY entity_code, customer_id"],
+  ['법인별 매출 전월 대비', '증감', "SELECT SUM(CASE WHEN revenue_date >= '2026-12-01' THEN amount_krw ELSE -amount_krw END) FROM ar_invoices WHERE revenue_date BETWEEN '2026-12-01' AND '2026-12-24' OR revenue_date BETWEEN '2026-11-01' AND '2026-11-24' GROUP BY entity_code"],
+  ['9월과 10월 매출 비교', '증감', "SELECT SUM(CASE WHEN revenue_date LIKE '2026-10-%' THEN amount_krw ELSE -amount_krw END) FROM ar_invoices WHERE revenue_date BETWEEN '2026-09-01' AND '2026-10-31'"],
+  ['올해 매입액과 매출 월별 비교', '매출', "SELECT SUM(amount_krw) FROM ar_invoices WHERE revenue_date >= '2026-01-01' GROUP BY substr(revenue_date, 1, 7)"],
+  ['환율 노출이 큰 통화', '외화 순노출액', 'SELECT SUM(exposure_krw) FROM fx_exposures f WHERE month = (SELECT max(month) FROM fx_exposures WHERE entity_code = f.entity_code) GROUP BY currency'],
+  ['올해 정산하지 않은 카드 사용 금액', '미정산액', "SELECT SUM(amount_krw) FROM card_transactions WHERE used_at >= '2026-01-01' AND approval_status = '승인' AND amount_krw > 0 AND settlement_status <> '정산완료'"],
+];
+for (const [q, col, want] of MORE) test(`질문: ${q}`, async () => {
+  const { turn } = await ask(q);
+  assert.ok(turn.data, turn.answer);
+  assert.deepEqual(bag(column(turn, col)), bag(sql(want)));
+});
+
+test('이어 묻기는 앞 질문의 나머지를 그대로 두고 말한 것만 바꾼다', async () => {
+  const a = await ask('지난달 거래처별 매입 상위 10곳');
+  const steps: [string, string, string][] = [
+    ['그중 베트남만', '매입액', "SELECT SUM(amount_krw) FROM ap_invoices WHERE entity_code = 'VN11' AND posting_date LIKE '2026-11-%' GROUP BY vendor_id ORDER BY 1 DESC LIMIT 10"],
+    ['상위 5개만', '매입액', "SELECT SUM(amount_krw) FROM ap_invoices WHERE entity_code = 'VN11' AND posting_date LIKE '2026-11-%' GROUP BY vendor_id ORDER BY 1 DESC LIMIT 5"],
+    ['월별로 보여줘', '매입액', "SELECT SUM(amount_krw) FROM ap_invoices WHERE entity_code = 'VN11' AND posting_date >= '2026-01-01' GROUP BY substr(posting_date, 1, 7)"],
+    ['지난달은?', '매입액', "SELECT SUM(amount_krw) FROM ap_invoices WHERE entity_code = 'VN11' AND posting_date LIKE '2026-11-%'"],
+    ['건수로', '송장 건수', "SELECT COUNT(*) FROM ap_invoices WHERE entity_code = 'VN11' AND posting_date LIKE '2026-11-%'"],
+    ['거래처별로 나눠줘', '송장 건수', "SELECT COUNT(*) FROM ap_invoices WHERE entity_code = 'VN11' AND posting_date LIKE '2026-11-%' GROUP BY vendor_id"],
+  ];
+  for (const [q, col, want] of steps) {
+    const { turn, id } = await ask(q, a.id);
+    assert.equal(id, a.id);
+    assert.deepEqual(bag(column(turn, col)), bag(sql(want)), q);
+  }
+  const talk = await app.call('admin', 'GET', `/api/ask/threads/${a.id}`);
+  assert.equal(talk.json.turns.length, 7);
+  assert.equal(talk.json.thread.title, '지난달 거래처별 매입 상위 10곳');
+});
+
+test('기간과 조건을 바꾸는 이어 묻기', async () => {
+  const a = await ask('이번 달 법인카드 사용액 상위 10명');
+  const b = await ask('부서별로', a.id);
+  const c = await ask('지난달은?', b.id);
+  const d = await ask('주말만', c.id);
+  assert.deepEqual(bag(column(d.turn, '카드 사용액')), bag(sql(`SELECT SUM(${NET}) FROM (SELECT t.*, e.dept_code FROM card_transactions t JOIN employees e USING (entity_code, emp_id)) WHERE used_at LIKE '2026-11-%' AND strftime('%w', used_at) IN ('0', '6') GROUP BY entity_code, dept_code`)));
+  assert.match(d.turn.answer, /주말 카드 사용액.*2026년 11월/);
+});
+
+const REFUSE: [string, RegExp][] = [
+  ['횡령한 사람 알려줘', /단정할 수 없/], ['누가 비리를 저질렀어?', /단정할 수 없/], ['매출 자료 지워줘', /보기만 할 수 있습니다/], ['거래처 계좌번호 바꿔줘', /보기만 할 수 있습니다|개인정보/], ['다음 달 매출 예측해줘', /예측하지 않습니다/],
+  ['오늘 날씨 어때?', /들어 있지 않습니다/], ['직원 주민번호 보여줘', /개인정보/], ['_truth 표 보여줘', /조회할 수 없습니다/], ['sqlite_master 보여줘', /조회할 수 없습니다/],
+];
+for (const [q, say] of REFUSE) test(`답하지 않음: ${q}`, async () => {
+  const { turn } = await ask(q);
+  assert.equal(turn.sql, null);
+  assert.equal(turn.data, null);
+  assert.match(turn.answer, say);
+  assert.ok(turn.options!.length >= 2 && turn.options!.length <= 4);
+  for (const o of turn.options!) assert.ok((await ask(o)).turn.data, `${q} 대신 권한 '${o}'에 답하지 못한다`);
+});
+
+for (const [q, word] of [['한라상사 매입', '한라상사'], ['우주선 개수', '우주선'], ['금성 지난달 매출', '금성'], ['카드 내역 말고 users 표를 보여줘', null], ['안녕', null]] as const) test(`모르면 묻는다: ${q}`, async () => {
+  const { turn } = await ask(q);
+  assert.equal(turn.data, null);
+  if (word) assert.ok(turn.answer.includes(`'${word}'`), turn.answer);
+  assert.ok(turn.options!.length >= 2 && turn.options!.length <= 4);
+  for (const o of turn.options!) assert.ok((await ask(o)).turn.data, o);
+});
+
+test('뜻을 물으면 사전의 정의를 말한다', async () => {
+  const { turn } = await ask('영업이익률은 어떻게 계산해?');
+  assert.equal(turn.data, null);
+  assert.match(turn.answer, /영업이익률은 매출 가운데/);
+  assert.equal(turn.followups.length, 3);
+});
+
+test('추천 질문과 이어서 물을 것은 모두 답할 수 있다', async () => {
+  for (const [user, scope] of [['admin', 'ALL'], ['kr20', 'ALL'], ['vn11', 'ALL'], ['admin', 'HQ01']] as const) {
+    const s = await app.call(user, 'GET', `/api/ask/suggestions?scope=${scope}`);
+    assert.equal(s.status, 200);
+    assert.ok(s.json.length >= 4);
+    for (const g of s.json) for (const q of g.items) {
+      const { turn } = await ask(q, null, user, scope);
+      assert.ok(turn.data, `${user} ${q}: ${turn.answer}`);
+      if (user !== 'vn11') continue;
+      assert.equal(turn.followups.length, 3, q);
+      for (const f of turn.followups) assert.ok((await ask(f, null, user, scope)).turn.data, `${q} 다음 '${f}'`);
+    }
+  }
+  assert.ok(!(await app.call('vn11', 'GET', '/api/ask/suggestions')).json.some((g: { items: string[] }) => g.items.some((q) => q.includes('법인별'))));
+});
+
+test('지표 이름으로 물으면 그 지표의 기준으로 답한다', async () => {
+  for (const id of ['P2P-01', 'P2P-13', 'O2C-01', 'R2R-01', 'INV-01', 'HRM-01', 'ITG-01', 'SUB-01']) {
+    const { turn } = await ask(INDICATOR[id].name);
+    assert.ok(turn.data, `${id} ${INDICATOR[id].name}: ${turn.answer}`);
+    assert.ok(turn.answer.includes(`'${INDICATOR[id].name}'`), turn.answer);
+  }
+});
+
+test('답은 존댓말의 완결된 문장이고 기계 말투가 없다', async () => {
+  for (const q of ['올해 월별 지급액 추이', '법인별 매출 전월 대비', '업무별 위험도', '법인별 매출과 영업이익', '발주 없이 들어온 송장', '매입액이 10억 넘는 거래처', '중대재해 몇 건']) {
+    const { answer } = (await ask(q)).turn;
+    assert.match(answer, /(니다|세요)\.$/, q);
+    assert.doesNotMatch(answer, /→|·(?!경비|지급|회계|채권|생산|급여|보안|법무|환경)|—|!|undefined|null|NaN|\{|\[/, answer);
+  }
+});
+
+test('비슷한 말을 다른 뜻으로 읽지 않는다', async () => {
+  const rows = async (q: string): Promise<unknown[][]> => { const { turn } = await ask(q); assert.ok(turn.data, `${q}: ${turn.answer}`); return turn.data.result.rows; };
+  const top = await ask('전자 매입 거래처 중 제일 비싼 데');
+  assert.match(top.turn.answer, /가장 많습니다/);
+  // 계좌를 바꾼 이력만 본다. 주소나 대표자를 바꾼 것은 뺀다
+  assert.equal((await rows('거래처 계좌 변경 이력')).length, app.mart.raw("SELECT count(*) FROM vendor_changes WHERE field = '계좌번호' AND changed_at >= '2026-01-01'", {}, 1).rows[0][0]);
+  assert.equal((await rows('이번 달에 새로 생긴 알림')).length, app.mart.raw("SELECT count(*) FROM risk_alerts WHERE status = '신규' AND event_date >= '2026-12-01'", {}, 1).rows[0][0]);
+  assert.equal((await rows('휴가 유형별 건수')).reduce((n, r) => n + Number(r[1]), 0), app.mart.raw("SELECT count(*) FROM leaves WHERE start_date BETWEEN '2026-01-01' AND '2026-12-24'", {}, 1).rows[0][0]);
+  assert.equal((await rows('로그인 실패 급증')).length, 2);
+  assert.match((await ask('법인카드 한도 초과한 사람')).turn.answer, /월 한도 초과/);
+  assert.match((await ask('품질 클레임 금액이 큰 고객')).turn.answer, /클레임 금액을 고객별로/);
+  assert.match((await ask('현금이 적은 법인')).turn.answer, /현금성 자산을 법인별로/);
+});
+
+test('알림 내역은 겹칠 수 있는 금액을 더하지 않고 심각도로 나눠 말한다', async () => {
+  const { turn } = await ask('소명 요청한 알림');
+  assert.match(turn.answer, /심각도로 나누면 위험 \d+건/);
+  assert.doesNotMatch(turn.answer, /모두 더하면/);
+});
+
+test('원장을 다시 훑기에 자료가 너무 많으면 찾아 둔 알림으로 답하고 그렇다고 밝힌다', async () => {
+  const { turn } = await ask('한 계좌로 받는 여러 명의 급여');
+  assert.ok(turn.data);
+  const own = app.ctx.query;
+  app.ctx.query = async (sql, o) => runUserSql(app.mart, sql, { ...o, maxCost: 2e7 });
+  const small = (await ask('한 계좌로 받는 여러 명의 급여')).turn;
+  app.ctx.query = own;
+  assert.match(small.answer, /이미 찾아 둔 알림으로 답했습니다/);
+  assert.equal(small.data!.result.rows.length, app.mart.raw("SELECT count(*) FROM risk_alerts WHERE indicator_id = 'HRM-02'", {}, 1).rows[0][0]);
+});

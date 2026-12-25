@@ -72,6 +72,10 @@ export interface Measure {
   once?: { by: string; row: string };
   /** 법인끼리 합치거나 평균 낼 수 없는 값. 늘 법인별로 보인다 */
   perEntity?: true;
+  /** 기간을 재는 날짜가 표의 기본 날짜와 다를 때 */
+  date?: { sql: string; type: DateType; label: string };
+  /** 비율을 읽을 때 함께 보일 분자와 분모. [이름, 계산식, 형식] */
+  parts?: [string, string, ValueFormat][];
   /** 지표 논리로 계산하는 값 */
   rule?: { id: string; params?: Record<string, number>; amount: string };
 }
@@ -96,7 +100,7 @@ const EMP = (a: string, col = 'emp_id'): Partial<Record<DimKey, Col>> => ({
 const APPROVER = (a: string, col = 'approved_by'): Partial<Record<DimKey, Col>> => ({ approver: { sql: 'w.emp_name', key: `${a}.entity_code, ${a}.${col}`, joins: ['w'] } });
 
 /** 날짜 열에서 연, 분기, 월, 주, 일, 요일, 시간대를 꺼내는 식 */
-function timeDims(date: string | undefined, type: DateType): Partial<Record<DimKey, Col>> {
+export function timeDims(date: string | undefined, type: DateType): Partial<Record<DimKey, Col>> {
   if (!date) return {};
   const day = type === 'datetime' ? `substr(${date}, 1, 10)` : date;
   const out: Partial<Record<DimKey, Col>> = {
@@ -275,7 +279,7 @@ export const BASES: Record<string, Base> = Object.fromEntries([
   }),
   define({
     table: 'intercompany_balances', a: 'ic', noun: '내부거래 잔액', unit: '건', date: 'ic.month', dateType: 'month', dateLabel: '월말', amount: 'ic.amount_krw', sum: 'interco', count: 'interco_count',
-    join: { ce: { sql: 'LEFT JOIN entities ce ON ce.entity_code = ic.counterparty_code' } }, dims: { counterparty: { sql: 'ic.counterparty_code' }, direction: { sql: 'ic.side' } }, list: ['ic.month', 'ic.counterparty_code', 'ic.side', 'ic.amount_krw'],
+    join: { ce: { sql: 'LEFT JOIN entities ce ON ce.entity_code = ic.counterparty_code' } }, dims: { counterparty: { sql: 'coalesce(ce.short_name, ic.counterparty_code)', key: 'ic.counterparty_code', joins: ['ce'] }, direction: { sql: 'ic.side' } }, list: ['ic.month', 'coalesce(ce.short_name, ic.counterparty_code) AS "상대 법인"', 'ic.side', 'ic.amount_krw'], listJoins: ['ce'],
   }),
   define({
     table: 'risk_alerts', a: 'a', noun: '알림', unit: '건', date: 'a.event_date', dateLabel: '거래가 일어난 날', amount: 'a.amount_krw', count: 'alert_count',
@@ -296,18 +300,18 @@ const KRI_LABEL: Record<string, string> = { 'O2C-06': '특수관계자 매출 �
 type MeasureIn = [key: string, label: string, base: string, sql: string, format: ValueFormat, words: string[], desc: string, more?: Partial<Measure>];
 const M: MeasureIn[] = [
   // 구매와 지급
-  ['purchase', '매입액', 'ap_invoices', 'SUM(i.amount_krw)', 'krw', ['매입 금액', '매입액', '매입 총액', '사들인 금액', '송장 금액', '청구 금액'], '거래처가 청구해 장부에 올린 송장 금액의 합계입니다.', { loose: ['매입'] }],
+  ['purchase', '매입액', 'ap_invoices', 'SUM(i.amount_krw)', 'krw', ['매입 금액', '매입액', '매입 총액', '사들인 금액', '송장 금액', '청구 금액'], '거래처가 청구해 장부에 올린 송장 금액의 합계입니다.', { loose: ['매입', '(매입 )?송장', '세금 ?계산서', '인보이스', '청구서', '매입 내역'] }],
   ['invoice_count', '송장 건수', 'ap_invoices', 'COUNT(*)', 'int', ['송장 건수', '송장 수', '매입 건수', '세금계산서 건수'], '장부에 올린 매입 송장의 수입니다.'],
   ['unpaid', '미지급액', 'ap_invoices', 'SUM(i.amount_krw)', 'krw', ['미지급 금액', '미지급액', '미지급 잔액', '외상매입금', '아직 (지급하지|주지|내지) 않은 (금액|돈)', '줘야 할 돈', '갚을 돈'], '아직 지급하지 않은 송장 금액의 합계입니다.', { where: "i.status <> '지급완료'", now: true, loose: ['미지급', '미지급 송장', '아직 (지급하지 않은|지급 안 (된|한)) 송장'] }],
   ['payment', '지급액', 'payments', 'SUM(p.amount_krw)', 'krw', ['지급 금액', '지급액', '지급 총액', '송금액', '지출액', '지출 금액', '나간 (돈|금액)', '지불액', '지불 금액', '보낸 돈', '준 돈'], '거래처에 실제로 내보낸 돈의 합계입니다.', { loose: ['지급', '지출', '지불', '송금', '대금 지급', '나간 지급'] }],
   ['payment_count', '지급 건수', 'payments', 'COUNT(*)', 'int', ['지급 건수', '송금 건수'], '거래처에 돈을 내보낸 횟수입니다.'],
   ['order_amount', '발주액', 'purchase_orders', 'SUM(o.amount_krw)', 'krw', ['발주 금액', '발주액', '구매 금액', '구매액', '발주 총액'], '취소한 것을 뺀 발주 금액의 합계입니다.', { loose: ['발주', '구매', '발주서', '구매 오더', 'po'] }],
   ['order_count', '발주 건수', 'purchase_orders', 'COUNT(*)', 'int', ['발주 건수', '구매 건수', '발주 수'], '취소한 것을 뺀 발주의 수입니다.'],
-  ['private_ratio', '수의계약 비중', 'purchase_orders', "100.0 * SUM(CASE WHEN o.contract_method = '수의계약' THEN o.amount_krw ELSE 0 END) / SUM(o.amount_krw)", 'pct', ['수의계약 (비중|비율|율)'], '발주 금액 가운데 경쟁 없이 맺은 수의계약이 차지하는 비율입니다.', { ratio: true }],
+  ['private_ratio', '수의계약 비중', 'purchase_orders', "100.0 * SUM(CASE WHEN o.contract_method = '수의계약' THEN o.amount_krw ELSE 0 END) / SUM(o.amount_krw)", 'pct', ['수의계약 (비중|비율|율)'], '발주 금액 가운데 경쟁 없이 맺은 수의계약이 차지하는 비율입니다.', { ratio: true, parts: [['수의계약 금액', "SUM(CASE WHEN o.contract_method = '수의계약' THEN o.amount_krw ELSE 0 END)", 'krw'], ['발주액', 'SUM(o.amount_krw)', 'krw']] }],
   ['receipt_count', '입고 건수', 'goods_receipts', 'COUNT(*)', 'int', ['입고 건수', '검수 건수'], '물건을 받아 검수한 횟수입니다.', { loose: ['입고', '검수'] }],
-  ['receipt_defect', '입고 불량률', 'goods_receipts', '100.0 * SUM(g.defect_qty) / SUM(g.qty)', 'pct', ['입고 불량률', '납품 불량률', '검수 불량률'], '받은 수량 가운데 검수에서 불량으로 나온 수량의 비율입니다.', { ratio: true }],
+  ['receipt_defect', '입고 불량률', 'goods_receipts', '100.0 * SUM(g.defect_qty) / SUM(g.qty)', 'pct', ['입고 불량률', '납품 불량률', '검수 불량률'], '받은 수량 가운데 검수에서 불량으로 나온 수량의 비율입니다.', { ratio: true, parts: [['불량 수량', 'SUM(g.defect_qty)', 'num'], ['입고 수량', 'SUM(g.qty)', 'num']] }],
   ['vendor_count', '거래처 수', 'vendors', 'COUNT(*)', 'int', ['거래처 수', '협력사 수', '거래처 개수'], '등록된 매입 거래처의 수입니다.', { now: true, unit: '곳' }],
-  ['change_count', '거래처 정보 변경 건수', 'vendor_changes', 'COUNT(*)', 'int', ['거래처 정보 변경 건수', '계좌 변경 건수'], '거래처의 계좌, 주소, 대표자 같은 정보를 바꾼 횟수입니다.', { loose: ['거래처 (정보 )?변경( 이력)?', '계좌 변경( 이력)?'] }],
+  ['change_count', '거래처 정보 변경 건수', 'vendor_changes', 'COUNT(*)', 'int', ['거래처 정보 변경 건수'], '거래처의 계좌, 주소, 대표자 같은 정보를 바꾼 횟수입니다.', { loose: ['거래처 (정보 )?변경( 이력)?'] }],
   // 매출과 채권
   ['sales', '매출', 'ar_invoices', 'SUM(r.amount_krw)', 'krw', ['매출액', '매출 금액', '매출 총액', '매출 규모', '판매액', '판매 금액', '판 금액', '번 돈'], '출하하고 매출로 잡은 금액의 합계입니다. 월별 손익의 매출과는 결산 조정만큼 다를 수 있습니다.', { loose: ['매출', '매상'] }],
   ['sales_count', '매출 건수', 'ar_invoices', 'COUNT(*)', 'int', ['매출 건수', '판매 건수'], '매출로 잡은 거래의 수입니다.'],
@@ -315,34 +319,35 @@ const M: MeasureIn[] = [
   ['overdue_ar', '연체액', 'ar_invoices', 'SUM(r.amount_krw - coalesce(r.collected_krw, 0))', 'krw', ['연체액', '연체 금액', '연체 채권액', '연체 잔액'], '회수 기일이 지났는데 아직 받지 못한 금액의 합계입니다.', { where: "r.status <> '완납' AND r.due_date < {today}", row: 'r.amount_krw - coalesce(r.collected_krw, 0)', now: true, loose: ['연체 채권', '연체된 채권', '연체 미수금', '연체금', '연체'] }],
   ['so_amount', '수주액', 'sales_orders', 'SUM(s.amount_krw)', 'krw', ['수주액', '수주 금액', '주문 금액', '주문액'], '취소한 것을 뺀 수주 금액의 합계입니다.', { loose: ['수주', '주문', '판매'] }],
   ['so_count', '수주 건수', 'sales_orders', 'COUNT(*)', 'int', ['수주 건수', '주문 건수', '주문 수'], '취소한 것을 뺀 수주의 수입니다.'],
-  ['discount', '할인율', 'sales_orders', 'AVG(s.discount_pct)', 'pct', ['(평균 )?할인율', '할인 비율', '할인'], '정가보다 깎아 준 비율입니다. 여러 건을 묶으면 단순 평균을 냅니다.', { ratio: true, row: 's.discount_pct' }],
+  ['discount', '할인율', 'sales_orders', 'AVG(s.discount_pct)', 'pct', ['(평균 )?할인율', '할인 비율', '할인'], '정가보다 깎아 준 비율입니다. 여러 건을 묶으면 단순 평균을 냅니다.', { ratio: true, row: 's.discount_pct', parts: [['수주 건수', 'COUNT(*)', 'int']] }],
   ['return_amount', '반품액', 'sales_returns', 'SUM(x.amount_krw)', 'krw', ['반품액', '반품 금액', '반품된 금액'], '매출로 잡은 뒤 되돌아온 금액의 합계입니다.', { loose: ['반품'] }],
   ['return_count', '반품 건수', 'sales_returns', 'COUNT(*)', 'int', ['반품 건수', '반품 횟수'], '매출로 잡은 뒤 되돌아온 횟수입니다.'],
-  ['return_rate', '반품률', 'ar_invoices', '100.0 * SUM(coalesce(b.returned_krw, 0)) / SUM(r.amount_krw)', 'pct', ['반품률', '반품 비율', '반품율', '반품 비중'], '매출액 가운데 나중에 반품된 금액의 비율입니다. 매출로 잡은 날을 기준으로 봅니다.', { ratio: true, joins: ['b'] }],
+  ['return_rate', '반품률', 'ar_invoices', '100.0 * SUM(coalesce(b.returned_krw, 0)) / SUM(r.amount_krw)', 'pct', ['반품률', '반품 비율', '반품율', '반품 비중'], '매출액 가운데 나중에 반품된 금액의 비율입니다. 매출로 잡은 날을 기준으로 봅니다.', { ratio: true, joins: ['b'], parts: [['반품액', 'SUM(coalesce(b.returned_krw, 0))', 'krw'], ['매출', 'SUM(r.amount_krw)', 'krw']] }],
   ['customer_count', '고객 수', 'customers', 'COUNT(*)', 'int', ['고객 수', '고객사 수'], '등록된 고객의 수입니다.', { now: true, unit: '곳' }],
   // 법인카드. 취소는 두 가지 모양으로 온다: 원래 건이 '취소'로 바뀌거나, 음수 전표가 따로 온다. 음수 전표는 더해야 상쇄된다
   ['card', '카드 사용액', 'card_transactions', 'SUM(t.amount_krw)', 'krw', ['(법인 ?)?카드 (사용 |이용 |결제 )?(금액|총액)', '(법인 ?)?카드 ?(사용|이용|결제)액', '(법인 ?)?카드값', '(법인 ?)?카드로 쓴 (돈|금액)', '사용액', '결제액', '사용 금액', '결제 금액', '쓴 (돈|금액)'], '취소한 결제를 뺀 법인카드 사용 금액의 합계입니다.', { where: "(t.approval_status <> '취소' OR t.amount_krw < 0)", loose: ['(법인 ?)?카드 (사용|이용|결제|지출|경비)', '법인 ?카드', '카드', '법카', '결제', '경비', '회식'] }],
   ['card_count', '카드 사용 건수', 'card_transactions', 'COUNT(*)', 'int', ['(법인 ?)?카드 (사용|이용|결제) (건수|횟수)', '(사용|이용|결제) (건수|횟수)'], '취소한 결제를 뺀 법인카드 사용 횟수입니다.', { where: "t.approval_status <> '취소' AND t.amount_krw > 0" }],
-  ['per_person', '1인당 접대비', 'card_transactions', '1.0 * SUM(t.amount_krw) / SUM(t.attendees)', 'krw', ['1 ?인당 (접대비|접대 금액|식사비|금액|사용액)', '(한|1) ?(명|사람) ?당 (접대비|접대 금액|식사비|금액|사용액)', '접대비 1 ?인당 (금액|비용)?', '인당 접대비'], '접대비로 쓴 금액을 참석자 수로 나눈 값입니다. 참석자 수를 적지 않은 건은 셀 수 없어 뺐습니다.', { where: "t.approval_status <> '취소' AND t.amount_krw > 0 AND t.purpose = '접대비' AND t.attendees > 0", row: '1.0 * t.amount_krw / t.attendees', ratio: true }],
+  ['per_person', '1인당 접대비', 'card_transactions', '1.0 * SUM(t.amount_krw) / SUM(t.attendees)', 'krw', ['1 ?인당 (접대비|접대 금액|식사비|금액|사용액)', '(한|1) ?(명|사람) ?당 (접대비|접대 금액|식사비|금액|사용액)', '접대비 1 ?인당 (금액|비용)?', '인당 접대비'], '접대비로 쓴 금액을 참석자 수로 나눈 값입니다. 참석자 수를 적지 않은 건은 셀 수 없어 뺐습니다.', { where: "t.approval_status <> '취소' AND t.amount_krw > 0 AND t.purpose = '접대비' AND t.attendees > 0", row: '1.0 * t.amount_krw / t.attendees', ratio: true, parts: [['접대비', 'SUM(t.amount_krw)', 'krw'], ['참석자 수', 'SUM(t.attendees)', 'int']] }],
   ['unsettled', '미정산액', 'card_transactions', 'SUM(t.amount_krw)', 'krw', ['미정산액', '미정산 금액', '정산(하지| ?안) ?(않은|한|된) (금액|돈)'], '카드로 쓰고 아직 정산을 끝내지 않은 금액의 합계입니다.', { where: "t.approval_status <> '취소' AND t.amount_krw > 0 AND t.settlement_status <> '정산완료'", loose: ['미정산', '정산(하지| ?안) ?(않은|한|된)( 카드)?( 사용)?'] }],
   // 결산과 손익
   ['entry_amount', '전표 금액', 'journal_entries', 'SUM(j.amount_krw)', 'krw', ['전표 금액', '전표액', '전표 총액', '분개 금액'], '회계 전표 금액의 합계입니다.', { loose: ['전표', '회계 전표', '분개'] }],
   ['entry_count', '전표 건수', 'journal_entries', 'COUNT(*)', 'int', ['전표 건수', '전표 수', '분개 건수'], '회계 전표의 수입니다.'],
   ['operating_profit', '영업이익', 'monthly_financials', 'SUM(f.operating_profit_krw)', 'krw', ['영업 ?이익', '영업 ?손익'], '매출에서 매출원가와 판매관리비를 뺀 금액입니다.'],
-  ['operating_margin', '영업이익률', 'monthly_financials', '100.0 * SUM(f.operating_profit_krw) / SUM(f.revenue_krw)', 'pct', ['영업 ?이익 ?(률|율)', '영업 ?이익 비율', '이익률', '마진율', '마진', '수익성'], '매출 가운데 영업이익이 차지하는 비율입니다.', { ratio: true }],
+  ['operating_margin', '영업이익률', 'monthly_financials', '100.0 * SUM(f.operating_profit_krw) / SUM(f.revenue_krw)', 'pct', ['영업 ?이익 ?(률|율)', '영업 ?이익 비율', '이익률', '마진율', '마진', '수익성'], '매출 가운데 영업이익이 차지하는 비율입니다.', { ratio: true, parts: [['영업이익', 'SUM(f.operating_profit_krw)', 'krw'], ['매출', 'SUM(f.revenue_krw)', 'krw']] }],
   ['sga', '판매관리비', 'monthly_financials', 'SUM(f.sga_krw)', 'krw', ['판매 ?관리비', '판관비', '판매비와 ?관리비', '관리비'], '판매와 관리에 쓴 비용의 합계입니다.'],
-  ['sga_ratio', '판매관리비율', 'monthly_financials', '100.0 * SUM(f.sga_krw) / SUM(f.revenue_krw)', 'pct', ['(판매 ?관리비|판관비) ?(율|률|비율|비중)'], '매출 가운데 판매관리비가 차지하는 비율입니다.', { ratio: true }],
+  ['sga_ratio', '판매관리비율', 'monthly_financials', '100.0 * SUM(f.sga_krw) / SUM(f.revenue_krw)', 'pct', ['(판매 ?관리비|판관비) ?(율|률|비율|비중)'], '매출 가운데 판매관리비가 차지하는 비율입니다.', { ratio: true, parts: [['판매관리비', 'SUM(f.sga_krw)', 'krw'], ['매출', 'SUM(f.revenue_krw)', 'krw']] }],
+  ['fin_sales', '매출(손익 기준)', 'monthly_financials', 'SUM(f.revenue_krw)', 'krw', ['손익 ?매출', '결산 ?매출'], '월별 손익에 적힌 매출의 합계입니다. 결산 조정이 들어 있어 거래별 매출 합계와 조금 다를 수 있습니다.'],
   ['cogs', '매출원가', 'monthly_financials', 'SUM(f.cogs_krw)', 'krw', ['매출 ?원가', '원가'], '판 물건을 만들거나 사는 데 든 비용의 합계입니다.'],
-  ['cogs_ratio', '원가율', 'monthly_financials', '100.0 * SUM(f.cogs_krw) / SUM(f.revenue_krw)', 'pct', ['(매출 ?)?원가 ?(율|률|비율|비중)'], '매출 가운데 매출원가가 차지하는 비율입니다.', { ratio: true }],
+  ['cogs_ratio', '원가율', 'monthly_financials', '100.0 * SUM(f.cogs_krw) / SUM(f.revenue_krw)', 'pct', ['(매출 ?)?원가 ?(율|률|비율|비중)'], '매출 가운데 매출원가가 차지하는 비율입니다.', { ratio: true, parts: [['매출원가', 'SUM(f.cogs_krw)', 'krw'], ['매출', 'SUM(f.revenue_krw)', 'krw']] }],
   ['net_income', '순이익', 'monthly_financials', 'SUM(f.net_income_krw)', 'krw', ['당기 ?순이익', '순이익', '순손익'], '모든 비용과 세금을 뺀 이익입니다.'],
-  ['debt_ratio', '부채비율', 'monthly_financials', '100.0 * SUM(f.total_liabilities_krw) / SUM(f.equity_krw)', 'pct', ['부채 ?비율'], '부채 총계를 자본 총계로 나눈 비율입니다. 가장 최근에 결산한 달로 봅니다.', { ratio: true, latest: true }],
+  ['debt_ratio', '부채비율', 'monthly_financials', '100.0 * SUM(f.total_liabilities_krw) / SUM(f.equity_krw)', 'pct', ['부채 ?비율'], '부채 총계를 자본 총계로 나눈 비율입니다. 가장 최근에 결산한 달로 봅니다.', { ratio: true, latest: true, parts: [['부채 총계', 'SUM(f.total_liabilities_krw)', 'krw'], ['자본 총계', 'SUM(f.equity_krw)', 'krw']] }],
   ['cash', '현금성 자산', 'monthly_financials', 'SUM(f.cash_krw)', 'krw', ['현금성 ?자산', '보유 ?현금', '현금 ?(잔액|보유액)', '가진 현금'], '가장 최근에 결산한 달의 현금과 예금입니다.', { latest: true }],
   ['close_days', '결산 소요일', 'monthly_financials', 'AVG(days_between(date(f.month || \'-01\', \'+1 month\', \'-1 day\'), f.closed_date))', 'days', ['결산 ?(소요일|소요 일수|걸린 (날|일수|기간)|기간|일수)', '마감 ?(소요일|일수)'], '월말부터 그 달 결산을 끝낼 때까지 걸린 날수의 평균입니다.', { ratio: true }],
   ['closed_months', '결산 월 수', 'monthly_financials', 'COUNT(*)', 'int', [], '결산 자료가 있는 달의 수입니다.'],
   ['asset_cost', '고정자산 취득액', 'fixed_assets', 'SUM(fa.acquired_cost_krw)', 'krw', ['(고정 ?)?자산 취득(액| 금액| 원가)', '설비 투자액'], '고정자산을 사는 데 든 금액의 합계입니다.', { loose: ['고정 ?자산', '유형 ?자산'] }],
   ['asset_count', '고정자산 건수', 'fixed_assets', 'COUNT(*)', 'int', ['(고정 ?)?자산 (건수|수)'], '고정자산의 수입니다.'],
   ['unbilled', '미청구공사', 'project_monthly', 'SUM(pj.revenue_to_date_krw - pj.billed_to_date_krw)', 'krw', ['미청구 ?공사( ?금액| ?잔액|액)?'], '공사 매출로 잡았지만 아직 발주처에 청구하지 않은 금액입니다. 가장 최근 달로 봅니다.', { latest: true }],
-  ['cost_rate', '예정원가율', 'project_monthly', '100.0 * SUM(pj.est_total_cost_krw) / SUM(pj.contract_amount_krw)', 'pct', ['(공사 )?예정 ?원가율', '공사 원가율'], '공사를 끝낼 때까지 들 것으로 보는 원가를 도급금액으로 나눈 비율입니다.', { ratio: true, latest: true }],
+  ['cost_rate', '예정원가율', 'project_monthly', '100.0 * SUM(pj.est_total_cost_krw) / SUM(pj.contract_amount_krw)', 'pct', ['(공사 )?예정 ?원가율', '공사 원가율'], '공사를 끝낼 때까지 들 것으로 보는 원가를 도급금액으로 나눈 비율입니다.', { ratio: true, latest: true, parts: [['총 예정원가', 'SUM(pj.est_total_cost_krw)', 'krw'], ['도급금액', 'SUM(pj.contract_amount_krw)', 'krw']] }],
   ['progress', '공사 진행률', 'project_monthly', 'AVG(pj.progress_pct)', 'pct', ['(공사 )?진행률', '공정률'], '공사가 얼마나 진행됐는지 보는 비율입니다. 여러 공사를 묶으면 단순 평균을 냅니다.', { ratio: true, latest: true }],
   ['project_count', '공사 수', 'project_monthly', 'COUNT(DISTINCT pj.entity_code || pj.project_code)', 'int', ['공사 수', '현장 수'], '자료가 있는 공사의 수입니다.', { latest: true, loose: ['공사', '프로젝트', '현장'] }],
   // 재고와 생산
@@ -351,8 +356,8 @@ const M: MeasureIn[] = [
   ['slow_stock', '체화 재고', 'rule:INV-01', 'SUM(x.value_krw)', 'krw', ['(장기 )?체화 ?재고( ?금액|액)?', '(장기|악성|부진|묵은|오래된|안 팔리는|움직이지 않는|멈춘) 재고( ?금액|액)?', '장기 ?재고'], '정한 기간보다 오래 들어오거나 나간 기록이 없는 재고의 금액입니다. 말하지 않으면 180일로 봅니다.', { now: true, rule: { id: 'INV-01', params: { min_krw: 0 }, amount: 'value_krw' } }],
   ['adjust_amount', '재고 조정액', 'inventory_adjustments', 'SUM(abs(y.value_krw))', 'krw', ['재고 조정 ?(금액|액)'], '실사 차이, 폐기, 파손으로 늘리거나 줄인 재고 금액을 크기로 더한 값입니다.', { loose: ['재고 조정', '실사 차이'] }],
   ['adjust_count', '재고 조정 건수', 'inventory_adjustments', 'COUNT(*)', 'int', ['재고 조정 (건수|횟수)'], '재고를 고친 횟수입니다.'],
-  ['scrap', '폐기액', 'inventory_adjustments', 'SUM(-y.value_krw)', 'krw', ['(재고 )?폐기 ?(금액|액|손실|비용)'], '폐기로 줄인 재고 금액의 합계입니다.', { where: "y.reason = '폐기'", loose: ['(재고 )?폐기'] }],
-  ['defect_rate', '불량률', 'production_orders', '100.0 * SUM(q.defect_qty) / SUM(q.good_qty + q.defect_qty)', 'pct', ['(생산 )?불량 ?(률|율|비율)', '품질 불량', '불량'], '전체 생산 수량 가운데 불량 수량의 비율입니다.', { ratio: true }],
+  ['scrap', '폐기액', 'inventory_adjustments', 'SUM(-y.value_krw)', 'krw', ['(재고 )?폐기 ?(금액|액|손실|비용)'], '폐기로 줄인 재고 금액의 합계입니다. 폐기를 되돌려 재고를 다시 늘린 조정은 빼고 셉니다.', { where: "y.reason = '폐기'", loose: ['(재고 )?폐기'] }],
+  ['defect_rate', '불량률', 'production_orders', '100.0 * SUM(q.defect_qty) / SUM(q.good_qty + q.defect_qty)', 'pct', ['(생산 )?불량 ?(률|율|비율)', '품질 불량', '불량'], '전체 생산 수량 가운데 불량 수량의 비율입니다.', { ratio: true, parts: [['불량 수량', 'SUM(q.defect_qty)', 'num'], ['생산 수량', 'SUM(q.good_qty + q.defect_qty)', 'num']] }],
   ['output', '생산량', 'production_orders', 'SUM(q.good_qty)', 'num', ['생산량', '생산 수량', '양품 수량'], '불량을 뺀 양품 생산 수량의 합계입니다. 품목마다 단위가 다를 수 있습니다.'],
   ['production_count', '생산 건수', 'production_orders', 'COUNT(*)', 'int', ['생산 건수'], '생산 지시의 수입니다.', { loose: ['생산'] }],
   ['claim_amount', '클레임 금액', 'quality_claims', 'SUM(z.claim_amount_krw)', 'krw', ['클레임 ?(금액|액|비용)'], '고객이 제기한 품질 클레임 금액의 합계입니다.'],
@@ -361,17 +366,17 @@ const M: MeasureIn[] = [
   ['bank_out', '이체 출금액', 'bank_transactions', 'SUM(k.amount_krw)', 'krw', ['출금액', '출금 금액', '이체 금액', '이체액'], '은행 계좌에서 나간 돈의 합계입니다.', { where: "k.direction = '출금'", loose: ['출금', '이체', '은행 (이체|출금)'] }],
   ['bank_in', '입금액', 'bank_transactions', 'SUM(k.amount_krw)', 'krw', ['입금액', '입금 금액'], '은행 계좌로 들어온 돈의 합계입니다.', { where: "k.direction = '입금'", loose: ['입금', '은행 입금'] }],
   ['bank_count', '은행 거래 건수', 'bank_transactions', 'COUNT(*)', 'int', ['(은행 )?거래 건수', '이체 건수', '입출금 건수'], '은행 입출금의 수입니다.', { loose: ['은행 거래', '입출금( 내역)?'] }],
-  ['exposure', '외화 순노출액', 'fx_exposures', 'SUM(fx.exposure_krw)', 'krw', ['(외화|환) ?(순)?노출( ?금액|액)?', '환위험'], '환율이 바뀌면 손익이 달라지는 외화 금액입니다. 가장 최근 월말로 봅니다.', { latest: true }],
-  ['hedge_ratio', '환헤지 비율', 'fx_exposures', '100.0 * SUM(fx.hedged_krw) / SUM(fx.exposure_krw)', 'pct', ['(환 ?)?헤지 ?(비율|율|비중)', '헤지'], '외화 순노출액 가운데 헤지한 금액의 비율입니다. 가장 최근 월말로 봅니다.', { ratio: true, latest: true }],
+  ['exposure', '외화 순노출액', 'fx_exposures', 'SUM(fx.exposure_krw)', 'krw', ['(외화|환율?) ?(순)?노출( ?금액|액)?', '환율? ?위험', '환율? ?리스크'], '환율이 바뀌면 손익이 달라지는 외화 금액입니다. 가장 최근 월말로 봅니다.', { latest: true }],
+  ['hedge_ratio', '환헤지 비율', 'fx_exposures', '100.0 * SUM(fx.hedged_krw) / SUM(fx.exposure_krw)', 'pct', ['(환 ?)?헤지 ?(비율|율|비중)', '헤지'], '외화 순노출액 가운데 헤지한 금액의 비율입니다. 가장 최근 월말로 봅니다.', { ratio: true, latest: true, parts: [['헤지 금액', 'SUM(fx.hedged_krw)', 'krw'], ['순노출액', 'SUM(fx.exposure_krw)', 'krw']] }],
   ['exposure_count', '외화 노출 건수', 'fx_exposures', 'COUNT(*)', 'int', [], '외화 노출 자료의 수입니다.', { latest: true }],
   // 인사
   ['overtime', '연장근로 시간', 'payroll', 'SUM(w1.overtime_hours)', 'hours', ['연장 ?근로 ?시간', '연장 ?근무 ?시간', '초과 ?근무 ?시간', '야근 ?시간', '잔업 ?시간', '연장 ?근로', '연장 ?근무', '초과 ?근무', '야근', '잔업'], '급여 자료에 적힌 연장근로 시간의 합계입니다.', { row: 'w1.overtime_hours' }],
-  ['overtime_avg', '1인당 연장근로', 'payroll', 'AVG(w1.overtime_hours)', 'hours', ['(1 ?인당|평균) (연장 ?근로|연장 ?근무|초과 ?근무|야근)( ?시간)?'], '한 사람이 한 달에 한 연장근로 시간의 평균입니다.', { ratio: true }],
+  ['overtime_avg', '1인당 연장근로', 'payroll', 'AVG(w1.overtime_hours)', 'hours', ['(1 ?인당|평균) (연장 ?근로|연장 ?근무|초과 ?근무|야근)( ?시간)?'], '한 사람이 한 달에 한 연장근로 시간의 평균입니다.', { ratio: true, parts: [['급여 지급 인원', 'COUNT(DISTINCT w1.entity_code || w1.emp_id)', 'int']] }],
   ['overtime_pay', '연장수당', 'payroll', 'SUM(w1.overtime_pay_krw)', 'krw', ['연장 ?(근로 ?)?수당', '야근 ?수당', '초과 ?근무 ?수당'], '연장근로에 준 수당의 합계입니다.'],
   ['salary', '급여', 'payroll', 'SUM(w1.gross_pay_krw)', 'krw', ['급여 ?(총액|금액|액)', '인건비', '급여', '월급', '임금'], '지급한 급여 총액의 합계입니다.'],
   ['payroll_count', '급여 지급 건수', 'payroll', 'COUNT(*)', 'int', ['급여 (지급 )?건수'], '급여를 준 횟수입니다.'],
   ['headcount', '직원 수', 'employees', 'COUNT(*)', 'int', ['(직원|인원|임직원|재직자|사원) ?수', '재직 인원', '인원', '몇 명이 일'], '재직하거나 휴직 중인 직원의 수입니다.', { where: "u.status <> '퇴직'", now: true, unit: '명' }],
-  ['resign_count', '퇴직자 수', 'employees', 'COUNT(*)', 'int', ['(퇴직자|퇴사자|퇴직|퇴사) ?(수|인원|건수)'], '퇴사한 직원의 수입니다. 기간은 퇴사한 날로 봅니다.', { where: "u.status = '퇴직'", unit: '명' }],
+  ['resign_count', '퇴직자 수', 'employees', 'COUNT(*)', 'int', ['(퇴직자|퇴사자|퇴직|퇴사) ?(수|인원|건수)'], '퇴사한 직원의 수입니다. 기간은 퇴사한 날로 봅니다.', { where: "u.status = '퇴직'", unit: '명', date: { sql: 'u.resign_date', type: 'date', label: '퇴사한 날' } }],
   ['leave_count', '휴가 건수', 'leaves', 'COUNT(*)', 'int', ['휴가 (건수|횟수)'], '승인된 휴가와 휴직의 수입니다.', { loose: ['휴가', '연차', '휴직 기록'] }],
   ['trip_count', '출장 건수', 'business_trips', 'COUNT(*)', 'int', ['출장 (건수|횟수)'], '승인된 출장의 수입니다.', { loose: ['출장'] }],
   // IT와 보안
@@ -380,7 +385,7 @@ const M: MeasureIn[] = [
   ['download_rows', '내려받은 자료 건수', 'access_logs', 'SUM(al.record_count)', 'int', ['(내려받은|다운로드한|반출한) 자료 ?(건수|수|양)?', '다운로드 ?(량|양)', '반출 ?(건수|량)'], '한 번에 내려받은 자료 수를 모두 더한 값입니다.', { where: "al.action = '다운로드'", row: 'al.record_count' }],
   ['log_count', '접속 기록 건수', 'access_logs', 'COUNT(*)', 'int', ['접속 (기록 )?건수', '로그인 (건수|횟수)'], '접속 기록의 수입니다.', { loose: ['접속 ?기록', '접속 ?로그', '로그인( 기록)?', '로그'] }],
   ['account_count', '계정 수', 'user_accounts', 'COUNT(*)', 'int', ['계정 ?(수|개수|건수)', '아이디 수'], '지우지 않은 시스템 계정의 수입니다.', { where: "ua.status <> '삭제'", now: true, unit: '개', loose: ['(시스템 |활성 |특권 )?계정', '아이디'] }],
-  ['privileged_ratio', '특권 계정 비중', 'user_accounts', "100.0 * SUM(CASE WHEN ua.privilege = '특권' THEN 1 ELSE 0 END) / COUNT(*)", 'pct', ['특권 ?계정 ?(비중|비율)'], '쓸 수 있는 계정 가운데 특권 계정이 차지하는 비율입니다.', { where: "ua.status = '활성'", ratio: true, now: true }],
+  ['privileged_ratio', '특권 계정 비중', 'user_accounts', "100.0 * SUM(CASE WHEN ua.privilege = '특권' THEN 1 ELSE 0 END) / COUNT(*)", 'pct', ['특권 ?계정 ?(비중|비율)'], '쓸 수 있는 계정 가운데 특권 계정이 차지하는 비율입니다.', { where: "ua.status = '활성'", ratio: true, now: true, parts: [['특권 계정', "SUM(CASE WHEN ua.privilege = '특권' THEN 1 ELSE 0 END)", 'int'], ['활성 계정', 'COUNT(*)', 'int']] }],
   // 계약, 안전, 법인관리
   ['contract_amount', '계약 금액', 'contracts', 'SUM(ct.amount_krw)', 'krw', ['계약 ?(금액|액|규모)'], '계약서에 적힌 금액의 합계입니다.'],
   ['contract_count', '계약 건수', 'contracts', 'COUNT(*)', 'int', ['계약 ?(건수|수)'], '맺은 계약의 수입니다.', { loose: ['계약', '계약서'] }],
@@ -393,9 +398,9 @@ const M: MeasureIn[] = [
   // 탐지 결과
   ['alert_count', '알림 건수', 'risk_alerts', 'COUNT(*)', 'int', ['(위험 |리스크 )?알림 ?(건수|수|개수)', '이상 ?거래 ?(건수|수)'], '지표와 AI, 증빙 대사가 찾은 확인이 필요한 건의 수입니다.', { loose: ['리스크 알림', '알림', '이상 ?거래', '이상 ?징후', '예외 건', '적발 건', '위반 건', '리스크 건'] }],
   ['alert_amount', '알림 관련 금액', 'risk_alerts', 'SUM(abs(a.amount_krw))', 'krw', ['알림 ?(관련 )?금액', '이상 ?거래 ?금액', '리스크 금액'], '알림에 걸린 거래 금액의 합계입니다. 같은 거래를 여러 지표가 잡았으면 한 번만 더하고, 비율형 지표의 금액은 뺍니다.', { where: "a.ref_type <> 'kri'", once: { by: 'a.entity_code, a.ref_type, a.ref_id', row: 'MAX(abs(a.amount_krw))' } }],
-  ['risk_score', '위험도', 'risk_scores', 'MAX(rs.score)', 'num', ['위험도 ?(점수)?', '리스크 ?(점수|수준|스코어)', '위험 점수', '위험한', '위험이 (큰|높은)', '리스크가 (큰|높은)'], '처리하지 않은 알림의 심각도와 최근성으로 매긴 0점부터 100점까지의 점수입니다. 45점부터 경고, 70점부터 위험입니다.', { latest: true, ratio: true, unit: '점' }],
-  ['false_ratio', '오탐 비율', 'risk_alerts', "100.0 * SUM(CASE WHEN a.verdict = '오탐' THEN 1 ELSE 0 END) / COUNT(*)", 'pct', ['오탐 ?(률|율|비율|비중)'], '사람이 끝낸 알림 가운데 문제가 아닌 것으로 닫은 비율입니다.', { where: "a.status = '종결' AND a.verdict <> '조건해소'", ratio: true }],
-  ['handle_days', '평균 처리 일수', 'risk_alerts', 'AVG(julianday(a.closed_at) - julianday(a.detected_at))', 'num', ['(평균 |알림 )?처리 ?(일수|기간|시간)', '(종결|처리)까지 (걸린|걸리는) ?(날|일수|기간|시간)?'], '알림이 생긴 때부터 끝낼 때까지 걸린 날수의 평균입니다.', { where: "a.status = '종결' AND a.verdict <> '조건해소'", ratio: true, unit: '일' }],
+  ['risk_score', '위험도', 'risk_scores', 'MAX(rs.score)', 'num', ['위험도 ?(점수)?', '리스크 ?(점수|수준|스코어)', '위험 점수', '위험한', '위험이'], '처리하지 않은 알림의 심각도와 최근성으로 매긴 0점부터 100점까지의 점수입니다. 45점부터 경고, 70점부터 위험입니다.', { latest: true, ratio: true, unit: '점', perEntity: true, loose: ['리스크'] }],
+  ['false_ratio', '오탐 비율', 'risk_alerts', "100.0 * SUM(CASE WHEN a.verdict = '오탐' THEN 1 ELSE 0 END) / COUNT(*)", 'pct', ['오탐 ?(률|율|비율|비중)'], '사람이 끝낸 알림 가운데 문제가 아닌 것으로 닫은 비율입니다.', { where: "a.status = '종결' AND a.verdict <> '조건해소'", ratio: true, parts: [['오탐 건수', "SUM(CASE WHEN a.verdict = '오탐' THEN 1 ELSE 0 END)", 'int'], ['끝낸 알림', 'COUNT(*)', 'int']], date: { sql: 'a.closed_at', type: 'datetime', label: '알림을 끝낸 날' } }],
+  ['handle_days', '평균 처리 일수', 'risk_alerts', 'AVG(julianday(a.closed_at) - julianday(a.detected_at))', 'num', ['(평균 |알림 )?처리 ?(일수|기간|시간)', '(종결|처리)까지 (걸린|걸리는) ?(날|일수|기간|시간)?'], '알림이 생긴 때부터 끝낼 때까지 걸린 날수의 평균입니다.', { where: "a.status = '종결' AND a.verdict <> '조건해소'", ratio: true, unit: '일', parts: [['끝낸 알림', 'COUNT(*)', 'int']], date: { sql: 'a.closed_at', type: 'datetime', label: '알림을 끝낸 날' } }],
   // 비율형 지표가 달마다 계산해 둔 값을 그대로 쓴다
   ...([
     ['O2C-06', 'pct', ['(특수 ?관계(자|인|사)|관계 ?회사) ?매출 ?(비중|비율)'], '최근 3개월 매출 가운데 특수관계자 고객이 차지하는 비율입니다.'],
@@ -505,7 +510,7 @@ export const CONDS: Cond[] = [
   { key: 'overdue_n', now: true, words: [], label: '기한이 {n}일 넘게 지난', on: {
     ap_invoices: { sql: "i.status <> '지급완료' AND i.due_date < date({today}, '-{n} days')" }, ar_invoices: { sql: "r.status <> '완납' AND r.due_date < date({today}, '-{n} days')" }, safety_inspections: { sql: "sp.done_date IS NULL AND sp.planned_date < date({today}, '-{n} days')" },
     risk_alerts: { sql: "a.status <> '종결' AND a.due_date < date({today}, '-{n} days')" } } },
-  { key: 'new_vendor', n: 180, dim: 'vendor', words: ['(신규|새로운|새|최근 등록한|새로 등록한|신생) ?(거래처|협력사|업체|벤더|공급 ?업체)(의|에서|로)?'], label: '최근 {n}일 안에 등록한 거래처의', implies: 'vendors', on: onVendor("v.created_date >= date({today}, '-{n} days')") },
+  { key: 'new_vendor', n: 180, dim: 'vendor', words: ['(신규|새로운|새|최근 등록한|새로 등록한|신생)( 등록)? ?(거래처|협력사|업체|벤더|공급 ?업체)(의|에서|로)?'], label: '최근 {n}일 안에 등록한 거래처의', implies: 'vendors', on: onVendor("v.created_date >= date({today}, '-{n} days')") },
   { key: 'new_customer', n: 180, dim: 'customer', words: ['(신규|새로운|새|최근 등록한|새로 등록한) ?(고객사|고객|매출처)(의|에서|로)?'], label: '최근 {n}일 안에 등록한 고객의', implies: 'customers', on: onCustomer("c.created_date >= date({today}, '-{n} days')") },
   { key: 'closed_vendor', dim: 'vendor', words: ['휴 ?폐업( ?중인|한|된|상태인|상태의)?', '(문을|문) ?닫은', '영업하지 않는', '거래 ?중지나 휴폐업(한|된)?'], label: '휴업하거나 폐업한 거래처의', implies: 'vendors', on: onVendor("v.status IN ('휴업', '폐업')") },
   { key: 'related', words: ['특수 ?관계(자|인|사)?(와|의|인)?( ?거래)?', '관계 ?회사'], label: '특수관계자와의', on: { ...onVendor('v.related_party = 1'), ...onCustomer('c.related_party = 1') } },
@@ -514,12 +519,12 @@ export const CONDS: Cond[] = [
   { key: 'reversal', words: ['역분개( ?전표)?'], label: '역분개한', implies: 'journal_entries', on: { journal_entries: { sql: 'j.is_reversal = 1' } } },
   { key: 'resigned', words: ['(퇴직자|퇴사자|퇴직한 (직원|사람)|퇴사한 (직원|사람))(가|의|이)?'], label: '퇴직자의', implies: 'employees', dim: 'emp', on: onEmp("u.status = '퇴직'") },
   { key: 'open_alert', now: true, words: ['(지금 |현재 |아직 )?(열려 ?있는|열린|미해결(된|인)?|미처리(된|인)?|미종결(된|인)?|남아 ?있는|남은|처리(하지| ?안) ?(않은|된|한)|처리되지 않은|끝나지 않은|종결(되지|하지) 않은|해결(되지|하지) 않은)'], label: '아직 끝나지 않은', on: { risk_alerts: { sql: "a.status <> '종결'" }, safety_incidents: { sql: "si.status <> '완료'" }, quality_claims: { sql: "z.status NOT IN ('보상완료', '기각')" } } },
-  { key: 'working', now: true, words: ['처리 ?중(인)?', '진행 ?중(인)?', '확인하고 있는', '처리하고 있는'], label: '처리하고 있는', on: { risk_alerts: { sql: "a.status IN ('확인중', '소명요청', '소명완료', '조치중')" }, safety_incidents: { sql: "si.status <> '완료'" } } },
+  { key: 'working', now: true, words: ['처리 ?중(인)?', '진행 ?중(인)?', '확인하고 있는', '처리하고 있(는|어요?|나요?|지|습니까)'], label: '처리하고 있는', on: { risk_alerts: { sql: "a.status IN ('확인중', '소명요청', '소명완료', '조치중')" }, safety_incidents: { sql: "si.status <> '완료'" } } },
   { key: 'closed_alert', words: ['(종결|처리|해결) ?(된|한|완료된|완료한)', '끝난', '닫힌', '닫은'], label: '처리를 끝낸', on: { risk_alerts: { sql: "a.status = '종결'" }, safety_incidents: { sql: "si.status = '완료'" }, quality_claims: { sql: "z.status IN ('보상완료', '기각')" } } },
   { key: 'ai_found', words: ['ai ?(가|로)? ?(찾은|탐지한|탐지|발견한|잡은)', '인공지능이 (찾은|잡은)'], label: 'AI가 찾은', implies: 'risk_alerts', on: { risk_alerts: { sql: "a.source = 'AI'" } } },
-  { key: 'rule_found', words: ['(rule|룰|규칙|지표)(이|가|로|으로)? ?(찾은|탐지한|발견한|잡은)', 'rule ?지표'], label: 'Rule 지표가 찾은', implies: 'risk_alerts', on: { risk_alerts: { sql: "a.source = 'RULE'" } } },
+  { key: 'rule_found', words: ['((rule|룰|규칙) ?지표|rule|룰|규칙|지표)(이|가|로|으로)? ?(찾은|탐지한|발견한|잡은)', 'rule ?지표'], label: 'Rule 지표가 찾은', implies: 'risk_alerts', on: { risk_alerts: { sql: "a.source = 'RULE'" } } },
   { key: 'no_po', words: ['발주(서|번호)?(가|이)? ?(있는|있던)'], label: '발주가 있는', on: { ap_invoices: { sql: "coalesce(i.po_no, '') <> ''" } } },
-  { key: 'expiring', n: 90, now: true, words: ['(곧 )?만료(가|를)? ?(되는|될|임박한|예정인|앞둔|다가온)', '곧 끝나는', '갱신해야 하는'], label: '{n}일 안에 끝나는', implies: 'contracts', on: { contracts: { sql: "ct.status = '유효' AND ct.end_date BETWEEN {today} AND date({today}, '+{n} days')" } } },
+  { key: 'expiring', n: 90, now: true, words: ['(곧 )?만료(가|를)? ?(되는|될|임박한|예정인?|앞둔|다가온|다가오는)', '곧 끝나는', '갱신해야 하는'], label: '{n}일 안에 끝나는', implies: 'contracts', on: { contracts: { sql: "ct.status = '유효' AND ct.end_date BETWEEN {today} AND date({today}, '+{n} days')" } } },
   { key: 'active_account', now: true, words: ['활성( ?상태인| ?상태의)?', '쓸 수 있는', '사용 중인'], label: '지금 쓸 수 있는', on: { user_accounts: { sql: "ua.status = '활성'" } } },
   { key: 'unused_account', n: 90, now: true, words: ['(오래|오랫동안|장기간) ?(로그인하지|쓰지|사용하지|접속하지) ?않은', '(장기 )?미사용', '휴면'], label: '{n}일 넘게 로그인하지 않은', implies: 'user_accounts', on: { user_accounts: { sql: "ua.status = '활성' AND coalesce(ua.last_login_date, ua.created_date) < date({today}, '-{n} days')" } } },
   { key: 'disposed', words: ['처분(한|된)?', '매각(한|된)?', '팔아 ?버린'], label: '처분한', implies: 'fixed_assets', on: { fixed_assets: { sql: "coalesce(fa.disposed_date, '') <> ''" } } },
@@ -546,7 +551,6 @@ export const VALUES: ValueWord[] = [
   ...val('status', { ap_invoices: { sql: 'i.status' } }, [['보류', ['(지급 )?보류(된|한|중인)?']], ['지급완료', ['지급 ?완료(된|한)?']]], 'ap_invoices'),
   ...val('status', { ar_invoices: { sql: 'r.status' } }, ['부분수금', '완납'], 'ar_invoices'),
   ...val('source', { journal_entries: { sql: 'j.source' } }, [['자동', ['자동( ?전표)?']], ['반제', ['반제( ?전표)?']]], 'journal_entries'),
-  ...val('severity', { risk_alerts: { sql: 'a.severity' } }, []),
   { words: ['위험( ?등급| ?단계)?(인|의)?', '심각한'], dim: 'severity', value: 4, on: { risk_alerts: { sql: 'a.severity' } }, implies: 'risk_alerts' },
   { words: ['경고( ?등급| ?단계)?(인|의)?'], dim: 'severity', value: 3, on: { risk_alerts: { sql: 'a.severity' } }, implies: 'risk_alerts' },
   { words: ['주의( ?등급| ?단계)?(인|의)?'], dim: 'severity', value: 2, on: { risk_alerts: { sql: 'a.severity' } }, implies: 'risk_alerts' },
@@ -569,6 +573,5 @@ export const VALUES: ValueWord[] = [
   ...val('leave_type', { leaves: { sql: 'l1.leave_type' } }, ['병가', '육아휴직', '연차'], 'leaves'),
   ...val('status', { contracts: { sql: 'ct.status' } }, [['만료', ['만료(된)?']], ['해지', ['해지(된|한)?']], ['유효', ['유효(한)?']]], 'contracts'),
   ...val('contract_type', { contracts: { sql: 'ct.contract_type' } }, ['공사도급', '임대차', '물품공급'], 'contracts'),
-  ...val('direction', { bank_transactions: { sql: 'k.direction' } }, []),
   ...val('direction', { intercompany_balances: { sql: 'ic.side' } }, ['채권', '채무']),
 ];

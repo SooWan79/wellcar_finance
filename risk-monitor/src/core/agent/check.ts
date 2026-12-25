@@ -32,7 +32,7 @@ function poolOf(evidence: AgentEvidence[]): Pool {
   const pairs: [number, number][] = [];
   for (const e of evidence) {
     const { columns, rows } = e.data.result;
-    values.push(rows.length, ...numbersIn(e.title).map((t) => t.value), ...(e.data.sql.match(/\d+(\.\d+)?/g) ?? []).map(Number));
+    values.push(rows.length, ...[e.title, ...e.data.columns.map((c) => c.label)].flatMap(numbersIn).map((t) => t.value), ...(e.data.sql.match(/\d+(\.\d+)?/g) ?? []).map(Number));
     const numeric = columns.map((_, i) => i).filter((i) => rows.some((r) => typeof r[i] === 'number'));
     const total = new Map(numeric.map((i) => [i, rows.reduce((a, r) => a + (typeof r[i] === 'number' ? (r[i] as number) : 0), 0)]));
     for (const [i, s] of total) {

@@ -21,7 +21,7 @@ export function ExcelDialog({ v, open, onClose }: { v: PoolView; open: boolean; 
     try {
       if (f.size > LIMIT) throw new Error('파일이 20MB보다 큽니다. 통제기술서 시트만 남겨 다시 올려 주세요.');
       if (!/\.(xlsx|csv)$/i.test(f.name)) throw new Error('엑셀(.xlsx)이나 CSV 파일을 올려 주세요. 옛 엑셀(.xls)은 .xlsx로 다시 저장해야 합니다.');
-      const [{ readFiles }, { pickRcm, parseRcm }] = await Promise.all([import('../../../core/connect/files.ts'), import('../../../core/services/pool.ts')]);
+      const [{ readFiles }, { pickRcm, parseRcm }] = await Promise.all([import('../../../core/connect/files.ts'), import('../../../core/pool/rcm.ts')]);
       const sheets = await readFiles([{ name: f.name, data: new Uint8Array(await f.arrayBuffer()) }]);
       const rows = parseRcm((pickRcm(sheets) ?? sheets[0] ?? { rows: [] }).rows);
       if (!rows.length) throw new Error('파일에 올릴 줄이 없습니다.');

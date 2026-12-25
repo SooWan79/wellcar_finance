@@ -1,6 +1,8 @@
 // 석 달 동안 사람들이 알림을 처리해 온 이력. 이미 지난 알림은 대부분 끝나 있고, 최근 것은 진행 중이어야 실제 화면처럼 보인다.
 import type { AlertStatus, ProcessCode, Severity, Verdict } from '../../types.ts';
+import type { AlertItem } from '../../api/contract.ts';
 import { STATUS_TEXT } from '../../services/flow.ts';
+import { pickHeadline } from '../../services/headline.ts';
 import { isState } from '../../detect/refs.ts';
 import { won } from '../../format.ts';
 import { addDays, diffDays, isWeekend } from '../../time.ts';
@@ -100,6 +102,11 @@ export function seedHistory(o: SeedEnv): void {
       const pattern = (JSON.parse(a.evidence) as { pattern?: string }).pattern;
       if (a.source === 'AI' && pattern && (verdict === '정탐' || verdict === '오탐')) feedback.push([a.indicator_id, a.entity_code, pattern, verdict, a.alert_id, at, who]);
     }
+    leadWithStory(o, until, (a, at, status, before, note) => {
+      const who = a.assignee_id ?? 'risk';
+      events.push([a.alert_id, a.entity_code, at, names.get(who) ?? who, '상태변경', note, JSON.stringify({ from: before, to: status })]);
+      if (at > recent) audits.push([at, who, names.get(who) ?? who, '알림 처리', a.alert_id, JSON.stringify({ 상태: status }), '10.20.4.31']);
+    });
     let id = Number(mart.get<{ n: number }>('SELECT coalesce(max(event_id), 0) AS n FROM alert_events')?.n ?? 0);
     mart.insertMany('alert_events', ['event_id', 'alert_id', 'entity_code', 'at', 'actor', 'kind', 'note', 'meta'], events.map((e) => { id += 1; return [id, ...e]; }));
   });
@@ -117,6 +124,24 @@ export function seedHistory(o: SeedEnv): void {
   sys.insertMany('audit_log', ['at', 'user_id', 'user_name', 'action', 'target', 'detail', 'ip'], audits);
   seedRuns(o);
   seedNotices(o);
+}
+
+/**
+ * 상황판의 첫 줄은 언제 데모를 열어도 베트남 송금 이야기다(README와 안내가 이 이야기로 시작한다).
+ * 날짜에 따라 그보다 앞설 알림이 생기면, 담당자가 어제까지 그 건에 손을 댄 것으로 한 걸음 나아가게 한다.
+ */
+function leadWithStory({ mart, sys, today }: SeedEnv, until: string, log: (a: AlertItem, at: string, status: AlertStatus, before: AlertStatus, note: string) => void): void {
+  const codes = mart.all<{ c: string }>('SELECT entity_code AS c FROM entities').map((x) => x.c);
+  for (let i = 0; i < 40; i += 1) {
+    const a = pickHeadline({ mart, sys, today: () => today }, codes);
+    if (!a || (a.entity_code === 'VN11' && a.indicator_id === 'P2P-07')) return;
+    const from = a.updated_at ?? a.detected_at;
+    if (from >= until) return; // 오늘 아침에 처음 나온 건은 아직 아무도 손댈 수 없다
+    const next: AlertStatus = a.status === '소명완료' ? '조치중' : '확인중';
+    const at = [later(new Rng(4022, a.alert_id), from, [0, 1]), until].sort()[0];
+    log(a, at, next, a.status, next === '조치중' ? WORDS[a.process].fix : STATUS_TEXT[next]);
+    mart.run('UPDATE risk_alerts SET status = :next, updated_at = :at WHERE alert_id = :id', { id: a.alert_id, next, at });
+  }
 }
 
 /** 정해 둔 상태까지 가는 가장 짧은 길 */

@@ -100,8 +100,11 @@ export interface AlertFacets {
   process: Partial<Record<ProcessCode, number>>;
   entity: { entity_code: string; short_name: string; count: number }[];
   indicator: { id: string; name: string; count: number }[];
+  /** 담당자별 건수와 그중 기한이 지난 건수. id가 null이면 담당자가 없는 것 */
+  assignee: { id: string | null; name: string | null; count: number; late: number }[];
 }
-export interface AlertList extends Page<AlertItem> { facets: AlertFacets; amount: number }
+/** late는 지금 조건에서 기한이 지난 건수 */
+export interface AlertList extends Page<AlertItem> { facets: AlertFacets; amount: number; late: number }
 export interface RecordField { name: string; label: string; value: string | number | null; format: ValueFormat; flag?: boolean }
 /** 근거가 된 원장 자료. 같은 묶음에 여러 행이 올 수 있다 */
 export interface RecordBlock { table: string; label: string; ref_id: string; fields: RecordField[] }
@@ -329,7 +332,7 @@ export interface CatalogTable { name: string; label: string; group: string; grou
 // GET /api/agent/playbooks?scope → Playbook[]
 // POST /api/agent {goal, playbook?, scope} → NDJSON AgentEvent
 // GET /api/agent/reports → AgentReportItem[], GET /api/agent/reports/:id → AgentReport, DELETE
-// GET /api/boards → Board[], POST {name}, PUT /api/boards/:id {name?, shared?, widgets?}, DELETE
+// GET /api/boards → Board[], POST {name, from?, widgets?} (from은 복사할 대시보드), PUT /api/boards/:id {name?, shared?, widgets?}, DELETE
 // GET /api/boards/:id/data?scope → {[widgetId]: SqlResult | {error}}
 // POST /api/boards/build {goal, scope} → NDJSON AgentEvent (목표를 말하면 대시보드를 만들어 준다. 마지막에 board)
 export interface Playbook { id: string; title: string; desc: string; goal: string; minutes: number }
@@ -352,7 +355,7 @@ export interface Widget { id: string; title: string; note?: string; sql: string;
 export interface Board { id: string; name: string; owner: string; mine: boolean; shared: boolean; widgets: Widget[]; updated_at: string }
 
 // ───────────── 리스크 라이브러리와 회사별 Pool ─────────────
-// GET /api/library → LibraryRisk[] (직접 만든 것 포함)
+// GET /api/library → LibraryItem[] (직접 만든 것 포함)
 // POST /api/library {LibraryRisk에서 id 뺀 것} → LibraryRisk, PUT /api/library/:id, DELETE (직접 만든 것만)
 // GET /api/pool?scope → PoolSummary[] (법인별 요약)
 // GET /api/pool/:entity → PoolView
@@ -361,7 +364,9 @@ export interface Board { id: string; name: string; owner: string; mine: boolean;
 // PUT /api/pool/:entity/:riskId {status?, likelihood?, impact?, owner_id?, note?} → PoolView
 // DELETE /api/pool/:entity {riskIds} → PoolView
 // POST /api/pool/:entity/import {rows: {risk_id, likelihood?, impact?, note?, status?}[]} → {view, added, updated, unknown: string[]}
-export interface PoolIndicator { id: string; name: string; kind: 'RULE' | 'AI'; level: Level; open: number; value: number | null; unit: string; format: ValueFormat; enabled: boolean; /** 필요한 자료가 들어와 있는지 */ ready: boolean }
+/** 라이브러리 항목과 그것을 Pool에 담은 회사. on은 적용, off는 담았다가 제외한 회사. 내가 볼 수 있는 법인만 */
+export interface LibraryItem extends LibraryRisk { on: string[]; off: string[] }
+export interface PoolIndicator { id: string; name: string; kind: 'RULE' | 'AI'; level: Level; open: number; /** 닫지 않은 알림 가운데 가장 높은 심각도. 없으면 null */ worst: Severity | null; value: number | null; unit: string; format: ValueFormat; enabled: boolean; /** 필요한 자료가 들어와 있는지 */ ready: boolean }
 export interface PoolItem {
   risk: LibraryRisk; status: '적용' | '제외'; likelihood: number; impact: number; inherent: number;
   /** 지표 상태를 반영한 현재 점수(1~25)와 단계. 지표가 없으면 고유위험 그대로 */

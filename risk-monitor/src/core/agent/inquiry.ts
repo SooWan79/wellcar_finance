@@ -135,7 +135,7 @@ export class Inquiry {
       });
     } catch (e) {
       if (e instanceof LlmError) throw e;
-      this.limit(`${josa(`'${o.as}'`, '은', '는')} 조회하지 못해 이 보고서에 담지 못했습니다.`);
+      this.limit(`${josa(`'${o.as}'`, '은', '는')} 조회하지 못했습니다. 이 항목에 문제가 없다는 뜻이 아니므로 따로 확인해야 합니다.`);
       return { id: '', ids: [], rows: [], ok: false, truncated: false };
     }
   }

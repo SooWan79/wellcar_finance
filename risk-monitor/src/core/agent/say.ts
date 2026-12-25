@@ -13,8 +13,6 @@ export const sum = <T>(rows: T[], f: (r: T) => number | null | undefined): numbe
 export const maxBy = <T>(rows: T[], f: (r: T) => number): T | undefined => rows.reduce<T | undefined>((a, r) => (a === undefined || f(r) > f(a) ? r : a), undefined);
 /** 제목을 따옴표로 묶고 조사를 붙인다 */
 export const quote = (t: string, withFinal: string, without: string): string => josa(`'${t}'`, withFinal, without);
-/** 0원이면 금액을 적지 않는다 */
-export const paren = (n: number | null | undefined): string => (n ? `(${won(n)})` : '');
 
 export const SEVERITY_SQL = (col: string): string => `CASE ${col} WHEN 4 THEN '위험' WHEN 3 THEN '경고' WHEN 2 THEN '주의' ELSE '참고' END`;
 
@@ -35,6 +33,13 @@ const BY_INDICATOR: Record<string, string> = {
   'P2P-08': '거래처와 직원의 관계를 확인하고, 확인이 끝날 때까지 이 거래처의 발주와 지급을 멈춥니다.',
   'AI-NET': '거래처와 직원의 관계를 확인하고, 확인이 끝날 때까지 이 거래처의 발주와 지급을 멈춥니다.',
   'AI-DUP': '두 송장이 같은 거래인지 거래처에 확인하고, 같은 거래면 나중 송장의 지급을 멈춥니다.',
+  'O2C-03': '주문서와 반품 조건을 받아, 되돌려받기로 미리 약속한 매출이었는지 확인합니다.',
+  'O2C-04': '깎아 준 까닭과 승인 기록을 확인하고, 한도를 넘는 할인은 다른 사람이 승인하게 합니다.',
+  'O2C-05': '출하 서류와 인도 조건을 확인하고, 맞지 않으면 매출을 맞는 달로 옮깁니다.',
+  'ITG-04': '내려받은 까닭과 자료의 내용을 확인하고, 확인이 끝날 때까지 접속 기록을 보존합니다.',
+  'ITG-05': '본인이 시도한 것인지 확인하고, 아니라면 비밀번호를 바꾸고 접속한 곳을 막습니다.',
+  'CTR-01': '계약을 다시 맺거나 연장하고, 그때까지 이 계약으로 새 발주를 내지 않습니다.',
+  'CTR-03': '계약을 이어 갈지 정하고, 이어 간다면 끝나기 전에 조건을 다시 맞춥니다.',
   'CMP-01': '늦은 까닭을 확인하고, 밀린 대금과 지연이자를 지급할 날짜를 정합니다.',
   'CMP-03': '경쟁 없이 계약한 까닭과 승인 기록을 확인합니다.',
   'ITG-02': '두 권한 가운데 하나를 거두거나, 남겨 둘 까닭과 대신할 점검 방법을 문서로 남깁니다.',
@@ -57,6 +62,9 @@ const BY_PROCESS: Record<ProcessCode, string> = {
 };
 export const firstAction = (indicator: string, process: ProcessCode): string =>
   BY_INDICATOR[indicator] ?? (METRIC_IDS.includes(indicator) || indicator === 'AI-TRD' || indicator === 'AI-PEER' ? '지표가 나빠진 까닭을 확인하고 언제까지 어떻게 돌려놓을지 계획을 적습니다.' : BY_PROCESS[process]);
+
+/** '상품권·현금성 구매'처럼 가운뎃점으로 묶은 이름을 문장에 넣을 때 */
+export const spoken = (name: string): string => name.replace(/([가-힣]+)·/g, (_, w: string) => `${josa(w, '과', '와')} `);
 
 /** 사번을 이름으로 바꾸는 조각. LEFT JOIN으로 쓰면 실행 비용 어림이 실제보다 훨씬 크게 나와 조회가 막힌다 */
 export const emp = (col: string): string => `(SELECT w.emp_name FROM employees w WHERE w.entity_code = ${col.split('.')[0]}.entity_code AND w.emp_id = ${col})`;

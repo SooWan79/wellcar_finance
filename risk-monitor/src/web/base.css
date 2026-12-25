@@ -1,5 +1,7 @@
 *, *::before, *::after { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; scrollbar-gutter: stable; }
+/* 창이 열리면 뒤쪽을 멈춘다. 스크롤 막대가 있던 자리도 창 뒤의 어두운 색으로 맞춘다 */
+html:has(dialog[open]) { overflow: hidden; background: var(--desk-dim); } html:has(dialog[open]) body { min-height: 100dvh; }
 body { margin: 0; background: var(--desk); color: var(--ink); font: 14px/1.55 var(--sans); letter-spacing: -.01em; word-break: keep-all; overflow-wrap: anywhere; -webkit-font-smoothing: antialiased; }
 h1, h2, h3, h4, p, ul, ol, dl, dd, figure { margin: 0; padding: 0; }
 ul, ol { list-style: none; }

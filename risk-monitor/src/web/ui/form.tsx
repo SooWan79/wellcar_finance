@@ -32,10 +32,10 @@ export function Select({ options, className, value, onPick, ...p }: Omit<SelectH
     </span>
   );
 }
-export function Check({ checked, onToggle, children, disabled, some }: { checked: boolean; onToggle: (v: boolean) => void; children?: ReactNode; disabled?: boolean; /** 일부만 고른 상태 */ some?: boolean }) {
+export function Check({ checked, onToggle, children, disabled, some, label }: { checked: boolean; onToggle: (v: boolean) => void; children?: ReactNode; disabled?: boolean; /** 일부만 고른 상태 */ some?: boolean; /** 옆에 글이 없을 때 읽어 줄 이름 */ label?: string }) {
   return (
     <label className={cx('check', disabled && 'off')}>
-      <input type="checkbox" checked={checked} disabled={disabled} ref={(el) => { if (el) el.indeterminate = !!some && !checked; }} onChange={(e) => onToggle(e.target.checked)} />
+      <input type="checkbox" checked={checked} disabled={disabled} aria-label={label} ref={(el) => { if (el) el.indeterminate = !!some && !checked; }} onChange={(e) => onToggle(e.target.checked)} />
       {children && <span>{children}</span>}
     </label>
   );
