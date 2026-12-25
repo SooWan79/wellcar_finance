@@ -3,7 +3,7 @@ import type { ChartSpec, ResultSet, ValueFormat } from '../types.ts';
 import type { ResultColumn } from '../api/contract.ts';
 import type { DetectConfig } from '../detect/config.ts';
 import { josa } from '../format.ts';
-import { addDays, monthOf } from '../time.ts';
+import { addDays, addMonths, monthEnd, monthOf, weekStart } from '../time.ts';
 import { CURRENCY, BASES, COND, DIMS, MEASURES, VALUES, timeDims } from './semantic.ts';
 import type { Base, Col, DimKey, Measure } from './semantic.ts';
 import type { CondUse, Limit, PerUnit, Plan, ValueUse } from './plan.ts';
@@ -66,6 +66,20 @@ export function measureOf(key: string, base: string): Measure {
 /** 기간으로 나눈 평균을 부르는 말 */
 const PER_SAY: Record<PerUnit, string> = { day: '하루 평균', week: '주 평균', month: '월평균', quarter: '분기 평균', year: '연평균' };
 export const measuresOf = (p: Plan): Measure[] => p.measures.map((k) => measureOf(k, p.base));
+/** 기간으로 거르지 않고 그날 있던 것을 세는 값인지. '올해 새로 등록한 고객 수'처럼 새로 생긴 것을 물었으면 등록한 날로 거른다 */
+export const standing = (m: Measure | undefined, p: Pick<Plan, 'conds'>): boolean => !!m?.then && !p.conds.some((c) => c.key === 'fresh' && !c.not);
+/** 달마다(분기마다, 해마다) 마지막 날. 아직 끝나지 않은 달은 기간의 끝날이다 */
+function stops(p: Period, unit: DimKey): string[] {
+  const out: string[] = [];
+  const last = (d: string): string => (unit === 'day' ? d : unit === 'week' ? addDays(weekStart(d), 6) : unit === 'year' ? `${d.slice(0, 4)}-12-31` : unit === 'quarter' ? monthEnd(addMonths(monthOf(d), 2 - ((+d.slice(5, 7) - 1) % 3))) : monthEnd(d));
+  for (let d = p.from; d <= p.to && out.length < 120; d = addDays(out[out.length - 1], 1)) out.push([last(d), p.to].sort()[0]);
+  return out;
+}
+/** 달마다 그 달 마지막 날에 있던 것을 세도록 날짜 표를 이어 붙인다 */
+const calendar = (b: Base, m: Measure, days: string[]): Base => ({
+  ...b, joins: { ...b.joins, cal: { sql: `JOIN (SELECT column1 AS day FROM (VALUES ${days.map((d) => `(${lit(d)})`).join(', ')})) cal ON ${(m.then as string).replace(/\{day\}/g, 'cal.day')}` } },
+  dims: { ...b.dims, ...Object.fromEntries(Object.entries(timeDims('cal.day', 'date')).map(([k, c]) => [k, { ...c, joins: ['cal'] }])) },
+});
 
 /** 기간을 만기나 기한으로 재는 물음에서 볼 날짜 */
 export const DUE: Record<string, { sql: string; label: string }> = { contracts: { sql: 'ct.end_date', label: '끝나는 날' }, ap_invoices: { sql: 'i.due_date', label: '지급 기일' }, ar_invoices: { sql: 'r.due_date', label: '회수 기일' }, risk_alerts: { sql: 'a.due_date', label: '처리 기한' }, safety_inspections: { sql: 'sp.planned_date', label: '점검 예정일' } };
@@ -173,14 +187,15 @@ function limitSql(expr: string, l: Limit): string {
 /** 조건을 뺄 것(skip)은 비중을 구할 때 분모에 남기려고 따로 뗀 조건이다 */
 function filters(p: Plan, x: Query, m: Measure | undefined, period: Period | null, opt: { list?: boolean; skipConds?: boolean } = {}): void {
   const { base } = x;
-  const mw = opt.list && LIST_WHERE[base.table] && (!m || m.key === 'card') ? LIST_WHERE[base.table] : m?.where;
+  const still = !opt.list && standing(m, p);
+  const mw = opt.list && LIST_WHERE[base.table] && (!m || m.key === 'card') ? LIST_WHERE[base.table] : base.joins.cal ? null : still && period && period.to < x.env.today ? m?.then?.replace(/\{day\}/g, lit(period.to)) : m?.where;
   if (mw) x.where.push(x.fill(mw));
   x.need(m?.joins);
   if (p.entities.length) x.where.push(`${base.a}.entity_code IN (${p.entities.map(lit).join(', ')})`);
   if (p.without?.length) x.where.push(pick(`${base.a}.entity_code`, p.without, true));
   if (p.etype) { x.need(['e']); x.where.push(p.etype === 'KR' ? "e.country = 'KR'" : `e.entity_type = ${lit(p.etype)}`); }
   if (base.table === 'risk_scores') { const all = !p.dims.includes('process') && !p.values.some((v) => v.dim === 'process'); x.where.push(all ? "rs.process = 'ALL'" : "rs.process <> 'ALL'"); }
-  if (period) x.period(period);
+  if (period && !still) x.period(period);
   if (m?.latest && !p.dims.some(isTime) && base.date && !(period && monthOf(period.from) === monthOf(period.to))) {
     const col = base.date.split('.')[1];
     const inner = [...(PER_ENTITY_LATEST.has(base.table) ? [`z.entity_code = ${base.a}.entity_code`] : []), ...(base.table === 'kri_values' && m.where ? [m.where.replace(/kv\./g, 'z.')] : []),
@@ -297,7 +312,8 @@ export function compile(asked: Plan, env: CompileEnv): Compiled {
   const others = p.dims.filter((d) => !isTime(d));
 
   const block = (m: Measure, period: Period | null): { x: Query; keys: string[]; shown: string[] } => {
-    const base = baseOf({ ...p, base: ruleId ? p.base : m.base }, m);
+    const plain = baseOf({ ...p, base: ruleId ? p.base : m.base }, m);
+    const base = time.length && period && standing(m, p) ? calendar(plain, m, stops(period, time[0])) : plain;
     const x = new Query(base, env);
     const shown = p.dims.map((d) => x.shown(d));
     if (local) { x.need(['e']); shown.push('e.short_name'); }
@@ -390,15 +406,16 @@ export function compile(asked: Plan, env: CompileEnv): Compiled {
     if (n) {
       const natural = p.dims.map((d, i) => (isTime(d) || (ORDERED.includes(d) && !p.sort && !p.top) ? `k${i + 1}` : '')).filter(Boolean);
       const delta = p.sort === 'delta_up' || p.sort === 'delta_down';
-      orderBy = [...(!bestTimes && (time.length || !p.sort) ? natural : []), delta ? `${main.ratio ? '차이' : '증감'} ${p.sort === 'delta_up' ? 'DESC' : 'ASC'}` : rank(cols[0].name)].join(', ');
+      const by = main.ratio ? '차이' : p.rate ? '증감률' : '증감';
+      orderBy = [...(!bestTimes && (time.length || !p.sort) ? natural : []), ...(delta ? [...(by === '증감률' ? ['증감률 IS NULL'] : []), `${by} ${p.sort === 'delta_up' ? 'DESC' : 'ASC'}`] : [rank(cols[0].name)])].join(', ');
     }
   }
-  const limit = time.length && !bestTimes ? 500 : p.top ?? (p.sort && !having.length && others.some((d) => (DIMS[d].local && !FEW.has(d)) || d === 'merchant' || d === 'account') ? 10 : 100);
+  const limit = time.length && !bestTimes ? 500 : p.top ?? (p.sort && !p.limits.length && others.some((d) => (DIMS[d].local && !FEW.has(d)) || d === 'merchant' || d === 'account') ? 10 : 100);
   const sql = head(`${body}${dims.length ? `\nORDER BY ${orderBy}\nLIMIT ${limit}` : ''}`);
 
   // 자르기 전의 합계. 더할 수 없는 비율도 같은 식으로 전체 값을 구한다
   let totals: string | null = null;
-  if (dims.length && !main.perEntity && main.key !== 'risk_score' && !main.once && !having.length && !(main.latest && time.length)) {
+  if (dims.length && !main.perEntity && main.key !== 'risk_score' && !main.once && !having.length && !((main.latest || standing(main, p)) && time.length)) {
     const x = new Query(baseOf({ ...p, base: ruleId ? p.base : main.base }, main), env);
     filters({ ...p, dims: [] }, x, main, main.now && p.assumed && !time.length ? null : p.period, { skipConds: ofCond });
     let expr = main.sql;

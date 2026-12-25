@@ -64,6 +64,8 @@ export interface Measure {
   row?: string;
   /** 지금 상태를 보는 값. 기간을 말하지 않으면 날짜로 자르지 않는다 */
   now?: true;
+  /** 있는 것을 세는 값(직원 수). 지난 때를 물으면 그날 있던 것을 센다. {day}에는 그날이 들어간다 */
+  then?: string;
   /** 월말 잔액. 기간을 말하지 않으면 가장 최근 달만 본다 */
   latest?: true;
   /** 비율이나 평균처럼 더할 수 없는 값 */
@@ -325,7 +327,7 @@ const M: MeasureIn[] = [
   ['private_ratio', '수의계약 비중', 'purchase_orders', "100.0 * SUM(CASE WHEN o.contract_method = '수의계약' THEN o.amount_krw ELSE 0 END) / SUM(o.amount_krw)", 'pct', ['수의계약 (비중|비율|율)'], '발주 금액 가운데 경쟁 없이 맺은 수의계약이 차지하는 비율입니다.', { ratio: true, parts: [['수의계약 금액', "SUM(CASE WHEN o.contract_method = '수의계약' THEN o.amount_krw ELSE 0 END)", 'krw'], ['발주액', 'SUM(o.amount_krw)', 'krw']] }],
   ['receipt_count', '입고 건수', 'goods_receipts', 'COUNT(*)', 'int', ['입고 건수', '검수 건수'], '물건을 받아 검수한 횟수입니다.', { loose: ['입고', '검수'] }],
   ['receipt_defect', '입고 불량률', 'goods_receipts', '100.0 * SUM(g.defect_qty) / SUM(g.qty)', 'pct', ['입고 불량률', '납품 불량률', '검수 불량률'], '받은 수량 가운데 검수에서 불량으로 나온 수량의 비율입니다.', { ratio: true, parts: [['불량 수량', 'SUM(g.defect_qty)', 'num'], ['입고 수량', 'SUM(g.qty)', 'num']] }],
-  ['vendor_count', '거래처 수', 'vendors', 'COUNT(*)', 'int', ['거래처 수', '협력사 수', '거래처 개수'], '등록된 매입 거래처의 수입니다.', { now: true, unit: '곳' }],
+  ['vendor_count', '거래처 수', 'vendors', 'COUNT(*)', 'int', ['거래처 수', '협력사 수', '거래처 개수'], '등록된 매입 거래처의 수입니다.', { now: true, unit: '곳', then: "coalesce(v.created_date, '') <= {day}" }],
   ['change_count', '거래처 정보 변경 건수', 'vendor_changes', 'COUNT(*)', 'int', ['거래처 정보 변경 건수'], '거래처의 계좌, 주소, 대표자 같은 정보를 바꾼 횟수입니다.', { loose: ['거래처 (정보 )?변경( 이력)?'] }],
   // 매출과 채권
   ['sales', '매출', 'ar_invoices', 'SUM(r.amount_krw)', 'krw', ['매출액', '매출 금액', '매출 총액', '매출 규모', '판매액', '판매 금액', '판 금액', '번 돈'], '출하하고 매출로 잡은 금액의 합계입니다. 월별 손익의 매출과는 결산 조정만큼 다를 수 있습니다.', { loose: ['매출', '매상'] }],
@@ -340,7 +342,7 @@ const M: MeasureIn[] = [
   ['return_count', '반품 건수', 'sales_returns', 'COUNT(*)', 'int', ['반품 건수', '반품 횟수'], '매출로 잡은 뒤 되돌아온 횟수입니다.'],
   ['return_rate', '반품률', 'ar_invoices', '100.0 * SUM(coalesce(b.returned_krw, 0)) / SUM(r.amount_krw)', 'pct', ['반품률', '반품 비율', '반품율', '반품 비중'], '매출액 가운데 나중에 반품된 금액의 비율입니다. 매출로 잡은 날을 기준으로 봅니다.', { ratio: true, joins: ['b'], parts: [['반품액', 'SUM(coalesce(b.returned_krw, 0))', 'krw'], ['매출', 'SUM(r.amount_krw)', 'krw']] }],
   ['credit_limit', '여신 한도', 'customers', 'SUM(c.credit_limit_krw)', 'krw', ['(여신|신용|외상) ?한도( ?(금액|액|총액))?'], '고객마다 외상으로 팔 수 있게 정해 둔 한도입니다.', { now: true, row: 'c.credit_limit_krw' }],
-  ['customer_count', '고객 수', 'customers', 'COUNT(*)', 'int', ['고객 수', '고객사 수'], '등록된 고객의 수입니다.', { now: true, unit: '곳' }],
+  ['customer_count', '고객 수', 'customers', 'COUNT(*)', 'int', ['고객 수', '고객사 수'], '등록된 고객의 수입니다.', { now: true, unit: '곳', then: "coalesce(c.created_date, '') <= {day}" }],
   // 법인카드. 취소는 두 가지 모양으로 온다: 원래 건이 '취소'로 바뀌거나, 음수 전표가 따로 온다. 음수 전표는 더해야 상쇄된다
   ['card', '카드 사용액', 'card_transactions', 'SUM(t.amount_krw)', 'krw', ['(법인 ?)?카드 (사용 |이용 |결제 )?(금액|총액)', '(법인 ?)?카드 ?(사용|이용|결제)액', '(법인 ?)?카드값', '(법인 ?)?카드로 쓴 (돈|금액)', '사용액', '결제액', '사용 금액', '결제 금액', '쓴 (돈|금액)'], '취소한 결제를 뺀 법인카드 사용 금액의 합계입니다.', { where: "(t.approval_status <> '취소' OR t.amount_krw < 0)", loose: ['(법인 ?)?카드 (사용|이용|결제|지출|경비)', '법인 ?카드', '카드', '법카', '결제', '경비', '회식'] }],
   ['card_canceled', '카드 취소액', 'card_transactions', 'SUM(abs(t.amount_krw))', 'krw', ['(법인 ?)?카드 ?취소 ?(금액|액)', '취소 ?(금액|액)', '취소(된|한) ?(금액|돈)'], '취소한 법인카드 결제 금액의 합계입니다.', { where: "(t.approval_status = '취소' OR t.amount_krw < 0)", loose: ['(법인 ?)?카드 ?((사용|결제) ?)?취소(된|한)?', '(결제 ?)?취소(된|한) ?((법인 ?)?카드)?( ?(결제|사용(?!액)))?', '결제 ?취소'] }],
@@ -397,7 +399,8 @@ const M: MeasureIn[] = [
   ['overtime_pay', '연장수당', 'payroll', 'SUM(w1.overtime_pay_krw)', 'krw', ['연장 ?(근로 ?)?수당', '야근 ?수당', '초과 ?근무 ?수당'], '연장근로에 준 수당의 합계입니다.'],
   ['salary', '급여', 'payroll', 'SUM(w1.gross_pay_krw)', 'krw', ['급여 ?(총액|금액|액)', '인건비', '급여', '월급', '임금'], '지급한 급여 총액의 합계입니다.'],
   ['payroll_count', '급여 지급 건수', 'payroll', 'COUNT(*)', 'int', ['급여 (지급 )?건수'], '급여를 준 횟수입니다.'],
-  ['headcount', '직원 수', 'employees', 'COUNT(*)', 'int', ['(직원|인원|임직원|재직자|사원) ?수', '재직 인원', '인원', '몇 명이 일'], '재직하거나 휴직 중인 직원의 수입니다.', { where: "u.status <> '퇴직'", now: true, unit: '명' }],
+  ['headcount', '직원 수', 'employees', 'COUNT(*)', 'int', ['(직원|인원|임직원|재직자|사원) ?수', '재직 인원', '인원', '몇 명이 일'], '재직하거나 휴직 중인 직원의 수입니다.', { where: "u.status <> '퇴직'", now: true, unit: '명', then: "coalesce(u.hire_date, '') <= {day} AND (coalesce(u.resign_date, '') = '' OR u.resign_date > {day})" }],
+  ['paid_people', '급여를 받은 직원 수', 'payroll', 'COUNT(DISTINCT w1.entity_code || w1.emp_id)', 'int', ['급여(를|을)? ?받은 ?(직원|사람|인원) ?수', '급여 ?지급 ?인원'], '그달 급여를 받은 직원의 수입니다.', { unit: '명' }],
   ['resign_count', '퇴직자 수', 'employees', 'COUNT(*)', 'int', ['(퇴직자|퇴사자|퇴직|퇴사) ?(수|인원|건수)'], '퇴사한 직원의 수입니다. 기간은 퇴사한 날로 봅니다.', { where: "u.status = '퇴직'", unit: '명', date: { sql: 'u.resign_date', type: 'date', label: '퇴사한 날' } }],
   ['hire_count', '입사 인원', 'employees', 'COUNT(*)', 'int', ['(입사자|입사|신입|신규 ?입사자?|채용) ?(수|인원|건수)'], '입사한 직원의 수입니다. 그 뒤에 퇴사한 사람도 셉니다. 기간은 입사한 날로 봅니다.', { unit: '명' }],
   ['leave_count', '휴가 건수', 'leaves', 'COUNT(*)', 'int', ['휴가 (건수|횟수)'], '승인된 휴가와 휴직의 수입니다.', { loose: ['휴가', '연차', '휴직 기록'] }],

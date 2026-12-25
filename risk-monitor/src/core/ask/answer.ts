@@ -8,7 +8,7 @@ import { dateKo, dateTimeKo, dec, int, josa, monthKo, pct, show, won } from '../
 import { monthOf, weekStart } from '../time.ts';
 import { COND, DIMS } from './semantic.ts';
 import type { DimKey, Measure } from './semantic.ts';
-import { AGE, DUE, LIST_LIMIT, baseOf, condSay, dimLabel, exceptOf, measuresOf, shareOfCond } from './compile.ts';
+import { AGE, DUE, LIST_LIMIT, baseOf, condSay, dimLabel, exceptOf, measuresOf, shareOfCond, standing } from './compile.ts';
 import type { Compiled } from './compile.ts';
 import { RULE_WORDS, ruleDay } from './rules.ts';
 import { isTime, seen } from './plan.ts';
@@ -101,7 +101,7 @@ export function renderQuestion(p: Plan, env: Pick<AnswerEnv, 'names'>): string {
   if (m?.key.startsWith('count:')) out.push('건수');
   if (!rule && !p.dims.length && !p.share && !p.compare && m?.format === 'krw' && !m.ratio && !m.key.startsWith('avg:')) out.push('합계');
   if (p.share) out.push('비중');
-  if (p.compare) out.push(p.compare === 'yoy' ? '전년 대비' : p.period?.unit === 'quarter' ? '전 분기 대비' : '전월 대비');
+  if (p.compare) out.push(`${p.compare === 'yoy' ? '전년 대비' : p.period?.unit === 'quarter' ? '전 분기 대비' : '전월 대비'}${p.rate ? ` ${p.sort === 'delta_down' ? '감소율' : '증가율'}` : ''}`);
   if (p.dims.some(isTime) && p.dims.length === 1 && !p.top) out.push('추이');
   if (p.top) out.push(`${p.sort === 'asc' ? '하위' : '상위'} ${p.top}${DIMS[p.dims[p.dims.length - 1]]?.unit ?? '개'}`);
   return tidy(out);
@@ -324,10 +324,11 @@ export function writeAnswer(asked: Plan, c: Compiled, r: ResultSet, cols: Result
     const ti = at(lb(time));
     const groups = new Map<string, number>();
     const last = r.rows.map((x) => String(x[ti])).sort().pop();
-    for (const x of r.rows) { const k = who(x, other); if (m?.ratio || m?.latest || condShare) { if (String(x[ti]) === last) groups.set(k, Number(x[mi])); } else groups.set(k, (groups.get(k) ?? 0) + Number(x[mi])); }
+    const point = m?.ratio || m?.latest || condShare || standing(m, p);
+    for (const x of r.rows) { const k = who(x, other); if (point) { if (String(x[ti]) === last) groups.set(k, Number(x[mi])); } else groups.set(k, (groups.get(k) ?? 0) + Number(x[mi])); }
     const rank = [...groups].sort((a, b) => b[1] - a[1]);
     out.push(`${where(p, env)}의 ${josa(lab, '을', '를')} ${and(lb(time), lb(other))}별로 나누어 보았습니다.`);
-    const when = m?.ratio || m?.latest || condShare ? `가장 최근인 ${name(last, time)}에는` : '기간 전체로는';
+    const when = point ? `가장 최근인 ${name(last, time)}에는` : '기간 전체로는';
     if (rank.length === 2) out.push(`${when} ${subject(rank[0][0])} ${say(rank[0][1], f, unit)}, ${subject(rank[1][0])} ${say(rank[1][1], f, unit)}입니다.`);
     else if (rank.length) out.push(`${when} ${subject(rank[0][0])} ${josa(say(rank[0][1], f, unit), '으로', '로')} 가장 ${f === 'pct' ? '높습니다' : f === 'int' ? '많습니다' : '큽니다'}.`);
     if (last === current(time, env.today) && !p.due && base.dateType !== 'month' && !m?.now) out.push(`${topic(name(last, time))} 아직 끝나지 않아 ${dateKo(env.today, env.today)}까지의 값입니다.`);
@@ -341,7 +342,22 @@ export function writeAnswer(asked: Plan, c: Compiled, r: ResultSet, cols: Result
   const label2 = (x: unknown[]): string => (!d2 ? who(x, d) : d2 === 'entity' ? `${String(x[at(lb(d2))])}의 ${name(x[at(lb(d))], d)}` : `${who(x, d)}의 ${name(x[at(lb(d2))], d2)}`);
   if (p.compare) {
     const di = at(c.measures.find((x) => x.role === 'delta')?.name ?? '');
-    if (di >= 0) {
+    const ri = p.rate ? at('증감률') : -1;
+    if (ri >= 0) {
+      const down = p.sort === 'delta_down';
+      const known = r.rows.filter((x) => typeof x[ri] === 'number').sort((a, b) => (down ? 1 : -1) * (Number(a[ri]) - Number(b[ri])));
+      const rate = (v: unknown): string => pct(Math.abs(Number(v)));
+      out.push(`${where(p, env)}의 ${josa(lab, '을', '를')} ${lb(d)}별로 ${p.compare === 'yoy' ? '작년 같은 기간과' : '앞선 기간과'} 비교했습니다.`);
+      if (known.length) {
+        const [first, ...rest] = known;
+        const grown = Number(first[ri]) > 0;
+        const side = rest.slice(0, 2).filter((x) => Number(x[ri]) > 0 === grown);
+        const word = down ? (grown ? '가장 적게 늘어난' : '가장 큰 비율로 줄어든') : grown ? '가장 큰 비율로 늘어난' : '가장 적게 줄어든';
+        out.push(`${word} 곳은 ${josa(label2(first), '으로', '로')} ${rate(first[ri])}(${say(Math.abs(Number(first[di])), f, unit)}) ${grown ? '늘었습니다' : '줄었습니다'}.${side.length ? ` 이어서 ${side.map((x) => `${subject(label2(x))} ${rate(x[ri])}`).join(', ')}입니다.` : ''}`);
+      }
+      const fresh = r.rows.filter((x) => typeof x[ri] !== 'number' && Number(x[mi]) > 0).length;
+      if (fresh) out.push(`앞선 기간에 자료가 없는 ${int(fresh)}${DIMS[d].unit ?? '개'}는 비율을 낼 수 없어 뒤에 두었습니다.`);
+    } else if (di >= 0) {
       const by = [...r.rows].sort((a, b) => Number(b[di]) - Number(a[di]));
       const [up, down] = [by[0], by[by.length - 1]];
       const d1 = (v: unknown): string => (f === 'pct' ? `${dec(Math.abs(Number(v)), 1)}%포인트` : say(Math.abs(Number(v)), f, unit));
@@ -404,9 +420,15 @@ export function writeAnswer(asked: Plan, c: Compiled, r: ResultSet, cols: Result
       const by = dateBasis();
       if (p.compare && /비교할 수 없습니다/.test(p.lead ?? '')) tail.push('두 기간 모두 자료가 있는 때로 다시 물어봐 주세요.');
       else if (p.compare) tail.push(`비교한 기간은 ${and(now, periodText(earlier(p.period, p.compare), env.today))}입니다.`);
+      else if (m && ms.length === 1 && standing(m, p) && !p.dims.some(isTime)) {
+        const people = m.key === 'headcount';
+        tail.push(p.period.to < env.today ? `${dateKo(p.period.to, env.today)}에 ${people ? '재직하거나 휴직 중이던 사람' : `등록되어 있던 ${base.noun}`}${people ? '을' : josa(base.noun, '을', '를').slice(base.noun.length)} 세었습니다.` : `${dateKo(env.today, env.today)} 현재의 상태입니다.`);
+        tail.push(`${people ? '새로 들어온 사람' : `새로 등록한 ${base.noun}`}만 보려면 '${p.period.say} ${people ? '입사자' : `신규 ${base.noun}`} 수'라고 물어봐 주세요.`);
+      }
       else tail.push(`${p.assumed ? '기간을 말씀하지 않으셔서 ' : ''}${by}${now}의 자료를 보았습니다.`);
       if (p.compare && isPartial(p.period)) tail.push('아직 끝나지 않은 기간이라 지난 날수만큼만 비교했습니다.');
     } else if (m?.latest && base.dateType !== 'month' && !p.dims.some(isTime)) tail.push('가장 최근 값으로 보았습니다.');
+    else if (ms.length > 1 && !ms.every((x) => x.now) && ms.some((x) => x.now)) tail.push(`${topic(ms.filter((x) => x.now).map((x) => x.label).join(', '))} ${dateKo(env.today, env.today)} 현재의 상태입니다.`);
     else if (m?.now || p.conds.some((x) => COND[x.key].now)) tail.push(`${dateKo(env.today, env.today)} 현재의 상태입니다.`);
     if (rule) {
       const cfg = env.cfg();
@@ -415,8 +437,12 @@ export function writeAnswer(asked: Plan, c: Compiled, r: ResultSet, cols: Result
       tail.push(`찾은 기준은 '${texts[0]}'입니다.${texts.length > 1 ? ' 법인마다 정해 둔 기준이 다르면 그 기준을 따랐습니다.' : ''}${INDICATOR[rule].params.some((x) => x.type !== 'list') ? ' 이 기준에 못 미치는 건은 들어 있지 않습니다.' : ''}`);
       if (!p.period && r.rows.length) tail.push('자료가 있는 기간을 모두 보았으므로, 최근 거래만 올리는 위험 알림보다 건수가 많을 수 있습니다.');
     }
-    const nowAmong = p.period && ms.length > 1 && p.assumed && !p.dims.some(isTime) ? ms.filter((x) => x.now) : [];
-    if (nowAmong.length) tail.push(`${topic(nowAmong.map((x) => x.label).join(', '))} ${dateKo(env.today, env.today)} 현재의 상태입니다.`);
+    const each = p.dims.find(isTime);
+    if (p.period && each && ms.some((x) => standing(x, p))) tail.push(`${topic(ms.filter((x) => standing(x, p)).map((x) => x.label).join(', '))} ${each === 'day' ? '그날' : `${EVERY[each]}마다 마지막 날에`} 있던 수입니다.`);
+    if (p.compare && standing(m, p)) tail.push(`${topic(m?.label ?? '')} 두 기간의 마지막 날에 있던 수입니다.`);
+    const nowAmong = p.period && ms.length > 1 && !p.dims.some(isTime) ? ms.filter((x) => standing(x, p) || (x.now && p.assumed)) : [];
+    if (nowAmong.length && p.period && p.period.to < env.today && nowAmong.every((x) => standing(x, p))) tail.push(`${topic(nowAmong.map((x) => x.label).join(', '))} ${dateKo(p.period.to, env.today)}에 있던 수입니다.`);
+    else if (nowAmong.length) tail.push(`${topic(nowAmong.map((x) => x.label).join(', '))} ${dateKo(env.today, env.today)} 현재의 상태입니다.`);
     tail.push(...hours(p));
     if (p.conds.some((x) => x.key === 'injury') && !rule) tail.push('산재에는 다친 사람이 없는 아차사고를 넣지 않았습니다.');
     if (p.conds.some((x) => x.key === 'on_leave')) tail.push('육아휴직 중인 직원은 넣지 않았습니다.');
@@ -436,6 +462,7 @@ export function writeAnswer(asked: Plan, c: Compiled, r: ResultSet, cols: Result
   function dateBasis(): string {
     const by = new Map<string, string[]>();
     for (const x of ms.length ? ms : [undefined]) {
+      if (x && standing(x, p)) continue;
       if (x && ms.length > 1 && (x.latest || (x.now && p.assumed && !p.dims.some(isTime)))) continue;
       const b = x ? baseOf(rule ? p : { ...p, base: x.base }, x) : base;
       const said = b.dateLabel && !/월말|기준일/.test(b.dateLabel) ? b.dateLabel : '';
@@ -448,6 +475,8 @@ export function writeAnswer(asked: Plan, c: Compiled, r: ResultSet, cols: Result
 
 /** 빈 기간을 셀 때의 단위 */
 const TIMES: Record<string, string> = { year: '개 해', quarter: '개 분기', month: '개 달', week: '개 주', day: '일' };
+
+const EVERY: Record<string, string> = { year: '해', quarter: '분기', month: '달', week: '주' };
 
 /** 직원별로 볼 뜻이 있는 자료 */
 const BY_EMP = new Set(['card_transactions', 'payroll', 'access_logs', 'leaves', 'business_trips', 'journal_entries']);
