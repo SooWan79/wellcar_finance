@@ -79,7 +79,7 @@ export const RULES: Rule[] = [
   {
     id: 'CRD-01', kind: 'exception',
     sql: `${USED}${PICK},
-       coalesce(h.holiday_name, CASE strftime('%w', t.used_at) WHEN '0' THEN '일요일' ELSE '토요일' END) AS day_off
+       coalesce(nullif(trim(h.holiday_name), ''), CASE strftime('%w', t.used_at) WHEN '0' THEN '일요일' WHEN '6' THEN '토요일' ELSE '공휴일' END) AS day_off
 FROM used t
 JOIN entities n ON n.entity_code = t.entity_code
 LEFT JOIN holidays h ON h.country = n.country AND h.holiday_date = substr(t.used_at, 1, 10)${WHO}
@@ -203,7 +203,7 @@ WHERE r.running_krw > r.monthly_limit_krw
     }),
   },
   {
-    // 공용 카드는 쉬는 동안 동료가 썼을 수 있어 뺀다. 휴직의 종료일이 비어 있으면 아직 쉬는 중으로, 다른 휴가면 하루짜리로 본다.
+    // 공용 카드는 쉬는 동안 동료가 썼을 수 있어 뺀다. 처음 보는 카드 구분도 공용일 수 있어 뺀다. 휴직의 종료일이 비어 있으면 아직 쉬는 중으로, 다른 휴가면 하루짜리로 본다.
     id: 'CRD-06', kind: 'exception',
     sql: `${USED}${PICK},
        l.leave_type, l.start_date, l.end_date
@@ -217,7 +217,7 @@ JOIN leaves l ON l.entity_code = t.entity_code AND l.leave_id = (
        ORDER BY x.start_date, x.leave_id
        LIMIT 1)${WHO}
 WHERE t.amount_krw >= :min_krw
-  AND k.card_type IS NOT '공용'
+  AND coalesce(k.card_type, '') IN ('', '개인형')
   AND coalesce(t.merchant_category, '') NOT IN (SELECT value FROM json_each(:exempt))`,
     hit: (r) => {
       const leave = r.leave_type ?? '휴가';
@@ -261,16 +261,17 @@ WHERE t.country <> '' AND t.country <> n.country
   },
   {
     // 정산 상태나 영수증 표시가 비어 있으면 정산하지 않았고 영수증도 없는 것으로 본다. 반려된 건도 아직 정산되지 않은 건이다.
+    // 변환표에 없어 뜻을 모르는 상태값은 미정산으로 단정하지 않는다. 자료 점검이 그 값을 따로 알린다.
     id: 'CRD-08', kind: 'exception',
     sql: `${USED}
 SELECT t.entity_code, 'card_transactions' AS ref_type, t.txn_id AS ref_id, date(t.used_at, '+' || (:days + 1) || ' days') AS event_date,
        days_between(t.used_at, :today) AS elapsed, t.used_at, t.merchant_name, t.merchant_category, t.amount_krw, t.purpose, t.memo,
-       coalesce(t.settlement_status, '미정산') AS settlement_status, coalesce(t.receipt_attached, 0) AS receipt_attached,
+       coalesce(nullif(t.settlement_status, ''), '미정산') AS settlement_status, coalesce(t.receipt_attached, 0) AS receipt_attached,
        t.emp_id, e.emp_name, e.position, d.dept_name
 FROM used t${WHO}
 WHERE t.amount_krw >= :min_krw
   AND days_between(t.used_at, :today) > :days
-  AND (t.settlement_status IS NOT '정산완료' OR coalesce(t.receipt_attached, 0) = 0)`,
+  AND (coalesce(t.settlement_status, '') IN ('', '미정산', '반려') OR (t.settlement_status = '정산완료' AND coalesce(t.receipt_attached, 0) = 0))`,
     hit: (r, p) => {
       const settled = r.settlement_status === '정산완료';
       const noReceipt = !r.receipt_attached;

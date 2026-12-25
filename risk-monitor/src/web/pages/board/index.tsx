@@ -1,13 +1,15 @@
 // 상황판. 숫자판이 아니라 지금 가장 먼저 확인할 한 건으로 시작한다.
-import type { Dashboard } from '../../../core/api/contract.ts';
+import type { AlertList, Dashboard, EntityRow } from '../../../core/api/contract.ts';
 import { kriText } from '../../../core/detect/kri.ts';
 import { dateTimeKo, dec, int, won } from '../../../core/format.ts';
 import { SEVERITY_LABEL } from '../../../core/types.ts';
 import type { Severity } from '../../../core/types.ts';
 import { go, href } from '../../lib/router.ts';
 import { useScoped, useSession } from '../../lib/session.tsx';
+import { useApi } from '../../lib/store.ts';
 import { Circle, Columns, Empty, Health, HBars, LevelTag, LinkBtn, Load, Sheet, Spark, Table, unitText } from '../../ui/index.ts';
 import { AlertLines } from '../../views/alerts.tsx';
+import { Guide, useGuide } from './guide.tsx';
 import { Heat } from './heat.tsx';
 import './board.css';
 
@@ -89,21 +91,37 @@ function Sources({ d }: { d: Dashboard }) {
   );
 }
 
+/** 알림이 한 번도 없던 회사. 첫 알림이 나오거나 다섯 단계를 마칠 때까지 빈 판 대신 할 일을 보인다 */
+function First({ d }: { d: Dashboard }) {
+  const list = useApi<EntityRow[]>('/api/entities?scope=ALL');
+  const ever = useApi<AlertList>('/api/alerts?scope=ALL&size=1');
+  return <Load q={list} lines={9}>{(rows) => <Load q={ever} lines={9}>{(a) => <FirstView d={d} rows={rows} any={a.total > 0} />}</Load>}</Load>;
+}
+function FirstView({ d, rows, any }: { d: Dashboard; rows: EntityRow[]; any: boolean }) {
+  const g = useGuide(rows);
+  if (any || g.next < 0) return <Panels d={d} />;
+  return <div className="stack bd"><Guide {...g} />{d.sources.some((s) => s.status !== '정상') && <Sources d={d} />}</div>;
+}
+
 export default function Board() {
   const q = useScoped<Dashboard>('/api/dashboard');
+  const { session } = useSession();
+  return <Load q={q} lines={9}>{(d) => (session.demoData || d.flow.some((f) => f.count) ? <Panels d={d} /> : <First d={d} />)}</Load>;
+}
+
+function Panels({ d }: { d: Dashboard }) {
+  const one = d.heat.length === 1;
   return (
-    <Load q={q} lines={9}>{(d) => { const one = d.heat.length === 1; return (
-      <div className="stack bd">
-        <Lead d={d} />
-        <div className="bd-main">
-          <div className="stack"><Heat rows={d.heat} />{one && <Weeks d={d} />}</div>
-          <Sheet className="bd-todo" title="이어서 확인할 일" sub="심각도, 금액, 지난 날짜를 함께 따져 골랐습니다." actions={<a href={href('alerts', { status: 'open' })}>모두 보기</a>}><AlertLines list={d.todo} empty="먼저 확인할 다른 알림이 없습니다." /></Sheet>
-        </div>
-        <div className="cols-2">
-          <div className="stack">{!one && <Weeks d={d} />}<Flow d={d} /><Sources d={d} /></div>
-          <Breaches d={d} />
-        </div>
+    <div className="stack bd">
+      <Lead d={d} />
+      <div className="bd-main">
+        <div className="stack"><Heat rows={d.heat} />{one && <Weeks d={d} />}</div>
+        <Sheet className="bd-todo" title="이어서 확인할 일" sub="심각도, 금액, 지난 날짜를 함께 따져 골랐습니다." actions={<a href={href('alerts', { status: 'open' })}>모두 보기</a>}><AlertLines list={d.todo} empty="먼저 확인할 다른 알림이 없습니다." /></Sheet>
       </div>
-    ); }}</Load>
+      <div className="cols-2">
+        <div className="stack">{!one && <Weeks d={d} />}<Flow d={d} /><Sources d={d} /></div>
+        <Breaches d={d} />
+      </div>
+    </div>
   );
 }

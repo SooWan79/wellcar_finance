@@ -47,6 +47,7 @@ export default {
       await ui.goto('#entities-IN14');
       const t = await open(ui).innerText();
       for (const w of ['자료 연결', '리스크 Pool', '담당자', '운영 시작']) ui.ok(t.includes(w), `${w} 단계가 없습니다`);
+      ui.ok(t.includes('누르기 전까지는 자료가 들어와도 점검하지 않습니다') && /\d{4}년까지의 인도 공휴일/.test(t), `운영 시작이나 휴일 기준의 설명이 없습니다: ${t}`);
       await ui.shot('entities-in14');
       await ui.page.keyboard.press('Escape'); await ui.settle();
     }],

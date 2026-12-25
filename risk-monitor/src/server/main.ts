@@ -12,6 +12,8 @@ import type { AppContext } from '../core/context.ts';
 import { openNodeDb } from '../core/db/node.ts';
 import { createMartSchema } from '../core/dict/ddl.ts';
 import { runDueSyncs } from '../core/services/connectors.ts';
+import { nothingToRun } from '../core/services/detectors.ts';
+import { seedBasics } from '../core/services/setup.ts';
 import { createSystemSchema, getSetting } from '../core/sys/schema.ts';
 import { todayKst } from '../core/time.ts';
 import { won } from '../core/format.ts';
@@ -55,6 +57,8 @@ const ctx: AppContext = {
   ocr: tesseractOcr(cfg.dataDir), pdf: nodePdf(), fitImage,
   query: (sql, o) => queries.run(sql, o),
   async detect({ onEvent, ...opts }) {
+    const idle = nothingToRun(ctx, opts);
+    if (idle) return idle;
     const summary = await detects.run({ opts, frozenDay: demoDay }, onEvent);
     if (summary.created || summary.reopened) void announce(summary.started_at);
     return summary;
@@ -91,6 +95,8 @@ if (cfg.demo) {
     console.log('가상 그룹의 자료를 만드는 중입니다.');
     await ctx.resetDemo();
   }
+} else {
+  seedBasics(ctx);
 }
 
 /** 첫 관리자를 만들 때 쓰는 코드. 서버를 켠 사람만 볼 수 있다 */

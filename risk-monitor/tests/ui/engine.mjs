@@ -16,6 +16,13 @@ export default {
       ui.ok(num((await ui.text('.eg-main .sheet-flush h2')).replace('90일', '')) === list.reduce((a, d) => a + d.flagged, 0), '찾은 건수가 다릅니다');
       await ui.shot('detectors');
     }],
+    ['운영 중인 법인이 없는 범위에서는 점검했다고 하지 않고 할 일을 말한다', async (ui) => {
+      await ui.scope('IN14'); await ui.goto('#engine');
+      const t = await ui.text('.page-head');
+      ui.ok(t.includes('점검할 법인이 없습니다') && t.includes('준비 중') && !t.includes('초 만에'), `점검한 것처럼 말합니다: ${t}`);
+      ui.ok(await ui.count('.page-head a[href="#entities-IN14"]') === 1 && await ui.count('.page-head button:has-text("지금 점검")') === 0, '운영 시작으로 가는 길이 없습니다');
+      await ui.scope('ALL'); await ui.goto('#engine');
+    }],
     ['탐지기를 고르면 설명과 판단 결과가 바뀌고 주소에 남는다', async (ui) => {
       const d = (await get(ui, '/api/detectors?scope=ALL')).find((x) => x.meta.id === 'AI-PAY');
       await ui.click(`${line(ui, '.eg-main .sheet-flush')}:has-text("${d.meta.name}")`);

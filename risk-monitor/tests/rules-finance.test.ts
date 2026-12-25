@@ -50,6 +50,15 @@ test('R2R-01 휴일과 심야에 손으로 넣은 전표', () => {
   assert.deepEqual(refs(f, 'R2R-01', {}, ['VN11']), ['VHOL']);
 });
 
+test('R2R-01 휴일 이름이 없는 평일은 공휴일이라고만 적는다', () => {
+  const f = setup();
+  f.add('holidays', { country: 'KR', holiday_date: '2026-10-05', holiday_name: null });
+  f.add('journal_entries', je('DAY', '2026-10-05 11:00:00'), je('NIGHT', '2026-10-05 23:00:00'));
+  const title = (id: string) => run(f, 'R2R-01').find((x) => x.row.ref_id === id)?.hit.title;
+  assert.equal(title('DAY'), '공휴일에 넣은 2,000만 원 전표');
+  assert.equal(title('NIGHT'), '공휴일 심야에 넣은 2,000만 원 전표');
+});
+
 test('R2R-02 월말에서 열흘 넘게 지나 앞선 달로 넣은 전표', () => {
   const f = setup();
   f.add('monthly_financials', { month: '2026-11', closed_date: '2026-12-08' });

@@ -171,6 +171,27 @@ test('CRD-07 해외 사용: 법인 소재국과 견주고 앞뒤 하루는 이�
   assert.ok(f.refs('CRD-07', { exempt: [] }).includes('soft'));
 });
 
+test('휴일 이름이 없는 평일 공휴일은 토요일이라 하지 않는다', () => {
+  const { f, use } = setup();
+  f.add('holidays', { country: 'KR', holiday_date: '2026-10-05', holiday_name: null }, { country: 'KR', holiday_date: '2026-10-06', holiday_name: ' ' });
+  use('noname', '2026-10-05 12:00:00'); use('blank', '2026-10-06 12:00:00'); use('sat', '2026-12-12 12:00:00');
+  assert.match(one(f, 'CRD-01', 'noname').summary, /^김지후 과장이 공휴일인 2026년 10월 5일/);
+  assert.match(one(f, 'CRD-01', 'blank').summary, /공휴일인/);
+  assert.match(one(f, 'CRD-01', 'sat').summary, /토요일인/);
+});
+
+test('뜻을 모르는 코드값은 가장 나쁜 쪽으로 보지 않는다: CRD-06, CRD-08', () => {
+  const { f, use } = setup();
+  use('done', '2026-10-01 12:00:00', { settlement_status: '완료' });
+  use('doneNoReceipt', '2026-10-01 12:00:00', { settlement_status: '완료', receipt_attached: null });
+  use('blank', '2026-10-01 12:00:00', { settlement_status: '' });
+  assert.deepEqual(f.refs('CRD-08'), ['blank']);
+  f.add('cards', { card_id: 'C3', emp_id: 'E1', card_type: '법인공용', status: '사용' });
+  f.add('leaves', { leave_id: 'L1', emp_id: 'E1', leave_type: '연차', start_date: '2026-12-08', end_date: '2026-12-08' });
+  use('own', '2026-12-08 12:00:00'); use('unknown', '2026-12-08 12:00:00', { card_id: 'C3' });
+  assert.deepEqual(f.refs('CRD-06'), ['own']);
+});
+
 test('CRD-08 미정산·증빙 누락: 30일이 지난 다음 날부터', () => {
   const { f, use } = setup();
   const open = { settlement_status: '미정산' };

@@ -409,7 +409,7 @@ WHERE c.amount_krw >= :min_krw AND c.unit_price > round(c.avg_price * (1 + :pct 
     }),
   },
   {
-    // 나눠 받는 발주는 첫 입고일을 기준으로 본다. 입고 기록이 없으면 아직 받지 않은 것으로 보되, 입고를 잡지 않는 용역은 뺀다.
+    // 나눠 받는 발주는 첫 입고일을 기준으로 본다. 입고 기록이 없으면 아직 받지 않은 것으로 보되, 입고를 잡지 않는 용역과 뜻을 모르는 품목군은 뺀다.
     // 발주번호가 없는 송장은 입고를 찾을 수 없어 P2P-02에 맡긴다.
     id: 'P2P-12', kind: 'exception',
     sql: `
@@ -431,7 +431,7 @@ LEFT JOIN vendors v ON v.entity_code = m.entity_code AND v.vendor_id = m.vendor_
 LEFT JOIN employees e ON e.entity_code = m.entity_code AND e.emp_id = m.created_by
 LEFT JOIN employees a ON a.entity_code = m.entity_code AND a.emp_id = m.approved_by
 WHERE m.first_receipt > substr(m.paid_at, 1, 10)
-   OR (m.first_receipt IS NULL AND coalesce(t.item_group, '') <> '용역')`,
+   OR (m.first_receipt IS NULL AND coalesce(t.item_group, '') IN ('', '원자재', '부품', '반제품', '제품', '상품', '소모품'))`,
     hit: (r, p) => ({
       title: r.first_receipt ? `${vendorOf(r)}에 입고 ${r.early_days}일 전 ${won(r.amount_krw)} 지급` : `${vendorOf(r)}에 입고 없이 ${won(r.amount_krw)} 지급`,
       summary: `${who(r.creator_name)}${dateKo(r.paid_at)}에 ${vendorOf(r)}에 ${won(r.amount_krw)}을 보냈는데, ${r.first_receipt ? `물건은 ${r.early_days}일 뒤인 ${dateKo(r.first_receipt, r.paid_at)}에 들어왔습니다.` : '아직 입고 기록이 없습니다.'}`,

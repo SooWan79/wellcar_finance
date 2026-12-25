@@ -99,7 +99,7 @@ function scoreEntity(list: Entry[], books: Map<string, Book>, accountOf: (c: str
       creator = own.n >= 20 ? -Math.log(rareMass(mix, r.debit)) : 0;
       creatorCache.set(ck, creator);
     }
-    const s: Record<Key, number> = { pair: p.inside + p.lift, group: p.group, creator, amount: zAmount[i] > 0 ? -Math.log(tail(zAmount[i])) : 0, time: r.source === '자동' ? 0 : -Math.log(rareMass(hours, hourOf(r))) };
+    const s: Record<Key, number> = { pair: p.inside + p.lift, group: p.group, creator, amount: zAmount[i] > 0 ? -Math.log(tail(zAmount[i])) : 0, time: r.source !== '수기' && r.source !== '반제' ? 0 : -Math.log(rareMass(hours, hourOf(r))) };
     return KEYS.map((k) => WEIGHT[k] * Math.max(0, Math.min(10, s[k]) - 1));
   });
   // 조합이 흔하면 금액이나 시각만으로는 알리지 않는다. 자동 전표는 틀에 맞춰 나오므로 낮춰 본다

@@ -3,6 +3,7 @@ import type { AppContext } from '../context.ts';
 import { badRequest, conflict, forbidden, notFound } from '../context.ts';
 import type { EntityNode, EntityRow, Ref } from '../api/contract.ts';
 import type { Db } from '../db/types.ts';
+import { FULL_YEAR } from '../calendar/holidays.ts';
 import { TABLE, SOURCE_TABLES, hasEntity } from '../dict/tables.ts';
 import { INDUSTRIES, INDUSTRY_NAME } from '../library/axes.ts';
 import { dec, int, josa, won } from '../format.ts';
@@ -10,6 +11,7 @@ import { allowedCodes, descendants, entityTree } from '../scope.ts';
 import type { Entity, EntityType, IndustryCode, Level, User } from '../types.ts';
 import { ENTITY_TYPE_LABEL } from '../types.ts';
 import { dropHidden } from './notifications.ts';
+import { seedHolidays } from './setup.ts';
 import { listUsers } from './users.ts';
 
 // ───────────── 현황 ─────────────
@@ -46,6 +48,8 @@ export function entityRows(ctx: AppContext, nodes: EntityNode[]): EntityRow[] {
   const pool = by<{ e: string; n: number }>(ctx.sys, "SELECT entity_code AS e, count(*) AS n FROM pool_items WHERE status = '적용' GROUP BY entity_code");
   const links = by<{ e: string; n: number; statuses: string; last: string | null }>(ctx.sys, 'SELECT entity_code AS e, count(*) AS n, group_concat(DISTINCT status) AS statuses, max(last_sync_at) AS last FROM connectors GROUP BY entity_code');
   const tables = rowCounts(ctx);
+  // 창립기념일 같은 하루짜리 행만 있는 해는 휴일 자료가 있는 것으로 보지 않는다
+  const holidays = by<{ e: string; y: number }>(ctx.mart, `SELECT country AS e, max(y) AS y FROM (SELECT country, CAST(substr(holiday_date, 1, 4) AS INTEGER) AS y FROM holidays GROUP BY 1, 2 HAVING count(*) >= ${FULL_YEAR}) GROUP BY country`);
   return nodes.map((e) => {
     const c = e.entity_code;
     const own = tables.map((t) => t.get(c) ?? 0);
@@ -56,7 +60,7 @@ export function entityRows(ctx: AppContext, nodes: EntityNode[]): EntityRow[] {
     return {
       ...e, score: s?.score ?? 0, level: (s?.level ?? 0) as Level, open: open.get(c)?.n ?? 0, risks: pool.get(c)?.n ?? 0,
       connectors: link?.n ?? 0, connector_status: STATUS_ORDER.find((x) => has.includes(x)) ?? null, last_sync_at: link?.last ?? null,
-      tables: own.filter(Boolean).length, rows: own.reduce((a, b) => a + b, 0),
+      tables: own.filter(Boolean).length, rows: own.reduce((a, b) => a + b, 0), holiday_year: holidays.get(e.country)?.y ?? null,
     };
   });
 }
@@ -149,6 +153,7 @@ export function createEntity(ctx: AppContext, user: User, input: EntityInput): E
       checkParent(tree, user, e.parent_code);
     }
     save(ctx.mart, e);
+    seedHolidays(ctx.mart, e.country);
   });
   return node(ctx, e.entity_code);
 }
@@ -175,6 +180,7 @@ export function updateEntity(ctx: AppContext, user: User, code: string, input: E
       if (descendants(tree, code).includes(after.parent_code)) throw badRequest('이 법인의 하위 법인을 상위로 둘 수 없습니다. 하위 법인을 먼저 다른 곳으로 옮겨 주세요.');
     }
     save(ctx.mart, after);
+    if (after.country !== before.country) seedHolidays(ctx.mart, after.country);
     return { before, after, tree };
   });
   const access = out.before.parent_code === out.after.parent_code ? null : accessChange(ctx, out.tree, code);

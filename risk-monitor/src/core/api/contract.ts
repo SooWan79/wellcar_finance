@@ -64,7 +64,7 @@ export interface Dashboard {
   headline: Headline;
   heat: HeatRow[];
   todo: AlertItem[];
-  /** 심각도별 미해결 건수. fresh는 최근 7일 안에 생긴 것 */
+  /** 심각도별 미해결 건수. fresh는 최근 7일 안에 생긴 것(그새 처리를 마친 건도 넣는다) */
   severity: { severity: Severity; open: number; fresh: number; amount: number }[];
   /** 주별 새 알림(월요일 기준 최근 13주) */
   trend: { week: string; counts: Record<Severity, number>; closed: number }[];
@@ -400,7 +400,7 @@ export interface Recommendation { risk: LibraryRisk; score: number; reasons: str
 // ───────────── 법인 관리 ─────────────
 // GET /api/entities?scope → EntityRow[]
 // POST /api/entities {Entity} → EntityRow, PUT /api/entities/:code, DELETE /api/entities/:code (자료가 없을 때만)
-export interface EntityRow extends EntityNode { score: number; level: Level; open: number; risks: number; connectors: number; connector_status: string | null; last_sync_at: string | null; tables: number; rows: number; /** 상위 법인을 옮겼을 때만. 이 법인이나 그 하위를 새로 보게 된 사람과 못 보게 된 사람 */ access?: { gained: Ref[]; lost: Ref[] } }
+export interface EntityRow extends EntityNode { score: number; level: Level; open: number; risks: number; connectors: number; connector_status: string | null; last_sync_at: string | null; tables: number; rows: number; /** 그 나라의 휴일이 들어 있는 마지막 해. 없으면 null이고 주말만 가린다 */ holiday_year: number | null; /** 상위 법인을 옮겼을 때만. 이 법인이나 그 하위를 새로 보게 된 사람과 못 보게 된 사람 */ access?: { gained: Ref[]; lost: Ref[] } }
 
 // ───────────── 데이터 연결 ─────────────
 // GET /api/connectors?scope → {items: ConnectorView[], kinds: ConnectorKindMeta[]}

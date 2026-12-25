@@ -440,7 +440,7 @@ function assertNewName(ctx: AppContext, tree: EntityNode[], user: User, name: st
 export async function createIndicator(ctx: AppContext, tree: EntityNode[], user: User, b: NewIndicator): Promise<{ id: string; matched: number }> {
   assertNewName(ctx, tree, user, b.name);
   const codes = operating(tree, b.entities.includes('*') ? tree.map((e) => e.entity_code) : b.entities);
-  if (!codes.length) throw badRequest('운영 중인 법인을 하나 이상 골라 주세요.');
+  if (!codes.length) throw badRequest(tree.some((e) => e.status === '운영') ? '운영 중인 법인을 하나 이상 골라 주세요.' : "운영 중인 법인이 없습니다. 법인 관리에서 법인을 눌러 '운영 시작'을 먼저 눌러 주세요.");
   const { sql, rows } = await tryCustom(ctx, b.sql, codes);
   assertNewName(ctx, tree, user, b.name); // 조회를 돌리는 사이에 같은 이름이 생겼을 수 있다
   // 지운 지표의 번호를 다시 쓰면 예전 알림과 섞이므로 알림에 남은 번호까지 본다

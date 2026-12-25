@@ -2,6 +2,8 @@
 import { dateKo, josa, monthKo, pct, won } from '../../format.ts';
 import type { Rule, RuleRow } from './types.ts';
 
+/** 아직 다 받지 못한 채권. 변환표에 없어 뜻을 모르는 상태값은 미수로 단정하지 않는다 */
+const UNPAID = "coalesce(a.status, '') IN ('', '미수', '부분수금')";
 const customer = (r: RuleRow): string => r.customer_name ?? r.customer_id ?? '고객 미상';
 
 export const RULES: Rule[] = [
@@ -13,7 +15,7 @@ WITH unpaid AS (
   SELECT a.entity_code, a.customer_id, a.revenue_date, a.due_date, a.amount_krw - coalesce(a.collected_krw, 0) AS open_krw,
          sum(a.amount_krw - coalesce(a.collected_krw, 0)) OVER (PARTITION BY a.entity_code, a.customer_id ORDER BY a.revenue_date, a.ar_id) AS running_krw
   FROM ar_invoices a
-  WHERE {scope:a} AND a.status IS NOT '완납' AND a.revenue_date <= :today
+  WHERE {scope:a} AND ${UNPAID} AND a.revenue_date <= :today
 )
 SELECT u.entity_code, 'customers' AS ref_type, u.customer_id AS ref_id,
        min(CASE WHEN 100.0 * u.running_krw > c.credit_limit_krw * :pct THEN u.revenue_date END) AS event_date,
@@ -48,7 +50,7 @@ SELECT a.entity_code, 'ar_invoices' AS ref_type, a.ar_id AS ref_id, date(a.due_d
        a.customer_id, c.customer_name, c.credit_grade
 FROM ar_invoices a
 LEFT JOIN customers c ON c.entity_code = a.entity_code AND c.customer_id = a.customer_id
-WHERE {scope:a} AND a.status IS NOT '완납'
+WHERE {scope:a} AND ${UNPAID}
   AND a.due_date < date(:today, -:days || ' days')
   AND a.amount_krw - coalesce(a.collected_krw, 0) >= :min_krw`,
     hit: (r, p) => ({
@@ -160,8 +162,8 @@ HAVING sum(a.amount_krw) > 0`,
 WITH sales AS (
   SELECT a.entity_code, substr(a.revenue_date, 1, 7) AS sales_month, substr(a.collected_date, 1, 7) AS paid_month,
          sum(a.amount_krw) AS sales_krw, count(*) AS n,
-         sum(CASE WHEN a.status = '완납' THEN 0 ELSE a.amount_krw - coalesce(a.collected_krw, 0) END) AS unpaid_krw,
-         sum(a.status IS NOT '완납' AND a.amount_krw > coalesce(a.collected_krw, 0)) AS unpaid_n
+         sum(CASE WHEN ${UNPAID} THEN a.amount_krw - coalesce(a.collected_krw, 0) ELSE 0 END) AS unpaid_krw,
+         sum(${UNPAID} AND a.amount_krw > coalesce(a.collected_krw, 0)) AS unpaid_n
   FROM ar_invoices a
   WHERE {scope:a}
   GROUP BY a.entity_code, sales_month, paid_month
@@ -198,7 +200,7 @@ WITH unpaid AS (
          sum(a.amount_krw - coalesce(a.collected_krw, 0)) OVER (PARTITION BY a.entity_code, a.customer_id ORDER BY a.revenue_date, a.ar_id) AS running_krw
   FROM ar_invoices a
   JOIN customers c ON c.entity_code = a.entity_code AND c.customer_id = a.customer_id
-  WHERE {scope:a} AND a.status IS NOT '완납' AND a.revenue_date <= :today
+  WHERE {scope:a} AND ${UNPAID} AND a.revenue_date <= :today
     AND a.revenue_date BETWEEN c.created_date AND date(c.created_date, :days || ' days')
 )
 SELECT entity_code, 'customers' AS ref_type, customer_id AS ref_id, min(CASE WHEN running_krw > :min_krw THEN revenue_date END) AS event_date,

@@ -42,5 +42,42 @@ export default {
       ui.ok(!(await ui.text('main')).includes('전자 베트남'), '다른 법인이 보입니다');
       await ui.shot('board-entity');
     }],
+    ['처음 설치한 회사에는 빈 판 대신 지금 할 일을 보이고, 첫 점검을 마치면 사라진다', async (ui) => {
+      await ui.as('임하준');
+      const row = (await ui.page.evaluate(async () => (await fetch('/api/entities?scope=ALL')).json())).find((e) => e.entity_code === 'IN14');
+      const at = { list: [], run: null };
+      const reply = (r, json) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(json) });
+      const edit = (pattern, f) => ui.page.route(pattern, async (r) => { const res = await r.fetch({ url: r.request().url().replace(/scope=\w+/, 'scope=ALL') }); const d = await res.json(); f(d); await reply(r, d); });
+      await edit('**/api/session', (d) => { d.demoData = false; d.entities = at.list; d.lastRun = at.run; });
+      await edit('**/api/dashboard*', (d) => { d.flow = d.flow.map((x) => ({ ...x, count: 0 })); d.sources = []; d.heat = []; d.todo = []; });
+      await ui.page.route('**/api/entities?*', (r) => reply(r, at.list));
+      await edit('**/api/alerts?*', (d) => { d.total = 0; d.rows = []; d.facets.status = {}; });
+      const show = async (hash = '#board') => { await ui.goto(hash); await ui.page.reload(); await ui.page.waitForSelector('.topbar'); await ui.settle(); };
+      const step = async (h1, link) => {
+        await show();
+        ui.ok(await ui.text('.bd-guide h1') === h1, `지금 할 일이 다릅니다: ${await ui.text('main')}`);
+        ui.ok(await ui.count('.bd-guide .btn-primary') === 1 && await ui.count('.bd-heat, .bd-lead, .chart') === 0, '단추가 하나가 아니거나 빈 판이 보입니다');
+        if (link) ui.ok((await ui.$('.bd-guide .btn-primary').getAttribute('href')).startsWith(link), '지금 할 일로 가지 않습니다');
+      };
+      const e = { ...row, entity_code: 'KR1', short_name: '한결정밀', entity_name: '한결정밀', parent_code: null, depth: 0, path: ['KR1'], children: [], status: '준비', risks: 0, rows: 0, connectors: 0, last_sync_at: null };
+      await step('회사를 먼저 등록해 주세요', '#entities');
+      await ui.shot('board-first');
+      await show('#alerts');
+      ui.ok((await ui.text('main')).includes('회사를 먼저 등록해 주세요'), '알림 화면이 다음 할 일을 말하지 않습니다');
+      at.list = [e];
+      await step('점검할 리스크를 정해 주세요', '#pool-KR1');
+      Object.assign(e, { risks: 16 });
+      await step('점검할 자료를 연결해 주세요', '#connect');
+      Object.assign(e, { rows: 60, connectors: 1, last_sync_at: '2026-12-24 10:00:00' });
+      await step('한결정밀의 운영을 시작해 주세요');
+      await ui.shot('board-start');
+      e.status = '운영';
+      await step('이제 첫 점검을 해 주세요');
+      at.run = { status: '완료' };
+      await show();
+      ui.ok(await ui.count('.bd-guide') === 0 && await ui.count('.bd-lead') === 1, '다 마쳤는데 안내가 남아 있습니다');
+      await ui.page.unrouteAll();
+      await show();
+    }],
   ],
 };

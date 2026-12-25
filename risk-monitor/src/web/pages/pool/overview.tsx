@@ -16,7 +16,7 @@ function Lead({ rows }: { rows: PoolSummary[] }) {
   const top = live.reduce<PoolSummary | null>((a, b) => (b.high > (a?.high ?? 0) ? b : a), null);
   const same = live.filter((r) => r.high === top?.high).length;
   const empty = rows.filter((r) => !r.total && r.status !== '중단');
-  if (!live.length) return <PageHead title="아직 리스크를 담은 회사가 없습니다" sub="회사를 골라 추천으로 시작해 주세요." />;
+  if (!live.length) return <PageHead title="아직 리스크를 담은 회사가 없습니다" sub="회사를 골라 추천으로 시작해 주세요. 담은 리스크의 지표만 그 회사에서 돕니다." />;
   const sub = [`사람이 직접 평가해야 하는 리스크가 ${int(manual)}개 있습니다.`, empty.length ? `${empty.map((r) => r.short_name).join(', ')}의 Pool은 아직 비어 있습니다.` : ''].filter(Boolean).join(' ');
   return <PageHead title={top ? <>위험 단계인 리스크가 {int(high)}개이고, {live.length === 1 ? <><Circle>{top.short_name}</Circle>에 모두 있습니다</> : same > 1 ? <>가장 많은 회사는 <Circle>{int(top.high)}개</Circle>씩인 {int(same)}곳입니다</> : <>가장 많은 곳은 <Circle>{top.short_name} {int(top.high)}개</Circle>입니다</>}</> : '위험 단계인 리스크가 있는 회사가 없습니다'} sub={sub} />;
 }
@@ -27,6 +27,7 @@ export function Overview() {
   const phone = usePhone();
   return (
     <Load q={q} lines={12}>{(rows) => {
+      if (!rows.length) return <Sheet><Empty icon="pool" title="회사를 먼저 등록해 주세요" action={can('entity.edit') && <LinkBtn kind="primary" href={href('entities', { new: 1 })}>법인 등록하기</LinkBtn>}>{can('entity.edit') ? '법인을 등록하면 업종과 나라에 맞는 리스크를 추천해 드립니다.' : '법인은 관리자나 리스크 관리 담당자가 등록합니다. 등록하면 여기에 나옵니다.'}</Empty></Sheet>;
       const depth = Math.min(...rows.map((r) => entity(r.entity_code)?.depth ?? 0));
       // 휴대폰에서는 카드 전체가 누르는 칸이라 안쪽 숫자를 따로 누르게 하지 않는다
       const link = (to: string, text: string, className?: string) => (phone ? <span className={className}>{text}</span> : <a className={className} href={to}>{text}</a>);

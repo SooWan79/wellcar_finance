@@ -1,8 +1,8 @@
 // 알림 목록. 지금 조건에서 계산한 사실로 시작하고, 상태별 건수로 하루 일을 나눈다.
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import type { AlertFacets, AlertItem, AlertList } from '../../../core/api/contract.ts';
-import { int, won } from '../../../core/format.ts';
+import type { AlertFacets, AlertItem, AlertList, EntityNode } from '../../../core/api/contract.ts';
+import { int, josa, won } from '../../../core/format.ts';
 import { ALERT_STATUSES, SEVERITY_LABEL, SOURCE_LABEL } from '../../../core/types.ts';
 import type { AlertStatus } from '../../../core/types.ts';
 import { go, href, patchQuery, useRoute } from '../../lib/router.ts';
@@ -12,6 +12,7 @@ import { toast, useAction, usePhone } from '../../lib/store.ts';
 import { ageText } from '../../views/alerts.tsx';
 import { Btn, Circle, Empty, LinkBtn, Load, PageHead, Pager, Sev, Sheet, SourceTag, StatusTag, Table, Tabs } from '../../ui/index.ts';
 import type { Col } from '../../ui/index.ts';
+import { pickFirst } from '../entities/data.ts';
 import { BulkBar } from './bulk.tsx';
 import type { Picks } from './bulk.tsx';
 import { Create } from './create.tsx';
@@ -24,7 +25,7 @@ const openOne = (id: string): void => { enter(id); go('alert', {}, id); };
 const sum = (f: AlertFacets['status'], skip?: AlertStatus): number => ALERT_STATUSES.reduce((n, s) => n + (s === skip ? 0 : f[s] ?? 0), 0);
 
 /** 지금 조건에서 세어 본 사실 */
-function Lead({ d, c, actions }: { d: AlertList; c: Conditions; actions: ReactNode }) {
+function Lead({ d, c, filtered, actions }: { d: AlertList; c: Conditions; filtered: boolean; actions: ReactNode }) {
   const { session, scope, scopeLabel } = useSession();
   const where = scope === 'ALL' ? '' : `${scopeLabel}에 `;
   const name = COUNTED[c.status as AlertStatus] ?? COUNTED.all;
@@ -32,7 +33,7 @@ function Lead({ d, c, actions }: { d: AlertList; c: Conditions; actions: ReactNo
   const { late } = d;
   // 다른 담당자로 걸러 보는 중이면 내 건수는 이 목록의 일이 아니다
   const my = c.get('assignee') ? undefined : d.facets.assignee.find((p) => p.id === session.user!.id);
-  const title = !d.total ? <>{where}{mine}{name.replace(/^확인할/, '지금 확인할')}이 없습니다</>
+  const title = !d.total && filtered ? '조건에 맞는 알림이 없습니다' : !d.total ? <>{where}{mine}{name.replace(/^확인할/, '지금 확인할')}이 없습니다</>
     : late > 0 && late === d.total ? <>{where}{mine}{name}이 {int(d.total)}건이고, <Circle>모두</Circle> 기한이 지났습니다</>
     : late > 0 ? <>{where}{mine}{name}이 {int(d.total)}건이고, 그중 <Circle>{int(late)}건</Circle>은 기한이 지났습니다</>
     : <>{where}{mine}{name}이 {int(d.total)}건 있습니다</>;
@@ -70,9 +71,17 @@ function useCols(): Col<AlertItem>[] {
   ];
 }
 
+/** 아직 점검을 시작하지 않은 범위. 알림이 없는 까닭과 다음 할 일을 말한다 */
+function Idle({ ready, actions }: { ready?: EntityNode; actions: ReactNode }) {
+  const { scope, scopeLabel, can } = useSession();
+  if (!ready) return <><PageHead title="아직 점검할 회사가 없습니다" /><Sheet><Empty icon="tree" title="회사를 먼저 등록해 주세요" action={can('entity.edit') && <LinkBtn kind="primary" href={href('entities', { new: 1 })}>법인 등록하기</LinkBtn>}>법인을 등록하고 리스크와 자료를 정한 뒤 운영을 시작하면 확인할 알림이 여기에 쌓입니다.</Empty></Sheet></>;
+  const who = scope === 'ALL' ? '아직 운영을 시작한 법인이 없습니다' : `${josa(scopeLabel, '은', '는')} 아직 점검을 시작하지 않았습니다`;
+  return <><PageHead title={who} actions={actions} /><Sheet><Empty icon="pool" title="리스크 Pool을 정하고 자료를 연결한 뒤 운영을 시작하면 알림이 생깁니다" action={<div className="row"><LinkBtn kind="primary" href={href('entities', {}, ready.entity_code)}>{ready.short_name}의 남은 준비 보기</LinkBtn><LinkBtn href={href('pool', {}, ready.entity_code)}>리스크 Pool 정하기</LinkBtn></div>} /></Sheet></>;
+}
+
 export function List() {
   const { raw, q: urlQ } = useRoute();
-  const { session, can, scope, entity, scopeLabel } = useSession();
+  const { session, can, scope } = useSession();
   const phone = usePhone();
   const c = useConditions();
   const q = useScoped<AlertList>('/api/alerts', { ...c.params, page: c.page, size: SIZE });
@@ -105,19 +114,23 @@ export function List() {
   });
   const [reg, setReg] = useState(false);
   const actions = <><Btn icon="download" busy={saving} disabled={!q.data?.total} onClick={() => void save()}>엑셀로 받기</Btn>{act && <Btn icon="plus" onClick={() => setReg(true)}>직접 등록</Btn>}</>;
-  const preparing = scope !== 'ALL' && entity(scope)?.status === '준비';
+  const mine = session.entities.filter((e) => scope === 'ALL' || e.path.includes(scope));
+  const waiting = mine.find((e) => e.entity_code === scope && e.status === '준비') ?? pickFirst(mine.filter((e) => e.status === '준비'));
+  /** 운영 중인 법인이 하나도 없어 알림이 생길 수 없는 범위 */
+  const idle = !mine.some((e) => e.status === '운영') && (!mine.length || !!waiting);
   const filtered = ['severity', 'process', 'source', 'entity', 'indicator', 'assignee', 'party', 'q', 'from', 'to'].some((k) => urlQ.get(k));
 
   return (
     <div className="al" ref={box}>
       <Load q={q} lines={10}>{(d) => {
-        if (preparing && !sum(d.facets.status) && !filtered) return <><PageHead title={`${scopeLabel}는 아직 점검을 시작하지 않았습니다`} actions={actions} /><Sheet><Empty icon="pool" title="리스크 Pool을 정하고 자료를 연결하면 알림이 생깁니다" action={<LinkBtn href={href('pool', {}, scope)}>리스크 Pool 정하기</LinkBtn>} /></Sheet></>;
+        const never = !sum(d.facets.status) && !filtered;
+        if (never && idle) return <Idle ready={waiting} actions={actions} />;
         const f = d.facets;
         const tabs = [{ value: 'open', label: '진행 중', count: sum(f.status, '종결') }, ...ALERT_STATUSES.map((s) => ({ value: s as string, label: s as string, count: f.status[s] ?? 0 })), { value: 'all', label: '모두', count: sum(f.status) }];
         const pageAll = d.rows.length > 0 && d.rows.every((r) => picks.has(r.alert_id));
         return (
           <>
-            <Lead d={d} c={c} actions={actions} />
+            <Lead d={d} c={c} filtered={filtered} actions={actions} />
             <Sheet className="al-list">
               <Tabs label="처리 상태" value={c.status} options={tabs} onPick={(v) => narrow({ status: v === 'open' ? null : v })} />
               <FilterBar f={f} c={c} total={d.total} />
@@ -125,7 +138,7 @@ export function List() {
               {pick && !phone && whole && pageAll && picks.size < d.total && <p className="al-all">이 쪽의 {int(d.rows.length)}건을 골랐습니다. <button type="button" onClick={() => all(whole)}>조건에 맞는 {int(whole.length)}건 모두 고르기</button></p>}
               <Table<AlertItem> label="알림 목록" rows={d.rows} rowKey={(a) => a.alert_id} cols={cols} onRow={(a) => openOne(a.alert_id)} active={trail.get()?.last ?? null}
                 {...(pick ? { picked: new Set(picks.keys()), onPick: (s: Set<string>) => onPick(s, d.rows), pickLabel: (a: AlertItem) => a.title } : {})}
-                empty={<Empty title={filtered ? '조건에 맞는 알림이 없습니다' : c.status === 'open' ? '확인할 알림을 모두 처리했습니다' : '이 상태의 알림이 없습니다'} action={filtered ? <Btn onClick={clearAll}>조건 모두 지우기</Btn> : c.status !== 'all' ? <Btn onClick={() => narrow({ status: 'all' })}>종결한 알림까지 보기</Btn> : undefined} />} />
+                empty={<Empty title={filtered ? '조건에 맞는 알림이 없습니다' : never ? '점검에서 찾은 알림이 아직 없습니다' : c.status === 'open' ? '확인할 알림을 모두 처리했습니다' : '이 상태의 알림이 없습니다'} action={filtered ? <Btn onClick={clearAll}>조건 모두 지우기</Btn> : never ? undefined : c.status !== 'all' ? <Btn onClick={() => narrow({ status: 'all' })}>종결한 알림까지 보기</Btn> : undefined} />} />
               <Pager page={d.page} size={d.size} total={d.total} onPage={(p) => { patchQuery({ page: p === 1 ? null : p }); window.scrollTo(0, 0); }} />
               {picks.size > 0 && <BulkBar picks={picks} clear={() => { setPicks(new Map()); setPicking(false); }} />}
             </Sheet>

@@ -1,4 +1,5 @@
 // 공통 계정과목과 직무분리 규칙, 주의 명단
+import { BASE_SOD } from '../../services/setup.ts';
 import type { Rec } from './world.ts';
 
 export const AC = {
@@ -19,10 +20,7 @@ const typeOf = (code: string): string => {
 };
 export const ACCOUNT_ROWS: Rec[] = Object.entries(AC).map(([account_name, account_code]) => ({ account_code, account_name, account_type: typeOf(account_code) }));
 
-export const SOD_ROWS: Rec[] = [
-  ['SOD-01', '거래처등록', '지급실행', '거래처를 만들어 스스로 돈을 보낼 수 있습니다.'], ['SOD-02', '발주작성', '발주승인', '발주를 내고 직접 승인할 수 있습니다.'], ['SOD-03', '송장입력', '지급실행', '없는 송장을 넣고 지급까지 끝낼 수 있습니다.'],
-  ['SOD-04', '전표작성', '전표승인', '장부를 고치고 직접 승인할 수 있습니다.'], ['SOD-05', '급여마스터', '급여지급', '직원 정보를 바꿔 급여를 빼돌릴 수 있습니다.'], ['SOD-06', '발주작성', '재고조정', '받지 않은 물건을 재고 조정으로 감출 수 있습니다.'],
-].map(([rule_id, role_a, role_b, risk_desc]) => ({ rule_id, role_a, role_b, risk_desc }));
+export const SOD_ROWS: Rec[] = BASE_SOD.map(([rule_id, role_a, role_b, risk_desc]) => ({ rule_id, role_a, role_b, risk_desc }));
 
 /** 독일 법인의 이야기(S19)가 이 이름을 쓴다 */
 export const WATCHED_NAME = 'Vostrikon Chemiehandel GmbH';

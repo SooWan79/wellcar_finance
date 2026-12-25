@@ -1,5 +1,6 @@
 // 법인 화면이 쓰는 목록과 계산
 import type { EntityNode, EntityRow, UserRow } from '../../../core/api/contract.ts';
+import { holidaysFirmTo } from '../../../core/calendar/holidays.ts';
 import { INDUSTRIES } from '../../../core/library/axes.ts';
 import { int, josa } from '../../../core/format.ts';
 import type { IndustryCode } from '../../../core/types.ts';
@@ -25,12 +26,23 @@ export const COUNTRIES: { code: string; name: string; currency: string; zones: s
   { code: 'CA', name: '캐나다', currency: 'CAD', zones: ['America/Toronto', 'America/Vancouver'] }, { code: 'AU', name: '호주', currency: 'AUD', zones: ['Australia/Sydney', 'Australia/Perth'] },
 ];
 
-const names = (list: EntityRow[]): string => (list.length > 2 ? `${list.slice(0, 2).map((e) => e.short_name).join(', ')} 외 ${list.length - 2}곳` : list.map((e) => e.short_name).join('과 '));
+/** 먼저 준비하기를 권할 법인. 지주회사는 점검할 거래가 적어 사업을 하는 법인을 앞에 둔다 */
+export const pickFirst = <T extends { industry: string }>(list: T[]): T | undefined => list.find((e) => e.industry !== 'HOLD') ?? list[0];
+
+/** 휴일 거래를 무엇으로 가리는지. to는 휴일이 들어 있는 마지막 해 */
+export function holidayText(name: string, country: string, to: number | null): string {
+  if (!to) return `${name} 휴일 자료가 없어 주말만 가립니다. 데이터 연결에서 휴일 표를 올리면 공휴일도 함께 가립니다.`;
+  const firm = holidaysFirmTo(country);
+  return `${to}년까지의 ${name} 공휴일과 주말로 휴일 거래를 가립니다.${firm && firm < to ? ` ${firm + 1}년부터는 그 나라 정부가 날짜를 다 알리기 전이라 빠진 날이 있을 수 있습니다.` : ''}`;
+}
+
+const names = (list: EntityRow[]): string => (list.length > 2 ? `${list.slice(0, 2).map((e) => e.short_name).join(', ')} 외 ${list.length - 2}곳` : list.map((e, i) => (i < list.length - 1 ? josa(e.short_name, '과', '와') : e.short_name)).join(' '));
 /** 화면 맨 위 문장. 점검하지 않는 법인이 있으면 그것부터 말한다 */
 export function headline(list: EntityRow[]): string {
   const [ready, stopped] = [list.filter((e) => e.status === '준비'), list.filter((e) => e.status === '중단')];
   const on = list.length - ready.length - stopped.length;
   if (list.length === 1) return ready.length ? `${josa(list[0].entity_name, '은', '는')} 점검을 준비하고 있습니다` : stopped.length ? `${josa(list[0].entity_name, '은', '는')} 점검을 중단한 상태입니다` : `${josa(list[0].entity_name, '을', '를')} 날마다 점검하고 있습니다`;
+  if (ready.length === list.length) return `법인 ${int(list.length)}곳이 모두 점검을 준비하고 있습니다`;
   if (on === list.length) return `법인 ${int(on)}곳을 모두 날마다 점검하고 있습니다`;
   const rest = [ready.length && `${josa(names(ready), '은', '는')} 준비 중`, stopped.length && `${josa(names(stopped), '은', '는')} 중단한 상태`].filter(Boolean).join('이고, ');
   return `법인 ${int(list.length)}곳 가운데 ${int(on)}곳을 점검하고 있고, ${rest}입니다`;

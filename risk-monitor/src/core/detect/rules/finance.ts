@@ -5,9 +5,9 @@ import type { Rule, RuleRow } from './types.ts';
 const memo = (r: RuleRow): string => (r.description ? `적요는 "${r.description}"입니다.` : '적요가 비어 있습니다.');
 const accounts = (r: RuleRow): string => `${r.debit_name ?? '-'} / ${r.credit_name ?? '-'}`;
 
-/** 업무 시간이 아닌 까닭. holiday_name, weekday(0 일요일~6 토요일), is_night 열을 읽는다. 예: '토요일 심야' */
+/** 업무 시간이 아닌 까닭. holiday_name, weekday(0 일요일~6 토요일), is_holiday, is_night 열을 읽는다. 예: '토요일 심야' */
 export function offHours(r: RuleRow): string {
-  const day = r.holiday_name ? `공휴일(${r.holiday_name})` : r.weekday === '0' ? '일요일' : r.weekday === '6' ? '토요일' : '';
+  const day = r.holiday_name ? `공휴일(${r.holiday_name})` : r.weekday === '0' ? '일요일' : r.weekday === '6' ? '토요일' : r.is_holiday ? '공휴일' : '';
   return [day, r.is_night ? '심야' : ''].filter(Boolean).join(' ');
 }
 
@@ -27,7 +27,7 @@ WITH manual AS (
   FROM manual m
 )
 SELECT t.entity_code, 'journal_entries' AS ref_type, t.je_no AS ref_id, t.entry_date AS event_date,
-       t.je_no, t.entry_at, t.posting_date, t.amount_krw, t.description, t.weekday, t.is_night, h.holiday_name,
+       t.je_no, t.entry_at, t.posting_date, t.amount_krw, t.description, t.weekday, t.is_night, h.holiday_date IS NOT NULL AS is_holiday, h.holiday_name,
        coalesce(e.emp_name, t.created_by) AS creator, d.account_name AS debit_name, c.account_name AS credit_name
 FROM timed t
 JOIN entities n ON n.entity_code = t.entity_code

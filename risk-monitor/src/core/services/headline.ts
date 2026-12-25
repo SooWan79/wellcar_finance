@@ -197,11 +197,12 @@ export function headlineFor(ctx: AppContext, a: AlertItem): Headline {
 /** 열린 알림이 없을 때. mark는 비어 있다 */
 export function quietHeadline(ctx: AppContext, o: { codes: string[]; running: boolean; indicators: number; detectors: number }): Headline {
   const quiet = (before: string, sub: string): Headline => ({ alertId: null, before, mark: '', after: '', sub, action: '지난 알림 보기' });
+  if (!o.codes.length) return quiet('회사를 먼저 등록해 주세요.', '법인을 등록하고 점검할 리스크와 자료를 정하면 운영을 시작할 수 있습니다.');
   if (!o.running) return quiet('지금은 점검하지 않는 법인입니다.', '법인 상태를 운영으로 바꾸면 리스크 Pool에 담은 지표로 점검을 시작합니다.');
   if (!o.indicators && !o.detectors) return quiet('켜 둔 지표가 없습니다.', '리스크 Pool에 리스크를 담으면 연결된 지표로 점검을 시작합니다.');
   const run = ctx.sys.get<{ at: string }>(`SELECT finished_at AS at FROM detect_runs r WHERE status = '완료'
     AND EXISTS (SELECT 1 FROM json_each(r.scope) s WHERE s.value = '*' OR s.value IN (SELECT value FROM json_each(:codes))) ORDER BY started_at DESC, rowid DESC LIMIT 1`, { codes: JSON.stringify(o.codes) });
-  if (!run?.at) return quiet('아직 점검한 기록이 없습니다.', '탐지를 한 번 실행하면 확인할 알림을 여기에 보여 드립니다.');
+  if (!run?.at) return quiet('아직 점검한 기록이 없습니다.', '탐지 엔진에서 점검을 한 번 실행하면 확인할 알림을 여기에 보여 드립니다.');
   const today = ctx.today();
   const when = run.at.startsWith(today) ? `오늘 ${run.at.slice(11, 16)}` : dateTimeKo(run.at, today);
   const what = [o.indicators ? `지표 ${o.indicators}개` : '', o.detectors ? `AI 탐지기 ${o.detectors}개` : ''].filter(Boolean).join('와 ');

@@ -64,7 +64,7 @@ WITH outgoing AS (
   FROM outgoing o
 )
 SELECT t.entity_code, 'bank_transactions' AS ref_type, t.txn_id AS ref_id, t.txn_date AS event_date,
-       t.txn_at, t.amount_krw, t.counterparty_name, t.bank_name, t.memo, t.weekday, t.is_night, h.holiday_name,
+       t.txn_at, t.amount_krw, t.counterparty_name, t.bank_name, t.memo, t.weekday, t.is_night, h.holiday_date IS NOT NULL AS is_holiday, h.holiday_name,
        coalesce(i.emp_name, t.initiated_by) AS initiator, coalesce(a.emp_name, t.approved_by) AS approver
 FROM timed t
 JOIN entities n ON n.entity_code = t.entity_code

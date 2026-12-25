@@ -8,7 +8,7 @@ import { go, href, patchQuery, useRoute } from '../../lib/router.ts';
 import { useSession } from '../../lib/session.tsx';
 import { refreshAll, toast, useAction } from '../../lib/store.ts';
 import { entityOptions } from '../../shell/scope.tsx';
-import { Btn, Field, Icon, Input, Notice, PageHead, Select, Sheet, Tag, cx } from '../../ui/index.ts';
+import { Btn, Empty, Field, Icon, Input, LinkBtn, Notice, PageHead, Select, Sheet, Tag, cx } from '../../ui/index.ts';
 import { emptyTest } from './data.ts';
 import { ConnFields, ScheduleField, TestResult, firstDraft, missingOf, useTest } from './fields.tsx';
 import type { ConnDraft } from './fields.tsx';
@@ -86,11 +86,19 @@ function Setup({ kind, entity }: { kind: ConnectorKindMeta; entity: string }) {
 }
 
 export function Wizard() {
-  const { session, scope } = useSession();
+  const { session, scope, can } = useSession();
   const { q } = useRoute();
   const wanted = q.get('entity') ?? scope;
   const entity = session.entities.find((e) => e.entity_code === wanted)?.entity_code ?? session.entities[0]?.entity_code ?? '';
   const kind = KIND[q.get('kind') as ConnectorKind] as ConnectorKindMeta | undefined;
+  if (!entity) {
+    return (
+      <>
+        <PageHead title="법인을 먼저 등록해 주세요" back={{ href: href('connect'), label: '데이터 연결' }} />
+        <Sheet><Empty icon="plug" title="자료를 받을 법인이 없습니다" action={can('entity.edit') && <LinkBtn kind="primary" icon="plus" href={href('entities', { new: 1 })}>법인 등록하기</LinkBtn>}>받은 자료는 법인마다 나누어 담습니다. 법인을 하나 등록하면 바로 연결할 수 있습니다.</Empty></Sheet>
+      </>
+    );
+  }
   return (
     <>
       <PageHead title={kind ? (kind.kind === 'file' ? '파일을 올려 주세요' : `${kind.label} 접속 정보를 적어 주세요`) : '어디에서 자료를 받을까요?'} back={kind ? { href: href('connect', { new: 1, entity }), label: '종류 다시 고르기' } : { href: href('connect'), label: '데이터 연결' }} />

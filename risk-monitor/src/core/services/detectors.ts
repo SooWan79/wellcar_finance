@@ -1,11 +1,13 @@
 // AI 탐지기의 상태와 설정, 탐지 실행
 import type { AppContext } from '../context.ts';
 import { badRequest, conflict, notFound } from '../context.ts';
-import type { DetectorCard, EntityNode, RunEvent } from '../api/contract.ts';
+import type { DetectorCard, EntityNode, RunEvent, RunSummary } from '../api/contract.ts';
 import type { DetectorMeta, User } from '../types.ts';
 import { can } from '../auth/permissions.ts';
 import { DETECTOR, DETECTORS } from '../detect/catalog.ts';
 import { DetectConfig } from '../detect/config.ts';
+import { int, josa } from '../format.ts';
+import { entityTree } from '../scope.ts';
 import { addDays } from '../time.ts';
 import { getSetting } from '../sys/schema.ts';
 import { inheritedSetting, listIndicators, saveSetting, seesAll } from './indicators.ts';
@@ -89,10 +91,26 @@ export function runningSince(ctx: AppContext): string | null {
   return ctx.sys.get<{ at: string }>("SELECT max(started_at) AS at FROM detect_runs WHERE status = '실행중' AND started_at >= :limit", { limit })?.at ?? null;
 }
 
+/** 고른 범위에 점검할 법인이 하나도 없는 까닭과 할 일 */
+function idleText(nodes: EntityNode[]): string {
+  if (!nodes.length) return '점검할 법인이 없습니다. 법인 관리에서 회사를 먼저 등록해 주세요.';
+  const [ready, stopped] = [nodes.filter((e) => e.status === '준비'), nodes.filter((e) => e.status === '중단')];
+  const who = (list: EntityNode[]): string => (list.length > 2 ? `${list[0].short_name} 등 ${int(list.length)}곳` : list.map((e) => e.short_name).join(', '));
+  return ready.length ? `점검할 법인이 없습니다. ${josa(who(ready), '은', '는')} 아직 준비 중입니다. 법인 관리에서 법인을 골라 '운영 시작'을 눌러 주세요.`
+    : `점검할 법인이 없습니다. ${josa(who(stopped), '은', '는')} 점검을 중단한 상태입니다. 법인 관리에서 상태를 운영으로 바꿔 주세요.`;
+}
+
+/** 운영 중인 법인이 하나도 없으면 돌리지 않고 이 결과를 돌려준다. 0곳을 돌고도 점검했다는 기록이 남으면 자료에 문제가 없는 줄 안다 */
+export function nothingToRun(ctx: Pick<AppContext, 'mart' | 'now'>, o: { trigger: string; codes?: string[] }): RunSummary | null {
+  if (entityTree(ctx.mart).some((e) => e.status === '운영' && (!o.codes || o.codes.includes(e.entity_code)))) return null;
+  const at = ctx.now();
+  return { id: '', started_at: at, finished_at: at, trigger: o.trigger, by_name: null, status: '완료', error: null, indicators: 0, detectors: 0, created: 0, reopened: 0, resolved: 0, open: 0, ms: 0 };
+}
+
 /** 겹쳐 돌리지 않게 확인하고 자리를 잡는다. 돌려준 함수를 부르면 탐지가 시작된다 */
 export function reserveRun(ctx: AppContext, tree: EntityNode[], user: User, codes: string[], only?: string[]): (onEvent: (e: RunEvent) => void) => Promise<void> {
   const live = tree.filter((e) => e.status === '운영' && codes.includes(e.entity_code)).map((e) => e.entity_code);
-  if (!live.length) throw badRequest('운영 중인 법인을 하나 이상 골라 주세요.');
+  if (!live.length) throw badRequest(idleText(tree.filter((e) => codes.includes(e.entity_code))));
   const known = new Set([...DETECTORS.map((d) => d.id), ...(only?.length ? listIndicators(ctx, tree, user, codes).map((i) => i.id) : [])]);
   if (only?.some((id) => !known.has(id))) throw notFound('찾는 지표가 없습니다.');
   const since = runningSince(ctx);

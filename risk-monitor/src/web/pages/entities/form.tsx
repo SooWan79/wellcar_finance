@@ -1,6 +1,7 @@
 // 법인 추가와 고치기. 국내인지 해외인지는 나라에서 정해지므로 따로 묻지 않는다.
 import { useState } from 'react';
 import type { EntityRow, UserRow } from '../../../core/api/contract.ts';
+import { holidaysTo } from '../../../core/calendar/holidays.ts';
 import { INDUSTRIES } from '../../../core/library/axes.ts';
 import { won } from '../../../core/format.ts';
 import type { Entity } from '../../../core/types.ts';
@@ -9,7 +10,7 @@ import { useSession } from '../../lib/session.tsx';
 import { messageOf, refreshAll, toast, useApi } from '../../lib/store.ts';
 import { entityOptions } from '../../shell/scope.tsx';
 import { Btn, Dialog, Field, Input, Notice, NumberInput, Select } from '../../ui/index.ts';
-import { COUNTRIES, moved, movedText } from './data.ts';
+import { COUNTRIES, holidayText, moved, movedText } from './data.ts';
 
 type Draft = Omit<Entity, 'ownership_pct' | 'approval_limit_krw' | 'materiality_krw'> & { ownership_pct: number | null; approval_limit_krw: number | null; materiality_krw: number | null };
 const EMPTY: Draft = { entity_code: '', entity_name: '', short_name: '', entity_type: 'DOMESTIC', parent_code: null, country: 'KR', country_name: '대한민국', currency: 'KRW', industry: 'MFG', erp_system: '', ownership_pct: 100, timezone: 'Asia/Seoul', approval_limit_krw: 50_000_000, materiality_krw: 100_000_000, status: '준비' };
@@ -45,14 +46,14 @@ export function EntityForm({ open, e, tree, parent, onClose, onSaved }: { open: 
     try {
       const body = { ...d, entity_name: d.entity_name.trim(), short_name: d.short_name.trim() || d.entity_name.trim(), erp_system: d.erp_system?.trim() || null };
       const r = e ? await api.put<EntityRow>(`/api/entities/${e.entity_code}`, body) : await api.post<EntityRow>('/api/entities', body);
-      toast(r.access ? `저장했습니다. ${movedText(r.access.gained.map((u) => u.name), r.access.lost.map((u) => u.name), true)}` : e ? '법인 정보를 저장했습니다.' : '새 법인을 등록했습니다. 이제 자료를 연결해 주세요.');
+      toast(r.access ? `저장했습니다. ${movedText(r.access.gained.map((u) => u.name), r.access.lost.map((u) => u.name), true)}` : e ? '법인 정보를 저장했습니다.' : '새 법인을 등록했습니다. 남은 순서를 마치고 운영을 시작하면 점검합니다.');
       refreshAll();
       onSaved(r);
     } catch (x) { setFail(messageOf(x)); } finally { setBusy(false); }
   };
 
   return (
-    <Dialog side open={open} onClose={onClose} busy={busy} title={e ? `${e.short_name} 정보 고치기` : root ? '최상위 회사 등록' : '법인 추가'} sub={e ? undefined : '등록한 뒤 자료를 연결하고 리스크를 담으면 점검을 시작할 수 있습니다.'}
+    <Dialog side open={open} onClose={onClose} busy={busy} title={e ? `${e.short_name} 정보 고치기` : root ? '최상위 회사 등록' : '법인 추가'} sub={e ? undefined : '등록한 뒤 리스크를 담고 자료를 연결하고 운영을 시작하면 점검합니다.'}
       foot={<><Btn onClick={onClose} disabled={busy}>그만두기</Btn><Btn kind="primary" busy={busy} onClick={() => void save()}>{e ? '저장' : '법인 등록'}</Btn></>}>
       <form className="en-form" onSubmit={(x) => { x.preventDefault(); void save(); }}>
         <Field label="법인 이름" className="en-full" error={missing(d.entity_name.trim(), '법인 이름을 적어 주세요.')}><Input value={d.entity_name} maxLength={60} onChange={(x) => set({ entity_name: x.target.value })} /></Field>
@@ -60,7 +61,7 @@ export function EntityForm({ open, e, tree, parent, onClose, onSaved }: { open: 
         <Field label="법인 코드" hint={e ? '자료가 이 코드로 이어져 있어 바꿀 수 없습니다.' : '예: VN15. 등록한 뒤에는 바꿀 수 없습니다.'} error={codeBad || null}><Input value={d.entity_code} disabled={!!e} maxLength={10} onChange={(x) => set({ entity_code: x.target.value.toUpperCase().trim() })} /></Field>
         {!root && <Field label="상위 법인" className="en-full"><Select value={d.parent_code ?? ''} onPick={(v) => set({ parent_code: v })} options={entityOptions(parents)} /></Field>}
         {newParent && <div className="en-full"><Notice tone={who?.lost.length ? 'warn' : 'info'}>{who ? movedText(who.gained, who.lost, false) : '상위 법인을 옮기면 볼 수 있는 사람이 달라질 수 있습니다. 저장하면 누가 달라졌는지 알려 드립니다.'}</Notice></div>}
-        <Field label="나라" hint={`${country?.name ?? d.country_name}의 공휴일로 휴일 거래를 가립니다.`}><Select value={d.country} onPick={pickCountry} options={[...(country ? [] : [{ value: d.country, label: d.country_name }]), ...COUNTRIES.map((c) => ({ value: c.code, label: c.name }))]} /></Field>
+        <Field label="나라" hint={holidayText(country?.name ?? d.country_name, d.country, e?.country === d.country ? e.holiday_year : holidaysTo(d.country))}><Select value={d.country} onPick={pickCountry} options={[...(country ? [] : [{ value: d.country, label: d.country_name }]), ...COUNTRIES.map((c) => ({ value: c.code, label: c.name }))]} /></Field>
         <Field label="업종" hint="리스크 추천에 씁니다."><Select value={d.industry} onPick={(v) => set({ industry: v as Entity['industry'] })} options={INDUSTRIES.map((i) => ({ value: i.code, label: i.short }))} /></Field>
         <Field label="통화"><Input value={d.currency} maxLength={3} onChange={(x) => set({ currency: x.target.value.toUpperCase().trim() })} /></Field>
         <Field label="시간대">{zones.length > 1 ? <Select value={d.timezone} onPick={(v) => set({ timezone: v })} options={zones.map((z) => ({ value: z, label: z }))} /> : <Input value={d.timezone} onChange={(x) => set({ timezone: x.target.value })} />}</Field>

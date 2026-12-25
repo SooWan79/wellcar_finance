@@ -51,6 +51,17 @@ test('O2C-01 받지 못한 매출이 한도를 넘은 고객만, 넘은 매출�
   assert.deepEqual(refs(f, 'O2C-01', {}, ['KR30']), []);
 });
 
+test('뜻을 모르는 채권 상태는 미수로 단정하지 않는다: O2C-01, O2C-02, O2C-08', () => {
+  const f = setup();
+  f.add('customers', { customer_id: 'C1', customer_name: '한빛총판', credit_limit_krw: 1, created_date: '2026-06-20' });
+  const old = (id: string, status: string | null) => ar(id, 'C1', '2026-07-01', 200_000_000, { status });
+  f.add('ar_invoices', old('PAID', '입금완료'), old('CLOSED', 'CLR'));
+  for (const id of ['O2C-01', 'O2C-02', 'O2C-08']) assert.deepEqual(refs(f, id), [], id);
+  f.add('ar_invoices', old('BLANK', null));
+  assert.deepEqual(refs(f, 'O2C-02'), ['BLANK']);
+  assert.equal(run(f, 'O2C-08')[0].hit.amount, 200_000_000);
+});
+
 test('O2C-02 기일이 90일 넘게 지난 큰 미수금', () => {
   const f = setup();
   f.add('customers', { customer_id: 'C1', customer_name: '대성상사' });

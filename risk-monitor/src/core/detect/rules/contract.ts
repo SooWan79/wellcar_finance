@@ -142,7 +142,7 @@ SELECT s.entity_code, 'ap_invoices' AS ref_type, s.invoice_id AS ref_id, date(s.
        days_between(s.received_date, coalesce(s.settled_date, :today)) AS elapsed_days, coalesce(v.vendor_name, s.vendor_id) AS vendor_name
 FROM settled s
 JOIN vendors v ON v.entity_code = s.entity_code AND v.vendor_id = s.vendor_id
-WHERE (s.settled_date >= date(:today, '-90 days') OR (s.settled_date IS NULL AND coalesce(s.status, '') <> '지급완료'))  -- 늦게라도 다 준 건은 석 달까지만 보여 준다
+WHERE (s.settled_date >= date(:today, '-90 days') OR (s.settled_date IS NULL AND coalesce(s.status, '') IN ('', '미지급', '보류')))  -- 늦게라도 다 준 건은 석 달까지만 보여 준다
   AND days_between(s.received_date, coalesce(s.settled_date, :today)) > :days`,
     hit: (r, p) => {
       const over = r.elapsed_days - (p.days as number);

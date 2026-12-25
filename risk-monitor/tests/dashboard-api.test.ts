@@ -217,3 +217,11 @@ test('자료도 점검 기록도 없는 시스템', async () => {
   a.sys.run("INSERT INTO pool_items (entity_code, risk_id, status) VALUES ('KR10', 'R-P2P-01', '적용')");
   assert.equal((await a.call<Dashboard>('admin', 'GET', '/api/dashboard')).json.headline.before, '아직 점검한 기록이 없습니다.');
 });
+
+test('법인이 하나도 없으면 점검하지 않는 법인이라 하지 않고 등록부터 권한다', async () => {
+  const a = testApp();
+  a.mart.run('DELETE FROM entities');
+  const h = (await a.call<Dashboard>('admin', 'GET', '/api/dashboard')).json.headline;
+  assert.equal(h.before, '회사를 먼저 등록해 주세요.');
+  assert.match(h.sub, /운영을 시작할 수 있습니다/);
+});

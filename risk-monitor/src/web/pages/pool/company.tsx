@@ -17,12 +17,15 @@ import { CopyDialog } from './copy.tsx';
 import { ExcelDialog } from './excel.tsx';
 import { ItemPanel } from './item.tsx';
 import { RiskMap } from './map.tsx';
+import { StartButton } from '../entities/start.tsx';
 import { Ready, ReadyNotice, lacking } from './ready.tsx';
 import { Recommend } from './recommend.tsx';
 import { ScoreTag, Stopped, processName, running, usePanel } from './shared.tsx';
 
 const WAY: Record<PoolItem['coverage'], string> = { auto: '지표로 점검', partial: '일부만 점검', manual: '사람이 평가' };
 type Add = 'recommend' | 'copy' | 'excel';
+/** 자료가 하나라도 들어온 준비 법인. 일부가 빠졌어도 들어온 만큼은 점검할 수 있다 */
+const canStart = (v: PoolView): boolean => v.entity.status === '준비' && v.summary.total > 0 && lacking(v).length < v.readiness.length;
 
 function Lead({ v, alone, add }: { v: PoolView; alone: boolean; add: (a: Add) => void }) {
   const { entity: e, summary: s, items } = v;
@@ -39,7 +42,7 @@ function Lead({ v, alone, add }: { v: PoolView; alone: boolean; add: (a: Add) =>
   return (
     <PageHead back={alone ? undefined : { href: href('pool'), label: '회사별 Pool' }} title={title} sub={sub} actions={<>
       {items.length > 0 && <Btn icon="download" busy={busy} onClick={() => void excel()}>엑셀로 받기</Btn>}
-      {v.canEdit && s.total > 0 && <Menu button="리스크 더하기" kind="primary" items={[
+      {v.canEdit && s.total > 0 && <Menu button="리스크 더하기" kind={canStart(v) ? 'plain' : 'primary'} items={[
         { label: '추천에서 고르기', sub: '업종과 나라에 맞춰 골라 줍니다', icon: 'check', run: () => add('recommend') },
         { label: '라이브러리에서 고르기', sub: '전체 목록에서 직접 찾습니다', icon: 'books', href: href('library', { to: e.entity_code, is: 'new', industry: e.industry }) },
         { label: '다른 회사 Pool에서 가져오기', sub: '점수와 메모까지 옮깁니다', icon: 'copy', run: () => add('copy') },
@@ -141,6 +144,7 @@ export function Company({ code, alone }: { code: string; alone: boolean }) {
   const q = useApi<PoolView>(`/api/pool/${encodeURIComponent(code)}`);
   const route = useRoute();
   const phone = usePhone();
+  const { can } = useSession();
   const f = useMemo(() => readFilter(route.q), [route.q]);
   const panel = usePanel();
   const adding = usePanel('add');
@@ -156,7 +160,7 @@ export function Company({ code, alone }: { code: string; alone: boolean }) {
         <>
           <Lead v={v} alone={alone} add={adding.open} />
           <div className="stack">
-            {v.entity.status === '준비' && filled && !lacking(v).length && <Notice action={<a href={href('entities', {}, code)}>법인 관리로 가기</a>}>아직 준비 중인 법인이라 지표가 돌지 않습니다. 법인 관리에서 운영으로 바꾸면 점검을 시작합니다.</Notice>}
+            {canStart(v) && <Notice action={can('entity.edit') ? <StartButton e={v.entity} /> : <a href={href('entities', {}, code)}>법인 관리에서 보기</a>}>리스크와 자료를 갖췄지만 아직 준비 중인 법인이라 점검하지 않습니다. 운영을 시작하면 점검합니다.</Notice>}
             <ReadyNotice v={v} />
             {filled ? (
               <>

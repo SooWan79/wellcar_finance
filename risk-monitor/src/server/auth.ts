@@ -133,7 +133,7 @@ export function serverAuth(ctx: AppContext, opts: { trustProxy: boolean; setupCo
         const hash = await ctx.hashPassword(b.password);
         sys.tx(() => {
           if (Number(sys.get<{ n: number }>('SELECT count(*) AS n FROM users')?.n)) throw new ApiError(409, '이미 설정을 마쳤습니다. 로그인해 주세요.', 'conflict');
-          sys.run("INSERT INTO users (id, login, name, role, scope, pass_hash, created_at) VALUES (:id, :login, :name, 'admin', '[\"*\"]', :hash, :at)", { id, login: b.login, name: b.name, hash, at: ctx.now() });
+          sys.run("INSERT INTO users (id, login, name, role, scope, pass_hash, created_at, last_login_at) VALUES (:id, :login, :name, 'admin', '[\"*\"]', :hash, :at, :at)", { id, login: b.login, name: b.name, hash, at: ctx.now() });
           if (b.groupName) setSetting(sys, 'groupName', b.groupName);
         });
         start(c, id);

@@ -1,12 +1,12 @@
 // 법인 관리. 어느 법인을 점검하고 있는지 나무 모양 표로 보이고, 고른 법인은 옆 창에서 다룬다.
 import type { EntityRow } from '../../../core/api/contract.ts';
-import { dateTimeKo, dec, int } from '../../../core/format.ts';
+import { dateTimeKo, dec, int, josa } from '../../../core/format.ts';
 import { go, href, patchQuery, useRoute } from '../../lib/router.ts';
 import { useSession } from '../../lib/session.tsx';
 import { useApi, usePhone } from '../../lib/store.ts';
 import { Btn, Dialog, Empty, Health, Icon, LevelTag, Load, PageHead, Sheet, Table, Tag } from '../../ui/index.ts';
 import type { Col } from '../../ui/index.ts';
-import { INDUSTRY_SHORT, headline, unfolded } from './data.ts';
+import { INDUSTRY_SHORT, headline, pickFirst, unfolded } from './data.ts';
 import { EntityForm } from './form.tsx';
 import { EntityPanel } from './panel.tsx';
 import './entities.css';
@@ -55,11 +55,13 @@ export default function Entities() {
       const parents = all.filter((e) => all.some((x) => x.parent_code === e.entity_code));
       const folded = (params.get('fold') ?? '').split(',').filter(Boolean).length;
       const branch = rows.length > 4 ? parents.filter((e) => e.depth > 0 && rows.includes(e)) : [];
-      const ready = rows.find((e) => e.status === '준비');
+      const waiting = rows.filter((e) => e.status === '준비');
+      const full = waiting.find((e) => e.risks > 0 && e.rows > 0);
+      const ready = full ?? pickFirst(waiting);
       if (!all.length) return <Sheet><Empty icon="tree" title="등록한 법인이 없습니다" action={edit && <Btn kind="primary" icon="plus" onClick={() => go('entities', { new: 1 })}>최상위 회사 등록</Btn>}>지주회사나 본사부터 등록하고 그 아래에 계열사를 더해 주세요.</Empty>{params.get('new') && <EntityForm open tree={[]} onClose={back} onSaved={() => back()} />}</Sheet>;
       return (
         <>
-          <PageHead title={headline(rows)} sub={ready && rows.length > 1 ? <>남은 준비를 마치면 점검을 시작할 수 있습니다. <a href={href('entities', Object.fromEntries(params), ready.entity_code)}>{ready.short_name} 준비하기</a></> : undefined} actions={<>{branch.length > 0 && <Btn onClick={() => patchQuery({ fold: folded ? null : branch.map((e) => e.entity_code).join(',') })}>{folded ? '모두 펴기' : '하위 법인 접기'}</Btn>}{edit && <Btn kind="primary" icon="plus" onClick={() => go('entities', { ...Object.fromEntries(params), new: 1 })}>법인 추가</Btn>}</>} />
+          <PageHead title={headline(rows)} sub={full ? <>{josa(full.short_name, '은', '는')} 리스크와 자료를 모두 갖췄습니다. 운영을 시작해야 점검합니다. <a href={href('entities', Object.fromEntries(params), full.entity_code)}>운영 시작하러 가기</a></> : ready ? <>남은 준비를 마치면 점검을 시작할 수 있습니다. <a href={href('entities', Object.fromEntries(params), ready.entity_code)}>{ready.short_name} 준비하기</a></> : undefined} actions={<>{branch.length > 0 && <Btn onClick={() => patchQuery({ fold: folded ? null : branch.map((e) => e.entity_code).join(',') })}>{folded ? '모두 펴기' : '하위 법인 접기'}</Btn>}{edit && <Btn kind="primary" icon="plus" onClick={() => go('entities', { ...Object.fromEntries(params), new: 1 })}>법인 추가</Btn>}</>} />
           <Sheet flush className="en-list">
             <Tree rows={rows} active={id} />
           </Sheet>

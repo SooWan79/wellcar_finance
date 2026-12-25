@@ -128,6 +128,7 @@ test('로그인: 설정 코드, 쿠키, 실패 제한, 비밀번호 변경 뒤 �
   assert.match(made.cookie, /HttpOnly/); assert.match(made.cookie, /SameSite=Lax/); assert.match(made.cookie, /Secure/);
   assert.equal((await call('POST', '/api/setup', { code: 'abcd2345', login: 'evil', name: 'x', password: 'long enough 1' })).status, 409);
   const first = made.cookie.split(';')[0];
+  assert.ok(t.sys.get<{ at: string | null }>("SELECT last_login_at AS at FROM users WHERE login = 'boss'")?.at, '설정을 마치며 들어온 것도 로그인이다');
   assert.equal((await call('GET', '/api/session', undefined, first)).json.user.login, 'boss');
   assert.equal(t.sys.get('SELECT 1 FROM sessions WHERE token_hash = :t', { t: first.split('=')[1] }), undefined, '토큰 원문은 저장하지 않는다');
 

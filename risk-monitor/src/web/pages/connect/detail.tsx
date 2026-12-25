@@ -8,6 +8,7 @@ import { go, href, patchQuery, useRoute } from '../../lib/router.ts';
 import { useSession } from '../../lib/session.tsx';
 import { refreshAll, toast, useAction, usePhone } from '../../lib/store.ts';
 import { Btn, Dialog, Kv, LinkBtn, Menu, Notice, PageHead, Sheet, ask } from '../../ui/index.ts';
+import { StartButton } from '../entities/start.tsx';
 import { quoted, scheduleText } from './data.ts';
 import { TestResult, useTest } from './fields.tsx';
 import { History, RunSheet } from './run.tsx';
@@ -61,6 +62,9 @@ export function Detail({ d, reload }: { d: ConnectorDetail; reload: () => void }
   });
   const title = flow || elsewhere ? `${josa(c.name, '이', '가')} 자료를 받고 있습니다` : failed ? `${josa(c.name, '이', '가')} 자료를 받지 못하고 있습니다` : !on.length ? `${c.name}에서 받을 표를 아직 정하지 않았습니다` : !c.last_sync_at ? `${josa(c.name, '은', '는')} 첫 수집을 기다리고 있습니다` : `${c.name}에서 ${dateTimeKo(c.last_sync_at, session.today)}에 자료를 받았습니다`;
   const files = c.kind === 'file' && edit;
+  // 자료가 들어와도 준비 중인 법인은 점검하지 않는다. 모르고 알림을 기다리지 않게 알린다
+  const e = entity(c.entity_code);
+  const waiting = !flow && e?.status === '준비' && !!c.last_sync_at;
   return (
     <>
       <PageHead back={{ href: href('connect'), label: '데이터 연결' }} title={title} sub={`${entity(c.entity_code)?.entity_name ?? c.short_name}, ${c.kind_label}${on.length ? `, 받는 표 ${int(on.length)}개` : ''}`}
@@ -72,6 +76,7 @@ export function Detail({ d, reload }: { d: ConnectorDetail; reload: () => void }
         {error && <Notice tone="bad">{error}</Notice>}
         {!flow && failed && <Notice tone="bad" action={drops.length && sync ? <Btn size="sm" onClick={() => void shrink()}>줄어든 자료로 바꾸기</Btn> : edit && !test.result && !last?.checks.length ? <Btn size="sm" busy={test.busy} onClick={() => void retest()}>접속 시험</Btn> : undefined}><strong>{c.message}</strong> {c.last_sync_at ? `지금 화면들은 ${dateTimeKo(c.last_sync_at, session.today)}에 받은 자료로 점검합니다.` : ''} {sync ? (last?.checks.length ? '점검 결과를 보고 고친 뒤 다시 수집해 주세요.' : '원천이 켜져 있는지 확인하고 다시 수집해 주세요.') : '그룹 리스크관리실에 알려 주세요.'}</Notice>}
         {test.result && <TestResult r={test.result} />}
+        {waiting && <Notice action={<StartButton e={e} size="sm" kind="plain" />}>{josa(e.short_name, '은', '는')} 아직 준비 중이라 받은 자료를 점검하지 않습니다. {can('entity.edit') ? '운영을 시작하면 점검합니다.' : '관리자가 운영을 시작하면 점검합니다.'}</Notice>}
         {flow && <FlowView flow={flow} mappings={d.mappings} />}
         <div className="split">
           <div className="stack">

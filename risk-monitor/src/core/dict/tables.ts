@@ -77,7 +77,7 @@ export const TABLES: TableDef[] = [
   },
   {
     name: 'holidays', label: '휴일', group: 'MASTER', desc: '국가별 공휴일. 주말은 따로 적지 않는다', key: ['country', 'holiday_date'], dateColumn: 'holiday_date',
-    columns: [c('country', '국가코드', 'text', { required: true }), c('holiday_date', '날짜', 'date', { required: true }), c('holiday_name', '휴일 이름')],
+    columns: [c('country', '국가코드', 'text', { required: true }), c('holiday_date', '날짜', 'date', { required: true }), c('holiday_name', '휴일 이름', 'text', { synonyms: ['휴일명', '공휴일명'] })],
   },
   {
     name: 'departments', label: '부서', group: 'MASTER', desc: '법인별 부서', key: ['entity_code', 'dept_code'], titleColumn: 'dept_name',
