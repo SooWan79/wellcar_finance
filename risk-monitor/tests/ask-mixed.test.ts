@@ -176,3 +176,63 @@ test('기준을 넘는 달만 물으면 그런 달만 보여 준다', async () =
 test('나누어 볼 기준으로 쓴 말을 따로 못 보았다고 하지 않는다', async () => {
   assert.doesNotMatch((await ask('로그인 실패가 많은 계정')).turn.answer, /함께 보지 못했습니다/);
 });
+
+// ───── 알림을 거래 상대로 세기 ─────
+/** 알림에 이어진 직원. 카드 알림은 카드를 쓴 사람이고, 나머지는 알림에 이름이 적힌 사람이다 */
+const ALERT_EMP = `(SELECT a.*, coalesce((SELECT t.emp_id FROM card_transactions t WHERE a.ref_type = 'card_transactions' AND t.entity_code = a.entity_code AND t.txn_id = a.ref_id),
+  (SELECT u.emp_id FROM employees u WHERE a.ref_type <> 'card_transactions' AND u.entity_code = a.entity_code AND u.emp_name = a.party)) AS who FROM risk_alerts a WHERE a.event_date ${Y})`;
+test('알림을 거래처, 직원, 가맹점, 부서로도 센다', async () => {
+  await same('알림이 많은 거래처 5곳', ['알림 건수'], `SELECT count(*) FROM risk_alerts a JOIN vendors v ON v.entity_code = a.entity_code AND v.vendor_name = a.party WHERE a.event_date ${Y} GROUP BY a.entity_code, v.vendor_id ORDER BY 1 DESC LIMIT 5`, /거래 상대로 거래처가 적힌 알림만 세었습니다/);
+  await same('알림이 가장 많은 직원', ['알림 건수'], `SELECT count(*) FROM ${ALERT_EMP} WHERE who IS NOT NULL GROUP BY entity_code, who ORDER BY 1 DESC LIMIT 10`, /카드 알림은 카드를 쓴 사람으로/);
+  await same('알림 많은 가맹점', ['알림 건수'], `SELECT count(*) FROM risk_alerts a JOIN card_transactions t ON a.ref_type = 'card_transactions' AND t.entity_code = a.entity_code AND t.txn_id = a.ref_id WHERE a.event_date ${Y} GROUP BY t.merchant_name ORDER BY 1 DESC LIMIT 10`);
+  await same('부서별 알림 건수', ['부서', '법인', '알림 건수'], NAME(`SELECT x.entity_code, d.dept_name, count(*) n FROM ${ALERT_EMP} x JOIN employees u ON u.entity_code = x.entity_code AND u.emp_id = x.who JOIN departments d ON d.entity_code = u.entity_code AND d.dept_code = u.dept_code GROUP BY 1, 2`, 'dept_name, n').replace('e.short_name, dept_name, n', 'dept_name, e.short_name, n'));
+});
+test('사람 이름으로 알림을 찾는다', async () => {
+  const { turn } = await ask('함정담 알림 몇 건');
+  assert.equal(rowsOf(turn, '알림 건수')[0][0], one(`SELECT count(*) FROM ${ALERT_EMP} x JOIN employees u ON u.entity_code = x.entity_code AND u.emp_id = x.who WHERE u.emp_name = '함정담'`));
+});
+test('곳만 말한 알림 순위는 그대로 법인이다', async () => {
+  const { turn } = await ask('알림 많은 3곳');
+  assert.deepEqual(turn.data!.result.columns, ['법인', '알림 건수']);
+});
+test('담당 밖 법인의 사람은 알림으로도 찾아지지 않는다', async () => {
+  const { turn } = await ask('함정담 알림', null, 'kr10');
+  assert.equal(turn.data, null);
+  assert.doesNotMatch(JSON.stringify(turn), /리테일/);
+});
+test('알림 건수와 다른 값을 나란히 물으면 업무 이름으로 읽지 않는다', async () => {
+  for (const q of ['법인별 알림 건수와 매출', '매출과 알림 건수 법인별']) await same(q, ['법인', '알림 건수', '매출'], NAME(`SELECT entity_code, sum(n) n, sum(k) k FROM (SELECT entity_code, 1 AS n, 0 AS k FROM risk_alerts WHERE event_date ${Y} UNION ALL SELECT entity_code, 0, amount_krw FROM ar_invoices WHERE revenue_date ${Y}) GROUP BY 1`, 'n, k'));
+});
+
+// ───── 취소된 발주와 직급 ─────
+test('취소된 발주를 물으면 카드 취소를 세지 않는다', async () => {
+  assert.equal(one("SELECT count(*) FROM purchase_orders WHERE status = '취소'"), 0);
+  for (const q of ['올해 발주한 것 중 취소된 건수', '취소된 발주 내역', '취소된 발주액']) assert.match((await ask(q)).turn.answer, /에는 취소된 발주가 없습니다\./, q);
+  assert.match((await ask('취소된 주문 많은 고객')).turn.answer, /에는 취소된 수주가 없습니다\./);
+  const { turn } = await ask('취소된 발주는 제외하고 발주액');
+  assert.equal(turn.data!.result.rows[0][0], one(`SELECT sum(amount_krw) FROM purchase_orders WHERE po_date ${Y}`));
+  assert.match(turn.answer, /취소된 발주는 처음부터 빼고 봅니다/);
+  assert.equal((await ask('카드 취소 건수')).turn.data!.result.rows[0][0], one(`SELECT count(*) FROM card_transactions WHERE approval_status = '취소' AND date(used_at) ${Y}`));
+});
+test('다른 직급과 나란히 적은 사원은 직급이고, 혼자 쓴 사원은 직원이다', async () => {
+  const people = (where: string): unknown => one(`SELECT count(*) FROM employees WHERE status <> '퇴직' AND ${where}`);
+  for (const [q, n] of [['사원 대리 제외한 직원 수', people("position NOT IN ('사원', '대리')")], ['사원, 대리만 직원 수', people("position IN ('사원', '대리')")], ['사원만 직원 수', people("position = '사원'")], ['사원 수', people('1 = 1')]] as [string, unknown][]) {
+    assert.equal((await ask(q)).turn.data!.result.rows[0][0], n, q);
+  }
+  assert.match((await ask('사원 대리 제외한 직원 수')).turn.answer, /\(사원, 대리 제외\)/);
+});
+test('미수와 부분수금을 함께 빼면 완납된 매출이다', async () => {
+  const { turn } = await ask('미수 부분수금 제외한 매출 건수');
+  assert.equal(turn.data!.result.rows[0][0], one(`SELECT count(*) FROM ar_invoices WHERE status = '완납' AND revenue_date ${Y}`));
+});
+
+// ───── 많이와 자주 ─────
+test('많이 입력한 사람과 자주 쓴 사람은 건수로 견준다', async () => {
+  const top = (text: string): unknown[] => sql(`${text} ORDER BY n DESC LIMIT 1`)[0];
+  for (const [q, cols, text] of [
+    ['전표 많이 입력한 사람', ['직원', '전표 건수'], `SELECT u.emp_name, count(*) n FROM journal_entries j JOIN employees u ON u.entity_code = j.entity_code AND u.emp_id = j.created_by WHERE j.posting_date ${Y} GROUP BY u.entity_code, u.emp_id`],
+    ['카드 자주 쓴 직원', ['직원', '카드 사용 건수'], `SELECT u.emp_name, count(*) n FROM card_transactions t JOIN employees u ON u.entity_code = t.entity_code AND u.emp_id = t.emp_id WHERE t.approval_status <> '취소' AND t.amount_krw > 0 AND date(t.used_at) ${Y} GROUP BY u.entity_code, u.emp_id`],
+    ['발주를 자주 하는 거래처', ['거래처', '발주 건수'], `SELECT v.vendor_name, count(*) n FROM purchase_orders o JOIN vendors v ON v.entity_code = o.entity_code AND v.vendor_id = o.vendor_id WHERE o.status <> '취소' AND o.po_date ${Y} GROUP BY v.entity_code, v.vendor_id`],
+    ['전표를 가장 많이 만든 법인', ['법인', '전표 건수'], `SELECT e.short_name, count(*) n FROM journal_entries j JOIN entities e USING (entity_code) WHERE j.posting_date ${Y} GROUP BY 1`],
+  ] as [string, string[], string][]) assert.deepEqual(rowsOf((await ask(q)).turn, ...cols)[0], top(text), q);
+});

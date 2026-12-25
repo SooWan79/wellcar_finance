@@ -431,9 +431,18 @@ export function parse(question: string, env: ParseEnv, prev: Plan | null = null)
   const trend = t.take(/추이|추세|흐름|변화|변동(?! ?폭)|동향|트렌드|시계열/) !== null;
 
   // ───── 뜻 사전 ─────
+  // '취소된 건은 빼고'는 발주, 수주, 카드에서 늘 하는 일이다
+  const noCancel = t.take(/취소(?:된|한|분)?(?: ?(?:발주|주문|수주|송장|결제|거래|건|거|것))?(?:은|는|을|를)? ?(?:제외(?:하고|한|하면|해서)?|빼고|뺀|말고)(?:는|의)?/);
   const share0 = /비중|비율|구성비|점유율|차지|몇 ?(?:%|퍼센트|프로)/.test(t.s);
+  // '법인별 알림 건수와 매출'의 매출은 알림의 업무가 아니라 나란히 보려는 값이다
+  const beside = new Set<string>();
+  if (alerts) {
+    const all = readWords(new Reading(t.s), (e) => e.kind === 'measure' || e.kind === 'loose');
+    all.forEach((b, i) => { const a = all[i - 1]; if (a && ALERT_BASES.has(MEASURES[a.key].base) !== ALERT_BASES.has(MEASURES[b.key].base) && new RegExp(`^ ?(?:${JOIN}|대비) ?$`).test(t.s.slice(a.end, b.at))) beside.add(ALERT_BASES.has(MEASURES[a.key].base) ? b.key : a.key); });
+  }
   const hits = readWords(t, (e) => {
-    if (e.kind === 'measure' || e.kind === 'loose') return alerts ? ALERT_BASES.has(MEASURES[e.key].base) : !ALERT_BASES.has(MEASURES[e.key].base) || e.kind === 'measure';
+    if (beside.size && e.kind === 'value' && e.value?.dim === 'process') return false;
+    if (e.kind === 'measure' || e.kind === 'loose') return alerts ? ALERT_BASES.has(MEASURES[e.key].base) || beside.has(e.key) : !ALERT_BASES.has(MEASURES[e.key].base) || e.kind === 'measure';
     if (e.kind === 'value') return alerts ? !!e.value?.on.risk_alerts : !e.value?.on.risk_alerts || Object.keys(e.value.on).length > 2;
     if (e.kind === 'cond') return !alerts || !!COND[e.key].on.risk_alerts;
     return true;
@@ -443,7 +452,8 @@ export function parse(question: string, env: ParseEnv, prev: Plan | null = null)
   if (shareWord) t.take(/차지[가-힣]{0,4}|비중[가-힣]{0,2}|비율[가-힣]{0,2}/);
   // '전표 많은 직원 내역'은 줄을 늘어놓는 것이 아니라 직원을 견주는 물음이다
   const list0 = !/(?:내역|이력) ?많은|(?:많은|많이 [가-힣]{1,4}) ?(?:직원|사람|거래처|업체|고객|법인|부서|창고|품목|가맹점|계정)[가-힣]{0,2} ?(?:내역|이력|상세|목록|리스트|명단)/.test(text) && /내역|목록|리스트|명단|어떤 ?건|건들|상세|자세히/.test(t.s) || /이력(?!서| ?많은)/.test(text) || (alerts && !by.length && /(?<![가-힣])새(?:로| )/.test(text));
-  const countWord = t.take(/몇 ?(?:건|번|회|명|곳|개|군데|사람)|건수|횟수|갯수|개수|몇이나/);
+  // '카드를 자주 쓴 직원'은 금액이 아니라 횟수를 견주는 말이다
+  const countWord = t.take(/몇 ?(?:건|번|회|명|곳|개|군데|사람)|건수|횟수|갯수|개수|몇이나/) ?? /(?<![가-힣])(?:자주|잦은|잦게|빈번)/.exec(text);
   const isMoney = /합계|총액|얼마|금액/.test(text);
   const totalWord = /합계|총액|총 ?얼마|얼마|합산|총합|전부 ?얼마|금액은|금액이 ?얼마/.test(t.s);
   // '큰 순으로 10건'은 열 건을 읽을 때 순서까지 함께 읽혔다
@@ -740,7 +750,7 @@ export function parse(question: string, env: ParseEnv, prev: Plan | null = null)
       if (person) { if (!id || ranked || countWord) p.dims.push(person); }
       else if (named2 && !isRecordAsk && top?.unit !== '건') p.dims.push(pickDim(named2, base));
       // '금액 큰 이상거래 10개'의 열 개는 지표가 아니라 거래를 센 말이다
-      else if (unit && !(unit === '개' && /금액|액수/.test(text))) { const d = (cd && UNIT_DIMS[unit].includes(cd) ? cd : UNIT_DIMS[unit].find((k) => base.dims[k])); if (d) p.dims.push(d); }
+      else if (unit && !(unit === '개' && /금액|액수/.test(text))) { const d = (cd && UNIT_DIMS[unit].includes(cd) ? cd : UNIT_DIMS[unit].find((k) => base.dims[k] && !base.dims[k]?.quiet)); if (d) p.dims.push(d); }
     }
     // '가장 많은 비용, 어떤 비용이 늘었어'는 계정을 견주는 물음이다
     if (measures[0] === 'expense' && measures.length === 1 && !p.dims.length && (rankedBy || /어떤|무슨|어느|뭐|무엇/.test(text)) && !(list0 && !delta)) p.dims.push('account');
@@ -793,7 +803,7 @@ export function parse(question: string, env: ParseEnv, prev: Plan | null = null)
     if (approves) return base.dims.approver ? 'approver' : null;
     // '승인자가 누구'처럼 사람을 가리키는 말이 있으면 그 말을 따른다
     if (headNoun.some((h) => h.key.split(',').some((k) => base.dims[k as DimKey] && k !== 'system')) && !/누가/.test(text)) return null;
-    return (['emp', 'assignee'] as DimKey[]).find((k) => base.dims[k]) ?? null;
+    return (['emp', 'assignee'] as DimKey[]).find((k) => base.dims[k] && !base.dims[k]?.quiet) ?? null;
   }
 
   /** 알아들은 말이 모두 계획에 들어갔는지 마지막으로 본다. 답을 바꾸는 말이 빠졌으면 답하지 않는다 */
@@ -801,6 +811,7 @@ export function parse(question: string, env: ParseEnv, prev: Plan | null = null)
     const m = p.measures[0] ? measureOf(p.measures[0], p.base) : undefined;
     const base = baseOf(p, m);
     const groups = p.dims.filter((d) => !isTime(d));
+    if (noCancel) { if (/'취소'/.test(BASES[p.base]?.where ?? '') || p.base === 'card_transactions') p.notes.push(`취소된 ${josa(p.base === 'card_transactions' ? '결제' : base.noun, '은', '는')} 처음부터 빼고 봅니다.`); else refused.push(noCancel[0].trim()); }
     if (approves && !p.dims.includes('approver') && p.kind === 'agg' && !base.dims.approver) refused.push('누가 승인');
     else if (asksWho && !approves && !whoDim(base) && !headNoun.length) refused.push('누가');
     if (per && !p.measures[0]?.startsWith('per:')) refused.push(perWord?.[0].trim() ?? '평균');
@@ -963,10 +974,10 @@ export function parse(question: string, env: ParseEnv, prev: Plan | null = null)
     const asked = by.map((ks) => pickDim(ks, base));
     const person = whoDim(base);
     if (person && !asked.length) asked.push(person);
-    const unit = top?.unit && UNIT_DIMS[top.unit] ? UNIT_DIMS[top.unit].find((k) => base.dims[k]) : undefined;
+    const unit = top?.unit && UNIT_DIMS[top.unit] ? UNIT_DIMS[top.unit].find((k) => base.dims[k] && !base.dims[k]?.quiet) : undefined;
     if (!asked.length && (ranked || asks) && headNoun.length) { const h = headNoun.map((x) => x.key.split(',') as DimKey[]).reverse().find((ks) => ks.some((k) => base.dims[k])); if (h) asked.push(pickDim(h, base)); }
     if (!asked.length && unit && next.kind === 'agg' && !next.dims.length) asked.push(unit);
-    if (!asked.length && asks) { const d = UNIT_DIMS[asks].find((k) => base.dims[k]); if (d) asked.push(d); }
+    if (!asked.length && asks) { const d = UNIT_DIMS[asks].find((k) => base.dims[k] && !base.dims[k]?.quiet); if (d) asked.push(d); }
     if (asked.length) {
       const oldTime = next.dims.filter(isTime); const oldOther = next.dims.filter((d) => !isTime(d));
       const time = asked.filter(isTime); const other = asked.filter((d) => !isTime(d));

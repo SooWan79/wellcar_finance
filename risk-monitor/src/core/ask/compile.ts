@@ -121,7 +121,8 @@ export const dimLabel = (b: Base, d: DimKey): string => b.dims[d]?.label ?? DIMS
 /** 날짜를 따로 재는 측정값이면 시간 기준도 그 날짜로 바꾼다 */
 export function baseOf(p: Pick<Plan, 'base' | 'rule' | 'due' | 'by'>, m?: Measure): Base {
   const id = p.base.startsWith('rule:') ? p.base.slice(5) : null;
-  const b = id ? ruleBase(id, m?.rule?.amount) : BASES[p.base];
+  const usual = id ? ruleBase(id, m?.rule?.amount) : BASES[p.base];
+  const b = m?.whole ? { ...usual, where: undefined } : usual;
   const d = p.due && DUE[p.base] ? { ...DUE[p.base], type: 'date' as const } : p.by && OTHER_DAY[p.by].base === p.base ? { ...OTHER_DAY[p.by], type: 'datetime' as const } : m?.date;
   return d ? { ...b, date: d.sql, dateType: d.type, dateLabel: d.label, dims: { ...b.dims, ...timeDims(d.sql, d.type) } } : b;
 }
@@ -419,6 +420,8 @@ export function compile(asked: Plan, env: CompileEnv): Compiled {
   let totals: string | null = null;
   if (dims.length && !main.perEntity && main.key !== 'risk_score' && !main.once && !having.length && !((main.latest || standing(main, p)) && time.length)) {
     const x = new Query(baseOf({ ...p, base: ruleId ? p.base : main.base }, main), env);
+    // 상대가 적힌 알림만 세었으면 전체도 그런 알림의 수다
+    for (const d of p.dims) if (x.base.dims[d]?.quiet) x.dim(d);
     filters({ ...p, dims: [] }, x, main, main.now && p.assumed && !time.length ? null : p.period, { skipConds: ofCond });
     let expr = main.sql;
     if (ofCond) { const cond = condSql(p, x).map((w) => (/ OR /.test(w) ? `(${w})` : w)).join(' AND '); expr = `100.0 * SUM(CASE WHEN ${cond} THEN ${inner(main)} ELSE 0 END) / ${main.sql}`; }

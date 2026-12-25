@@ -128,6 +128,7 @@ const BEFORE: Record<string, string> = { workday: '평일', foreign: '외화', n
 const NOUN: Record<string, string> = {
   unpaid: '미지급 송장', receivable: '매출채권', overdue_ar: '연체된 매출채권', unsettled: '정산하지 않은 카드 사용', scrap: '폐기', login_fail: '로그인 실패', download_count: '다운로드', download_rows: '다운로드',
   late_inspection: '기한이 지난 안전 점검', bank_out: '이체', bank_in: '입금', resign_count: '퇴직자', hire_count: '입사자', card_canceled: '카드 취소', collected: '수금', per_person: '카드 사용',
+  po_canceled: '취소된 발주', po_canceled_krw: '취소된 발주', so_canceled: '취소된 수주', so_canceled_krw: '취소된 수주',
 };
 const nounOf = (m: Measure | undefined, noun: string): string => (m ? NOUN[m.key.replace(/^(?:per:\w+:\d+:)?count:/, '')] ?? noun : noun);
 
@@ -203,6 +204,7 @@ export function writeAnswer(asked: Plan, c: Compiled, r: ResultSet, cols: Result
   const such = p.dims.length === 1 && !isTime(p.dims[0]) && !p.share && !p.compare && !rule && p.limits.some((l) => l.on === 'row' || l.on === 'value') && !p.limits.some((l) => l.on === 'group' || l.on === 'count') ? (base.dateType === 'month' ? '달' : nounOf(m, base.noun)) : '';
 
   if (p.kind === 'list') {
+    if (!r.rows.length && m?.whole) return finish([`${where(p, env)}에는 ${subject(what)} 없습니다.`]);
     if (!r.rows.length) return finish([`${where(p, env)}에서 ${rule ? `'${INDICATOR[rule].name}' 지표에 맞는 건을` : josa(what, '을', '를')} 찾지 못했습니다.`, ...empty()]);
     const n = total?.n ?? r.rows.length;
     // 합계에 쓴 바로 그 금액 열로 가장 큰 건을 고른다. 다른 금액 열로 고르면 합계보다 큰 값이 나온다
@@ -268,6 +270,8 @@ export function writeAnswer(asked: Plan, c: Compiled, r: ResultSet, cols: Result
   const bar = p.limits.filter((l) => l.on === 'group' || l.on === 'count').map((l) => (l.on === 'count' ? `${m?.sql === 'COUNT(*)' && m.key !== base.count ? m.label.replace(/ ?(?:건수|수)$/, '') : base.noun} 수가 ${limitOf(l)}` : `${subject(m?.label ?? lab)} ${limitOf(l)}`)).join(' ');
   const suchOf = such === '달' ? `${cond} 달` : what;
   if ((bar || such) && p.dims.length === 1 && !r.rows.length) return finish([`${topic(`${where(p, env)}에서 ${bar || `${subject(suchOf)} 있는`} ${lb(p.dims[0])}`)} 없습니다.`, ...empty()]);
+  // 취소된 발주가 하나도 없는 것은 자료를 못 찾은 것이 아니라 그것이 답이다
+  if ((!r.rows.length || !values.length) && m?.whole) return finish([`${where(p, env)}에는 ${subject(what)} 없습니다.`]);
   if (!r.rows.length || !values.length) return finish([`${where(p, env)}에서 ${what} 자료를 찾지 못했습니다.`, ...empty()]);
 
   if (!p.dims.length) {
@@ -282,7 +286,7 @@ export function writeAnswer(asked: Plan, c: Compiled, r: ResultSet, cols: Result
     } else {
       if (!v && f === 'int') out.push(`${where(p, env)}에는 ${subject(what)} 없습니다.`);
       else out.push(`${topic(`${where(p, env)}의 ${counting ? what : lab}`)} ${counting ? '모두 ' : ''}${say(v, f, unit)}입니다.`);
-      if (!v && f === 'int') out.push(...empty());
+      if (!v && f === 'int' && !m?.whole) out.push(...empty());
     }
     const more = c.measures.filter((x) => x !== main && x.role !== 'prev' && x.role !== 'delta' && !(p.compare && x.name === '증감률'));
     if (more.length) out.push(`${more.map((x) => `${topic(x.label)} ${say(row[at(x.name)], x.format, x.role === 'part' ? partUnit(x.label, x.format) : unit)}`).join(', ')}입니다.`);
@@ -498,13 +502,16 @@ export function writeAnswer(asked: Plan, c: Compiled, r: ResultSet, cols: Result
     if (p.conds.some((x) => x.key === 'abroad') && !rule) tail.push(`해외는 ${base.table === 'card_transactions' ? '카드를 쓴' : '출장을 간'} 직원의 법인이 있는 나라 밖을 뜻합니다.`);
     // 매출 전표의 금액만 그렇다. 월별 재무의 매출은 반품을 뺀 값이다
     const told = (d: 'dept' | 'emp'): boolean => p.dims.includes(d) || p.names.some((n) => n.dim === d);
+    // 알림은 거래 상대나 사람이 적힌 것만 이름으로 묶인다
+    if (base.table === 'risk_alerts' && r.rows.length) for (const d of ['vendor', 'customer', 'merchant', 'emp', 'dept'] as DimKey[]) if (p.dims.includes(d) || p.names.some((n) => n.dim === d)) { tail.push(ON_ALERT[d] as string); break; }
     if (DOER[base.table] && r.rows.length && !rule && !p.who) {
       if (told('dept')) tail.push(`부서는 ${DOER[base.table]}의 부서${DESK.has(base.table) ? '라 돈을 쓴 부서와 다를 수 있습니다' : '입니다'}.`);
       else if (told('emp') && DESK.has(base.table)) tail.push(`직원은 ${DOER[base.table]}입니다.`);
     }
     if (r.rows.length && ms.some((x) => /^(avg:|per:\w+:\d+:)?expense$/.test(x.key))) tail.push('비용은 비용 계정으로 적은 전표를 더한 값이고, 매출원가와 급여도 들어 있습니다.');
     if (r.rows.length && (ms.some((x) => /^(avg:|per:\w+:\d+:)?sales$/.test(x.key)) || (p.kind === 'list' && base.table === 'ar_invoices' && (!m || m.key === 'count:sales')))) tail.push(ms.length > 1 ? '매출은 반품을 빼기 전 금액입니다.' : '반품을 빼기 전 금액입니다.');
-    return [...(p.lead ? [p.lead] : []), ...s, ...tail, ...p.notes].join(' ');
+    // 여러 직급을 나란히 부를 때는 '사원급'이라고 하지 않아도 직급인 줄 안다
+    return [...(p.lead ? [p.lead] : []), ...s, ...tail, ...p.notes].join(' ').replace(/사원급(?=, )|(?<=, )사원급/g, '사원');
   }
   /** 함께 보인 값의 날짜 기준이 다르면 값마다 밝힌다: '매입액은 장부에 올린 날, 지급액은 지급한 날 기준으로 ' */
   function dateBasis(): string {
@@ -521,6 +528,11 @@ export function writeAnswer(asked: Plan, c: Compiled, r: ResultSet, cols: Result
   }
 }
 
+/** 알림을 이름으로 묶었을 때 어떤 알림을 어떻게 세었는지 */
+const ON_ALERT: Partial<Record<DimKey, string>> = {
+  vendor: '거래 상대로 거래처가 적힌 알림만 세었습니다.', customer: '거래 상대로 고객이 적힌 알림만 세었습니다.', merchant: '법인카드 알림을 결제한 가맹점으로 세었습니다.',
+  emp: '카드 알림은 카드를 쓴 사람으로, 나머지는 알림에 적힌 직원으로 세었습니다. 직원이 적히지 않은 알림은 들어 있지 않습니다.', dept: '카드 알림은 카드를 쓴 사람의 부서로, 나머지는 알림에 적힌 직원의 부서로 세었습니다. 직원이 적히지 않은 알림은 들어 있지 않습니다.',
+};
 /** 빈 기간을 셀 때의 단위 */
 const TIMES: Record<string, string> = { year: '개 해', quarter: '개 분기', month: '개 달', week: '개 주', day: '일' };
 
@@ -540,7 +552,7 @@ export function nextPlans(p: Plan, codes: string[]): Plan[] {
   const wide = p.entities.length !== 1 && codes.length > 1;
   const rows = p.limits.filter((l) => l.on === 'row');
   const make = (x: Partial<Plan>): Plan => ({ ...structuredClone(p), notes: [], kind: 'agg', top: undefined, topPct: undefined, sort: undefined, share: undefined, compare: undefined, limits: rows, measures: p.measures.length ? p.measures.slice(0, 1) : [rule ? 'rule_count' : base.sum ?? base.count], ...x });
-  const free = AXES.filter((d) => base.dims[d] && !p.dims.includes(d) && !p.names.some((n) => n.dim === d) && !p.values.some((v) => v.dim === d) && (d !== 'entity' || wide) && (d !== 'emp' || rule || BY_EMP.has(p.base)) && !(master && d !== 'entity'));
+  const free = AXES.filter((d) => base.dims[d] && !base.dims[d]?.quiet && !p.dims.includes(d) && !p.names.some((n) => n.dim === d) && !p.values.some((v) => v.dim === d) && (d !== 'entity' || wide) && (d !== 'emp' || rule || BY_EMP.has(p.base)) && !(master && d !== 'entity'));
   const by = free.slice(0, 3).map((d) => make({ dims: [d], ...(DIMS[d].local ? { top: 10, sort: 'desc' as const } : {}) }));
   const now = !!m?.now || p.conds.some((c) => COND[c.key].now) || rule || master || p.base === 'user_roles';
   const monthly = base.dims.month && !p.dims.some(isTime) && !now ? [make({ dims: ['month'], ...(p.period && ['range', 'year', 'half'].includes(p.period.unit) && !/일|주|한 달/.test(p.period.say) ? {} : { period: null }) })] : [];

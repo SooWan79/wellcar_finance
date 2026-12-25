@@ -18,6 +18,8 @@ export interface Col {
   joins?: string[];
   /** 자료에 따라 뜻이 달라 이름을 따로 붙이는 기준. 카드의 국가는 쓴 나라다 */
   label?: string;
+  /** 이름을 말했을 때만 쓰는 기준. 거기 적힌 것이 있는 행만 남으므로 '3곳'처럼 단위만 말한 물음에는 고르지 않는다 */
+  quiet?: true;
 }
 export interface Join { sql: string; needs?: string[] }
 export type DateType = 'date' | 'datetime' | 'month';
@@ -71,6 +73,8 @@ export interface Measure {
   /** 비율이나 평균처럼 더할 수 없는 값 */
   ratio?: true;
   unit?: string;
+  /** 늘 빼던 것(취소)까지 보는 값 */
+  whole?: true;
   /** 금액을 콕 집은 말이 아니라 거래를 뜻하기도 하는 말(매입, 지급). 조건이 붙으면 목록으로 본다 */
   loose?: string[];
   /** 같은 거래가 여러 행에 있어 한 번만 더해야 하는 값 */
@@ -303,6 +307,18 @@ export const BASES: Record<string, Base> = Object.fromEntries([
       severity: { sql: "CASE a.severity WHEN 4 THEN '위험' WHEN 3 THEN '경고' WHEN 2 THEN '주의' ELSE '참고' END", key: '4 - a.severity' },
       process: { sql: processName('a.process'), key: 'a.process' }, indicator: { sql: 'a.indicator_name', key: 'a.indicator_id' }, status: { sql: 'a.status' }, verdict: { sql: 'a.verdict' }, assignee: { sql: 'a.assignee_id' },
       source: { sql: "CASE a.source WHEN 'RULE' THEN 'Rule 지표' WHEN 'AI' THEN 'AI 탐지' WHEN 'DOC' THEN '증빙 대사' ELSE '직접 등록' END" },
+      // 알림에는 거래 상대의 이름만 적혀 있어 대장에서 같은 법인의 같은 이름을 찾는다
+      vendor: { sql: 'pv.vendor_name', key: 'a.entity_code, pv.vendor_name', joins: ['pv'], quiet: true }, customer: { sql: 'pc.customer_name', key: 'a.entity_code, pc.customer_name', joins: ['pc'], quiet: true },
+      merchant: { sql: 'pm.merchant_name', joins: ['pm'], quiet: true }, emp: { sql: 'pu.emp_name', key: 'a.entity_code, pu.emp_id', joins: ['pu'], quiet: true }, dept: { sql: 'pd.dept_name', key: 'pd.entity_code, pd.dept_code', joins: ['pd'], quiet: true },
+    },
+    join: {
+      pv: { sql: 'JOIN (SELECT DISTINCT entity_code, vendor_name FROM vendors) pv ON pv.entity_code = a.entity_code AND pv.vendor_name = a.party' },
+      pc: { sql: 'JOIN (SELECT DISTINCT entity_code, customer_name FROM customers) pc ON pc.entity_code = a.entity_code AND pc.customer_name = a.party' },
+      pm: { sql: "JOIN card_transactions pm ON a.ref_type = 'card_transactions' AND pm.entity_code = a.entity_code AND pm.txn_id = a.ref_id" },
+      pt: { sql: "LEFT JOIN card_transactions pt ON a.ref_type = 'card_transactions' AND pt.entity_code = a.entity_code AND pt.txn_id = a.ref_id" },
+      // 카드 알림에는 상대로 가맹점이 적히기도 해서 카드를 쓴 사람으로 잇는다
+      pu: { sql: 'JOIN employees pu ON pu.entity_code = a.entity_code AND CASE WHEN pt.emp_id IS NULL THEN pu.emp_name = a.party ELSE pu.emp_id = pt.emp_id END', needs: ['pt'] },
+      pd: { sql: 'JOIN departments pd ON pd.entity_code = pu.entity_code AND pd.dept_code = pu.dept_code', needs: ['pu'] },
     },
     list: ['a.event_date', 'a.title', 'a.indicator_name', "CASE a.severity WHEN 4 THEN '위험' WHEN 3 THEN '경고' WHEN 2 THEN '주의' ELSE '참고' END AS 심각도", 'a.status', 'a.amount_krw', 'a.party', 'a.due_date', 'a.alert_id'],
   }),
@@ -345,6 +361,11 @@ const M: MeasureIn[] = [
   ['customer_count', '고객 수', 'customers', 'COUNT(*)', 'int', ['고객 수', '고객사 수'], '등록된 고객의 수입니다.', { now: true, unit: '곳', then: "coalesce(c.created_date, '') <= {day}" }],
   // 법인카드. 취소는 두 가지 모양으로 온다: 원래 건이 '취소'로 바뀌거나, 음수 전표가 따로 온다. 음수 전표는 더해야 상쇄된다
   ['card', '카드 사용액', 'card_transactions', 'SUM(t.amount_krw)', 'krw', ['(법인 ?)?카드 (사용 |이용 |결제 )?(금액|총액)', '(법인 ?)?카드 ?(사용|이용|결제)액', '(법인 ?)?카드값', '(법인 ?)?카드로 쓴 (돈|금액)', '사용액', '결제액', '사용 금액', '결제 금액', '쓴 (돈|금액)'], '취소한 결제를 뺀 법인카드 사용 금액의 합계입니다.', { where: "(t.approval_status <> '취소' OR t.amount_krw < 0)", loose: ['(법인 ?)?카드 (사용|이용|결제|지출|경비)', '법인 ?카드', '카드', '법카', '결제', '경비', '회식'] }],
+  // 발주와 수주는 늘 취소한 것을 빼고 본다. 취소한 것을 물었을 때만 그것을 센다
+  ['po_canceled', '취소된 발주 건수', 'purchase_orders', 'COUNT(*)', 'int', ['취소(된|한) ?(발주|구매 ?주문)( ?(건수|건|수(?![가-힣])))?', '(발주|구매 ?주문) ?취소( ?(건수|건))?'], '취소한 발주의 수입니다.', { where: "o.status = '취소'", whole: true }],
+  ['po_canceled_krw', '취소된 발주액', 'purchase_orders', 'SUM(o.amount_krw)', 'krw', ['취소(된|한) ?(발주|구매 ?주문) ?(금액|액)', '(발주|구매 ?주문) ?취소 ?(금액|액)'], '취소한 발주의 금액 합계입니다.', { where: "o.status = '취소'", whole: true }],
+  ['so_canceled', '취소된 수주 건수', 'sales_orders', 'COUNT(*)', 'int', ['취소(된|한) ?(수주|주문|판매 ?주문|고객 ?주문)( ?(건수|건|수(?![가-힣])))?', '(수주|주문) ?취소( ?(건수|건))?'], '취소된 수주의 수입니다.', { where: "s.status = '취소'", whole: true }],
+  ['so_canceled_krw', '취소된 수주액', 'sales_orders', 'SUM(s.amount_krw)', 'krw', ['취소(된|한) ?(수주|주문|판매 ?주문|고객 ?주문) ?(금액|액)', '(수주|주문) ?취소 ?(금액|액)'], '취소된 수주의 금액 합계입니다.', { where: "s.status = '취소'", whole: true }],
   ['card_canceled', '카드 취소액', 'card_transactions', 'SUM(abs(t.amount_krw))', 'krw', ['(법인 ?)?카드 ?취소 ?(금액|액)', '취소 ?(금액|액)', '취소(된|한) ?(금액|돈)'], '취소한 법인카드 결제 금액의 합계입니다.', { where: "(t.approval_status = '취소' OR t.amount_krw < 0)", loose: ['(법인 ?)?카드 ?((사용|결제) ?)?취소(된|한)?', '(결제 ?)?취소(된|한) ?((법인 ?)?카드)?( ?(결제|사용(?!액)))?', '결제 ?취소'] }],
   ['card_count', '카드 사용 건수', 'card_transactions', 'COUNT(*)', 'int', ['(법인 ?)?카드 (사용|이용|결제) (건수|횟수)', '(사용|이용|결제) (건수|횟수)'], '취소한 결제를 뺀 법인카드 사용 횟수입니다.', { where: "t.approval_status <> '취소' AND t.amount_krw > 0" }],
   ['per_person', '1인당 접대비', 'card_transactions', '1.0 * SUM(t.amount_krw) / SUM(t.attendees)', 'krw', ['1 ?인당 (접대비|접대 금액|식사비|금액|사용액)', '(한|1) ?(명|사람) ?당 (접대비|접대 금액|식사비|금액|사용액)', '접대비 1 ?인당 (금액|비용)?', '인당 접대비'], '접대비로 쓴 금액을 참석자 수로 나눈 값입니다. 참석자 수를 적지 않은 건은 셀 수 없어 뺐습니다.', { where: "t.approval_status <> '취소' AND t.amount_krw > 0 AND t.purpose = '접대비' AND t.attendees > 0", row: '1.0 * t.amount_krw / t.attendees', ratio: true, parts: [['접대비', 'SUM(t.amount_krw)', 'krw'], ['참석자 수', 'SUM(t.attendees)', 'int']] }],
