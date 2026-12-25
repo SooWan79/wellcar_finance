@@ -5,7 +5,7 @@ import type { AgentFinding } from '../../api/contract.ts';
 import { addDays, addMonths, monthEnd, monthOf, monthStart } from '../../time.ts';
 import { finding, inList, lit } from '../inquiry.ts';
 import type { Draft, Inquiry, Look } from '../inquiry.ts';
-import { METRIC_SQL, maxBy, names, sum } from '../say.ts';
+import { METRIC_SQL, VALUE_SQL, maxBy, names, sum, valued } from '../say.ts';
 import type { Book } from './book.ts';
 
 const OPEN = (a: string): string => `(${a}.amount_krw - coalesce(${a}.collected_krw, 0))`;
@@ -285,7 +285,7 @@ interface Size extends Row { entity_code: string; 법인: string; 매출: number
 interface Ratio extends Row { entity_code: string; 항목: string; 법인: string; 일억당금액: number; 다른법인평균: number | null; 배수: number | null; 금액: number }
 interface Risk extends Row { entity_code: string; 법인: string; 위험도: number; 열린알림: number; 무거운알림: number }
 interface Item extends Row { 이름: string; 날짜: string; 내용: string | null; 금액: number }
-interface Kri extends Row { entity_code: string; indicator_id: string; 법인: string; 지표: string; 값: number; 단계: string }
+interface Kri extends Row { entity_code: string; indicator_id: string; 법인: string; 지표: string; 값: number | string; 단계: string }
 interface Gap extends Row { entity_code: string; 법인: string; 상대법인: string; 월: string; 우리장부: number; 상대장부: number; 차이: number }
 interface Past extends Row { 월: string; 일억당금액: number }
 
@@ -381,7 +381,7 @@ SELECT b.month AS 월, round(100000000.0 * coalesce((SELECT s FROM x WHERE x.mon
     }
     const kri = await q.look<Kri>({
       tool: 'get_kri', title: '결산, 자금, 환율 지표에서 기준을 넘은 곳을 찾습니다', as: `기준을 넘은 결산과 자금 지표`, keys: ['entity_code', 'indicator_id'], chart: { type: 'table' }, hints: { 값: { format: 'num' } },
-      sql: `SELECT k.entity_code, k.indicator_id, e.short_name AS 법인, ${METRIC_SQL('k.indicator_id')} AS 지표, round(k.value, 1) AS 값, CASE k.level WHEN 3 THEN '위험' WHEN 2 THEN '경고' ELSE '주의' END AS 단계 FROM kri_values k JOIN entities e ON e.entity_code = k.entity_code WHERE k.month = ${lit(m1)} AND k.level >= 1 AND ${inside('k.entity_code')} AND k.indicator_id IN ('SUB-02', 'SUB-04', 'TRY-04', 'TRY-05', 'TRY-06', 'O2C-07', 'INV-04', 'INV-05', 'HRM-04') ORDER BY k.level DESC, 법인, 지표`,
+      sql: `SELECT k.entity_code, k.indicator_id, e.short_name AS 법인, ${METRIC_SQL('k.indicator_id')} AS 지표, ${VALUE_SQL('k')} AS 값, CASE k.level WHEN 3 THEN '위험' WHEN 2 THEN '경고' ELSE '주의' END AS 단계 FROM kri_values k JOIN entities e ON e.entity_code = k.entity_code WHERE k.month = ${lit(m1)} AND k.level >= 1 AND ${inside('k.entity_code')} AND k.indicator_id IN ('SUB-02', 'SUB-04', 'TRY-04', 'TRY-05', 'TRY-06', 'O2C-07', 'INV-04', 'INV-05', 'HRM-04') ORDER BY k.level DESC, 법인, 지표`,
       tell: (r) => (r.length ? `기준을 넘은 지표가 ${r.length}개입니다. ${r[0].법인}의 ${josa(r[0].지표.replace(/\(.*\)$/, ''), '이', '가')} ${r[0].단계} 단계입니다.` : '기준을 넘은 지표는 없습니다.'),
     });
     const gap = await q.look<Gap>({
@@ -421,8 +421,7 @@ WHERE ${inside('o.entity_code')} AND o.month BETWEEN ${lit(m0)} AND ${lit(m1)} A
     if (kri.rows.length) {
       const top = kri.rows.filter((r) => r.단계 !== '주의');
       const show = (top.length ? top : kri.rows).slice(0, 3);
-      const unit = (s: string): string => /\((.*)\)$/.exec(s)?.[1] ?? '';
-      findings.push(finding(`결산과 자금 지표 ${kri.rows.length}개가 기준을 넘었습니다`, `${[...new Set(show.map((r) => r.법인))].map((e) => `${e}의 ${show.filter((r) => r.법인 === e).map((r) => `${josa(r.지표.replace(/\(.*\)$/, ''), '이', '가')} ${dec(r.값)}${unit(r.지표)}`).join(', ')}`).join(', ')}입니다. ${show.some((r) => r.indicator_id === 'SUB-02') ? '결산이 늦는 곳은 문제가 있어도 늦게 드러나므로 먼저 손봅니다.' : '한 달만 그런 것인지 지표 화면에서 흐름을 함께 봅니다.'}`, top.some((r) => r.단계 === '위험') ? 3 : 2, null, kri.ids, [...new Set(show.flatMap((r) => q.alertIds({ indicators: [r.indicator_id], entity: r.entity_code, limit: 2 })))]));
+      findings.push(finding(`결산과 자금 지표 ${kri.rows.length}개가 기준을 넘었습니다`, `${[...new Set(show.map((r) => r.법인))].map((e) => `${e}의 ${show.filter((r) => r.법인 === e).map((r) => `${josa(r.지표.replace(/\(.*\)$/, ''), '이', '가')} ${valued(r.값, r.지표)}`).join(', ')}`).join(', ')}입니다. ${show.some((r) => r.indicator_id === 'SUB-02') ? '결산이 늦는 곳은 문제가 있어도 늦게 드러나므로 먼저 손봅니다.' : '한 달만 그런 것인지 지표 화면에서 흐름을 함께 봅니다.'}`, top.some((r) => r.단계 === '위험') ? 3 : 2, null, kri.ids, [...new Set(show.flatMap((r) => q.alertIds({ indicators: [r.indicator_id], entity: r.entity_code, limit: 2 })))]));
       q.act(show[0].entity_code, show[0].indicator_id.slice(0, 3) as 'SUB', 7, `${show[0].법인}의 ${josa(show[0].지표.replace(/\(.*\)$/, ''), '이', '가')} 기준을 넘은 까닭과 되돌릴 계획을 받습니다.`);
     }
     const r0 = risk.rows[0];

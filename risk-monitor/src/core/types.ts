@@ -14,7 +14,7 @@ export type ProcessCode =
   | 'CRD' | 'ITG' | 'CTR' | 'CMP' | 'EHS' | 'SUB';
 
 export type EntityType = 'HQ' | 'DOMESTIC' | 'OVERSEAS';
-export const ENTITY_TYPE_LABEL: Record<EntityType, string> = { HQ: '본사·지주', DOMESTIC: '국내 계열사', OVERSEAS: '해외법인' };
+export const ENTITY_TYPE_LABEL: Record<EntityType, string> = { HQ: '본사(지주)', DOMESTIC: '국내 계열사', OVERSEAS: '해외법인' };
 
 export interface Entity {
   entity_code: string;
@@ -213,7 +213,7 @@ export interface AlertRow {
 
 export type Role = 'admin' | 'risk' | 'entity' | 'auditor';
 export const ROLE_LABEL: Record<Role, string> = {
-  admin: '시스템 관리자', risk: '리스크 관리자', entity: '법인 담당자', auditor: '감사·조회',
+  admin: '시스템 관리자', risk: '리스크 관리자', entity: '법인 담당자', auditor: '감사 조회',
 };
 
 export interface User {

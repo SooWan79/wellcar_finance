@@ -27,7 +27,7 @@ const night = (from: number, to: number): IndicatorParam[] => [
 ];
 
 export const INDICATORS: IndicatorMeta[] = [
-  // ───────────── 구매·지급 ─────────────
+  // ───────────── 구매와 지급 ─────────────
   ex('P2P-01', '중복 지급', 3, '같은 거래처에 같은 금액을 {days}일 안에 다시 보냈고 송장번호가 같은 지급', '같은 청구서로 두 번 나간 돈은 늦게 알수록 돌려받기 어렵습니다.',
     { params: [days('days', '비교 기간', 30)], tables: ['payments', 'ap_invoices'] }),
   ex('P2P-02', '발주 없는 송장', 2, '발주번호 없이 들어온 {min_krw} 이상 매입 송장', '발주를 건너뛰면 가격과 거래처를 확인하는 단계가 사라집니다.',
@@ -36,7 +36,7 @@ export const INDICATORS: IndicatorMeta[] = [
     { params: [days('days', '묶는 기간', 7, { max: 60 })], tables: ['purchase_orders', 'entities'] }),
   ex('P2P-04', '전결 한도 바로 아래 발주', 2, '전결 한도의 {pct} 이상 100% 미만인 발주', '한도 바로 아래 금액이 몰리면 결재를 피하려고 금액을 맞췄을 수 있습니다.',
     { params: [pct('pct', '한도 대비 하한', 95)], thresholds: { warn: 2, alert: 4, critical: 8 }, tables: ['purchase_orders', 'entities'] }),
-  ex('P2P-05', '발주·입고·송장 불일치', 2, '송장 단가가 발주보다 {price_pct} 넘게 높거나, 청구 수량이 입고 수량보다 {qty_pct} 넘게 많은 송장', '받지 않은 물건값이나 올려 적은 단가를 그대로 지급하게 됩니다.',
+  ex('P2P-05', '발주나 입고와 다른 송장', 2, '송장 단가가 발주보다 {price_pct} 넘게 높거나, 청구 수량이 입고 수량보다 {qty_pct} 넘게 많은 송장', '받지 않은 물건값이나 올려 적은 단가를 그대로 지급하게 됩니다.',
     { params: [pct('price_pct', '단가 허용 차이', 3), pct('qty_pct', '수량 허용 차이', 2)], tables: ['ap_invoices', 'purchase_orders', 'goods_receipts'] }),
   ex('P2P-06', '작성자와 승인자가 같은 지급', 3, '작성한 사람이 직접 승인한 {min_krw} 이상 지급', '한 사람이 작성과 승인을 모두 하면 잘못된 지급을 걸러 낼 사람이 없습니다.',
     { params: [krw('min_krw', '최소 금액', 1_000_000)], tables: ['payments'] }),
@@ -46,9 +46,9 @@ export const INDICATORS: IndicatorMeta[] = [
     { tables: ['vendors', 'employees'] }),
   ex('P2P-09', '신규 거래처 고액 거래', 2, '등록한 지 {days}일 안에 발주 합계가 {min_krw}을 넘은 거래처', '검증이 끝나지 않은 거래처에 큰 금액이 몰리면 부실이나 가공 거래일 수 있습니다.',
     { params: [days('days', '등록 뒤 기간', 60), krw('min_krw', '발주 합계', 100_000_000)], tables: ['vendors', 'purchase_orders'] }),
-  ex('P2P-10', '거래중지·휴폐업 거래처 지급', 3, '거래중지, 휴업, 폐업 상태인 거래처에 나간 지급', '영업하지 않는 업체에 나간 돈은 가공 매입이거나 세금계산서가 무효일 수 있습니다.',
+  ex('P2P-10', '거래중지나 휴폐업 거래처 지급', 3, '거래중지, 휴업, 폐업 상태인 거래처에 나간 지급', '영업하지 않는 업체에 나간 돈은 가공 매입이거나 세금계산서가 무효일 수 있습니다.',
     { tables: ['payments', 'vendors'] }),
-  ex('P2P-11', '단가 급등', 2, '같은 거래처·품목의 지난 {months}개월 평균보다 단가가 {pct} 넘게 오른 {min_krw} 이상 발주', '근거 없는 단가 인상은 원가 부담이면서 뒷거래의 신호일 수 있습니다.',
+  ex('P2P-11', '단가 급등', 2, '같은 거래처와 품목의 지난 {months}개월 평균보다 단가가 {pct} 넘게 오른 {min_krw} 이상 발주', '근거 없는 단가 인상은 원가 부담이면서 뒷거래의 신호일 수 있습니다.',
     { params: [int('months', '비교 기간', 6, '개월', { min: 1, max: 24 }), pct('pct', '상승률', 25), krw('min_krw', '최소 금액', 5_000_000)], tables: ['purchase_orders'] }),
   ex('P2P-12', '입고 전 지급', 2, '물건을 받기 전에 {min_krw} 이상 나간 지급', '선급금 약정이 없다면 물건을 못 받아도 돈을 돌려받기 어렵습니다.',
     { params: [krw('min_krw', '최소 금액', 10_000_000)], tables: ['payments', 'ap_invoices', 'goods_receipts'] }),
@@ -57,7 +57,7 @@ export const INDICATORS: IndicatorMeta[] = [
   ex('P2P-14', '한 곳만 참여한 경쟁입찰', 2, '경쟁입찰인데 참여 업체가 한 곳뿐인 {min_krw} 이상 발주', '형식만 입찰이고 실제로는 업체를 정해 두었을 수 있습니다.',
     { params: [krw('min_krw', '최소 금액', 50_000_000)], tables: ['purchase_orders'] }),
   me('P2P-15', '수의계약 비중', '최근 3개월 발주금액에서 수의계약이 차지하는 비율', '경쟁 없는 계약이 늘면 단가가 오르고 유착 위험이 커집니다.', [20, 30, 40], { unit: '%', format: 'pct', tables: ['purchase_orders'] }),
-  // ───────────── 매출·채권 ─────────────
+  // ───────────── 매출과 채권 ─────────────
   ex('O2C-01', '여신 한도 초과', 3, '받지 못한 매출이 여신 한도의 {pct}를 넘은 고객', '한도를 넘겨 외상으로 팔면 고객이 부도났을 때 손실이 그만큼 커집니다.',
     { params: [pct('pct', '한도 대비', 100, { max: 300 })], tables: ['ar_invoices', 'customers'] }),
   ex('O2C-02', '장기 연체 채권', 3, '회수 기일이 {days}일 넘게 지난 {min_krw} 이상 미수금', '오래된 미수금은 회수율이 빠르게 떨어지고 대손충당금이 필요합니다.',
@@ -72,8 +72,8 @@ export const INDICATORS: IndicatorMeta[] = [
   me('O2C-07', '매출채권 회수일수', '받지 못한 매출채권 ÷ 최근 3개월 매출 × 90일', '회수일수가 길어지면 현금이 묶이고 부실이 늘고 있다는 뜻입니다.', [60, 75, 90], { unit: '일', format: 'days', tables: ['ar_invoices'] }),
   ex('O2C-08', '신규 고객 고액 미수', 2, '등록한 지 {days}일 안에 미수금이 {min_krw}을 넘은 고객', '거래 이력이 없는 고객에게 큰 외상을 주면 사기 거래를 놓칠 수 있습니다.',
     { params: [days('days', '등록 뒤 기간', 90), krw('min_krw', '미수금', 100_000_000)], tables: ['customers', 'ar_invoices'] }),
-  // ───────────── 결산·회계 ─────────────
-  ex('R2R-01', '휴일·심야 수기 전표', 2, '주말, 공휴일, {night_from}시~{night_to}시에 손으로 입력한 {min_krw} 이상 전표', '아무도 없는 시간의 수기 전표는 회계 부정 점검에서 가장 먼저 봅니다.',
+  // ───────────── 결산과 회계 ─────────────
+  ex('R2R-01', '휴일이나 심야의 수기 전표', 2, '주말, 공휴일, {night_from}시~{night_to}시에 손으로 입력한 {min_krw} 이상 전표', '아무도 없는 시간의 수기 전표는 회계 부정 점검에서 가장 먼저 봅니다.',
     { params: [...night(22, 6), krw('min_krw', '최소 금액', 10_000_000)], tables: ['journal_entries', 'holidays', 'entities'] }),
   ex('R2R-02', '마감 뒤 소급 전표', 3, '지난달 날짜로 전기했지만 월말에서 {days}일 넘게 지나 입력한 수기 전표', '마감한 달의 숫자를 나중에 바꾸면 이미 보고한 실적이 달라집니다.',
     { params: [days('days', '마감 여유', 10, { max: 60 }), krw('min_krw', '최소 금액', 1_000_000)], tables: ['journal_entries'] }),
@@ -85,11 +85,11 @@ export const INDICATORS: IndicatorMeta[] = [
     { params: [list('words', '찾을 말', ['임시', '차이 조정', '맞춤', '지시', '대표님', '원인불명', '추후 정리']), krw('min_krw', '최소 금액', 5_000_000)], tables: ['journal_entries'] }),
   ex('R2R-06', '오래된 가지급금', 2, '{days}일이 지나도 정리하지 않은 {min_krw} 이상 가지급금', '정리되지 않은 가지급금은 횡령을 감추거나 세무상 인정이자로 이어집니다.',
     { params: [days('days', '경과일', 60), krw('min_krw', '최소 금액', 1_000_000)], tables: ['journal_entries', 'accounts'] }),
-  ex('R2R-07', '고정자산 저가·단기 처분', 3, '장부가액의 {pct} 아래로 팔았거나 산 지 {months}개월 안에 판 자산', '자산을 싸게 넘기고 뒤로 이익을 받는 거래일 수 있습니다.',
+  ex('R2R-07', '고정자산 저가 처분과 단기 처분', 3, '장부가액의 {pct} 아래로 팔았거나 산 지 {months}개월 안에 판 자산', '자산을 싸게 넘기고 뒤로 이익을 받는 거래일 수 있습니다.',
     { params: [pct('pct', '장부가액 대비', 50), int('months', '보유 기간', 12, '개월', { max: 60 })], tables: ['fixed_assets'] }),
   me('R2R-08', '공사 예정원가율', '총 예정원가 ÷ 도급금액이 가장 높은 공사의 비율', '100%에 가까워지면 손실 공사이고, 늦게 반영하면 분식으로 보일 수 있습니다.', [92, 97, 100], { unit: '%', format: 'pct', tables: ['project_monthly'] }),
   me('R2R-09', '미청구공사 비중', '아직 청구하지 못한 누적 매출 ÷ 누적 매출', '미청구공사가 늘면 진행률을 부풀렸거나 발주처와 다툼이 있다는 신호입니다.', [10, 15, 20], { unit: '%', format: 'pct', tables: ['project_monthly'] }),
-  // ───────────── 재고·생산 ─────────────
+  // ───────────── 재고와 생산 ─────────────
   ex('INV-01', '움직이지 않는 재고', 2, '{days}일 넘게 입출고가 없는 {min_krw} 이상 재고', '오래 묵은 재고는 평가손실로 이어지고 실물이 없을 수도 있습니다.',
     { params: [days('days', '입출고 없는 기간', 180), krw('min_krw', '최소 금액', 10_000_000)], thresholds: { warn: 2, alert: 5, critical: 10 }, tables: ['inventory_balances', 'items'] }),
   ex('INV-02', '고액 재고 조정', 3, '한 건에 {min_krw} 이상 늘리거나 줄인 재고 조정', '실사 차이나 폐기로 처리한 재고가 실제로는 빼돌려졌을 수 있습니다.',
@@ -101,14 +101,14 @@ export const INDICATORS: IndicatorMeta[] = [
   // ───────────── 자금 ─────────────
   ex('TRY-01', '등록되지 않은 계좌로 송금', 4, '거래처나 임직원 계좌로 등록되지 않은 곳에 나간 {min_krw} 이상 출금', 'ERP를 거치지 않은 송금은 횡령과 송금 사기의 마지막 단계입니다.',
     { params: [krw('min_krw', '최소 금액', 1_000_000)], tables: ['bank_transactions', 'vendors', 'employees'] }),
-  ex('TRY-02', '휴일·심야 이체', 3, '주말, 공휴일, {night_from}시~{night_to}시에 나간 {min_krw} 이상 이체', '확인할 사람이 없는 시간을 노린 송금일 수 있습니다.',
+  ex('TRY-02', '휴일이나 심야의 이체', 3, '주말, 공휴일, {night_from}시~{night_to}시에 나간 {min_krw} 이상 이체', '확인할 사람이 없는 시간을 노린 송금일 수 있습니다.',
     { params: [...night(22, 6), krw('min_krw', '최소 금액', 10_000_000)], tables: ['bank_transactions', 'holidays', 'entities'] }),
   ex('TRY-03', '혼자 처리한 이체', 3, '등록한 사람이 직접 승인한 {min_krw} 이상 이체', '이체 등록과 승인은 반드시 다른 사람이 해야 합니다.',
     { params: [krw('min_krw', '최소 금액', 10_000_000)], tables: ['bank_transactions'] }),
   me('TRY-04', '현금 보유 개월 수', '현금성 자산 ÷ 최근 3개월 평균 월 비용', '한 달 치 비용도 없으면 작은 충격에도 지급이 막힙니다.', [2, 1.5, 1], { direction: 'low', unit: '개월', format: 'num', tables: ['monthly_financials'] }),
   me('TRY-05', '환헤지 비율', '헤지 금액 ÷ 외화 순노출액', '헤지가 부족하면 환율 변동이 손익에 그대로 옵니다.', [60, 50, 40], { direction: 'low', unit: '%', format: 'pct', tables: ['fx_exposures'] }),
   me('TRY-06', '부채비율', '부채 총계 ÷ 자본 총계', '부채비율이 오르면 차입 조건이 나빠지고 약정을 어길 수 있습니다.', [200, 250, 300], { unit: '%', format: 'pct', tables: ['monthly_financials'] }),
-  // ───────────── 인사·급여 ─────────────
+  // ───────────── 인사와 급여 ─────────────
   ex('HRM-01', '퇴직자 급여 지급', 4, '퇴사한 다음 달부터 나간 급여', '퇴직자 이름으로 급여를 계속 받아 가는 횡령 유형입니다.',
     { tables: ['payroll', 'employees'] }),
   ex('HRM-02', '한 계좌로 받는 여러 명의 급여', 4, '두 명 이상의 급여가 같은 계좌로 들어간 달', '실제로 없는 직원을 만들어 급여를 빼돌리는 유령 직원의 흔적입니다.',
@@ -118,32 +118,32 @@ export const INDICATORS: IndicatorMeta[] = [
   me('HRM-04', '월 퇴직률', '그달 퇴사자 ÷ 월초 재직 인원', '퇴직이 몰리면 업무 공백과 함께 정보 유출 위험도 커집니다.', [3, 5, 8], { unit: '%', format: 'pct', tables: ['employees'] }),
   // ───────────── 법인카드 ─────────────
   ex('CRD-01', '휴일 사용', 2, '주말이나 공휴일에 {min_krw} 이상 사용한 건({exempt} 업종은 제외)', '업무와 관계없는 개인 사용이 가장 많이 나오는 시간입니다.',
-    { params: [krw('min_krw', '최소 금액', 50_000, { step: 10000 }), list('exempt', '제외 업종', ['주유', '주차', '택시·대중교통', '항공', '숙박', '통신', '소프트웨어'])], thresholds: { warn: 3, alert: 6, critical: 12 }, tables: ['card_transactions', 'holidays', 'entities'] }),
+    { params: [krw('min_krw', '최소 금액', 50_000, { step: 10000 }), list('exempt', '제외 업종', ['주유', '주차', '택시와 대중교통', '항공', '숙박', '통신', '소프트웨어'])], thresholds: { warn: 3, alert: 6, critical: 12 }, tables: ['card_transactions', 'holidays', 'entities'] }),
   ex('CRD-02', '심야 사용', 2, '{night_from}시~{night_to}시에 {min_krw} 이상 사용한 건({exempt} 업종은 제외)', '늦은 밤 사용은 2차 회식이나 개인 사용일 가능성이 높습니다.',
-    { params: [...night(23, 5), krw('min_krw', '최소 금액', 50_000, { step: 10000 }), list('exempt', '제외 업종', ['택시·대중교통', '주유', '주차', '숙박', '항공', '통신', '소프트웨어'])], thresholds: { warn: 2, alert: 5, critical: 10 }, tables: ['card_transactions'] }),
+    { params: [...night(23, 5), krw('min_krw', '최소 금액', 50_000, { step: 10000 }), list('exempt', '제외 업종', ['택시와 대중교통', '주유', '주차', '숙박', '항공', '통신', '소프트웨어'])], thresholds: { warn: 2, alert: 5, critical: 10 }, tables: ['card_transactions'] }),
   ex('CRD-03', '제한 업종 사용', 3, '{categories} 업종에서 사용한 건', '카드 규정에서 막아 둔 업종입니다. 접대라면 사전 승인이 있어야 합니다.',
-    { params: [list('categories', '제한 업종', ['유흥주점', '노래연습장', '골프장', '사우나·마사지', '귀금속'])], tables: ['card_transactions'] }),
+    { params: [list('categories', '제한 업종', ['유흥주점', '노래연습장', '골프장', '사우나와 마사지', '귀금속'])], tables: ['card_transactions'] }),
   ex('CRD-04', '분할 결제', 3, '같은 가맹점에서 {minutes}분 안에 두 번 이상 나눠 결제해 합계가 {min_krw}을 넘은 묶음', '건당 한도나 증빙 기준을 피하려고 나눠 긁는 방법입니다.',
     { params: [int('minutes', '묶는 시간', 60, '분', { max: 1440 }), krw('min_krw', '합계', 300_000, { step: 10000 })], tables: ['card_transactions'] }),
   ex('CRD-05', '월 한도 초과', 2, '한 달 사용액이 카드 월 한도를 넘은 카드', '한도를 넘겨 쓰면 예산 통제가 되지 않습니다.',
     { tables: ['card_transactions', 'cards'] }),
-  ex('CRD-06', '휴가 중 사용', 3, '휴가·휴직 기간에 본인 카드로 {min_krw} 이상 사용한 건(공용 카드와 {exempt} 업종은 제외)', '쉬는 날의 사용은 업무 목적이라고 보기 어렵습니다.',
+  ex('CRD-06', '휴가 중 사용', 3, '휴가나 휴직 기간에 본인 카드로 {min_krw} 이상 사용한 건(공용 카드와 {exempt} 업종은 제외)', '쉬는 날의 사용은 업무 목적이라고 보기 어렵습니다.',
     { params: [krw('min_krw', '최소 금액', 10_000, { step: 10000 }), list('exempt', '제외 업종', ['통신', '소프트웨어'])], tables: ['card_transactions', 'leaves'] }),
   ex('CRD-07', '출장 기록 없는 해외 사용', 3, '법인 소재국이 아닌 나라에서 썼는데 그 날짜 앞뒤로 출장 기록이 없는 건({exempt} 업종은 제외)', '개인 여행이나 카드 도용일 수 있습니다.',
     { params: [list('exempt', '제외 업종', ['소프트웨어', '온라인쇼핑', '항공'])], tables: ['card_transactions', 'business_trips', 'entities'] }),
-  ex('CRD-08', '장기 미정산·증빙 누락', 1, '사용한 지 {days}일이 지나도 정산하지 않았거나 영수증이 없는 {min_krw} 이상 건', '증빙이 없으면 비용으로 인정받지 못하고 개인 사용을 숨길 수 있습니다.',
+  ex('CRD-08', '장기 미정산과 증빙 누락', 1, '사용한 지 {days}일이 지나도 정산하지 않았거나 영수증이 없는 {min_krw} 이상 건', '증빙이 없으면 비용으로 인정받지 못하고 개인 사용을 숨길 수 있습니다.',
     { params: [days('days', '경과일', 30), krw('min_krw', '최소 금액', 50_000, { step: 10000 })], thresholds: { warn: 3, alert: 6, critical: 12 }, tables: ['card_transactions'] }),
-  ex('CRD-09', '접대비 1인당 한도 초과', 3, '접대비가 1인당 {per_person}을 넘거나 참석자 수를 적지 않은 건', '공직자·의료인·언론인이 끼면 청탁금지법이나 업계 규약 위반이 될 수 있습니다.',
+  ex('CRD-09', '접대비 1인당 한도 초과', 3, '접대비가 1인당 {per_person}을 넘거나 참석자 수를 적지 않은 건', '공직자나 의료인, 언론인이 끼면 청탁금지법이나 업계 규약 위반이 될 수 있습니다.',
     { params: [krw('per_person', '1인당 한도', 50_000, { step: 5000, help: '청탁금지법 시행령의 음식물 가액 한도는 5만 원입니다(2024년 8월 27일부터).' })], tables: ['card_transactions'] }),
-  ex('CRD-10', '상품권·현금성 구매', 3, '상품권 등 현금처럼 쓸 수 있는 것을 {min_krw} 이상 산 건', '상품권은 현금화가 쉬워 비자금과 리베이트에 자주 쓰입니다.',
+  ex('CRD-10', '상품권과 현금성 구매', 3, '상품권 등 현금처럼 쓸 수 있는 것을 {min_krw} 이상 산 건', '상품권은 현금화가 쉬워 비자금과 리베이트에 자주 쓰입니다.',
     { params: [krw('min_krw', '최소 금액', 100_000, { step: 10000 }), list('categories', '대상 업종', ['상품권'])], tables: ['card_transactions'] }),
-  ex('CRD-11', '퇴직·휴직자 카드 사용', 4, '퇴사일 뒤나 휴직 중에 사용한 건', '회수하지 않은 카드가 계속 쓰이고 있다는 뜻입니다.',
+  ex('CRD-11', '퇴직자나 휴직자 카드 사용', 4, '퇴사일 뒤나 휴직 중에 사용한 건', '회수하지 않은 카드가 계속 쓰이고 있다는 뜻입니다.',
     { tables: ['card_transactions', 'employees', 'leaves'] }),
   ex('CRD-12', '특정 가맹점 집중', 2, '한 달에 같은 가맹점에서 {min_count}번 이상, 합계 {min_krw} 이상이면서 본인 사용액의 {pct} 이상을 쓴 사람', '가맹점과 짜고 허위로 결제하거나 지인 가게를 밀어주는 모습입니다.',
     { params: [int('min_count', '최소 횟수', 6, '번', { max: 100 }), pct('pct', '사용액 비중', 40), krw('min_krw', '합계', 1_000_000)], tables: ['card_transactions'] }),
   ex('CRD-13', '이동할 수 없는 연속 사용', 3, '한 카드가 {minutes}분 안에 서로 다른 도시에서 쓰인 건({exempt} 업종은 제외)', '카드를 빌려주었거나 복제되었을 가능성이 있습니다.',
     { params: [int('minutes', '간격', 60, '분', { max: 600 }), list('exempt', '제외 업종', ['온라인쇼핑', '소프트웨어', '통신', '항공'])], tables: ['card_transactions'] }),
-  // ───────────── IT·보안 ─────────────
+  // ───────────── IT와 보안 ─────────────
   ex('ITG-01', '퇴직자 활성 계정', 3, '퇴사한 지 {days}일이 지났는데 아직 쓸 수 있는 계정', '퇴직자가 밖에서 회사 정보를 계속 볼 수 있습니다.',
     { params: [days('days', '퇴사 뒤 여유', 1, { max: 90 })], tables: ['user_accounts', 'employees'] }),
   ex('ITG-02', '함께 가지면 안 되는 권한', 3, '직무분리 규칙에서 금지한 두 권한을 한 계정이 모두 가진 경우', '거래처를 만들고 돈까지 보낼 수 있으면 혼자서 부정을 끝낼 수 있습니다.',
@@ -155,7 +155,7 @@ export const INDICATORS: IndicatorMeta[] = [
   ex('ITG-05', '로그인 실패 급증', 3, '한 계정에서 하루 {count}번 이상 로그인에 실패한 날', '비밀번호를 대입하는 공격이 진행 중일 수 있습니다.',
     { params: [int('count', '횟수', 10, '번', { max: 1000 })], tables: ['access_logs'] }),
   me('ITG-06', '특권 계정 비중', '활성 계정 가운데 특권 계정이 차지하는 비율', '특권 계정이 많을수록 사고가 났을 때 피해 범위가 커집니다.', [8, 12, 15], { unit: '%', format: 'pct', tables: ['user_accounts'] }),
-  // ───────────── 계약·법무 ─────────────
+  // ───────────── 계약과 법무 ─────────────
   ex('CTR-01', '만료된 계약으로 거래', 2, '자동 갱신이 없는 계약이 끝난 뒤에 낸 발주', '계약 없이 거래하면 분쟁이 났을 때 책임 범위를 다투기 어렵습니다.',
     { tables: ['purchase_orders', 'contracts'] }),
   ex('CTR-02', '계약 체결 전 거래', 2, '계약서에 서명하기 전에 낸 발주', '서면 없이 먼저 일을 시키면 하도급법 위반이 될 수 있습니다.',
@@ -167,16 +167,16 @@ export const INDICATORS: IndicatorMeta[] = [
   // ───────────── 컴플라이언스 ─────────────
   ex('CMP-01', '하도급 대금 지급 지연', 3, '하도급 거래처의 물건을 받은 날부터 {days}일이 지나 지급했거나 아직 지급하지 않은 건(국내 법인)', '하도급법은 받은 날부터 60일 안에 지급하도록 하고, 늦으면 지연이자를 물립니다.',
     { params: [days('days', '지급 기한', 60)], tables: ['goods_receipts', 'ap_invoices', 'payments', 'vendors'] }),
-  ex('CMP-02', '제재·주의 명단 거래', 4, '이름이 제재·주의 명단과 같은 거래처나 고객', '제재 대상과 거래하면 과징금과 금융거래 제한을 받을 수 있습니다.',
+  ex('CMP-02', '제재나 주의 명단 거래', 4, '이름이 제재나 주의 명단과 같은 거래처나 고객', '제재 대상과 거래하면 과징금과 금융거래 제한을 받을 수 있습니다.',
     { tables: ['vendors', 'customers', 'watchlist'] }),
   ex('CMP-03', '특수관계자 수의계약', 3, '특수관계자와 경쟁 없이 맺은 {min_krw} 이상 발주', '부당 지원이나 일감 몰아주기로 공정거래법 조사를 받을 수 있습니다.',
     { params: [krw('min_krw', '최소 금액', 50_000_000)], tables: ['purchase_orders', 'vendors'] }),
-  // ───────────── 안전·환경 ─────────────
-  ex('EHS-01', '휴업·중대재해 발생', 4, '휴업재해나 중대재해로 등록된 사고', '중대재해처벌법 대상이 될 수 있어 원인 조사와 재발 방지가 바로 필요합니다.',
+  // ───────────── 안전과 환경 ─────────────
+  ex('EHS-01', '휴업재해와 중대재해 발생', 4, '휴업재해나 중대재해로 등록된 사고', '중대재해처벌법 대상이 될 수 있어 원인 조사와 재발 방지가 바로 필요합니다.',
     { tables: ['safety_incidents'] }),
   ex('EHS-02', '안전 점검 미이행', 2, '예정일에서 {days}일이 지나도 끝내지 않은 안전 점검', '점검을 건너뛴 사업장에서 사고가 나면 관리 책임을 피하기 어렵습니다.',
     { params: [days('days', '여유', 7, { max: 60 })], tables: ['safety_inspections'] }),
-  me('EHS-03', '연 재해율', '최근 12개월 휴업·중대재해 건수 ÷ 재직 인원', '재해율이 업종 평균을 넘으면 감독 대상이 되고 입찰에서 불리해집니다.', [1, 2, 3], { unit: '%', format: 'pct', tables: ['safety_incidents', 'employees'] }),
+  me('EHS-03', '연 재해율', '최근 12개월 휴업재해와 중대재해 건수 ÷ 재직 인원', '재해율이 업종 평균을 넘으면 감독 대상이 되고 입찰에서 불리해집니다.', [1, 2, 3], { unit: '%', format: 'pct', tables: ['safety_incidents', 'employees'] }),
   // ───────────── 법인관리 ─────────────
   ex('SUB-01', '내부거래 잔액 불일치', 3, '두 법인 장부의 채권과 채무가 {min_krw} 이상, {pct} 넘게 다른 달', '맞지 않는 내부거래는 연결결산을 막고 자금 유용을 가릴 수 있습니다.',
     { params: [krw('min_krw', '최소 차이', 10_000_000), pct('pct', '허용 차이', 1)], tables: ['intercompany_balances', 'entities'] }),
@@ -189,15 +189,15 @@ export const INDICATORS: IndicatorMeta[] = [
 const sens = (def: number): IndicatorParam => ({ key: 'cut', label: '알림 기준 점수', type: 'int', default: def, min: 50, max: 99, step: 1, unit: '점', help: '낮추면 더 많이 잡고, 높이면 확실한 것만 잡습니다.' });
 
 export const DETECTORS: DetectorMeta[] = [
-  { id: 'AI-PAY', name: '지급·송장 이상 패턴', process: 'P2P', method: 'Isolation Forest', logic: '거래처별 평소 금액, 요일, 시각, 지급 간격, 승인자를 익혀 여러 특징이 한꺼번에 어긋난 지급을 찾습니다.', why: '한 가지 기준에는 걸리지 않지만 합쳐 보면 이상한 지급을 잡습니다.', params: [sens(80)], tables: ['payments', 'ap_invoices', 'vendors'] },
-  { id: 'AI-CRD', name: '법인카드 사용 패턴', process: 'CRD', method: '개인·동료 비교', logic: '본인의 평소 사용과 같은 직무 동료의 사용을 함께 견주어 업종, 금액, 시각, 장소가 벗어난 건을 찾습니다.', why: '규정에는 맞지만 그 사람답지 않은 사용을 찾아냅니다.', params: [sens(80)], tables: ['card_transactions', 'employees'] },
-  { id: 'AI-JNL', name: '드문 전표 조합', process: 'R2R', method: '희귀도 점수', logic: '차변·대변 계정 조합, 작성자, 입력 시각이 평소에 거의 없던 전표에 높은 점수를 줍니다.', why: '회계 부정은 평소에 쓰지 않는 계정 조합으로 나타나는 경우가 많습니다.', params: [sens(85)], tables: ['journal_entries', 'accounts'] },
+  { id: 'AI-PAY', name: '지급과 송장 이상 패턴', process: 'P2P', method: 'Isolation Forest', logic: '거래처별 평소 금액, 요일, 시각, 지급 간격, 승인자를 익혀 여러 특징이 한꺼번에 어긋난 지급을 찾습니다.', why: '한 가지 기준에는 걸리지 않지만 합쳐 보면 이상한 지급을 잡습니다.', params: [sens(80)], tables: ['payments', 'ap_invoices', 'vendors'] },
+  { id: 'AI-CRD', name: '법인카드 사용 패턴', process: 'CRD', method: '본인과 동료 비교', logic: '본인의 평소 사용과 같은 직무 동료의 사용을 함께 견주어 업종, 금액, 시각, 장소가 벗어난 건을 찾습니다.', why: '규정에는 맞지만 그 사람답지 않은 사용을 찾아냅니다.', params: [sens(80)], tables: ['card_transactions', 'employees'] },
+  { id: 'AI-JNL', name: '드문 전표 조합', process: 'R2R', method: '희귀도 점수', logic: '차변과 대변 계정의 조합, 작성자, 입력 시각이 평소에 거의 없던 전표에 높은 점수를 줍니다.', why: '회계 부정은 평소에 쓰지 않는 계정 조합으로 나타나는 경우가 많습니다.', params: [sens(85)], tables: ['journal_entries', 'accounts'] },
   { id: 'AI-BEN', name: '첫 자리 숫자 분포', process: 'P2P', method: '벤포드 법칙', logic: '금액 첫 자리의 분포가 자연스러운 분포에서 크게 벗어난 거래처나 직원을 찾습니다.', why: '사람이 지어낸 금액은 첫 자리 숫자가 고르게 나오거나 특정 숫자에 몰립니다.', params: [sens(75), int('min_n', '최소 거래 수', 60, '건', { min: 30, max: 1000 })], tables: ['ap_invoices', 'card_transactions'] },
   { id: 'AI-TRD', name: '지표 흐름 급변', process: 'SUB', method: '시계열 예측 오차', logic: '법인별 월 지표의 흐름을 예측하고, 예측 범위를 크게 벗어난 달을 찾습니다.', why: '기준값은 넘지 않았지만 갑자기 방향이 바뀐 지표를 먼저 알려 줍니다.', params: [sens(80)], tables: ['monthly_financials', 'ap_invoices', 'card_transactions', 'ar_invoices'] },
-  { id: 'AI-DUP', name: '비슷한 송장·거래처', process: 'P2P', method: '문자열 유사도', logic: '번호 한 글자, 공백, 법인 표기만 다른 송장과 거래처를 짝지어 찾습니다.', why: '번호를 살짝 바꾼 이중 청구는 똑같은 것만 찾는 규칙을 빠져나갑니다.', params: [sens(80)], tables: ['ap_invoices', 'vendors'] },
-  { id: 'AI-NET', name: '임직원·거래처 연결망', process: 'CMP', method: '관계 그래프', logic: '전화번호, 주소, 계좌, 예금주, 등록자와 승인자를 이어 임직원과 거래처, 거래처끼리의 숨은 연결을 찾습니다.', why: '겉으로는 남남인 업체들이 한 사람에게 이어지는 경우를 드러냅니다.', params: [sens(75)], tables: ['vendors', 'employees', 'purchase_orders'] },
+  { id: 'AI-DUP', name: '비슷한 송장과 거래처', process: 'P2P', method: '문자열 유사도', logic: '번호 한 글자, 공백, 법인 표기만 다른 송장과 거래처를 짝지어 찾습니다.', why: '번호를 살짝 바꾼 이중 청구는 똑같은 것만 찾는 규칙을 빠져나갑니다.', params: [sens(80)], tables: ['ap_invoices', 'vendors'] },
+  { id: 'AI-NET', name: '임직원과 거래처 연결망', process: 'CMP', method: '관계 그래프', logic: '전화번호, 주소, 계좌, 예금주, 등록자와 승인자를 이어 임직원과 거래처, 거래처끼리의 숨은 연결을 찾습니다.', why: '겉으로는 남남인 업체들이 한 사람에게 이어지는 경우를 드러냅니다.', params: [sens(75)], tables: ['vendors', 'employees', 'purchase_orders'] },
   { id: 'AI-PEER', name: '법인 간 비교', process: 'SUB', method: '동종 법인 편차', logic: '규모를 맞춘 비율로 법인끼리 견주어 혼자만 동떨어진 비용과 회전율을 찾습니다.', why: '해외법인의 이상은 그 법인만 봐서는 보이지 않고 다른 법인과 견줘야 보입니다.', params: [sens(80)], tables: ['monthly_financials', 'card_transactions', 'payments', 'inventory_adjustments'] },
-  { id: 'AI-TXT', name: '적요·메모 읽기', process: 'R2R', method: '문장 분석', logic: '적요와 정산 메모에서 말과 계정이 어울리지 않거나 근거를 흐리는 표현을 찾습니다.', why: '사람이 남긴 글에는 숫자에 없는 단서가 있습니다.', params: [sens(80)], tables: ['journal_entries', 'card_transactions', 'payments'] },
+  { id: 'AI-TXT', name: '적요와 메모 읽기', process: 'R2R', method: '문장 분석', logic: '적요와 정산 메모에서 말과 계정이 어울리지 않거나 근거를 흐리는 표현을 찾습니다.', why: '사람이 남긴 글에는 숫자에 없는 단서가 있습니다.', params: [sens(80)], tables: ['journal_entries', 'card_transactions', 'payments'] },
 ];
 
 export const INDICATOR: Record<string, IndicatorMeta> = Object.fromEntries(INDICATORS.map((x) => [x.id, x]));

@@ -15,7 +15,7 @@ import { finding, inList, lit } from './inquiry.ts';
 import type { Inquiry } from './inquiry.ts';
 import { assemble } from './run.ts';
 import type { Job } from './run.ts';
-import { METRIC_IDS, PROCESS_NAME, SEVERITY_SQL } from './say.ts';
+import { METRIC_IDS, PROCESS_NAME, SEVERITY_SQL, VALUE_SQL } from './say.ts';
 import { DATA_RULE, SQL_RULES, STYLE, describeTable, listTables, pack, scopeText } from './tools.ts';
 
 const MAX_STEPS = 20;
@@ -179,7 +179,7 @@ FROM risk_alerts a JOIN entities e ON e.entity_code = a.entity_code WHERE a.enti
       run: (i) => {
         const ids = ((i.indicator_ids as string[]).length ? (i.indicator_ids as string[]) : METRIC_IDS).slice(0, 40);
         const name = (id: string): string => { const m = INDICATOR[id]; return m ? `${m.name}${m.unit ? `(${m.unit})` : ''}` : DETECTOR[id]?.name ?? id; };
-        return ask('get_kri', String(i.title), null, `SELECT k.month AS 월, e.short_name AS 법인, k.indicator_id AS 지표번호, CASE k.indicator_id ${ids.map((x) => `WHEN ${lit(x)} THEN ${lit(name(x))}`).join(' ')} END AS 지표, round(k.value, 2) AS 값, k.level AS 단계
+        return ask('get_kri', String(i.title), null, `SELECT k.month AS 월, e.short_name AS 법인, k.indicator_id AS 지표번호, CASE k.indicator_id ${ids.map((x) => `WHEN ${lit(x)} THEN ${lit(name(x))}`).join(' ')} END AS 지표, ${VALUE_SQL('k', 2)} AS 값, k.level AS 단계
 FROM kri_values k JOIN entities e ON e.entity_code = k.entity_code WHERE k.entity_code IN ${inList(codes(i.entity_code))} AND k.indicator_id IN ${inList(ids)} AND k.month > ${lit(addMonths(monthOf(q.today), -Math.min(24, Math.max(1, Number(i.months) || 1)) - 1))}${i.only_over ? ' AND k.level >= 1' : ''} ORDER BY k.level DESC, k.month DESC, 법인, 지표`, (n) => (n ? `지표 값 ${n}개를 찾았습니다.` : '맞는 지표 값이 없습니다.'), { hints: { 값: { format: 'num' }, 단계: { format: 'int' } } });
       },
     },

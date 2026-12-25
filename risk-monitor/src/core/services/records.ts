@@ -206,7 +206,7 @@ const invoicesOf = (b: Book, poNo: SqlValue | undefined): Row[] => (poNo ? b.row
 /** 이름이 같은 명단 */
 function watchlist(b: Book, name: SqlValue | undefined): void {
   if (!name) return;
-  b.put('watchlist', '주의·제재 명단', b.db.all('SELECT * FROM watchlist WHERE norm_name(party_name) = norm_name(:name) ORDER BY listed_date LIMIT 5', { name }), { flag: 'party_name reason' });
+  b.put('watchlist', '제재와 주의 명단', b.db.all('SELECT * FROM watchlist WHERE norm_name(party_name) = norm_name(:name) ORDER BY listed_date LIMIT 5', { name }), { flag: 'party_name reason' });
 }
 
 // ───────────── 표마다 가는 길 ─────────────
@@ -560,7 +560,7 @@ function kriBlocks(b: Book): RecordBlock[] {
     case 'TRY-06': fin('total_liabilities_krw equity_krw current_liabilities_krw cash_krw', 6); break;
     case 'HRM-04': b.put('employees', '그달 퇴사자', b.rows('employees', 't.resign_date BETWEEN :m1 AND :end', span, 'ORDER BY t.resign_date'), { flag: 'resign_date' }); break;
     case 'ITG-06': b.put('user_accounts', '오래 쓰지 않은 순서로 본 특권 계정', b.rows('user_accounts', "t.privilege = '특권' AND t.status = '활성'", span, 'ORDER BY coalesce(t.last_login_date, t.created_date), t.account_id'), { flag: 'privilege' }); break;
-    case 'EHS-03': b.put('safety_incidents', '최근 12개월 휴업·중대재해', b.rows('safety_incidents', "t.occurred_at >= :y AND t.occurred_at < :after AND t.severity IN ('휴업재해', '중대재해')", { ...span, y: `${addMonths(month, -11)}-01` }, 'ORDER BY t.occurred_at DESC'), { flag: 'severity lost_days' }); break;
+    case 'EHS-03': b.put('safety_incidents', '최근 12개월 휴업재해와 중대재해', b.rows('safety_incidents', "t.occurred_at >= :y AND t.occurred_at < :after AND t.severity IN ('휴업재해', '중대재해')", { ...span, y: `${addMonths(month, -11)}-01` }, 'ORDER BY t.occurred_at DESC'), { flag: 'severity lost_days' }); break;
     case 'SUB-02': fin('closed_date', 6); break;
     case 'SUB-04': fin('revenue_krw cogs_krw sga_krw operating_profit_krw', 8); break;
     case 'sga_ratio': case 'gross_margin': b.put('journal_entries', '그달의 큰 수기 전표', b.rows('journal_entries', "t.source = '수기' AND t.posting_date BETWEEN :m1 AND :end", span, 'ORDER BY t.amount_krw DESC')); break;

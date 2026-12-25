@@ -1,4 +1,4 @@
-// 재고·생산(INV) 지표
+// 재고와 생산(INV) 지표
 import { dateKo, dec, int, josa, monthKo, pct, won } from '../../format.ts';
 import type { Rule, RuleRow } from './types.ts';
 

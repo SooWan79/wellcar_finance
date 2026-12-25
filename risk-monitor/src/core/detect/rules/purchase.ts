@@ -1,4 +1,4 @@
-// 구매·지급(P2P) 지표
+// 구매와 지급(P2P) 지표
 import { dateKo, dateTimeKo, dec, josa, maskAccount, won } from '../../format.ts';
 import type { Rule, RuleRow } from './types.ts';
 

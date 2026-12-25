@@ -18,7 +18,7 @@ const PEER_WEIGHT = 15;
 /** 반복 흐름을 보는 기간 */
 const BURST_DAYS = 42;
 /** 업무에 꼭 필요한 업종이 아니어서 갑자기 늘면 개인 사용일 수 있는 업종 */
-const LIVING = new Set(['백화점', '온라인쇼핑', '마트', '상품권', '귀금속', '병원·약국', '골프장', '사우나·마사지', '유흥주점', '노래연습장']);
+const LIVING = new Set(['백화점', '온라인쇼핑', '마트', '상품권', '귀금속', '병원과 약국', '골프장', '사우나와 마사지', '유흥주점', '노래연습장']);
 const KEYS = ['burst', 'category', 'amount', 'time', 'city'] as const;
 type Key = (typeof KEYS)[number];
 const WEIGHT: Record<Key, number> = { burst: 1.2, category: 1, amount: 1, time: 0.7, city: 0.7 };

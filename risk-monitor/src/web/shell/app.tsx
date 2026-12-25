@@ -38,7 +38,7 @@ function NavList({ onPick }: { onPick?: () => void }) {
   return (
     <>{['', 'AI 분석', '기준과 연결'].map((g) => (
       <div key={g} className="nav-group">{g && <h2>{g}</h2>}
-        {items.filter((i) => i.group === g).map((i) => <a key={i.key} href={href(i.key)} aria-current={now === i.key ? 'page' : undefined} onClick={onPick}><Icon name={PAGES[i.key].icon} /><span>{i.name}</span>{i.key === 'alerts' && session.urgent > 0 && <b title="아직 닫지 않은 위험·경고 알림">{session.urgent}</b>}</a>)}
+        {items.filter((i) => i.group === g).map((i) => <a key={i.key} href={href(i.key)} aria-current={now === i.key ? 'page' : undefined} onClick={onPick}><Icon name={PAGES[i.key].icon} /><span>{i.name}</span>{i.key === 'alerts' && session.urgent > 0 && <b title="아직 닫지 않은 위험과 경고 알림">{session.urgent}</b>}</a>)}
       </div>
     ))}</>
   );

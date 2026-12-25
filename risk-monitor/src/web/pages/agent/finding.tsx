@@ -1,9 +1,8 @@
 // 발견 하나: 심각도, 금액, 설명, 바로 아래에 근거 차트, 관련 알림
-import { useEffect, useState } from 'react';
-import type { AgentEvidence, AgentFinding, AlertDetail, AlertItem } from '../../../core/api/contract.ts';
+import { useState } from 'react';
+import type { AgentEvidence, AgentFinding, AlertList } from '../../../core/api/contract.ts';
 import { int, won } from '../../../core/format.ts';
-import { api } from '../../lib/api.ts';
-import { usePhone } from '../../lib/store.ts';
+import { useApi, usePhone } from '../../lib/store.ts';
 import { Btn, Fold, Sev, Sheet, Skeleton } from '../../ui/index.ts';
 import { AlertLines } from '../../views/alerts.tsx';
 import { ResultView } from '../../views/result.tsx';
@@ -19,19 +18,14 @@ const FIRST = 3;
 /** 보고서에는 번호만 남아 있어 제목과 지금 상태는 그때그때 읽는다 */
 function Related({ ids }: { ids: string[] }) {
   const [all, setAll] = useState(false);
-  const [list, setList] = useState<AlertItem[] | null>(null);
-  const want = (all ? ids : ids.slice(0, FIRST)).join(',');
-  useEffect(() => {
-    const ac = new AbortController();
-    // 지워졌거나 볼 수 없는 알림은 뺀다
-    void Promise.all(want.split(',').map((id) => api.get<AlertDetail>(`/api/alerts/${id}`, ac.signal).then((d) => d.alert as AlertItem, () => null)))
-      .then((r) => { if (!ac.signal.aborted) setList(r.filter((a): a is AlertItem => !!a)); });
-    return () => ac.abort();
-  }, [want]);
+  const want = all ? ids : ids.slice(0, FIRST);
+  // 지워졌거나 볼 수 없는 알림은 답에 없다
+  const q = useApi<AlertList>(`/api/alerts?ids=${encodeURIComponent(want.join(','))}&size=200`);
+  const list = q.data?.rows;
   return (
     <div className="ag-related">
       <h3>관련 알림 {int(ids.length)}건</h3>
-      {list ? <AlertLines list={list} status empty="지금 볼 수 있는 관련 알림이 없습니다." /> : <Skeleton lines={2} />}
+      {list ? <AlertLines list={list} status empty="지금 볼 수 있는 관련 알림이 없습니다." /> : q.error ? <p className="none">{q.error.message}</p> : <Skeleton lines={2} />}
       {!all && ids.length > FIRST && <Btn size="sm" kind="quiet" onClick={() => setAll(true)}>나머지 {int(ids.length - FIRST)}건도 보기</Btn>}
     </div>
   );

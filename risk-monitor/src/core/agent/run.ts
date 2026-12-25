@@ -10,7 +10,7 @@ import type { Book } from './books/book.ts';
 import { readGoal } from './goal.ts';
 import { Inquiry, finding, inList } from './inquiry.ts';
 import type { AgentEnv, Draft } from './inquiry.ts';
-import { PROCESS_NAME, names, spoken } from './say.ts';
+import { PROCESS_NAME, names } from './say.ts';
 
 export interface Request {
   env: AgentEnv;
@@ -69,7 +69,7 @@ export async function runBook(job: Job, notice: string | null = null): Promise<A
   if (notice) job.notes.unshift(notice);
   for (const delta of job.notes) job.request.emit?.({ t: 'text', delta });
   q.plan(book.plan);
-  const label = spoken(TABLE[book.needs].label);
+  const label = TABLE[book.needs].label;
   const bare = q.env.mart.all<{ code: string }>(`SELECT e.entity_code AS code FROM entities e WHERE e.entity_code IN (SELECT value FROM json_each(:codes)) AND NOT EXISTS (SELECT 1 FROM ${book.needs} t WHERE t.entity_code = e.entity_code)`, { codes: JSON.stringify(q.codes) }).map((x) => x.code);
   if (bare.length === q.codes.length) return assemble(job, await nothing(q, book, label), BUILTIN);
   const draft = await book.run(q, job.fields);

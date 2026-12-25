@@ -48,11 +48,11 @@ const CASES: Case[] = [
   ['로그인 실패가 많은 계정', ['로그인 실패 건수'], "SELECT COUNT(*) FROM access_logs WHERE action = '로그인실패' AND accessed_at >= '2026-01-01' GROUP BY entity_code, account_id ORDER BY 1 DESC LIMIT 10", '순서', /34건/],
   ['사고 건수를 법인별로', ['사고 건수'], "SELECT COUNT(*) FROM safety_incidents WHERE occurred_at >= '2026-01-01' GROUP BY entity_code ORDER BY 1 DESC", '순서', /건설이 10건/],
   ['기한이 지난 안전 점검', ['inspection_id'], "SELECT inspection_id FROM safety_inspections WHERE done_date IS NULL AND planned_date < '2026-12-24'", '집합'],
-  ['지금 열려 있는 위험 알림은 몇 건이야?', ['알림 건수'], "SELECT COUNT(*) FROM risk_alerts WHERE status <> '종결' GROUP BY severity ORDER BY severity DESC", '순서', /모두 136건/],
+  ['지금 열려 있는 위험 알림은 몇 건이야?', ['알림 건수'], "SELECT COUNT(*) FROM risk_alerts WHERE status <> '종결' GROUP BY severity ORDER BY severity DESC", '순서', /모두 138건/],
   ['프로세스별 알림 건수', ['알림 건수'], `SELECT COUNT(*) FROM risk_alerts WHERE event_date ${YEAR} GROUP BY process ORDER BY 1 DESC`, '순서'],
   ['가장 위험한 법인은?', ['위험도'], 'SELECT max(score) FROM risk_scores s WHERE score_date = (SELECT max(score_date) FROM risk_scores) GROUP BY entity_code ORDER BY 1 DESC', '순서', /건설이 93점/],
   ['오탐 비율이 높은 지표', ['오탐 비율', '끝낸 알림'], `SELECT 100.0 * SUM(verdict = '오탐') / COUNT(*), COUNT(*) FROM risk_alerts WHERE status = '종결' AND date(closed_at) ${YEAR} GROUP BY indicator_id`, '집합'],
-  ['담당자별로 처리 중인 알림', ['알림 건수'], "SELECT COUNT(*) FROM risk_alerts WHERE status IN ('확인중', '소명요청', '소명완료', '조치중') GROUP BY assignee_id ORDER BY 1 DESC", '순서', /오태경이 32건/],
+  ['담당자별로 처리 중인 알림', ['알림 건수'], "SELECT COUNT(*) FROM risk_alerts WHERE status IN ('확인중', '소명요청', '소명완료', '조치중') GROUP BY assignee_id ORDER BY 1 DESC", '순서', /오태경이 29건/],
   ['하도급 대금이 60일 넘은 건', ['invoice_id'], `SELECT i.invoice_id FROM ap_invoices i JOIN vendors v USING (entity_code, vendor_id) JOIN entities e USING (entity_code)
      LEFT JOIN (SELECT entity_code, po_no, min(gr_date) AS got FROM goods_receipts GROUP BY 1, 2) g ON g.entity_code = i.entity_code AND g.po_no = i.po_no
      LEFT JOIN (SELECT entity_code, invoice_id, max(date(paid_at)) AS paid, SUM(amount_krw) AS sum FROM payments GROUP BY 1, 2) p ON p.entity_code = i.entity_code AND p.invoice_id = i.invoice_id

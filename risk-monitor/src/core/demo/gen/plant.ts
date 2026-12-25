@@ -55,7 +55,7 @@ function reprice(c: Ctx, ch: Chain, factor: number): void {
   settle(c, ch);
 }
 
-// ───────────── 구매·지급 ─────────────
+// ───────────── 구매와 지급 ─────────────
 export const duplicatePayment: Planter = (c, s) => pickChains(c, s.n, (ch) => !!ch.pay && day(ch.pay.paid_at) >= addDays(s.from, -16) && addDays(day(ch.pay.paid_at), 21) <= s.to && addDays(day(ch.pay.paid_at), 5) >= s.from).map((ch) => {
   const first = ch.pay as Rec;
   const date = nextBiz(c, addDays(day(first.paid_at), c.rng.int(6, 15)));
@@ -342,7 +342,7 @@ export function splitBill(c: Ctx, id: string, who: Staff, d: string, merchant: s
 }
 export const abroadSwipe: Planter = (c, s) => eachSwipe(c, s, 'CRD-07', (d) => {
   const country = 'JP';
-  const category = c.rng.pick(['일반음식점', '택시·대중교통', '카페'] as const);
+  const category = c.rng.pick(['일반음식점', '택시와 대중교통', '카페'] as const);
   return { swipe: { category, at: at(c.rng, d, 11, 19), amount: krw100(c, 21_000, 88_000), purpose: '여비교통비', country, city: c.rng.pick(TRIP_CITIES[country]), memo: '해외 이동' }, label: '의 출장 기록 없는 해외 사용' };
 }, { alone: true });
 export const costlyMeal: Planter = (c, s) => eachSwipe(c, s, 'CRD-09', (d, who) => {
@@ -350,7 +350,7 @@ export const costlyMeal: Planter = (c, s) => eachSwipe(c, s, 'CRD-09', (d, who) 
   const per = c.rng.int(58, 96) * 1000;
   return { swipe: { category: '일반음식점', merchant: c.code === 'KR50' ? pickMerchant(c, who, d, HOSPITAL_RESTAURANTS) : undefined, at: at(c.rng, d, 18, 21), amount: people * per, purpose: '접대비', attendees: people, memo: c.code === 'KR50' ? '제품 설명회 뒤 식사' : c.rng.pick(CARD_MEMO.접대비) }, label: `의 1인당 ${won(per)} 접대` };
 }, { staff: activeHolders(c).filter((x) => /영업/.test(x.job)) });
-export const giftCard: Planter = (c, s) => eachSwipe(c, s, 'CRD-10', (d) => ({ swipe: { category: '상품권', at: at(c.rng, d, 10, 17), amount: c.rng.int(3, 10) * 100_000, purpose: '복리후생비', memo: '명절·행사 준비' }, label: '의 상품권 구매' }), { staff: activeHolders(c).filter((x) => /영업|총무/.test(x.job)) });
+export const giftCard: Planter = (c, s) => eachSwipe(c, s, 'CRD-10', (d) => ({ swipe: { category: '상품권', at: at(c.rng, d, 10, 17), amount: c.rng.int(3, 10) * 100_000, purpose: '복리후생비', memo: '명절과 행사 준비' }, label: '의 상품권 구매' }), { staff: activeHolders(c).filter((x) => /영업|총무/.test(x.job)) });
 /** 정산하지 않은 채 두거나 영수증이 없는 건. 날짜 범위는 사용일 기준이 아니라 기준 일수가 지난 날이다 */
 export const unsettled: Planter = (c, s) => {
   const rows = c.rng.shuffle(c.w.list('card_transactions', c.code).filter((t) => inside({ ...s, from: addDays(s.from, -31), to: addDays(s.to, -31) }, t.used_at) && Number(t.amount_krw) >= 55_000 && t.approval_status === '승인' && t.purpose !== '접대비' && t.settlement_status === '정산완료' && !c.w.truth.some((x) => x.type === 'card_transactions' && x.entity === c.code && x.id() === t.txn_id))).slice(0, s.n);

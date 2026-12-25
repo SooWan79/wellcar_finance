@@ -163,5 +163,5 @@ async function pickBoard(o: BuildOptions, run: (sql: string) => Promise<SqlResul
     o.send({ t: 'step', step: { ...step, summary: usable ? '자료가 나와 담았습니다.' : '이 범위에는 자료가 없어 뺐습니다.', ms: d.ms, state: 'done' } });
   }
   if (!widgets.length) throw badRequest('이 범위에는 대시보드에 담을 자료가 아직 없습니다. 다른 법인을 골라 주세요.');
-  return { name: `${topics.map((t) => t.name).slice(0, 2).join(', ')} 대시보드`, widgets };
+  return { name: `${topics.map((t) => t.name).join(', ')} 대시보드`, widgets };
 }

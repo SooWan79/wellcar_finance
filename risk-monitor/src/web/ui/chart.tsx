@@ -266,11 +266,12 @@ export function HeatGrid({ rows, cols, values, format, label, onPick, mark, cell
   const [tip, setTip] = useState<{ r: number; c: number; x: number; y: number } | null>(null);
   const box = useRef<HTMLDivElement>(null);
   const w = useWidth(box);
-  const every = Math.ceil((Math.max(...cols.map((c) => textW(c, 11))) + 4) / Math.max(1, (w - 60) / cols.length));
+  const long = rows.some((r) => textW(r, 12.5) > 50);
+  const every = Math.ceil((Math.max(...cols.map((c) => textW(c, 11))) + 4) / Math.max(1, (w - (long ? 116 : 60)) / cols.length));
   const over = (r: number, c: number, el: HTMLElement) => { const [a, b] = [el.getBoundingClientRect(), box.current!.getBoundingClientRect()]; setTip({ r, c, x: a.left - b.left + a.width / 2, y: a.bottom - b.top + 4 }); };
   return (
     <div className="heatgrid-box" ref={box} onPointerLeave={() => setTip(null)}>
-      <table className={cx('heatgrid', numbers && 'heatgrid-n')} aria-label={label}>
+      <table className={cx('heatgrid', numbers && 'heatgrid-n', long && 'heatgrid-long')} aria-label={label}>
         <thead><tr><td />{cols.map((c, i) => <th key={c + i} scope="col">{i % every === 0 ? c : ''}</th>)}</tr></thead>
         <tbody>{rows.map((r, ri) => (
           <tr key={r + ri}><th scope="row">{r}</th>{cols.map((c, ci) => {
@@ -350,6 +351,17 @@ export function shape(spec: ChartSpec, result: ResultSet, columns: ResultColumn[
 }
 
 /** 저장된 차트 정의와 결과로 알맞은 차트를 그린다. 그릴 수 없으면 표로 보인다 */
+/** 교차표의 줄과 칸. SQL이 정한 차례대로 모두 보인다(월요일부터, 적은 법인을 '그 외'로 묶지 않고) */
+function cross(spec: ChartSpec, result: ResultSet): { rows: string[]; cols: string[]; values: (number | null)[][] } | null {
+  const [x, y, v] = [spec.x, spec.series, spec.y?.[0]].map((n) => result.columns.indexOf(n ?? ''));
+  if (x < 0 || y < 0 || v < 0) return null;
+  const names = (i: number) => [...new Set(result.rows.map((r) => String(r[i] ?? '-')))];
+  const [rows, cols] = [names(y), names(x)];
+  const cell = new Map<string, number>();
+  for (const r of result.rows) { const k = `${r[y] ?? '-'}\u0001${r[x] ?? '-'}`; if (typeof r[v] === 'number') cell.set(k, (cell.get(k) ?? 0) + r[v]); }
+  return { rows, cols, values: rows.map((r) => cols.map((c) => cell.get(`${r}\u0001${c}`) ?? null)) };
+}
+
 export function ChartView({ spec, result, columns, title, height = 240, refs }: { spec: ChartSpec; result: ResultSet; columns: ResultColumn[]; title: string; height?: number; refs?: RefLine[] }) {
   const data = useMemo(() => (spec.type === 'table' ? null : shape(spec, result, columns)), [spec, result, columns]);
   if (!result.rows.length) return <p className="none">조건에 맞는 자료가 없습니다.</p>;
@@ -358,11 +370,12 @@ export function ChartView({ spec, result, columns, title, height = 240, refs }: 
     const idx = (spec.y?.length ? spec.y.map((n) => result.columns.indexOf(n)) : result.columns.map((_, i) => i).filter((i) => typeof row[i] === 'number')).filter((i) => i >= 0).slice(0, 4);
     if (idx.length) return <div className="figures">{idx.map((i) => <div key={i} className={cx(idx.length === 1 && 'figure-one')}><span>{columns[i]?.label ?? result.columns[i]}</span><strong>{typeof row[i] === 'number' ? fullText(row[i], columns[i]?.format ?? spec.format) : show(row[i], columns[i]?.format)}</strong></div>)}</div>;
   }
-  if (!data || !data.labels.length) return <DataGrid result={result} columns={columns} label={title} maxHeight={height + 60} />;
+  const grid = spec.type === 'heat' ? cross(spec, result) : null;
+  if (grid) return <HeatGrid label={title} rows={grid.rows} cols={grid.cols.map(tickText)} values={grid.values} format={columns[result.columns.indexOf(spec.y![0])].format} />;
+  if (!data || !data.labels.length || spec.type === 'heat') return <DataGrid result={result} columns={columns} label={title} maxHeight={height + 60} />;
   const p = { title, labels: data.labels, series: data.series, format: data.format, height, refs };
   if (spec.type === 'line') return <Lines {...p} area />;
   if (spec.type === 'hbar' && data.series.length === 1) return <HBars label={title} format={data.format} rows={data.labels.slice(0, 20).map((l, i) => ({ key: `${i}`, label: l, value: data.series[0].values[i] ?? 0 }))} />;
-  if (spec.type === 'heat' && data.series.length > 1) return <HeatGrid label={title} rows={data.series.map((s) => s.name)} cols={data.labels.map(tickText)} values={data.series.map((s) => s.values)} format={data.format} />;
   if (spec.type === 'scatter') {
     const [xi, yi] = [result.columns.indexOf(spec.x ?? ''), result.columns.indexOf(spec.y?.[0] ?? '')];
     const ni = result.columns.findIndex((_, i) => i !== xi && i !== yi && typeof result.rows[0][i] === 'string');

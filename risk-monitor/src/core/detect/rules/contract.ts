@@ -199,7 +199,7 @@ FROM parties p`,
       const reasons = String(r.reasons ?? '').split(',').filter(Boolean).join(', ');
       return {
         title: `${kind} ${r.party_name}, 주의 명단과 이름 같음`,
-        summary: `${kind} ${r.party_name}의 이름이 제재·주의 명단에 오른 ${josa(`'${r.listed_name}'`, '과', '와')} 같습니다${reasons ? `(등재 사유: ${reasons})` : ''}. ${r.last_date ? `마지막 거래일은 ${dateKo(r.last_date)}이고 최근 1년 ${josa(flow, '은', '는')} ${won(r.year_krw ?? 0)}입니다.` : '거래 기록은 아직 없습니다.'}`,
+        summary: `${kind} ${r.party_name}의 이름이 제재나 주의 명단에 오른 ${josa(`'${r.listed_name}'`, '과', '와')} 같습니다${reasons ? `(등재 사유: ${reasons})` : ''}. ${r.last_date ? `마지막 거래일은 ${dateKo(r.last_date)}이고 최근 1년 ${josa(flow, '은', '는')} ${won(r.year_krw ?? 0)}입니다.` : '거래 기록은 아직 없습니다.'}`,
         party: r.party_name, amount: r.year_krw,
         facts: [
           { label: kind, value: r.party_name, flag: true }, { label: '명단에 오른 이름', value: r.listed_name, flag: true }, { label: '등재 사유', value: reasons || null, flag: true }, { label: '등재일', value: r.listed_date, format: 'date' },

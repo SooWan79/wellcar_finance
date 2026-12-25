@@ -7,7 +7,7 @@ import { josa } from '../../../core/format.ts';
 import { ApiFail, api } from '../../lib/api.ts';
 import { refreshAll, toast, useAction, useApi } from '../../lib/store.ts';
 import { Area, Btn, Chips, Dialog, Field, Icon, Input, Notice, Select, ask } from '../../ui/index.ts';
-import { Part, ScorePick, ScoreTag, chainName, plain, processName } from '../pool/shared.tsx';
+import { Part, ScorePick, ScoreTag, chainName, processName } from '../pool/shared.tsx';
 import { check, toBody, toForm } from './draft.ts';
 import type { Errors, Form } from './draft.ts';
 
@@ -89,5 +89,5 @@ export function Editor({ draft, onClose, onSaved }: { draft: Draft; onClose: () 
 }
 /** 입력칸이 여럿이라 이름표 하나로 묶는 부분 */
 function Pick({ label, hint, error, children }: { label: string; hint?: string; error?: string; children: React.ReactNode }) {
-  return <div className={`field lb-pick${error ? ' field-bad lb-bad' : ''}`}><span className="lb-label">{plain(label)}</span>{children}{(error || hint) && <p className="hint" role={error ? 'alert' : undefined}>{error || hint}</p>}</div>;
+  return <div className={`field lb-pick${error ? ' field-bad lb-bad' : ''}`}><span className="lb-label">{label}</span>{children}{(error || hint) && <p className="hint" role={error ? 'alert' : undefined}>{error || hint}</p>}</div>;
 }

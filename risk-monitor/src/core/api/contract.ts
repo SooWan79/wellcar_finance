@@ -40,7 +40,7 @@ export interface Session {
   entities: EntityNode[];
   llm: { ready: boolean; label: string };
   unread: number;
-  /** 아직 종결되지 않은 위험·경고 알림 수 */
+  /** 아직 종결되지 않은 위험과 경고 알림 수 */
   urgent: number;
   lastRun: RunSummary | null;
 }
@@ -77,7 +77,7 @@ export interface Dashboard {
 }
 
 // ───────────── 알림 ─────────────
-// GET /api/alerts?scope&process&severity&source&status&indicator&entity&q&from&to&assignee&party&sort&page&size → AlertList
+// GET /api/alerts?scope&process&severity&source&status&indicator&entity&q&from&to&assignee&party&ids&sort&page&size → AlertList
 //   status=open은 종결을 뺀 전부. severity·status·process·source는 쉼표로 여러 개. sort=priority|recent|amount
 // GET /api/alerts/:id → AlertDetail
 // POST /api/alerts/:id/status {status, verdict?, note?, due_date?, from?} → AlertDetail (from은 보고 있던 상태. 그사이 바뀌었으면 409)
@@ -340,6 +340,8 @@ export interface AgentEvidence { id: string; title: string; data: SqlResult }
 export interface AgentFinding { title: string; detail: string; severity: Severity; amount_krw: number | null; evidence: string[]; alertIds: string[] }
 export interface AgentReport {
   id: string; title: string; goal: string; scope: string; scope_label: string; engine: string; created_at: string; author: string;
+  /** 지울 수 있는 사람인지. 읽을 때마다 보는 사람에 맞춰 정한다 */
+  mine?: boolean;
   headline: string; summary: string; findings: AgentFinding[]; actions: { what: string; who: string; when: string }[]; limits: string[]; evidence: AgentEvidence[]; steps: AgentStep[];
 }
 export type AgentReportItem = Pick<AgentReport, 'id' | 'title' | 'goal' | 'headline' | 'scope_label' | 'created_at' | 'engine' | 'author'>;

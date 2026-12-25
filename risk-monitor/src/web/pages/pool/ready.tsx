@@ -5,7 +5,7 @@ import { href } from '../../lib/router.ts';
 import { useSession } from '../../lib/session.tsx';
 import { Fold, Health, LinkBtn, Notice, Sheet, Table } from '../../ui/index.ts';
 import type { Col } from '../../ui/index.ts';
-import { plain, running } from './shared.tsx';
+import { running } from './shared.tsx';
 
 type Row = PoolView['readiness'][number];
 export const lacking = (v: PoolView): Row[] => v.readiness.filter((r) => !(r.ready ?? r.rows > 0));
@@ -14,7 +14,7 @@ export const lacking = (v: PoolView): Row[] => v.readiness.filter((r) => !(r.rea
 export function ReadyNotice({ v }: { v: PoolView }) {
   const none = lacking(v);
   if (!none.length || !v.summary.total) return null;
-  const list = none.slice(0, 4).map((r) => plain(r.label)).join(', ') + (none.length > 4 ? ` 외 ${none.length - 4}가지` : '');
+  const list = none.slice(0, 4).map((r) => r.label).join(', ') + (none.length > 4 ? ` 외 ${none.length - 4}가지` : '');
   return <Notice tone="warn" action={<LinkBtn size="sm" href={href('connect')} icon="plug">데이터 연결하기</LinkBtn>}>{none.length === v.readiness.length ? `점검에 필요한 자료 ${int(none.length)}가지가 아직 하나도 들어오지 않았습니다. 자료를 연결해야 지표가 돌기 시작합니다.` : `점검에 필요한 자료 ${int(none.length)}가지가 아직 없어 ${v.items.some((x) => x.indicators.some(running)) ? '일부 지표가 돌지 않습니다' : '지표가 하나도 돌지 않습니다'}. ${list}입니다.`}</Notice>;
 }
 export function Ready({ v }: { v: PoolView }) {
@@ -24,7 +24,7 @@ export function Ready({ v }: { v: PoolView }) {
   const last = v.readiness.map((r) => r.last ?? '').filter((d) => d.length === 10).sort().at(-1);
   const day = (d: string | null) => (!d ? <span className="muted">날짜가 없는 목록</span> : d.length === 7 ? monthKo(d) : dateKo(d, session.today));
   const cols: Col<Row>[] = [
-    { key: 'label', label: '자료', phone: 'title', render: (r) => <strong>{plain(r.label)}</strong> },
+    { key: 'label', label: '자료', phone: 'title', render: (r) => <strong>{r.label}</strong> },
     { key: 'ok', label: '상태', phone: 'side', render: (r) => (none.includes(r) ? <Health value="없음" /> : <Health value="정상" />) },
     { key: 'last', label: '마지막 날짜', render: (r) => (none.includes(r) ? <span className="muted">들어온 자료 없음</span> : day(r.last)) },
     { key: 'rows', label: '쌓인 자료', align: 'right', render: (r) => `${int(r.rows)}건` },

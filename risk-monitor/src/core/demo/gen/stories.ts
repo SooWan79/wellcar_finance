@@ -26,8 +26,8 @@ export interface Stage { w: World; ctx: (code: string) => Ctx; cast: Record<stri
 export class PlantError extends Error {}
 const fail = (what: string): never => { throw new PlantError(`데모 자료를 심지 못했습니다: ${what}`); };
 /** 개수가 모자라면 바로 알린다. 이야기는 정해진 건수를 꼭 지켜야 한다 */
-function must(c: Ctx, id: string, indicator: string, f: Planter, n: number, when: 'recent' | 'window'): void {
-  const got = f(c, { id, n, from: addDays(c.w.today, when === 'recent' ? -28 : -87), to: c.w.yesterday });
+function must(c: Ctx, id: string, indicator: string, f: Planter, n: number, when: 'recent' | 'window', to = c.w.yesterday): void {
+  const got = f(c, { id, n, from: addDays(c.w.today, when === 'recent' ? -28 : -87), to });
   if (got !== n) fail(`${id} ${c.code} ${indicator} ${got}/${n}`);
 }
 
@@ -57,7 +57,7 @@ export function prepareStories(c: Ctx, cast: Cast): Staff[] {
   return need;
 }
 
-// ───────────── 구매·지급 이야기 ─────────────
+// ───────────── 구매와 지급 이야기 ─────────────
 function s01(c: Ctx): void {
   const { w } = c;
   const thief = c.role.buyer[0];
@@ -137,7 +137,8 @@ function s08(c: Ctx): void {
   const item = addItem(c, 'SV-901', { name: '구간 화물 운송', group: '용역', unit: 'km', cost: 1450, category: '물류' });
   const u = addVendor(c, { category: '물류', center: 6e6, cadence: 5, reserved: true, created: addDays(w.start, -720), terms: 30, items: [item] });
   let d = nextBiz(c, addDays(w.start, 2));
-  for (let i = 0; d <= w.yesterday; i += 1) {
+  // 마지막 송장이 어제 것이면 오늘 아침 알림이 되어 상황판 첫 줄(베트남 송금)을 밀어낸다
+  for (let i = 0; d <= addDays(w.today, -9); i += 1) {
     let krw = 0;
     const rate = w.fx.of('IDR', d);
     const lead = (x: number) => +String(Math.round(x))[0];
@@ -456,7 +457,7 @@ function s26(st: Stage): void {
       const d = quietDay(lg, s, addDays(w.today, -80), addDays(w.today, -6), { alone: true });
       const e = d && addDays(d, 1);
       if (!d || !e || !isWorkday(lg, e) || w.cal.isOff('VN', d) || w.cal.isOff('VN', e) || lg.spent.has(`${s.id}|${addDays(e, 1)}`) || s.busy.has(addDays(e, 1))) continue;
-      for (const [x, category, krw] of [[d, '일반음식점', 47_000], [e, '택시·대중교통', 23_000]] as const) {
+      for (const [x, category, krw] of [[d, '일반음식점', 47_000], [e, '택시와 대중교통', 23_000]] as const) {
         w.plant('S26', 'CRD-07', 'card_transactions', swipe(lg, s, { category, at: at(lg.rng, x, 11, 19), amount: krw, purpose: '여비교통비', memo: '현지 업무 이동', country: 'VN', city: '다낭' }), `${s.name}의 출장 기록 없는 다낭 사용`);
         n += 1;
       }
@@ -658,7 +659,8 @@ export function plantStories(st: Stage): void {
   must(x('KR50'), 'S28', 'P2P-02', noOrderInvoice, 4, 'window'); must(x('KR40'), 'S28', 'P2P-02', noOrderInvoice, 2, 'window');
   must(x('CN12'), 'S05', 'SUB-03', cashPayment, 3, 'window'); must(x('CN12'), 'S05', 'INV-02', bigAdjustment, 4, 'window'); s05Items(x('CN12'));
   must(x('DE21'), 'S23', 'P2P-06', selfApprovedPayment, 3, 'window'); must(x('ID61'), 'S23', 'P2P-06', selfApprovedPayment, 2, 'window');
-  must(x('VN11'), 'S23', 'TRY-03', soloTransfer, 2, 'window'); must(x('KR60'), 'S23', 'TRY-01', unknownAccount, 1, 'recent'); must(x('ID61'), 'S23', 'TRY-01', unknownAccount, 1, 'window');
+  // 어제 일어난 큰 이체는 오늘 아침 알림으로 올라와 상황판 첫 줄(베트남 송금)을 밀어낸다. 그래서 일주일보다 앞에서 고른다
+  must(x('VN11'), 'S23', 'TRY-03', soloTransfer, 2, 'window', addDays(st.w.today, -7)); must(x('KR60'), 'S23', 'TRY-01', unknownAccount, 1, 'recent'); must(x('ID61'), 'S23', 'TRY-01', unknownAccount, 1, 'window');
   const watched = x('DE21').vendors.find((v) => v.name.startsWith('Vostrikon')) ?? fail('S19 거래처');
   st.w.plant('S19', 'CMP-02', 'vendors', watched.row, `${josa(watched.name, '이', '가')} 수출통제 명단에 있는 이름과 같음`);
   must(x('KR10'), 'S15', 'O2C-05', earlyRevenue, 3, 'window'); must(x('US13'), 'S15', 'O2C-05', earlyRevenue, 2, 'window');

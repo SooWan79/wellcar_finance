@@ -10,7 +10,7 @@ const 예방수동 = (name: string): RiskControl => ({ name, type: '예방', met
 const 적발자동 = (name: string): RiskControl => ({ name, type: '적발', method: '자동' });
 const 적발수동 = (name: string): RiskControl => ({ name, type: '적발', method: '수동' });
 
-// ───────────── 구매·지급 ─────────────
+// ───────────── 구매와 지급 ─────────────
 const P2P: LibraryRisk[] = [
   {
     id: 'R-P2P-01', name: '거래처를 사칭한 계좌 변경 송금 사기', type: '부정', industries: ['COMMON'], chains: ['PROC', 'FINANCE'], process: 'P2P', subprocess: '거래처 기준정보 관리',
@@ -263,7 +263,7 @@ const P2P: LibraryRisk[] = [
   },
 ];
 
-// ───────────── 매출·채권 ─────────────
+// ───────────── 매출과 채권 ─────────────
 const O2C: LibraryRisk[] = [
   {
     id: 'R-O2C-01', name: '분기 말 밀어내기 매출', type: '재무보고', industries: ['COMMON'], chains: ['SALES', 'FINANCE'], process: 'O2C', subprocess: '매출 인식',
@@ -451,7 +451,7 @@ const O2C: LibraryRisk[] = [
   },
 ];
 
-// ───────────── 재고·생산 ─────────────
+// ───────────── 재고와 생산 ─────────────
 const INV: LibraryRisk[] = [
   {
     id: 'R-INV-01', name: '장기 체화 재고의 평가손실 미반영', type: '재무보고', industries: ['COMMON'], chains: ['LOG', 'FINANCE'], process: 'INV', subprocess: '재고 평가',
@@ -572,7 +572,7 @@ const INV: LibraryRisk[] = [
   },
 ];
 
-// ───────────── 계약·법무 ─────────────
+// ───────────── 계약과 법무 ─────────────
 const CTR: LibraryRisk[] = [
   {
     id: 'R-CTR-01', name: '계약 만료 뒤 이어진 거래', type: '운영', industries: ['COMMON'], chains: ['LEGAL', 'PROC'], process: 'CTR', subprocess: '계약 만료와 갱신',
@@ -641,7 +641,7 @@ const CTR: LibraryRisk[] = [
   },
 ];
 
-// ───────────── 안전·환경 ─────────────
+// ───────────── 안전과 환경 ─────────────
 const EHS: LibraryRisk[] = [
   {
     id: 'R-EHS-01', name: '끼임과 추락 등 중대재해 발생', type: '컴플라이언스', industries: ['COMMON'], chains: ['ESG', 'PROD'], process: 'EHS', subprocess: '산업재해 예방',
@@ -789,7 +789,7 @@ const EHS: LibraryRisk[] = [
   },
 ];
 
-// ───────────── 물류·통관 ─────────────
+// ───────────── 물류와 통관 ─────────────
 const LOG: LibraryRisk[] = [
   {
     id: 'R-LOG-01', name: '수입 신고 오류에 따른 관세 추징', type: '컴플라이언스', industries: ['COMMON'], chains: ['LOG', 'LEGAL'], process: 'LOG', subprocess: '수입 통관',
@@ -884,7 +884,7 @@ const LOG: LibraryRisk[] = [
   },
 ];
 
-// ───────────── 프로젝트·공사 ─────────────
+// ───────────── 프로젝트와 공사 ─────────────
 const PRJ: LibraryRisk[] = [
   {
     id: 'R-PRJ-01', name: '실행예산 초과의 늦은 보고', type: '운영', industries: ['CONST'], chains: ['PROD', 'FINANCE'], process: 'PRJ', subprocess: '실행예산 관리',
@@ -979,7 +979,7 @@ const PRJ: LibraryRisk[] = [
   },
 ];
 
-// ───────────── 품질·고객서비스 ─────────────
+// ───────────── 품질과 고객서비스 ─────────────
 const CSV: LibraryRisk[] = [
   {
     id: 'R-CSV-01', name: '제품 결함 보고 지연과 늦은 리콜', type: '컴플라이언스', industries: ['COMMON'], chains: ['SERVICE', 'LEGAL'], process: 'CSV', subprocess: '결함 대응과 리콜',
@@ -1062,7 +1062,7 @@ const CSV: LibraryRisk[] = [
   },
 ];
 
-// ───────────── 마케팅·판촉 ─────────────
+// ───────────── 마케팅과 판촉 ─────────────
 const MKT: LibraryRisk[] = [
   {
     id: 'R-MKT-01', name: '광고 대행비 부풀리기와 허위 집행', type: '부정', industries: ['COMMON'], chains: ['SALES', 'PROC'], process: 'MKT', subprocess: '광고비 집행',

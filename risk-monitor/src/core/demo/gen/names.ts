@@ -105,7 +105,7 @@ export type ItemGroup = '원자재' | '부품' | '반제품' | '제품' | '상�
 export interface ItemSpec { name: string; group: ItemGroup; unit: string; cost: number; category?: VendorCategory }
 const item = (group: ItemGroup, category: VendorCategory | undefined, unit: string, ...xs: [string, number][]): ItemSpec[] => xs.map(([name, cost]) => ({ name, group, unit, cost, category }));
 const COMMON_ITEMS = [
-  ...item('용역', '용역', '시간', ['시설 관리 용역', 32_000], ['회계·법률 자문', 180_000]),
+  ...item('용역', '용역', '시간', ['시설 관리 용역', 32_000], ['회계와 법률 자문', 180_000]),
   ...item('용역', 'IT', '시간', ['전산 유지보수', 74_000]),
   ...item('용역', '광고', '건', ['광고 제작', 5_400_000]),
   ...item('소모품', 'MRO', '세트', ['안전용품 세트', 36_000], ['사무용품 묶음', 24_000]),
@@ -159,38 +159,38 @@ export const SERVICE_SALES: Record<string, ItemSpec[]> = {
 export const PROJECTS = ['새별 물류센터 신축', '한들 주상복합 신축', '누리 하수처리장 증설', '가람 연구단지 조성', '물빛 도서관 신축', '솔내 산업단지 기반시설', '해밀 아파트 재건축', '온들 교량 보강'];
 
 // ───────────── 가맹점 ─────────────
-export type MerchantCategory = '일반음식점' | '카페' | '유흥주점' | '노래연습장' | '골프장' | '숙박' | '항공' | '택시·대중교통' | '주유' | '마트' | '편의점' | '백화점' | '상품권' | '온라인쇼핑' | '사무용품' | '주차' | '통신' | '소프트웨어' | '택배·물류';
+export type MerchantCategory = '일반음식점' | '카페' | '유흥주점' | '노래연습장' | '골프장' | '숙박' | '항공' | '택시와 대중교통' | '주유' | '마트' | '편의점' | '백화점' | '상품권' | '온라인쇼핑' | '사무용품' | '주차' | '통신' | '소프트웨어' | '택배와 물류';
 type Pool = Partial<Record<MerchantCategory, string[]>>;
 const MERCHANTS: Record<string, Pool> = {
   KR: {
     일반음식점: list('들녘밥상, 솔잎한정식, 큰가마국밥, 달빛초밥, 노을횟집, 참나무숯불, 마당깊은집, 산너머칼국수, 별미중화요리, 옹기종기쌈밥, 바다향해물탕, 오솔길파스타, 새벽시장식당, 은행나무갈비'), 카페: list('구름정원커피, 나무그늘커피, 하루끝다방, 볕드는카페, 작은숲로스터리'),
     유흥주점: list('블루문라운지, 샹들리에클럽, 밤그늘바'), 노래연습장: list('메아리노래연습장, 별밤노래연습장'), 골프장: list('솔바람컨트리클럽, 은빛언덕골프클럽'), 숙박: list('머무름비즈니스호텔, 푸른창호텔, 강변스테이호텔'), 항공: list('하늘결항공, 새길항공'),
-    '택시·대중교통': list('한빛콜택시, 시민교통카드, 고속열차 승차권'), 주유: list('너른들주유소, 새길주유소, 다온셀프주유소'), 마트: list('싱싱한마트, 이웃마트, 큰장터할인점'), 편의점: list('24시반짝편의점, 골목편의점'), 백화점: list('가온백화점, 별빛백화점'), 상품권: list('한마음상품권샵, 나눔상품권'),
-    온라인쇼핑: list('클릭장터, 바로담아몰, 구름창고몰'), 사무용품: list('문구나라, 책상위사무용품'), 주차: list('도심공영주차장, 한터주차장'), 통신: list('이음텔레콤, 나래통신'), 소프트웨어: list('클라우드온 구독, 문서협업툴 구독'), '택배·물류': list('빠른손택배, 온길퀵서비스'),
+    '택시와 대중교통': list('한빛콜택시, 시민교통카드, 고속열차 승차권'), 주유: list('너른들주유소, 새길주유소, 다온셀프주유소'), 마트: list('싱싱한마트, 이웃마트, 큰장터할인점'), 편의점: list('24시반짝편의점, 골목편의점'), 백화점: list('가온백화점, 별빛백화점'), 상품권: list('한마음상품권샵, 나눔상품권'),
+    온라인쇼핑: list('클릭장터, 바로담아몰, 구름창고몰'), 사무용품: list('문구나라, 책상위사무용품'), 주차: list('도심공영주차장, 한터주차장'), 통신: list('이음텔레콤, 나래통신'), 소프트웨어: list('클라우드온 구독, 문서협업툴 구독'), '택배와 물류': list('빠른손택배, 온길퀵서비스'),
   },
   VN: {
     일반음식점: list('Nhà hàng Hoa Ban, Quán Phở Làng Xưa, Nhà hàng Sen Hồng, Bếp Việt Xanh, Quán Cơm Bà Sáu, Nhà hàng Hải Vị, Nhà hàng Hàn Bắc Ninh, Lẩu Nấm Rừng'), 카페: list('Cà phê Góc Phố, Trà Sen Xanh, Cà phê Mây'), 유흥주점: list('Bar Đêm Xanh, Lounge Sao Khuya'), 노래연습장: list('Karaoke Ngàn Sao'), 골프장: list('Sân golf Đồi Thông'), 숙박: list('Khách sạn Ánh Trăng, Khách sạn Sông Cầu'), 항공: list('Hàng không Cánh Én'),
-    '택시·대중교통': list('Taxi Hoa Mai, Xe Công Nghệ Nhanh'), 주유: list('Cửa hàng xăng dầu số 7, Trạm xăng Quế Võ'), 마트: list('Siêu thị Gia Đình, Siêu thị Bắc Hà'), 편의점: list('Tạp hóa 24h'), 백화점: list('TTTM Ngôi Sao Bắc'), 상품권: list('Phiếu Quà Tặng Sen'), 온라인쇼핑: list('Chợ Online Nhanh, Mua Dễ'), 사무용품: list('Văn phòng phẩm Bút Xanh'), 주차: list('Bãi xe Trung Tâm'), 통신: list('Viễn thông Sóng Xanh'), 소프트웨어: list('Phần mềm Mây Văn Phòng'), '택배·물류': list('Giao Hàng Tia Chớp'),
+    '택시와 대중교통': list('Taxi Hoa Mai, Xe Công Nghệ Nhanh'), 주유: list('Cửa hàng xăng dầu số 7, Trạm xăng Quế Võ'), 마트: list('Siêu thị Gia Đình, Siêu thị Bắc Hà'), 편의점: list('Tạp hóa 24h'), 백화점: list('TTTM Ngôi Sao Bắc'), 상품권: list('Phiếu Quà Tặng Sen'), 온라인쇼핑: list('Chợ Online Nhanh, Mua Dễ'), 사무용품: list('Văn phòng phẩm Bút Xanh'), 주차: list('Bãi xe Trung Tâm'), 통신: list('Viễn thông Sóng Xanh'), 소프트웨어: list('Phần mềm Mây Văn Phòng'), '택배와 물류': list('Giao Hàng Tia Chớp'),
   },
   CN: {
     일반음식점: list('Jiangnan Xiaochu, Lianhua Restaurant, Taihu Xianyu, Laojie Noodle House, Hanguo Kaorou Suzhou, Pingjiang Kitchen, Yunding Hotpot'), 카페: list('Qingchen Coffee, Moli Tea House'), 유흥주점: list('Yese Lounge'), 노래연습장: list('Xingguang KTV'), 골프장: list('Jinji Green Golf'), 숙박: list('Hupan Business Hotel, Yuehe Inn'), 항공: list('Yunyan Airlines'),
-    '택시·대중교통': list('Suzhou Taxi, Metro Card Service'), 주유: list('Xinghu Gas Station'), 마트: list('Jiajia Supermarket, Lvye Market'), 편의점: list('Haolin 24H'), 백화점: list('Jinyu Department Store'), 상품권: list('Lipin Card Center'), 온라인쇼핑: list('Kuaimai Online, Xiaodian Mall'), 사무용품: list('Wenxin Stationery'), 주차: list('Xinghai Parking'), 통신: list('Tonglian Telecom'), 소프트웨어: list('Yunban Cloud Office'), '택배·물류': list('Feiyan Express'),
+    '택시와 대중교통': list('Suzhou Taxi, Metro Card Service'), 주유: list('Xinghu Gas Station'), 마트: list('Jiajia Supermarket, Lvye Market'), 편의점: list('Haolin 24H'), 백화점: list('Jinyu Department Store'), 상품권: list('Lipin Card Center'), 온라인쇼핑: list('Kuaimai Online, Xiaodian Mall'), 사무용품: list('Wenxin Stationery'), 주차: list('Xinghai Parking'), 통신: list('Tonglian Telecom'), 소프트웨어: list('Yunban Cloud Office'), '택배와 물류': list('Feiyan Express'),
   },
   US: {
     일반음식점: list("Harvest Table Grill, Poppy Diner, Seaside Taqueria, Hanok Kitchen Irvine, Copper Pot Bistro, Orange Grove Cafe & Grill, Mesa Barbecue"), 카페: list('Morning Tide Coffee, Paper Lantern Tea'), 유흥주점: list('Velvet Hour Lounge'), 노래연습장: list('Starlite Karaoke'), 골프장: list('Canyon Fairways'), 숙박: list('Lantern Suites, Bayline Hotel'), 항공: list('Skylark Air'),
-    '택시·대중교통': list('RideNow Car, Airport Shuttle Co'), 주유: list('Sunny Mile Gas, Route Nine Fuel'), 마트: list('Greenleaf Grocers'), 편의점: list('Corner Stop'), 백화점: list('Marigold Department Store'), 상품권: list('GiftNest Cards'), 온라인쇼핑: list('CartBreeze, QuickCrate'), 사무용품: list('Desk & Pen Supply'), 주차: list('Civic Center Parking'), 통신: list('ClearWave Mobile'), 소프트웨어: list('Cloudnote Subscription'), '택배·물류': list('Pronto Courier'),
+    '택시와 대중교통': list('RideNow Car, Airport Shuttle Co'), 주유: list('Sunny Mile Gas, Route Nine Fuel'), 마트: list('Greenleaf Grocers'), 편의점: list('Corner Stop'), 백화점: list('Marigold Department Store'), 상품권: list('GiftNest Cards'), 온라인쇼핑: list('CartBreeze, QuickCrate'), 사무용품: list('Desk & Pen Supply'), 주차: list('Civic Center Parking'), 통신: list('ClearWave Mobile'), 소프트웨어: list('Cloudnote Subscription'), '택배와 물류': list('Pronto Courier'),
   },
   DE: {
     일반음식점: list('Gasthaus Zur Linde, Ristorante Bellaluna, Brauhaus Kupferkessel, Seoul Garten Essen, Bistro am Kanal'), 카페: list('Café Morgenrot, Teestube Nord'), 유흥주점: list('Nachtfalter Bar'), 노래연습장: list('Karaoke Keller'), 골프장: list('Golfpark Grünau'), 숙박: list('Hotel Ruhrblick, Pension Waldrand'), 항공: list('Nordwind Air'),
-    '택시·대중교통': list('Taxi Zentrale West, Regionalbahn Ticket'), 주유: list('Tankstelle Am Ring'), 마트: list('Frischmarkt Krone'), 편의점: list('Kiosk 24'), 백화점: list('Kaufhaus Lindner'), 상품권: list('Gutschein Welt'), 온라인쇼핑: list('Paketladen Online'), 사무용품: list('Papier & Stift'), 주차: list('Parkhaus Mitte'), 통신: list('Funknetz Plus'), 소프트웨어: list('Wolkenbüro Abo'), '택배·물류': list('Eilbote Kurier'),
+    '택시와 대중교통': list('Taxi Zentrale West, Regionalbahn Ticket'), 주유: list('Tankstelle Am Ring'), 마트: list('Frischmarkt Krone'), 편의점: list('Kiosk 24'), 백화점: list('Kaufhaus Lindner'), 상품권: list('Gutschein Welt'), 온라인쇼핑: list('Paketladen Online'), 사무용품: list('Papier & Stift'), 주차: list('Parkhaus Mitte'), 통신: list('Funknetz Plus'), 소프트웨어: list('Wolkenbüro Abo'), '택배와 물류': list('Eilbote Kurier'),
   },
   ID: {
     일반음식점: list('Rumah Makan Sari Laut, Warung Ibu Tini, Restoran Taman Bambu, Dapur Nusantara, Saung Pinus'), 카페: list('Kopi Senja, Kedai Teh Pagi'), 유흥주점: list('Malam Biru Lounge'), 노래연습장: list('Karaoke Bintang'), 골프장: list('Golf Bukit Hijau'), 숙박: list('Hotel Matahari Timur, Hotel Pelangi'), 항공: list('Garis Biru Air'),
-    '택시·대중교통': list('Taksi Elang, Ojek Cepat'), 주유: list('SPBU Cikarang 12'), 마트: list('Pasar Segar Mart'), 편의점: list('Toko 24 Jam'), 백화점: list('Plaza Cempaka'), 상품권: list('Kartu Hadiah Ceria'), 온라인쇼핑: list('Belanja Kilat'), 사무용품: list('Toko Alat Tulis Pena'), 주차: list('Parkir Pusat'), 통신: list('Selular Nusa'), 소프트웨어: list('Awan Kantor Langganan'), '택배·물류': list('Kurir Angin'),
+    '택시와 대중교통': list('Taksi Elang, Ojek Cepat'), 주유: list('SPBU Cikarang 12'), 마트: list('Pasar Segar Mart'), 편의점: list('Toko 24 Jam'), 백화점: list('Plaza Cempaka'), 상품권: list('Kartu Hadiah Ceria'), 온라인쇼핑: list('Belanja Kilat'), 사무용품: list('Toko Alat Tulis Pena'), 주차: list('Parkir Pusat'), 통신: list('Selular Nusa'), 소프트웨어: list('Awan Kantor Langganan'), '택배와 물류': list('Kurir Angin'),
   },
 };
 /** 해외 출장지 가맹점. 나라 목록에 없는 곳은 여기 이름을 쓴다 */
-const JAPAN: Pool = { 일반음식점: list('Komorebi Shokudo, Hanabi Izakaya, Sakuragi Soba'), 숙박: list('Hotel Minato Terrace'), '택시·대중교통': list('Asahi Taxi'), 카페: list('Kissa Tsukimi') };
+const JAPAN: Pool = { 일반음식점: list('Komorebi Shokudo, Hanabi Izakaya, Sakuragi Soba'), 숙박: list('Hotel Minato Terrace'), '택시와 대중교통': list('Asahi Taxi'), 카페: list('Kissa Tsukimi') };
 export const merchantsOf = (country: string, category: MerchantCategory): string[] => (country === 'JP' ? JAPAN : MERCHANTS[country])?.[category] ?? [];
 export const HOSPITAL_RESTAURANTS = ['새봄병원앞 한우마을', '메디타운 일식당', '중앙의료원앞 참치집'];
 
@@ -201,5 +201,5 @@ export const CARD_MEMO: Record<string, string[]> = {
 };
 /** 업종만 봐도 쓴 까닭이 뻔한 건의 메모 */
 export const PLACE_MEMO: Partial<Record<MerchantCategory, string[]>> = {
-  숙박: ['출장 숙박'], 항공: ['출장 항공권'], 주유: ['업무 차량 주유'], 주차: list('업무 차량 주차, 거래처 방문 주차'), '택배·물류': list('문서 발송, 견본 발송'), 소프트웨어: list('업무용 프로그램 구독, 서버 이용료'), 카페: list('회의 다과, 거래처 방문 다과, 팀 간식'),
+  숙박: ['출장 숙박'], 항공: ['출장 항공권'], 주유: ['업무 차량 주유'], 주차: list('업무 차량 주차, 거래처 방문 주차'), '택배와 물류': list('문서 발송, 견본 발송'), 소프트웨어: list('업무용 프로그램 구독, 서버 이용료'), 카페: list('회의 다과, 거래처 방문 다과, 팀 간식'),
 };

@@ -1,4 +1,4 @@
-// 인사·급여(HRM) 지표
+// 인사와 급여(HRM) 지표
 import { dateKo, dec, int, josa, maskAccount, monthKo, pct, won } from '../../format.ts';
 import type { Rule, RuleRow } from './types.ts';
 

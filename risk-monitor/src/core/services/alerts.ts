@@ -33,6 +33,8 @@ interface AlertFilter {
   /** me, none, 사용자 번호 */
   assignee?: string;
   party?: string;
+  /** 이 번호들만 */
+  ids?: string[];
 }
 
 /** 화면이 건수를 보여 주는 묶음과 그 열 */
@@ -53,6 +55,7 @@ function common(f: AlertFilter): { where: string[]; params: Params } {
   if (f.from) add('a.event_date >= :from', 'from', f.from);
   if (f.to) add('a.event_date <= :to', 'to', f.to);
   if (f.party) add('a.party = :party', 'party', f.party);
+  if (f.ids?.length) add('a.alert_id IN (SELECT value FROM json_each(:ids))', 'ids', JSON.stringify(f.ids.slice(0, 200)));
   return { where, params };
 }
 

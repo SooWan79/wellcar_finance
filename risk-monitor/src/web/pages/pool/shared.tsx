@@ -13,11 +13,9 @@ import { refreshAll, store, toast } from '../../lib/store.ts';
 import { Btn, Dialog, LevelTag, Tag, cx } from '../../ui/index.ts';
 import { RunDialog } from '../../views/run.tsx';
 
-/** 이름 목록에 쓰는 가운뎃점을 문장에 맞게 쉼표로 바꾼다 */
-export const plain = (s: string): string => s.replace(/·/g, ', ');
-export const processName = (c: LibraryRisk['process']): string => plain(PROCESS_NAME[c]);
-export const chainName = (c: LibraryRisk['chains'][number]): string => plain(CHAIN_NAME[c]);
-export const industryName = (c: LibraryRisk['industries'][number]): string => plain(INDUSTRY_NAME[c]);
+export const processName = (c: LibraryRisk['process']): string => PROCESS_NAME[c];
+export const chainName = (c: LibraryRisk['chains'][number]): string => CHAIN_NAME[c];
+export const industryName = (c: LibraryRisk['industries'][number]): string => INDUSTRY_NAME[c];
 
 export function ScoreTag({ score }: { score: number }) {
   const level = poolLevel(score);

@@ -69,7 +69,7 @@
 | `#docs` | `status`, `kind`, `q`, `page`. `shoot=1`이면 바로 촬영합니다 |
 | `#ask` | `q`(바로 물을 말), `t`(이어 볼 대화) |
 | `#agent` | `goal`(바로 맡길 목표), `q`, `page` |
-| `#boards-번호` | `edit=1`, `edit=add` |
+| `#boards-번호` | `edit=1`, `edit=add`, `made=1`(방금 만들어 준 대시보드 안내) |
 | `#library` | `industry`, `chain`, `process`, `type`, `q`, `only`, `is`, `to`(담을 법인), `sort`, `page`, `risk`(옆 창) |
 | `#pool-법인` | `view`, `state`, `at`, `level`, `process`, `way`, `owner`, `q`, `sort`, `page`, `risk`(옆 창), `add` |
 | `#entities` | `fold`(접은 법인), `new=1&parent=법인`. 상세에는 `edit=1` |

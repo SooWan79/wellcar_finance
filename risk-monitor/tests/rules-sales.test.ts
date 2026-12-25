@@ -1,4 +1,4 @@
-// 매출·채권(O2C) 지표가 논리 문장대로 걸리는지 확인한다. 기준일은 2026-12-24(목)
+// 매출과 채권(O2C) 지표가 논리 문장대로 걸리는지 확인한다. 기준일은 2026-12-24(목)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fixture } from './helpers/fixture.ts';

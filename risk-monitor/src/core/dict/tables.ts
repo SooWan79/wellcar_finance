@@ -57,7 +57,7 @@ export const TABLES: TableDef[] = [
       c('entity_code', '법인코드', 'text', { required: true }),
       c('entity_name', '법인명', 'text', { required: true, synonyms: ['회사명', '법인 이름'] }),
       c('short_name', '법인 약칭'),
-      c('entity_type', '법인 구분', 'text', { enum: ['HQ', 'DOMESTIC', 'OVERSEAS'], desc: 'HQ 본사·지주, DOMESTIC 국내 계열사, OVERSEAS 해외법인' }),
+      c('entity_type', '법인 구분', 'text', { enum: ['HQ', 'DOMESTIC', 'OVERSEAS'], desc: 'HQ 본사(지주), DOMESTIC 국내 계열사, OVERSEAS 해외법인' }),
       c('parent_code', '상위 법인코드', 'text', { ref: 'entities.entity_code' }),
       c('country', '국가코드'),
       c('country_name', '국가', 'text', { synonyms: ['나라', '소재국'] }),
@@ -84,7 +84,7 @@ export const TABLES: TableDef[] = [
     columns: [ENT, c('dept_code', '부서코드', 'text', { required: true }), c('dept_name', '부서명', 'text', { synonyms: ['팀', '부서'] }), c('division', '본부')],
   },
   {
-    name: 'employees', label: '임직원', group: 'HRM', desc: '재직·휴직·퇴직자를 모두 포함한 인사 기준정보', key: ['entity_code', 'emp_id'], titleColumn: 'emp_name',
+    name: 'employees', label: '임직원', group: 'HRM', desc: '재직자, 휴직자, 퇴직자를 모두 포함한 인사 기준정보', key: ['entity_code', 'emp_id'], titleColumn: 'emp_name',
     synonyms: ['직원', '사원', '인원'],
     columns: [
       ENT, c('emp_id', '사번', 'text', { required: true }), c('emp_name', '이름', 'text', { required: true, synonyms: ['직원명', '성명', '사원'] }),
@@ -140,14 +140,14 @@ export const TABLES: TableDef[] = [
     columns: [c('account_code', '계정코드', 'text', { required: true }), c('account_name', '계정과목명'), c('account_type', '계정 구분', 'text', { enum: ['자산', '부채', '자본', '수익', '비용'] })],
   },
   {
-    name: 'watchlist', label: '주의·제재 명단', group: 'CMP', desc: '거래 전에 확인해야 하는 제재 대상과 사내 주의 거래처', key: ['list_id'], titleColumn: 'party_name',
+    name: 'watchlist', label: '제재와 주의 명단', group: 'CMP', desc: '거래 전에 확인해야 하는 제재 대상과 사내 주의 거래처', key: ['list_id'], titleColumn: 'party_name',
     columns: [c('list_id', '명단번호', 'text', { required: true }), c('party_name', '이름'), c('country', '국가코드'), c('reason', '등재 사유', 'text', { enum: ['수출통제', '제재', '거래주의', '소송'] }), c('listed_date', '등재일', 'date')],
   },
   {
     name: 'sod_rules', label: '직무분리 규칙', group: 'ITG', desc: '한 사람이 함께 가지면 안 되는 권한 조합', key: ['rule_id'],
     columns: [c('rule_id', '규칙번호', 'text', { required: true }), c('role_a', '권한 1'), c('role_b', '권한 2'), c('risk_desc', '겹치면 생기는 일')],
   },
-  // ───────────── 구매·지급 ─────────────
+  // ───────────── 구매와 지급 ─────────────
   {
     name: 'purchase_orders', label: '발주', group: 'P2P', desc: '구매 발주서. 한 행이 발주 한 건', key: ['entity_code', 'po_no'], dateColumn: 'po_date', amountColumn: 'amount_krw',
     synonyms: ['구매오더', '구매 발주', 'PO', '구매'],
@@ -194,7 +194,7 @@ export const TABLES: TableDef[] = [
     ],
     indexes: [['entity_code', 'vendor_id', 'paid_at'], ['entity_code', 'invoice_id'], ['entity_code', 'paid_at']],
   },
-  // ───────────── 매출·채권 ─────────────
+  // ───────────── 매출과 채권 ─────────────
   {
     name: 'sales_orders', label: '수주', group: 'O2C', desc: '고객에게서 받은 주문', key: ['entity_code', 'so_no'], dateColumn: 'so_date', amountColumn: 'amount_krw', synonyms: ['판매오더', '주문'],
     columns: [
@@ -205,7 +205,7 @@ export const TABLES: TableDef[] = [
     indexes: [['entity_code', 'customer_id', 'so_date']],
   },
   {
-    name: 'ar_invoices', label: '매출·채권', group: 'O2C', desc: '출하하고 매출로 잡은 건과 수금 상태', key: ['entity_code', 'ar_id'], dateColumn: 'revenue_date', amountColumn: 'amount_krw',
+    name: 'ar_invoices', label: '매출과 채권', group: 'O2C', desc: '출하하고 매출로 잡은 건과 수금 상태', key: ['entity_code', 'ar_id'], dateColumn: 'revenue_date', amountColumn: 'amount_krw',
     synonyms: ['매출', '매출채권', '미수금', '외상매출금', '채권'],
     columns: [
       ENT, c('ar_id', '매출 전표번호', 'text', { required: true }), c('so_no', '수주번호', 'text', { ref: 'sales_orders.so_no' }), c('customer_id', '고객코드', 'text', { ref: 'customers.customer_id' }),
@@ -223,9 +223,9 @@ export const TABLES: TableDef[] = [
     ],
     indexes: [['entity_code', 'ar_id']],
   },
-  // ───────────── 결산·회계 ─────────────
+  // ───────────── 결산과 회계 ─────────────
   {
-    name: 'journal_entries', label: '전표', group: 'R2R', desc: '회계 전표. 한 행에 차변·대변 계정이 하나씩 있다', key: ['entity_code', 'je_no'], dateColumn: 'posting_date', amountColumn: 'amount_krw', synonyms: ['회계전표', '분개'],
+    name: 'journal_entries', label: '전표', group: 'R2R', desc: '회계 전표. 한 행에 차변 계정과 대변 계정이 하나씩 있다', key: ['entity_code', 'je_no'], dateColumn: 'posting_date', amountColumn: 'amount_krw', synonyms: ['회계전표', '분개'],
     columns: [
       ENT, c('je_no', '전표번호', 'text', { required: true }), c('posting_date', '전기일', 'date', { desc: '회계 기간이 정해지는 날짜' }), c('entry_at', '입력 일시', 'datetime', { desc: '실제로 입력한 시각(현지 시간)' }),
       c('account_debit', '차변 계정', 'text', { ref: 'accounts.account_code' }), c('account_credit', '대변 계정', 'text', { ref: 'accounts.account_code' }), c('amount_krw', '전표금액(원)', 'krw'),
@@ -250,13 +250,13 @@ export const TABLES: TableDef[] = [
     ],
   },
   {
-    name: 'project_monthly', label: '공사 진행', group: 'R2R', desc: '공사·프로젝트별 월 진행률과 원가', key: ['entity_code', 'project_code', 'month'], dateColumn: 'month', amountColumn: 'revenue_to_date_krw', titleColumn: 'project_name', synonyms: ['프로젝트', '공사', '현장'],
+    name: 'project_monthly', label: '공사 진행', group: 'R2R', desc: '공사나 프로젝트별 월 진행률과 원가', key: ['entity_code', 'project_code', 'month'], dateColumn: 'month', amountColumn: 'revenue_to_date_krw', titleColumn: 'project_name', synonyms: ['프로젝트', '공사', '현장'],
     columns: [
       ENT, c('project_code', '공사코드', 'text', { required: true }), c('project_name', '공사명'), c('month', '월', 'month', { required: true }), c('contract_amount_krw', '도급금액(원)', 'krw'), c('est_total_cost_krw', '총 예정원가(원)', 'krw'),
       c('cost_to_date_krw', '누적 원가(원)', 'krw'), c('revenue_to_date_krw', '누적 매출(원)', 'krw'), c('billed_to_date_krw', '누적 청구(원)', 'krw'), c('progress_pct', '진행률', 'pct'),
     ],
   },
-  // ───────────── 재고·생산 ─────────────
+  // ───────────── 재고와 생산 ─────────────
   {
     name: 'inventory_balances', label: '재고 잔액', group: 'INV', desc: '월말 품목별 재고', key: ['entity_code', 'month', 'item_code', 'warehouse'], dateColumn: 'month', amountColumn: 'value_krw', synonyms: ['재고', '재고자산'],
     columns: [
@@ -272,7 +272,7 @@ export const TABLES: TableDef[] = [
     ],
   },
   {
-    name: 'production_orders', label: '생산', group: 'INV', desc: '생산 지시와 양품·불량 수량', key: ['entity_code', 'prod_no'], dateColumn: 'prod_date', synonyms: ['생산 실적', '불량'],
+    name: 'production_orders', label: '생산', group: 'INV', desc: '생산 지시와 양품과 불량 수량', key: ['entity_code', 'prod_no'], dateColumn: 'prod_date', synonyms: ['생산 실적', '불량'],
     columns: [
       ENT, c('prod_no', '생산번호', 'text', { required: true }), c('prod_date', '생산일', 'date'), c('item_code', '품목코드', 'text', { ref: 'items.item_code' }), c('line', '라인'), c('planned_qty', '계획 수량', 'num'), c('good_qty', '양품 수량', 'num'), c('defect_qty', '불량 수량', 'num'),
     ],
@@ -296,7 +296,7 @@ export const TABLES: TableDef[] = [
     name: 'fx_exposures', label: '외화 노출', group: 'TRY', desc: '통화별 외화 순노출액과 헤지 금액', key: ['entity_code', 'month', 'currency'], dateColumn: 'month', amountColumn: 'exposure_krw', synonyms: ['환노출', '환위험', '헤지'],
     columns: [ENT, c('month', '월', 'month', { required: true }), c('currency', '통화', 'text', { required: true }), c('exposure_krw', '순노출액(원)', 'krw'), c('hedged_krw', '헤지 금액(원)', 'krw')],
   },
-  // ───────────── 인사·급여 ─────────────
+  // ───────────── 인사와 급여 ─────────────
   {
     name: 'payroll', label: '급여', group: 'HRM', desc: '월별 급여 지급', key: ['entity_code', 'month', 'emp_id'], dateColumn: 'month', amountColumn: 'gross_pay_krw', synonyms: ['월급', '인건비', '연장근로'],
     columns: [
@@ -322,19 +322,19 @@ export const TABLES: TableDef[] = [
     indexes: [['entity_code', 'emp_id']],
   },
   {
-    name: 'card_transactions', label: '법인카드 사용', group: 'CRD', desc: '카드사에서 받은 승인·매입 내역과 사내 정산 정보', key: ['entity_code', 'txn_id'], dateColumn: 'used_at', amountColumn: 'amount_krw', titleColumn: 'merchant_name',
+    name: 'card_transactions', label: '법인카드 사용', group: 'CRD', desc: '카드사에서 받은 승인과 매입 내역과 사내 정산 정보', key: ['entity_code', 'txn_id'], dateColumn: 'used_at', amountColumn: 'amount_krw', titleColumn: 'merchant_name',
     synonyms: ['법인카드', '카드 사용', '카드 결제', '카드 내역', '경비', '접대비', '회식'],
     columns: [
       ENT, c('txn_id', '승인번호', 'text', { required: true }), c('card_id', '카드번호', 'text', { ref: 'cards.card_id' }), c('emp_id', '사용자 사번', 'text', { ref: 'employees.emp_id' }), c('used_at', '사용 일시', 'datetime', { required: true, synonyms: ['결제 일시', '사용일'] }),
       c('merchant_name', '가맹점', 'text', { synonyms: ['가맹점명', '상호'] }), c('merchant_biz_no', '가맹점 사업자번호'),
-      c('merchant_category', '업종', 'text', { enum: ['일반음식점', '카페', '유흥주점', '노래연습장', '골프장', '사우나·마사지', '숙박', '항공', '택시·대중교통', '주유', '마트', '편의점', '백화점', '상품권', '온라인쇼핑', '사무용품', '병원·약국', '귀금속', '주차', '통신', '소프트웨어', '택배·물류'], synonyms: ['가맹점 업종'] }),
+      c('merchant_category', '업종', 'text', { enum: ['일반음식점', '카페', '유흥주점', '노래연습장', '골프장', '사우나와 마사지', '숙박', '항공', '택시와 대중교통', '주유', '마트', '편의점', '백화점', '상품권', '온라인쇼핑', '사무용품', '병원과 약국', '귀금속', '주차', '통신', '소프트웨어', '택배와 물류'], synonyms: ['가맹점 업종'] }),
       c('country', '사용 국가'), c('city', '사용 도시'), c('amount', '금액(현지 통화)', 'num'), CUR, c('amount_krw', '사용금액(원)', 'krw', { synonyms: ['카드 금액', '사용액', '결제액'] }),
       c('approval_status', '승인 구분', 'text', { enum: ['승인', '취소'] }), c('purpose', '사용 목적', 'text', { enum: ['접대비', '회의비', '복리후생비', '여비교통비', '소모품비', '통신비', '차량유지비', '교육훈련비', '미정산'] }), c('memo', '정산 메모'),
       c('attendees', '참석자 수', 'int'), c('receipt_attached', '영수증 첨부', 'flag'), c('settlement_status', '정산 상태', 'text', { enum: ['정산완료', '미정산', '반려'] }), c('settled_date', '정산일', 'date'),
     ],
     indexes: [['entity_code', 'emp_id', 'used_at'], ['entity_code', 'used_at'], ['entity_code', 'merchant_name']],
   },
-  // ───────────── IT·보안 ─────────────
+  // ───────────── IT와 보안 ─────────────
   {
     name: 'user_accounts', label: '시스템 계정', group: 'ITG', desc: '업무 시스템 로그인 계정', key: ['entity_code', 'account_id'], synonyms: ['계정', '아이디', 'ID'],
     columns: [ENT, c('account_id', '계정', 'text', { required: true }), c('emp_id', '사번', 'text', { ref: 'employees.emp_id' }), c('system_name', '시스템', 'text', { enum: ['ERP', '그룹웨어', '고객정보', '설계도면', '급여'] }), c('privilege', '권한 구분', 'text', { enum: ['일반', '특권'] }), c('created_date', '생성일', 'date'), c('last_login_date', '마지막 로그인', 'date'), c('status', '계정 상태', 'text', { enum: ['활성', '잠금', '삭제'] })],
@@ -345,8 +345,8 @@ export const TABLES: TableDef[] = [
     columns: [ENT, c('account_id', '계정', 'text', { ref: 'user_accounts.account_id', required: true }), c('role_name', '권한', 'text', { required: true, enum: ['거래처등록', '발주작성', '발주승인', '송장입력', '지급실행', '전표작성', '전표승인', '급여마스터', '급여지급', '재고조정', '조회'] }), c('granted_date', '부여일', 'date'), by('granted_by', '부여자')],
   },
   {
-    name: 'access_logs', label: '접속·다운로드 기록', group: 'ITG', desc: '로그인 실패, 대량 다운로드처럼 눈여겨볼 접속 기록', key: ['entity_code', 'log_id'], dateColumn: 'accessed_at', synonyms: ['로그', '접속 기록', '다운로드'],
-    columns: [ENT, c('log_id', '기록번호', 'text', { required: true }), c('account_id', '계정', 'text', { ref: 'user_accounts.account_id' }), c('emp_id', '사번', 'text', { ref: 'employees.emp_id' }), c('accessed_at', '접속 일시', 'datetime'), c('system_name', '시스템'), c('action', '행동', 'text', { enum: ['로그인', '로그인실패', '다운로드', '권한변경'] }), c('record_count', '조회·반출 건수', 'int'), c('ip_address', 'IP 주소', 'text', { pii: true })],
+    name: 'access_logs', label: '접속과 다운로드 기록', group: 'ITG', desc: '로그인 실패, 대량 다운로드처럼 눈여겨볼 접속 기록', key: ['entity_code', 'log_id'], dateColumn: 'accessed_at', synonyms: ['로그', '접속 기록', '다운로드'],
+    columns: [ENT, c('log_id', '기록번호', 'text', { required: true }), c('account_id', '계정', 'text', { ref: 'user_accounts.account_id' }), c('emp_id', '사번', 'text', { ref: 'employees.emp_id' }), c('accessed_at', '접속 일시', 'datetime'), c('system_name', '시스템'), c('action', '행동', 'text', { enum: ['로그인', '로그인실패', '다운로드', '권한변경'] }), c('record_count', '조회와 반출 건수', 'int'), c('ip_address', 'IP 주소', 'text', { pii: true })],
     indexes: [['entity_code', 'accessed_at'], ['entity_code', 'emp_id', 'accessed_at']],
   },
   // ───────────── 계약·안전 ─────────────
@@ -369,15 +369,15 @@ export const TABLES: TableDef[] = [
   // ───────────── 법인관리 ─────────────
   {
     name: 'intercompany_balances', label: '내부거래 잔액', group: 'SUB', desc: '계열사끼리 주고받을 돈. 같은 거래를 양쪽 장부에서 각각 적는다', key: ['entity_code', 'month', 'counterparty_code', 'side'], dateColumn: 'month', amountColumn: 'amount_krw', synonyms: ['내부거래', '계열사 거래', '관계사 채권채무'],
-    columns: [ENT, c('month', '월', 'month', { required: true }), c('counterparty_code', '상대 법인코드', 'text', { ref: 'entities.entity_code', required: true }), c('side', '채권·채무', 'text', { enum: ['채권', '채무'], required: true }), c('amount_krw', '잔액(원)', 'krw')],
+    columns: [ENT, c('month', '월', 'month', { required: true }), c('counterparty_code', '상대 법인코드', 'text', { ref: 'entities.entity_code', required: true }), c('side', '채권 채무 구분', 'text', { enum: ['채권', '채무'], required: true }), c('amount_krw', '잔액(원)', 'krw')],
   },
   // ───────────── 탐지 결과 ─────────────
   {
     name: 'risk_alerts', label: '리스크 알림', group: 'RESULT', desc: 'Rule 지표, AI 탐지, 증빙 대사에서 나온 알림과 처리 상태', key: ['alert_id'], dateColumn: 'event_date', amountColumn: 'amount_krw', titleColumn: 'title',
     synonyms: ['알림', '이상거래', '예외', '위반', '리스크 건', '적발'],
     columns: [
-      c('alert_id', '알림번호', 'text', { required: true }), ENT, c('source', '탐지 방법', 'text', { enum: ['RULE', 'AI', 'DOC', 'MANUAL'], desc: 'RULE Rule 지표, AI AI 탐지, DOC 증빙 대사, MANUAL 직접 등록' }), c('indicator_id', '지표·탐지기 번호'), c('indicator_name', '지표 이름', 'text', { synonyms: ['지표', '리스크 지표', '탐지 유형'] }),
-      c('process', '업무 프로세스', 'text', { enum: ['P2P', 'O2C', 'R2R', 'INV', 'TRY', 'HRM', 'CRD', 'ITG', 'CTR', 'CMP', 'EHS', 'SUB'], desc: 'P2P 구매·지급, O2C 매출·채권, R2R 결산·회계, INV 재고·생산, TRY 자금, HRM 인사·급여, CRD 법인카드, ITG IT·보안, CTR 계약, CMP 컴플라이언스, EHS 안전, SUB 법인관리' }),
+      c('alert_id', '알림번호', 'text', { required: true }), ENT, c('source', '탐지 방법', 'text', { enum: ['RULE', 'AI', 'DOC', 'MANUAL'], desc: 'RULE Rule 지표, AI AI 탐지, DOC 증빙 대사, MANUAL 직접 등록' }), c('indicator_id', '지표나 탐지기 번호'), c('indicator_name', '지표 이름', 'text', { synonyms: ['지표', '리스크 지표', '탐지 유형'] }),
+      c('process', '업무 프로세스', 'text', { enum: ['P2P', 'O2C', 'R2R', 'INV', 'TRY', 'HRM', 'CRD', 'ITG', 'CTR', 'CMP', 'EHS', 'SUB'], desc: 'P2P 구매와 지급, O2C 매출과 채권, R2R 결산과 회계, INV 재고와 생산, TRY 자금, HRM 인사와 급여, CRD 법인카드, ITG IT와 보안, CTR 계약, CMP 컴플라이언스, EHS 안전, SUB 법인관리' }),
       c('severity', '심각도', 'int', { desc: '4 위험, 3 경고, 2 주의, 1 참고', synonyms: ['등급', '위험도'] }), c('score', '점수', 'num'), c('title', '알림 제목'), c('summary', '알림 설명'), c('event_date', '발생일', 'date'), c('detected_at', '탐지 일시', 'datetime'),
       c('amount_krw', '관련 금액(원)', 'krw'), c('party', '상대 이름', 'text', { desc: '거래처, 직원, 가맹점 이름' }), c('ref_type', '근거 표'), c('ref_id', '근거 번호'), c('evidence', '근거 자료(JSON)'),
       c('status', '처리 상태', 'text', { enum: ['신규', '확인중', '소명요청', '소명완료', '조치중', '종결'] }), c('verdict', '종결 사유', 'text', { enum: ['정탐', '오탐', '예외승인', '조건해소'] }), c('assignee_id', '담당자'), c('due_date', '처리 기한', 'date'), c('closed_at', '종결 일시', 'datetime'), c('updated_at', '수정 일시', 'datetime'), c('dedupe_key', '중복 방지 키'),
@@ -391,10 +391,10 @@ export const TABLES: TableDef[] = [
   },
   {
     name: 'kri_values', label: '리스크 지표 값', group: 'RESULT', desc: '지표별 월 값과 상태', key: ['entity_code', 'indicator_id', 'month'], dateColumn: 'month', synonyms: ['KRI', '지표 값', '리스크 지표'],
-    columns: [ENT, c('indicator_id', '지표번호', 'text', { required: true }), c('month', '월', 'month', { required: true }), c('value', '값', 'num', { desc: '예외형 지표는 건수, 비율형 지표는 비율·일수' }), c('amount_krw', '관련 금액(원)', 'krw'), c('level', '상태', 'int', { desc: '0 정상, 1 주의, 2 경고, 3 위험' })],
+    columns: [ENT, c('indicator_id', '지표번호', 'text', { required: true }), c('month', '월', 'month', { required: true }), c('value', '값', 'num', { desc: '예외형 지표는 건수, 비율형 지표는 비율이나 일수. 부채비율(TRY-06)은 자본이 0 이하면 계산할 수 없어 999로 적는다' }), c('amount_krw', '관련 금액(원)', 'krw'), c('level', '상태', 'int', { desc: '0 정상, 1 주의, 2 경고, 3 위험' })],
   },
   {
-    name: 'risk_scores', label: '위험도 점수', group: 'RESULT', desc: '법인·업무 프로세스별 위험도(0~100)', key: ['entity_code', 'process', 'score_date'], dateColumn: 'score_date', synonyms: ['위험도', '리스크 점수'],
+    name: 'risk_scores', label: '위험도 점수', group: 'RESULT', desc: '법인과 업무 프로세스별 위험도(0~100)', key: ['entity_code', 'process', 'score_date'], dateColumn: 'score_date', synonyms: ['위험도', '리스크 점수'],
     columns: [ENT, c('process', '업무 프로세스', 'text', { required: true }), c('score_date', '기준일', 'date', { required: true }), c('score', '점수', 'num'), c('level', '상태', 'int', { desc: '0 정상, 1 주의, 2 경고, 3 위험' }), c('open_count', '미해결 알림 수', 'int')],
   },
   {

@@ -155,7 +155,7 @@ test('ITG-06 특권 계정 비중: 그달 말까지 만든 활성 계정', () =>
   assert.equal(monthly(f, 'ITG-06', 'KR30')['2026-11'], undefined);
 });
 
-test('EHS-01 휴업·중대재해만 걸린다', () => {
+test('EHS-01 휴업재해와 중대재해만 걸린다', () => {
   const f = setup();
   const inc = (incident_id: string, severity: string | null, o: Rec = {}) => ({ incident_id, severity, occurred_at: '2026-12-10 14:20:00', site: '울산공장', cause: '끼임', lost_days: 12, reported_date: '2026-12-11', status: '조사중', ...o });
   f.add('safety_incidents', inc('lost', '휴업재해'), inc('major', '중대재해'), inc('minor', '경상'), inc('near', '아차사고'), inc('nul', null));

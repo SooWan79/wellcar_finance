@@ -37,7 +37,7 @@ alerts.get('/', (c) => {
   const sort = text('sort');
   return c.json(listAlerts(...who(c), scopeCodes(c), {
     process: listQuery(c, 'process'), severity: listQuery(c, 'severity').map(Number), source: listQuery(c, 'source'), status: listQuery(c, 'status'), indicator: listQuery(c, 'indicator'), entity: listQuery(c, 'entity'),
-    q: text('q'), from: date('from'), to: date('to'), assignee: text('assignee'), party: text('party'),
+    q: text('q'), from: date('from'), to: date('to'), assignee: text('assignee'), party: text('party'), ids: listQuery(c, 'ids'),
   }, intQuery(c, 'page', 1, 1, 1_000_000), intQuery(c, 'size', 50, 1, 200), sort === 'recent' || sort === 'amount' ? sort : 'priority' satisfies AlertOrder));
 });
 

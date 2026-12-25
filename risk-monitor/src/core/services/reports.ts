@@ -48,11 +48,15 @@ function find(ctx: AppContext, tree: EntityNode[], user: User, id: string): { us
   if (!r || !visible(r.scope, tree, user)) throw notFound(GONE);
   return r;
 }
-export const readReport = (ctx: AppContext, tree: EntityNode[], user: User, id: string): AgentReport => JSON.parse(find(ctx, tree, user, id).payload) as AgentReport;
+const owns = (r: { user_id: string }, user: User): boolean => r.user_id === user.id || user.role === 'admin';
+export function readReport(ctx: AppContext, tree: EntityNode[], user: User, id: string): AgentReport {
+  const r = find(ctx, tree, user, id);
+  return { ...JSON.parse(r.payload) as AgentReport, mine: owns(r, user) };
+}
 
 export function removeReport(ctx: AppContext, tree: EntityNode[], user: User, id: string): AgentReport {
   const r = find(ctx, tree, user, id);
-  if (r.user_id !== user.id && user.role !== 'admin') throw forbidden('보고서는 만든 사람과 관리자만 지울 수 있습니다.');
+  if (!owns(r, user)) throw forbidden('보고서는 만든 사람과 관리자만 지울 수 있습니다.');
   ctx.sys.run('DELETE FROM agent_reports WHERE id = :id', { id });
   return JSON.parse(r.payload) as AgentReport;
 }

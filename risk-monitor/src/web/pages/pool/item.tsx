@@ -9,7 +9,7 @@ import { href } from '../../lib/router.ts';
 import { useSession } from '../../lib/session.tsx';
 import { refreshAll, toast, useAction } from '../../lib/store.ts';
 import { Area, Btn, Dialog, Empty, Field, Fold, Kv, LevelTag, Menu, Notice, Select, Sev, Tag, ask } from '../../ui/index.ts';
-import { Controls, Lines, Part, ScorePick, ScoreTag, Stopped, plain, running, signalHref, tellChange } from './shared.tsx';
+import { Controls, Lines, Part, ScorePick, ScoreTag, Stopped, running, signalHref, tellChange } from './shared.tsx';
 
 const NOTE_MAX = 500;
 
@@ -52,7 +52,7 @@ function Panel({ v, x, onClose }: { v: PoolView; x: PoolItem; onClose: () => voi
   const alarmed = x.indicators.filter((d) => d.open > 0);
   return (
     <>
-      <Dialog side open onClose={() => void close()} busy={saving} title={x.risk.name} sub={<>{v.entity.short_name}의 {PROCESS_SHORT[x.risk.process]} 업무{x.risk.subprocess && `, ${plain(x.risk.subprocess)}`}</>}
+      <Dialog side open onClose={() => void close()} busy={saving} title={x.risk.name} sub={<>{v.entity.short_name}의 {PROCESS_SHORT[x.risk.process]} 업무{x.risk.subprocess && `, ${x.risk.subprocess}`}</>}
         foot={v.canEdit ? <div className="pl-foot">
           {off ? <Btn busy={returning} onClick={() => void back()}>다시 적용하기</Btn> : <Btn onClick={() => setOut(true)}>제외하기</Btn>}
           <Menu label="더 보기" align="left" items={[{ label: 'Pool에서 빼기', sub: '잘못 담았을 때 기록까지 지웁니다', icon: 'trash', danger: true, run: () => void drop() }]} />
@@ -68,7 +68,7 @@ function Panel({ v, x, onClose }: { v: PoolView; x: PoolItem; onClose: () => voi
           {x.indicators.length ? <ul className="pl-inds">{x.indicators.map((d) => (
             <li key={d.id}>
               {running(d) ? <LevelTag value={d.level} /> : <Stopped i={d} />}
-              <span><a href={signalHref(d.id, d.kind)}>{plain(d.name)}</a>
+              <span><a href={signalHref(d.id, d.kind)}>{d.name}</a>
                 <small>{!d.enabled ? '이 회사에서 꺼져 있습니다.' : !d.ready ? '필요한 자료가 아직 없습니다.' : d.kind === 'AI' ? 'AI가 평소와 다른 거래를 찾습니다.' : d.value == null ? '아직 점검한 값이 없습니다.' : `최근 값 ${kriText(d, d.value)}`}</small></span>
               {d.open > 0 && <span className="pl-toalert">{d.worst && <Sev value={d.worst} />}<a href={href('alerts', { status: 'open', entity: code, indicator: d.id })}>알림 {int(d.open)}건 보기</a></span>}
             </li>
@@ -85,7 +85,7 @@ function Panel({ v, x, onClose }: { v: PoolView; x: PoolItem; onClose: () => voi
         <Part title="무슨 리스크인가요"><p>{x.risk.statement}</p></Part>
         <Part title="통제"><Controls list={x.risk.controls} /></Part>
         <Fold title="원인, 영향, 관련 법규"><div className="stack"><Part title="원인"><Lines list={x.risk.causes} /></Part><Part title="영향"><Lines list={x.risk.impacts} /></Part><Part title="관련 법규"><Lines list={x.risk.regulations} none="적어 둔 법규가 없습니다." /></Part></div></Fold>
-        <p className="hint">{x.added_at ? `${dateKo(x.added_at, session.today)}에 담았습니다.` : ''} {x.reason ? `담은 까닭: ${plain(x.reason)}.` : ''} {x.risk.custom && <Tag tone="blue">직접 만든 리스크</Tag>}</p>
+        <p className="hint">{x.added_at ? `${dateKo(x.added_at, session.today)}에 담았습니다.` : ''} {x.reason ? `담은 까닭: ${x.reason}.` : ''} {x.risk.custom && <Tag tone="blue">직접 만든 리스크</Tag>}</p>
       </Dialog>
       {out && <OutDialog name={x.risk.name} who={v.entity.short_name} onClose={() => setOut(false)} run={async (why) => { const view = await api.put<PoolView>(path, { status: '제외', note: why }); setOut(false); onClose(); tellChange(view, `${josa(`'${x.risk.name}'`, '을', '를')} 제외했습니다`); }} />}
     </>

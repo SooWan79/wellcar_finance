@@ -1,7 +1,7 @@
 // 데모를 언제 열어도 상황판은 준비한 이야기(베트남 송금)로 시작한다. 그러려고 손댄 처리 이력도 앞뒤가 맞아야 한다.
 import { after, before, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import type { Dashboard } from '../src/core/api/contract.ts';
+import type { AgentReport, AgentReportItem, Dashboard } from '../src/core/api/contract.ts';
 import { demoApp } from './helpers/demo.ts';
 import type { DemoApp } from './helpers/demo.ts';
 
@@ -15,6 +15,16 @@ for (const today of ['2026-12-25', '2027-02-28', '2027-04-01']) describe(`${toda
     const h = (await a.call<Dashboard>('admin', 'GET', '/api/dashboard')).json.headline;
     assert.equal(h.before + h.mark + h.after, '전자 베트남에서 바뀐 계좌로 3억 8,200만 원이 나갔습니다.');
     assert.equal(a.mart.get<{ s: string }>('SELECT status AS s FROM risk_alerts WHERE alert_id = :id', { id: h.alertId })?.s, '신규');
+  });
+
+  test('주간 브리핑이 가장 먼저 꼽는 건도 상황판 첫 줄과 같다', async () => {
+    const first = (await a.call<Dashboard>('admin', 'GET', '/api/dashboard')).json.headline.alertId;
+    const list = (await a.call<AgentReportItem[]>('admin', 'GET', '/api/agent/reports')).json;
+    const brief = list.find((r) => r.title.includes('주간 브리핑'));
+    assert.ok(brief);
+    const r = (await a.call<AgentReport>('admin', 'GET', `/api/agent/reports/${brief.id}`)).json;
+    assert.equal(r.findings[0].alertIds[0], first);
+    assert.match(r.headline, /전자 베트남/);
   });
 
   test('알림의 처리 상태는 마지막 기록과 같고, 기록은 알림이 생긴 뒤부터 어제 저녁까지다', () => {

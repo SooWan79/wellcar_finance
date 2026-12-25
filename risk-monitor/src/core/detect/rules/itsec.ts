@@ -1,4 +1,4 @@
-// IT·보안(ITG) 지표
+// IT와 보안(ITG) 지표
 import { dateKo, dateTimeKo, int, josa, monthKo, pct } from '../../format.ts';
 import type { Rule, RuleRow } from './types.ts';
 

@@ -2,6 +2,8 @@
 import type { AppContext } from '../context.ts';
 import type { AlertItem } from '../api/contract.ts';
 import type { Params } from '../db/types.ts';
+import { DETECTORS, INDICATORS } from '../detect/catalog.ts';
+import { isState } from '../detect/refs.ts';
 import { TABLE } from '../dict/tables.ts';
 import { userNames } from './users.ts';
 
@@ -18,7 +20,20 @@ export const PRIORITY = `round(min(100, 2 * (CASE a.severity WHEN 4 THEN 15 WHEN
   * (1 + 0.2 * min(3, (SELECT count(*) FROM risk_alerts o WHERE o.ref_type = a.ref_type AND o.ref_id = a.ref_id AND o.entity_code = a.entity_code AND o.alert_id <> a.alert_id AND o.status <> '종결')))
   * (CASE a.status WHEN '신규' THEN 1 WHEN '소명완료' THEN 1 WHEN '확인중' THEN 0.8 WHEN '소명요청' THEN 0.6 WHEN '조치중' THEN 0.5 ELSE 0 END)), 1)`;
 
+const listed = (names: string[]): string => names.map((x) => `'${x}'`).join(', ');
+const LASTING = [...INDICATORS, ...DETECTORS].map((x) => x.id).filter(isState);
+const UNDATED = Object.values(TABLE).filter((t) => !t.dateColumn && !t.name.startsWith('_')).map((t) => t.name);
+/** 아직 아무도 처리를 시작하지 않은 건 */
+export const PENDING = "a.status IN ('신규', '소명완료')";
+/**
+ * 하나만 꼽을 때의 순서. 상황판 첫 줄과 주간 브리핑이 함께 쓴다. 방금 일어난 거래는 늦을수록 되돌리기 어려우므로
+ * 우선순위를 그대로 두고, 거래처나 계정의 이어지는 상태는 0.75, 달마다 재는 비율은 0.5를 곱한다. 같으면 먼저 찾은 것부터다.
+ */
+export const LEAD = `${PRIORITY} * (CASE WHEN a.ref_type = 'kri' THEN 0.5 WHEN a.source IN ('DOC', 'MANUAL') THEN 1
+  WHEN a.indicator_id IN (${listed(LASTING)}) OR a.ref_type IN (${listed([...UNDATED, 'custom'])}) THEN 0.75 ELSE 1 END) DESC, a.detected_at, a.alert_id`;
+
 const ORDER = {
+  lead: LEAD,
   priority: 'priority DESC, a.event_date DESC, a.alert_id DESC',
   recent: 'a.detected_at DESC, a.alert_id DESC',
   amount: 'abs(coalesce(a.amount_krw, 0)) DESC, a.alert_id DESC',

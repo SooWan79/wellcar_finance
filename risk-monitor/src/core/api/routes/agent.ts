@@ -28,7 +28,7 @@ agent.post('/', async (c) => {
     if (signal.aborted) return;
     S.saveReport(ctx.sys, user.id, made);
     audit(c, '심층 분석', made.report.title, { 보고서: made.report.id, 목표: made.report.goal, 범위: made.report.scope_label, 엔진: made.report.engine });
-    send({ t: 'report', report: made.report });
+    send({ t: 'report', report: { ...made.report, mine: true } });
   });
 });
 

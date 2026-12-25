@@ -5,7 +5,7 @@ import { int } from '../../../core/format.ts';
 import { api } from '../../lib/api.ts';
 import { useAction, useApi } from '../../lib/store.ts';
 import { Btn, Check, Dialog, Empty, Load, Tag } from '../../ui/index.ts';
-import { plain, processName, tellChange } from './shared.tsx';
+import { processName, tellChange } from './shared.tsx';
 
 export function Recommend({ v, open, onClose }: { v: PoolView; open: boolean; onClose: () => void }) {
   const code = v.entity.entity_code;
@@ -23,7 +23,7 @@ export function Recommend({ v, open, onClose }: { v: PoolView; open: boolean; on
   });
   const toggle = (id: string) => setPicked((s) => { const n = new Set(s); if (!n.delete(id)) n.add(id); return n; });
   // 준비 중인 법인은 자료가 아직 없는 것이 당연해 줄마다 되풀이하지 않는다
-  const why = (r: Recommendation) => r.reasons.filter((x) => v.entity.status !== '준비' || !x.includes('자료를 연결해야')).map((x) => plain(x).replace('바로 상시', '상시'));
+  const why = (r: Recommendation) => r.reasons.filter((x) => v.entity.status !== '준비' || !x.includes('자료를 연결해야')).map((x) => x.replace('바로 상시', '상시'));
   const group = (title: string, sub: string, list: Recommendation[]) => list.length > 0 && (
     <section className="pl-rec">
       <h3>{title} <b>{int(list.length)}개</b></h3><p className="hint">{sub}</p>

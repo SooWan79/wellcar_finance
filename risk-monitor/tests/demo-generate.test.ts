@@ -74,9 +74,9 @@ const EXCEPTION: Record<string, string> = {
   'HRM-01': `SELECT w.entity_code e, w.month || '|' || w.emp_id ref, w.pay_date d FROM payroll w JOIN employees m USING (entity_code, emp_id) WHERE w.month > substr(m.resign_date, 1, 7)`,
   'HRM-02': `SELECT entity_code e, min(first_emp) ref, min(d) d FROM (SELECT entity_code, bank_account, min(emp_id) first_emp, min(pay_date) d FROM payroll GROUP BY entity_code, month, bank_account HAVING count(DISTINCT emp_id) > 1) GROUP BY entity_code, bank_account`,
   'HRM-03': `SELECT entity_code e, month || '|' || emp_id ref, pay_date d FROM payroll WHERE overtime_hours > 52`,
-  'CRD-01': card(`t.amount_krw >= 50000 AND t.merchant_category NOT IN ('주유', '주차', '택시·대중교통', '항공', '숙박', '통신', '소프트웨어') AND ${off('t.entity_code', day('t.used_at'))}`),
-  'CRD-02': card(`t.amount_krw >= 50000 AND t.merchant_category NOT IN ('주유', '주차', '택시·대중교통', '항공', '숙박', '통신', '소프트웨어') AND (${hour('t.used_at')} >= 23 OR ${hour('t.used_at')} < 5)`),
-  'CRD-03': card(`t.merchant_category IN ('유흥주점', '노래연습장', '골프장', '사우나·마사지', '귀금속')`),
+  'CRD-01': card(`t.amount_krw >= 50000 AND t.merchant_category NOT IN ('주유', '주차', '택시와 대중교통', '항공', '숙박', '통신', '소프트웨어') AND ${off('t.entity_code', day('t.used_at'))}`),
+  'CRD-02': card(`t.amount_krw >= 50000 AND t.merchant_category NOT IN ('주유', '주차', '택시와 대중교통', '항공', '숙박', '통신', '소프트웨어') AND (${hour('t.used_at')} >= 23 OR ${hour('t.used_at')} < 5)`),
+  'CRD-03': card(`t.merchant_category IN ('유흥주점', '노래연습장', '골프장', '사우나와 마사지', '귀금속')`),
   'CRD-04': card(`(SELECT count(*) > 1 AND sum(q.amount_krw) > 300000 FROM card_transactions q WHERE q.entity_code = t.entity_code AND q.card_id = t.card_id AND q.merchant_name = t.merchant_name AND q.approval_status = '승인' AND q.used_at BETWEEN t.used_at AND datetime(t.used_at, '+60 minutes'))
     AND NOT EXISTS (SELECT 1 FROM card_transactions z WHERE z.entity_code = t.entity_code AND z.card_id = t.card_id AND z.merchant_name = t.merchant_name AND z.approval_status = '승인' AND z.used_at < t.used_at AND z.used_at >= datetime(t.used_at, '-60 minutes'))`),
   'CRD-05': `SELECT e, ref, min(d) d FROM (SELECT t.entity_code e, t.card_id, t.txn_id ref, t.used_at d, k.monthly_limit_krw cap, t.amount_krw, sum(t.amount_krw) OVER (PARTITION BY t.entity_code, t.card_id, substr(t.used_at, 1, 7) ORDER BY t.used_at, t.txn_id) total

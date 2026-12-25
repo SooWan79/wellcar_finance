@@ -1,4 +1,4 @@
-// AI-NET 임직원·거래처 연결망. 전화, 주소, 계좌, 예금주, 대표자를 꼭짓점으로 삼아 겉으로는 남남인 상대가 이어진 묶음을 찾는다.
+// AI-NET 임직원과 거래처 연결망. 전화, 주소, 계좌, 예금주, 대표자를 꼭짓점으로 삼아 겉으로는 남남인 상대가 이어진 묶음을 찾는다.
 import type { AiContext, AiFinding, AiResult, DetectorImpl } from './types.ts';
 import type { Fact } from '../../types.ts';
 import { int, josa, maskAccount, won } from '../../format.ts';

@@ -340,7 +340,7 @@ const M: MeasureIn[] = [
   ['cogs', '매출원가', 'monthly_financials', 'SUM(f.cogs_krw)', 'krw', ['매출 ?원가', '원가'], '판 물건을 만들거나 사는 데 든 비용의 합계입니다.'],
   ['cogs_ratio', '원가율', 'monthly_financials', '100.0 * SUM(f.cogs_krw) / SUM(f.revenue_krw)', 'pct', ['(매출 ?)?원가 ?(율|률|비율|비중)'], '매출 가운데 매출원가가 차지하는 비율입니다.', { ratio: true, parts: [['매출원가', 'SUM(f.cogs_krw)', 'krw'], ['매출', 'SUM(f.revenue_krw)', 'krw']] }],
   ['net_income', '순이익', 'monthly_financials', 'SUM(f.net_income_krw)', 'krw', ['당기 ?순이익', '순이익', '순손익'], '모든 비용과 세금을 뺀 이익입니다.'],
-  ['debt_ratio', '부채비율', 'monthly_financials', '100.0 * SUM(f.total_liabilities_krw) / SUM(f.equity_krw)', 'pct', ['부채 ?비율'], '부채 총계를 자본 총계로 나눈 비율입니다. 가장 최근에 결산한 달로 봅니다.', { ratio: true, latest: true, parts: [['부채 총계', 'SUM(f.total_liabilities_krw)', 'krw'], ['자본 총계', 'SUM(f.equity_krw)', 'krw']] }],
+  ['debt_ratio', '부채비율', 'monthly_financials', '100.0 * SUM(f.total_liabilities_krw) / CASE WHEN SUM(f.equity_krw) > 0 THEN SUM(f.equity_krw) END', 'pct', ['부채 ?비율'], '부채 총계를 자본 총계로 나눈 비율입니다. 가장 최근에 결산한 달로 봅니다. 자본이 0 이하면 계산할 수 없어 비워 둡니다.', { ratio: true, latest: true, parts: [['부채 총계', 'SUM(f.total_liabilities_krw)', 'krw'], ['자본 총계', 'SUM(f.equity_krw)', 'krw']] }],
   ['cash', '현금성 자산', 'monthly_financials', 'SUM(f.cash_krw)', 'krw', ['현금성 ?자산', '보유 ?현금', '현금 ?(잔액|보유액)', '가진 현금'], '가장 최근에 결산한 달의 현금과 예금입니다.', { latest: true }],
   ['close_days', '결산 소요일', 'monthly_financials', 'AVG(days_between(date(f.month || \'-01\', \'+1 month\', \'-1 day\'), f.closed_date))', 'days', ['결산 ?(소요일|소요 일수|걸린 (날|일수|기간)|기간|일수)', '마감 ?(소요일|일수)'], '월말부터 그 달 결산을 끝낼 때까지 걸린 날수의 평균입니다.', { ratio: true }],
   ['closed_months', '결산 월 수', 'monthly_financials', 'COUNT(*)', 'int', [], '결산 자료가 있는 달의 수입니다.'],
@@ -543,8 +543,8 @@ const itemGroup: ValueWord['on'] = same('m.item_group', ['purchase_orders', 'sal
 const position: ValueWord['on'] = { ...same('u.position', [CARD, 'payroll', 'user_accounts', 'access_logs', 'leaves', 'business_trips'], ['u']), employees: { sql: 'u.position' } };
 export const VALUES: ValueWord[] = [
   ...val('category', { [CARD]: { sql: 't.merchant_category' } }, ['일반음식점', '유흥주점', '노래연습장', '골프장', '숙박', '주유', '마트', '편의점', '백화점', '상품권', '온라인쇼핑', '사무용품', '귀금속', '주차',
-    ['카페', ['카페', '커피숍', '커피']], ['일반음식점', ['음식점', '식당', '식사']], ['유흥주점', ['유흥 ?(업소|업종|업)?', '룸살롱', '술집', '주점']], ['노래연습장', ['노래방']], ['골프장', ['골프']], ['사우나·마사지', ['사우나', '마사지', '안마']], ['택시·대중교통', ['택시', '대중교통', '택시 ?대중교통']],
-    ['항공', ['항공(권|료)?', '비행기']], ['숙박', ['호텔', '숙박(업|비)?']], ['주유', ['주유소', '주유비', '기름값']], ['병원·약국', ['병원', '약국', '병원 ?약국']], ['온라인쇼핑', ['온라인 ?쇼핑', '인터넷 ?쇼핑']], ['택배·물류', ['택배']], ['귀금속', ['귀금속', '금은방']]], CARD),
+    ['카페', ['카페', '커피숍', '커피']], ['일반음식점', ['음식점', '식당', '식사']], ['유흥주점', ['유흥 ?(업소|업종|업)?', '룸살롱', '술집', '주점']], ['노래연습장', ['노래방']], ['골프장', ['골프']], ['사우나와 마사지', ['사우나', '마사지', '안마']], ['택시와 대중교통', ['택시', '대중교통', '택시 ?대중교통']],
+    ['항공', ['항공(권|료)?', '비행기']], ['숙박', ['호텔', '숙박(업|비)?']], ['주유', ['주유소', '주유비', '기름값']], ['병원과 약국', ['병원', '약국', '병원 ?약국']], ['온라인쇼핑', ['온라인 ?쇼핑', '인터넷 ?쇼핑']], ['택배와 물류', ['택배']], ['귀금속', ['귀금속', '금은방']]], CARD),
   ...val('purpose', { [CARD]: { sql: 't.purpose' } }, ['회의비', '복리후생비', '여비교통비', '소모품비', '통신비', '차량유지비', '교육훈련비', ['접대비', ['접대비', '접대']]], CARD),
   ...val('contract_method', { purchase_orders: { sql: 'o.contract_method' }, ap_invoices: { sql: 'po.contract_method', joins: ['po'] } }, [['수의계약', ['수의 ?계약(한|된|으로 (한|맺은|낸))?']], ['경쟁입찰', ['경쟁 ?입찰', '입찰']], '단가계약'], 'purchase_orders'),
   ...val('method', { payments: { sql: 'p.method' } }, [['현금', ['현금(으로)?']], ['계좌이체', ['계좌 ?이체(로)?']], '어음'], 'payments'),

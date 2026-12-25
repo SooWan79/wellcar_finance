@@ -1,4 +1,4 @@
-// 재고·생산(INV)과 자금(TRY) 지표가 논리 문장대로 걸리는지 확인한다. 기준일은 2026-12-24(목)
+// 재고와 생산(INV)과 자금(TRY) 지표가 논리 문장대로 걸리는지 확인한다. 기준일은 2026-12-24(목)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fixture } from './helpers/fixture.ts';

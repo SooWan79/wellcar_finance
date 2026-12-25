@@ -2,10 +2,11 @@
 // SQL의 :today는 볼 때마다 그날로 바뀐다. 저장한 대시보드가 날이 지나도 '최근 90일'을 그대로 보여 주게 하기 위해서다.
 import type { Widget } from '../api/contract.ts';
 import type { ChartSpec, ValueFormat } from '../types.ts';
-import { METRIC_SQL, PROCESS_SQL, SEVERITY_SQL } from './say.ts';
+import { METRIC_SQL, PROCESS_SQL, SEVERITY_SQL, VALUE_SQL } from './say.ts';
 
 export interface Topic { id: string; name: string; words: string[]; /** 중요한 것부터. 앞의 몇 개만 쓴다 */ widgets: Omit<Widget, 'id'>[] }
 
+/** 숫자 하나. 자료가 아예 없는 법인에서는 0이 아니라 빈 값이 나오게 SQL을 쓴다. 0원은 '없다'로 읽힌다 */
 const one = (y: string, format: ValueFormat): ChartSpec => ({ type: 'number', y: [y], format });
 const chart = (type: ChartSpec['type'], x: string, y: string | string[], format: ValueFormat, series?: string): ChartSpec => ({ type, x, y: typeof y === 'string' ? [y] : y, format, ...(series ? { series } : {}) });
 const NOW = '이번 달은 오늘까지의 값입니다.';
@@ -63,7 +64,7 @@ FROM risk_alerts a ${NAME} a.entity_code WHERE a.status = '종결' AND ${days('a
     id: 'card', name: '법인카드', words: ['카드', '접대비', '회식', '가맹점', '유흥', '상품권', '경비', '정산'],
     widgets: [
       w('확인할 카드 사용', 's', one('건수', 'int'), `SELECT count(DISTINCT a.entity_code || a.ref_id) AS 건수 FROM risk_alerts a WHERE ${FLAGGED} AND a.status <> '종결' AND ${days('a.event_date', 90)}`, '최근 90일 사용 가운데 아직 끝나지 않은 건입니다.'),
-      w('정산이 밀린 금액', 's', one('금액', 'krw'), "SELECT coalesce(sum(amount_krw), 0) AS 금액 FROM card_transactions WHERE settlement_status = '미정산' AND approval_status IS NOT '취소' AND used_at < date(:today, '-30 day')", '쓴 지 30일이 넘도록 정산하지 않은 금액입니다.'),
+      w('정산이 밀린 금액', 's', one('금액', 'krw'), "SELECT sum(CASE WHEN settlement_status = '미정산' AND approval_status IS NOT '취소' AND used_at < date(:today, '-30 day') THEN amount_krw ELSE 0 END) AS 금액 FROM card_transactions", '쓴 지 30일이 넘도록 정산하지 않은 금액입니다.'),
       w('달마다 쓴 법인카드', 'm', chart('line', '월', '사용금액', 'krw'), `SELECT substr(used_at, 1, 7) AS 월, sum(amount_krw) AS 사용금액 FROM card_transactions WHERE ${YEAR('used_at')} AND approval_status IS NOT '취소' GROUP BY 월 ORDER BY 월`, NOW),
       w('확인할 사용의 유형', 'm', chart('hbar', '유형', '건수', 'int'), `SELECT a.indicator_name AS 유형, count(*) AS 건수 FROM risk_alerts a WHERE ${FLAGGED} AND ${days('a.event_date', 90)} GROUP BY a.indicator_id, a.indicator_name ORDER BY 건수 DESC`),
       w('요일과 시간대별 사용', 'l', chart('heat', '시간대', '건수', 'int', '요일'), `SELECT CASE strftime('%w', used_at) WHEN '0' THEN '일' WHEN '1' THEN '월' WHEN '2' THEN '화' WHEN '3' THEN '수' WHEN '4' THEN '목' WHEN '5' THEN '금' ELSE '토' END AS 요일,
@@ -79,7 +80,7 @@ WHERE ${FLAGGED} AND ${days('t.used_at', 90)} GROUP BY t.entity_code, t.emp_id O
   {
     id: 'purchase', name: '구매와 지급', words: ['구매', '발주', '지급', '송장', '거래처', '수의계약', '입찰', '계좌', '매입', '송금'],
     widgets: [
-      w('최근 30일 지급', 's', one('지급금액', 'krw'), `SELECT coalesce(sum(amount_krw), 0) AS 지급금액 FROM payments WHERE ${days('paid_at', 30)}`),
+      w('최근 30일 지급', 's', one('지급금액', 'krw'), `SELECT sum(CASE WHEN ${days('paid_at', 30)} THEN amount_krw ELSE 0 END) AS 지급금액 FROM payments`),
       w('바뀐 계좌로 나간 지급', 's', one('건수', 'int'), "SELECT count(*) AS 건수 FROM risk_alerts WHERE indicator_id = 'P2P-07' AND status <> '종결'", '거래처 계좌를 바꾼 직후에 나간 지급 가운데 아직 끝나지 않은 건입니다.'),
       w('달마다 발주와 지급', 'l', chart('line', '월', ['발주금액', '지급금액'], 'krw'), `SELECT 월, sum(발주) AS 발주금액, sum(지급) AS 지급금액 FROM (
   SELECT substr(po_date, 1, 7) AS 월, amount_krw AS 발주, 0 AS 지급 FROM purchase_orders WHERE ${YEAR('po_date')} AND status IS NOT '취소'
@@ -95,7 +96,7 @@ JOIN vendors v ON v.entity_code = x.entity_code AND v.vendor_id = x.vendor_id OR
   {
     id: 'sales', name: '매출과 채권', words: ['매출', '채권', '반품', '연체', '고객', '여신', '미수', '수금', '할인'],
     widgets: [
-      w('90일 넘게 받지 못한 돈', 's', one('금액', 'krw'), "SELECT coalesce(sum(amount_krw - coalesce(collected_krw, 0)), 0) AS 금액 FROM ar_invoices WHERE status IS NOT '완납' AND due_date < date(:today, '-90 day')"),
+      w('90일 넘게 받지 못한 돈', 's', one('금액', 'krw'), "SELECT sum(CASE WHEN status IS NOT '완납' AND due_date < date(:today, '-90 day') THEN amount_krw - coalesce(collected_krw, 0) ELSE 0 END) AS 금액 FROM ar_invoices"),
       w('달마다 매출과 반품', 'l', chart('line', '월', ['매출', '반품'], 'krw'), `SELECT 월, sum(s) AS 매출, sum(r) AS 반품 FROM (
   SELECT substr(revenue_date, 1, 7) AS 월, amount_krw AS s, 0 AS r FROM ar_invoices WHERE ${YEAR('revenue_date')}
   UNION ALL SELECT substr(return_date, 1, 7), 0, amount_krw FROM sales_returns WHERE ${YEAR('return_date')}
@@ -114,7 +115,7 @@ WHERE ${days('o.so_date', 180)} AND o.status IS NOT '취소' AND o.discount_pct 
   {
     id: 'stock', name: '재고와 생산', words: ['재고', '폐기', '창고', '실사', '생산', '불량', '품질'],
     widgets: [
-      w('지난달 말 재고', 's', one('재고금액', 'krw'), 'SELECT coalesce(sum(value_krw), 0) AS 재고금액 FROM inventory_balances WHERE month = (SELECT max(month) FROM inventory_balances WHERE month < substr(:today, 1, 7))'),
+      w('지난달 말 재고', 's', one('재고금액', 'krw'), 'SELECT sum(value_krw) AS 재고금액 FROM inventory_balances WHERE month = (SELECT max(month) FROM inventory_balances WHERE month < substr(:today, 1, 7))'),
       w('조정으로 줄어든 재고', 'm', chart('bar', '법인', '줄인금액', 'krw'), `SELECT e.short_name AS 법인, -sum(a.value_krw) AS 줄인금액 FROM inventory_adjustments a ${NAME} a.entity_code WHERE a.value_krw < 0 AND ${days('a.adj_date', 90)} GROUP BY a.entity_code ORDER BY 줄인금액 DESC`, '최근 90일의 폐기, 파손, 실사 차이를 더한 금액입니다.'),
       w('재고를 줄인 까닭', 'm', chart('hbar', '까닭', '줄인금액', 'krw'), `SELECT reason AS 까닭, -sum(value_krw) AS 줄인금액 FROM inventory_adjustments WHERE value_krw < 0 AND ${days('adj_date', 90)} GROUP BY reason ORDER BY 줄인금액 DESC`),
       kri('INV-04', '재고 회전일수', '숫자가 클수록 재고가 천천히 팔립니다.', 'days'),
@@ -127,7 +128,7 @@ WHERE b.month = (SELECT max(month) FROM inventory_balances WHERE month < substr(
   {
     id: 'finance', name: '손익과 자금', words: ['손익', '이익', '자금', '현금', '결산', '부채', '환율', '환헤지', '재무', '영업이익'],
     widgets: [
-      w('지난달 매출', 's', one('매출', 'krw'), `SELECT coalesce(sum(revenue_krw), 0) AS 매출 FROM monthly_financials WHERE month = ${LAST_MONTH}`),
+      w('지난달 매출', 's', one('매출', 'krw'), `SELECT sum(revenue_krw) AS 매출 FROM monthly_financials WHERE month = ${LAST_MONTH}`),
       w('달마다 매출과 영업이익', 'l', chart('line', '월', ['매출', '영업이익'], 'krw'), `SELECT month AS 월, sum(revenue_krw) AS 매출, sum(operating_profit_krw) AS 영업이익 FROM monthly_financials WHERE month >= substr(date(:today, 'start of month', '-12 months'), 1, 7) GROUP BY month ORDER BY month`),
       w('법인별 영업이익률', 'm', chart('hbar', '법인', '영업이익률', 'pct'), `SELECT e.short_name AS 법인, round(100.0 * sum(f.operating_profit_krw) / sum(f.revenue_krw), 1) AS 영업이익률
 FROM monthly_financials f ${NAME} f.entity_code WHERE f.month >= substr(date(:today, 'start of month', '-3 months'), 1, 7) GROUP BY f.entity_code HAVING sum(f.revenue_krw) > 0 ORDER BY 영업이익률 DESC`, '최근 석 달입니다.'),
@@ -165,7 +166,7 @@ FROM access_logs g JOIN employees p ON p.entity_code = g.entity_code AND p.emp_i
       w('매출 1억 원당 접대비', 'm', chart('hbar', '법인', '접대비', 'krw'), `SELECT e.short_name AS 법인, round(100000000.0 * (SELECT coalesce(sum(t.amount_krw), 0) FROM card_transactions t WHERE t.entity_code = f.entity_code AND t.purpose = '접대비' AND t.approval_status IS NOT '취소' AND t.used_at >= min(f.month) || '-01' AND t.used_at < date(max(f.month) || '-01', '+1 month')) / sum(f.revenue_krw), 0) AS 접대비
 FROM monthly_financials f ${NAME} f.entity_code WHERE e.entity_type = 'OVERSEAS' AND f.month >= substr(date(:today, 'start of month', '-3 months'), 1, 7) GROUP BY f.entity_code HAVING sum(f.revenue_krw) > 0 ORDER BY 접대비 DESC`, '규모가 다른 법인을 견주려고 매출로 나눴습니다. 최근 석 달입니다.'),
       w('현금으로 나간 지급', 'm', chart('bar', '법인', '현금지급', 'krw'), `SELECT e.short_name AS 법인, sum(p.amount_krw) AS 현금지급 FROM payments p ${NAME} p.entity_code WHERE p.method = '현금' AND ${days('p.paid_at', 180)} GROUP BY p.entity_code ORDER BY 현금지급 DESC`, '최근 180일입니다.'),
-      w('기준을 넘은 지표', 'l', TABLE, `SELECT e.short_name AS 법인, ${METRIC_SQL('k.indicator_id')} AS 지표, round(k.value, 1) AS 값, CASE k.level WHEN 3 THEN '위험' WHEN 2 THEN '경고' ELSE '주의' END AS 단계
+      w('기준을 넘은 지표', 'l', TABLE, `SELECT e.short_name AS 법인, ${METRIC_SQL('k.indicator_id')} AS 지표, ${VALUE_SQL('k')} AS 값, CASE k.level WHEN 3 THEN '위험' WHEN 2 THEN '경고' ELSE '주의' END AS 단계
 FROM kri_values k ${NAME} k.entity_code WHERE e.entity_type = 'OVERSEAS' AND k.month = (SELECT max(month) FROM kri_values WHERE month < substr(:today, 1, 7)) AND k.level >= 1 AND k.value <> round(k.value) ORDER BY k.level DESC, 법인`),
       w('해외법인 위험도', 'm', chart('bar', '법인', '위험도', 'int'), `SELECT e.short_name AS 법인, round(s.score, 0) AS 위험도 FROM risk_scores s ${NAME} s.entity_code WHERE e.entity_type = 'OVERSEAS' AND s.process = 'ALL' AND s.score_date = (SELECT max(score_date) FROM risk_scores WHERE score_date <= :today) ORDER BY 위험도 DESC`),
     ],

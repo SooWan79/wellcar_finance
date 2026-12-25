@@ -1,10 +1,10 @@
-// 리스크 라이브러리: 인사·급여, 법인카드·경비, IT·보안, 컴플라이언스
+// 리스크 라이브러리: 인사와 급여, 법인카드와 경비, IT와 보안, 컴플라이언스
 import type { LibraryRisk, RiskControl } from '../../types.ts';
 
 const ctl = (type: RiskControl['type'], method: RiskControl['method'], name: string): RiskControl => ({ name, type, method });
 
 export const RISKS: LibraryRisk[] = [
-  // ───────────── 인사·급여 ─────────────
+  // ───────────── 인사와 급여 ─────────────
   {
     id: 'R-HRM-01', name: '퇴직자에게 계속 나간 급여', type: '부정', process: 'HRM', subprocess: '퇴직 처리와 급여 마감',
     statement: '퇴직 처리가 급여 시스템에 늦게 반영되면 퇴사한 다음 달에도 급여가 나가고, 담당자가 계좌를 바꿔 그 돈을 가로채도 알아채지 못할 수 있습니다.',
@@ -162,7 +162,7 @@ export const RISKS: LibraryRisk[] = [
     indicators: [], detectors: [], regulations: ['근로기준법 제55조', '기간제 및 단시간근로자 보호 등에 관한 법률'], domestic: true,
   },
 
-  // ───────────── 법인카드·경비 ─────────────
+  // ───────────── 법인카드와 경비 ─────────────
   {
     id: 'R-CRD-01', name: '휴일과 심야의 개인 용도 사용', type: '부정', process: 'CRD', subprocess: '카드 사용 점검',
     statement: '사용 시간에 대한 기준과 사후 확인이 없으면 주말 여가나 늦은 밤 술자리 비용이 업무 비용으로 정산되어, 회사 돈이 개인 용도로 쓰일 수 있습니다.',
@@ -348,7 +348,7 @@ export const RISKS: LibraryRisk[] = [
     indicators: [], detectors: ['AI-CRD'], regulations: [],
   },
 
-  // ───────────── IT·보안 ─────────────
+  // ───────────── IT와 보안 ─────────────
   {
     id: 'R-ITG-01', name: '퇴직자와 미사용 계정 방치', type: '운영', process: 'ITG', subprocess: '계정 수명 관리',
     statement: '퇴직이나 부서 이동이 계정 관리와 이어지지 않으면 쓸 수 있는 계정이 남아, 퇴직자나 외부 침입자가 회사 자료에 접근할 수 있습니다.',

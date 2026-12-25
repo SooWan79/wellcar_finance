@@ -9,7 +9,7 @@ import { useSession } from '../../lib/session.tsx';
 import { useApi, useSettled } from '../../lib/store.ts';
 import { Btn, Check, Chips, Empty, Load, PageHead, Pager, SearchBox, Select, Sheet, Table, Tag } from '../../ui/index.ts';
 import type { Col } from '../../ui/index.ts';
-import { ChangeHost, chainName, industryName, plain, processName, usePanel } from '../pool/shared.tsx';
+import { ChangeHost, chainName, industryName, processName, usePanel } from '../pool/shared.tsx';
 import '../pool/pool.css';
 import './library.css';
 import { PickBar } from './bar.tsx';
@@ -100,7 +100,7 @@ export default function Library() {
             <div className="lb-industry">
               <Chips label="산업" value={[f.industry || 'ALL']} onChange={(v) => { const next = v.find((x) => x !== (f.industry || 'ALL')); patchQuery({ industry: !next || next === 'ALL' ? null : next, only: !next || next === 'ALL' || next === 'COMMON' ? null : f.only ? 1 : null, page: null }); }}
                 options={[{ value: 'ALL', label: '모든 산업', count: all.length }, ...INDUSTRIES.map((i) => ({ value: i.code, label: i.code === 'COMMON' ? '전 산업 공통' : i.short, count: all.filter((r) => inIndustry(r, i.code, f.only)).length }))]} />
-              {f.industry && f.industry !== 'COMMON' && <Check checked={f.only} onToggle={(v) => patchQuery({ only: v ? 1 : null, page: null })}>전 산업 공통은 빼고 {plain(INDUSTRIES.find((i) => i.code === f.industry)?.short ?? '')} 고유의 것만 보기</Check>}
+              {f.industry && f.industry !== 'COMMON' && <Check checked={f.only} onToggle={(v) => patchQuery({ only: v ? 1 : null, page: null })}>전 산업 공통은 빼고 {INDUSTRIES.find((i) => i.code === f.industry)?.short} 고유의 것만 보기</Check>}
             </div>
             <Matrix f={f} list={all.filter((r) => matches(r, f, ['chain', 'process']))} />
             <Narrow all={all} f={f} />

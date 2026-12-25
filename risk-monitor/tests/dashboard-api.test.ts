@@ -130,7 +130,7 @@ describe('데모 자료의 상황판', () => {
     const codes = a.mart.all<{ c: string }>('SELECT entity_code AS c FROM entities').map((r) => r.c);
     const items = alertItems(a.ctx, { codes, limit: 5000 });
     assert.ok(items.length > 250);
-    const bad = /undefined|null|NaN|Infinity|\[object|(^|\s)0원|\s{2}|[(（]\s*[)）]|→|—|·\s|!/;
+    const bad = /undefined|null|NaN|Infinity|\[object|(^|\s)0원|\s{2}|[(（]\s*[)）]|→|—|·|!/;
     let fallback = 0;
     for (const x of items) {
       const ev = JSON.parse(a.mart.get<{ e: string }>('SELECT evidence AS e FROM risk_alerts WHERE alert_id = :id', { id: x.alert_id })?.e ?? '{}');

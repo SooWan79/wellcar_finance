@@ -1,7 +1,7 @@
 // 보고서 문장에 함께 쓰는 말과 SQL 조각
 import type { ProcessCode } from '../types.ts';
 import { INDICATORS } from '../detect/catalog.ts';
-import { josa, won } from '../format.ts';
+import { dec, josa, won } from '../format.ts';
 import { lit } from './inquiry.ts';
 
 /** '전자, 건설 등 5곳'. 셋까지는 모두 적는다 */
@@ -25,6 +25,11 @@ const METRICS = INDICATORS.filter((i) => i.kind === 'metric');
 export const METRIC_IDS = METRICS.map((i) => i.id);
 /** 지표 값 표에는 번호만 있어 이름과 단위를 붙인다 */
 export const METRIC_SQL = (col: string): string => `CASE ${col} ${METRICS.map((i) => `WHEN ${lit(i.id)} THEN ${lit(`${i.name}(${i.unit})`)}`).join(' ')} ELSE ${col} END`;
+
+/** 지표 값. 자본이 0 이하인 법인의 부채비율은 계산할 수 없어 999로 저장하므로(detect/kri.ts) 숫자 대신 말로 적는다 */
+export const VALUE_SQL = (k: string, digits = 1): string => `CASE WHEN ${k}.indicator_id = 'TRY-06' AND ${k}.value >= 999 THEN '자본잠식' ELSE round(${k}.value, ${digits}) END`;
+/** 값과 단위. 이름 끝 괄호에 단위가 있다. valued(12.3, '판매관리비율(%)') = '12.3%' */
+export const valued = (v: number | string, label: string): string => (typeof v === 'number' ? `${dec(v)}${/\((.*)\)$/.exec(label)?.[1] ?? ''}` : v);
 
 /** 알림 하나를 받았을 때 맨 먼저 할 일. 지표에 딱 맞는 말이 있으면 그것을, 없으면 업무 공통의 말을 쓴다 */
 const BY_INDICATOR: Record<string, string> = {
@@ -62,9 +67,6 @@ const BY_PROCESS: Record<ProcessCode, string> = {
 };
 export const firstAction = (indicator: string, process: ProcessCode): string =>
   BY_INDICATOR[indicator] ?? (METRIC_IDS.includes(indicator) || indicator === 'AI-TRD' || indicator === 'AI-PEER' ? '지표가 나빠진 까닭을 확인하고 언제까지 어떻게 돌려놓을지 계획을 적습니다.' : BY_PROCESS[process]);
-
-/** '상품권·현금성 구매'처럼 가운뎃점으로 묶은 이름을 문장에 넣을 때 */
-export const spoken = (name: string): string => name.replace(/([가-힣]+)·/g, (_, w: string) => `${josa(w, '과', '와')} `);
 
 /** 사번을 이름으로 바꾸는 조각. LEFT JOIN으로 쓰면 실행 비용 어림이 실제보다 훨씬 크게 나와 조회가 막힌다 */
 export const emp = (col: string): string => `(SELECT w.emp_name FROM employees w WHERE w.entity_code = ${col.split('.')[0]}.entity_code AND w.emp_id = ${col})`;

@@ -47,7 +47,7 @@ export function ResultView({ data, title, chart, height = 250, refs, actions, ba
     <div className="result">
       <div className="result-bar">
         {drawable && <Segment label="보는 방법" value={as} onPick={setAs} options={[{ value: 'chart', label: '차트' }, { value: 'table', label: '표' }]} />}
-        <span className="muted small">{int(data.result.rows.length)}행, {dec(Math.max(data.ms, 1) / 1000, 2)}초</span>
+        <span className="muted small">{int(data.result.rows.length)}행, {dec(Math.max(data.ms, 10) / 1000, 2)}초</span>
         <span className="result-acts">{actions}{data.result.rows.length > 0 && <Btn size="sm" kind="quiet" icon="download" busy={saving} onClick={() => void save()}>엑셀로 받기</Btn>}</span>
       </div>
       {body}

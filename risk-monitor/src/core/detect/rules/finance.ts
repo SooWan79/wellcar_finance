@@ -1,4 +1,4 @@
-// 결산·회계(R2R) 지표
+// 결산과 회계(R2R) 지표
 import { dateKo, dateTimeKo, josa, monthKo, pct, won } from '../../format.ts';
 import type { Rule, RuleRow } from './types.ts';
 

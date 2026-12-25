@@ -1,4 +1,4 @@
-// AI-TXT 적요·메모 읽기. 낱말 사전으로 단서를 찾고, 계정별 말뭉치로 그 계정에 어울리는 말인지 확률을 구해 함께 본다.
+// AI-TXT 적요와 메모 읽기. 낱말 사전으로 단서를 찾고, 계정별 말뭉치로 그 계정에 어울리는 말인지 확률을 구해 함께 본다.
 import type { AiContext, AiFinding, AiResult, DetectorImpl } from './types.ts';
 import type { Fact } from '../../types.ts';
 import { dateKo, int, josa, pct, won } from '../../format.ts';

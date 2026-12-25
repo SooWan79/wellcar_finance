@@ -2,11 +2,8 @@
 import type { AppContext } from '../context.ts';
 import type { AlertItem, Headline } from '../api/contract.ts';
 import type { Evidence, Fact } from '../types.ts';
-import { TABLE } from '../dict/tables.ts';
-import { DETECTORS, INDICATORS } from '../detect/catalog.ts';
-import { isState } from '../detect/refs.ts';
 import { dateKo, dateTimeKo, int, josa, show, won } from '../format.ts';
-import { alertItems } from './alert-items.ts';
+import { PENDING, alertItems } from './alert-items.ts';
 
 /** 앞, 동그라미 칠 부분, 뒤. 이어 붙이면 한 문장이 된다 */
 type Parts = [before: string, mark: string, after: string];
@@ -129,7 +126,7 @@ const SENTENCE: Record<string, (f: Found) => Parts> = {
   // 안전
   'EHS-01': (f) => [`${f.e} 사업장에서 `, f.text('사고 등급'), `${josa(f.text('사고 등급'), '이', '가').slice(-1)} 발생했습니다.`],
   'EHS-02': (f) => [`${f.e}에서 안전 점검이 예정일을 `, f.text('지난 날수'), ' 넘기고도 끝나지 않았습니다.'],
-  'EHS-03': (f) => [`${f.e}에서 최근 12개월 동안 휴업재해와 중대재해가 `, `${f.text('휴업·중대재해')}건`, ' 발생했습니다.'],
+  'EHS-03': (f) => [`${f.e}에서 최근 12개월 동안 휴업재해와 중대재해가 `, `${f.text('휴업재해와 중대재해')}건`, ' 발생했습니다.'],
   // 법인관리
   'SUB-01': (f) => [`${josa(f.e, '과', '와')} ${f.text('상대 법인')}의 내부거래 잔액이 `, f.money, ' 다르게 적혀 있습니다.'],
   'SUB-02': (f) => (/^\d/.test(f.text('결산을 끝낸 날')) ? [`${josa(f.e, '이', '가')} ${f.month} 결산을 끝내는 데 `, f.text('걸린 날'), '이 걸렸습니다.'] : [`${f.e}의 ${f.month} 결산이 월말에서 `, f.text('걸린 날'), '이 지나도록 끝나지 않았습니다.']),
@@ -182,24 +179,11 @@ export function subOf(a: AlertItem, ev: Evidence): string {
   return first || `${dateKo(a.event_date)}에 찾은 건입니다.`;
 }
 
-/**
- * 첫 줄로 고르는 순서. 이미 처리하고 있는 건은 뒤로 미루고 신규와 소명완료 가운데서 먼저 고른다.
- * 그 안에서는 우선순위 점수에 무게를 곱한다. 방금 일어난 거래는 늦을수록 되돌리기 어려우므로 그대로 두고,
- * 거래처나 계정의 이어지는 상태는 0.8, 달마다 재는 비율은 0.5를 곱한다.
- */
-const PENDING = "a.status IN ('신규', '소명완료')";
-function weightOf(a: AlertItem): number {
-  if (a.ref_type === 'kri') return 0.5;
-  if (a.source === 'DOC' || a.source === 'MANUAL') return 1;
-  return isState(a.indicator_id) || !TABLE[a.ref_type]?.dateColumn ? 0.8 : 1;
-}
-
-/** 점수가 같으면 지표 목록에서 앞선 것. 같은 돈을 두 지표가 잡았을 때 어느 것이 첫 줄인지 흔들리지 않게 한다 */
-const TURN = new Map([...INDICATORS, ...DETECTORS].map((x, i) => [x.id, i]));
+/** 첫 줄에 올릴 알림. 이미 처리하고 있는 건은 뒤로 미루고 신규와 소명완료 가운데서 먼저 고른다 */
 export function pickHeadline(ctx: Pick<AppContext, 'mart' | 'sys' | 'today'>, codes: string[]): AlertItem | null {
   for (const where of [PENDING, "a.status <> '종결'"]) {
-    const best = alertItems(ctx, { codes, where, limit: 60 }).map((a) => ({ a, w: a.priority * weightOf(a) })).sort((x, y) => y.w - x.w || (TURN.get(x.a.indicator_id) ?? 999) - (TURN.get(y.a.indicator_id) ?? 999))[0];
-    if (best) return best.a;
+    const [best] = alertItems(ctx, { codes, where, order: 'lead', limit: 1 });
+    if (best) return best;
   }
   return null;
 }

@@ -1,10 +1,10 @@
-// 리스크 라이브러리: 결산·회계, 자금, 세무, 법인관리, 고정자산, 전략·경영관리
+// 리스크 라이브러리: 결산과 회계, 자금, 세무, 법인관리, 고정자산, 전략과 경영관리
 import type { LibraryRisk, RiskControl } from '../../types.ts';
 
 const ctl = (type: RiskControl['type'], method: RiskControl['method'], name: string): RiskControl => ({ name, type, method });
 
 export const RISKS: LibraryRisk[] = [
-  // ───────────── 결산·회계 ─────────────
+  // ───────────── 결산과 회계 ─────────────
   {
     id: 'R-R2R-01', name: '마감 뒤 소급 전표로 실적 조정', type: '부정', process: 'R2R', subprocess: '전표 입력과 마감',
     statement: '목표 달성 압박이 큰데 마감한 회계 기간이 다시 열리면, 지난달 날짜로 전표를 추가해 이미 보고한 실적이 바뀌고 재무제표를 고쳐야 할 수 있습니다.',
@@ -509,7 +509,7 @@ export const RISKS: LibraryRisk[] = [
     indicators: [], detectors: [], regulations: ['K-IFRS 제1116호', 'K-IFRS 제1036호'],
   },
 
-  // ───────────── 전략·경영관리 ─────────────
+  // ───────────── 전략과 경영관리 ─────────────
   {
     id: 'R-STR-01', name: '낙관적 가정에 기댄 투자 결정', type: '전략', process: 'STR', subprocess: '투자 심의',
     statement: '투자를 제안한 부서의 전망을 따로 검증하지 않고 승인하면 수요와 비용이 예상과 달라져, 인수한 회사나 설비의 가치를 크게 깎아야 할 수 있습니다.',

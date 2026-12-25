@@ -1,4 +1,4 @@
-// 매출·채권(O2C) 지표
+// 매출과 채권(O2C) 지표
 import { dateKo, josa, monthKo, pct, won } from '../../format.ts';
 import type { Rule, RuleRow } from './types.ts';
 

@@ -145,7 +145,7 @@ test('고리를 만들거나 최상위 회사를 옮길 수 없다', async () =>
   assert.match(await put('KR10', { parent_code: 'VN11' }), /하위 법인을 상위로/);
   assert.match(await put('KR10', { parent_code: 'TH15' }), /하위 법인을 상위로/);
   assert.match(await put('HQ01', { parent_code: 'KR10' }), /옮길 수 없습니다/);
-  assert.match(await put('HQ01', { entity_type: 'DOMESTIC' }), /본사·지주여야/);
+  assert.match(await put('HQ01', { entity_type: 'DOMESTIC' }), /본사\(지주\)여야/);
   assert.match(await put('KR10', { parent_code: null }), /하나만/);
   assert.match(await put('KR10', { parent_code: '' }), /하나만/);
   assert.match(await put('KR10', { entity_type: 'HQ' }), /하나만/);

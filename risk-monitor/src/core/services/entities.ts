@@ -141,11 +141,11 @@ export function createEntity(ctx: AppContext, user: User, input: EntityInput): E
     const tree = entityTree(ctx.mart);
     if (tree.some((x) => x.entity_code === e.entity_code)) throw conflict('이미 쓰고 있는 법인코드입니다. 다른 코드를 적어 주세요.');
     if (!tree.length) {
-      if (e.parent_code || e.entity_type !== 'HQ') throw badRequest('처음에는 최상위 회사를 등록해야 합니다. 유형은 본사·지주로 고르고 상위 법인은 비워 주세요.');
+      if (e.parent_code || e.entity_type !== 'HQ') throw badRequest('처음에는 최상위 회사를 등록해야 합니다. 유형은 본사(지주)로 고르고 상위 법인은 비워 주세요.');
       if (user.role !== 'admin' && !user.scope.includes('*')) throw forbidden();
     } else {
       if (!e.parent_code) throw badRequest('상위 법인을 골라 주세요. 최상위 회사는 하나만 둘 수 있습니다.');
-      if (e.entity_type === 'HQ') throw badRequest('본사·지주 유형은 최상위 회사 하나만 쓸 수 있습니다.');
+      if (e.entity_type === 'HQ') throw badRequest('본사(지주) 유형은 최상위 회사 하나만 쓸 수 있습니다.');
       checkParent(tree, user, e.parent_code);
     }
     save(ctx.mart, e);
@@ -166,7 +166,7 @@ export function updateEntity(ctx: AppContext, user: User, code: string, input: E
     if (sent.country && sent.country !== before.country && !('country_name' in sent)) sent.country_name = null;
     const after = clean({ ...before, ...sent });
     const root = before.parent_code === null;
-    if (root !== (after.entity_type === 'HQ')) throw badRequest(root ? '최상위 회사의 유형은 본사·지주여야 합니다.' : '본사·지주 유형은 최상위 회사 하나만 쓸 수 있습니다.');
+    if (root !== (after.entity_type === 'HQ')) throw badRequest(root ? '최상위 회사의 유형은 본사(지주)여야 합니다.' : '본사(지주) 유형은 최상위 회사 하나만 쓸 수 있습니다.');
     if (after.parent_code !== before.parent_code) {
       if (root) throw badRequest('최상위 회사는 다른 법인 아래로 옮길 수 없습니다.');
       if (!after.parent_code) throw badRequest('최상위 회사는 하나만 둘 수 있습니다. 상위 법인을 골라 주세요.');

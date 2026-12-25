@@ -5,7 +5,7 @@ import type { AgentFinding } from '../../api/contract.ts';
 import { addDays, diffDays } from '../../time.ts';
 import { finding, lit } from '../inquiry.ts';
 import type { Draft, Look } from '../inquiry.ts';
-import { maxBy, names, spoken, sum } from '../say.ts';
+import { maxBy, names, sum } from '../say.ts';
 import type { Book } from './book.ts';
 
 /** 한 사람을 부르는 말. '함정담 부장' */
@@ -25,7 +25,7 @@ interface Unpaid extends Row { entity_code: string; 법인: string; 미정산건
 interface Sort extends Row { 업종: string; 사용건수: number; 사용금액: number }
 interface Grown extends Row { entity_code: string; emp_id: string; 법인: string; 이름: string; 직위: string | null; 이번금액: number; 앞금액: number; 늘어난금액: number }
 
-const limited = (x: Sort): boolean => ['유흥주점', '노래연습장', '골프장', '사우나·마사지', '상품권', '귀금속'].includes(x.업종);
+const limited = (x: Sort): boolean => ['유흥주점', '노래연습장', '골프장', '사우나와 마사지', '상품권', '귀금속'].includes(x.업종);
 
 export const card: Book = {
   id: 'card', needs: 'card_transactions', title: '법인카드 이상 사용 점검', minutes: 3, days: 90,
@@ -152,17 +152,17 @@ FROM card_transactions t JOIN entities e ON e.entity_code = t.entity_code WHERE 
       const peers = sum(mix?.rows ?? [], (x) => x.동료평균);
       const alone = shared?.rows.length === 1;
       findings.push(finding(`${top.법인} ${top.부서 ?? ''} ${call(top.이름, top.직위)}${top.확인할건수 >= 5 ? `에게 확인할 건 ${top.확인할건수}건이 몰려 있습니다` : `의 카드 사용 ${top.확인할건수}건을 확인해야 합니다`}`.replace(/ {2,}/g, ' '),
-        `${top.유형수 > 1 ? `${spoken(top.유형들)}까지 ${top.유형수}가지 유형` : `모두 ${spoken(top.유형들)} 유형`}이고 합치면 ${won(top.확인할금액)}입니다. ${l ? `${q.day(l.시작일)}부터 ${q.day(l.종료일)}까지 ${l.휴가종류} 기간에도 ${l.사용건수}건, ${josa(won(l.사용금액), '을', '를')} 썼습니다. ` : ''}${peers && own > peers * 1.3 ? `비슷한 자리의 동료는 한 명에 평균 ${josa(won(peers), '을', '를')} 썼는데 이분은 ${won(own)}입니다. ` : ''}${alone && shared && shared.rows[0].사용건수 > 1 ? `${josa(place, '은', '는')} 이 법인에서 이분만 쓴 곳입니다. ` : ''}거래처 접대나 급한 업무였을 수 있으므로 사용한 분의 설명과 영수증을 먼저 봅니다.`,
+        `${top.유형수 > 1 ? `${top.유형들}까지 ${top.유형수}가지 유형` : `모두 ${top.유형들} 유형`}이고 합치면 ${won(top.확인할금액)}입니다. ${l ? `${q.day(l.시작일)}부터 ${q.day(l.종료일)}까지 ${l.휴가종류} 기간에도 ${l.사용건수}건, ${josa(won(l.사용금액), '을', '를')} 썼습니다. ` : ''}${peers && own > peers * 1.3 ? `비슷한 자리의 동료는 한 명에 평균 ${josa(won(peers), '을', '를')} 썼는데 이분은 ${won(own)}입니다. ` : ''}${alone && shared && shared.rows[0].사용건수 > 1 ? `${josa(place, '은', '는')} 이 법인에서 이분만 쓴 곳입니다. ` : ''}거래처 접대나 급한 업무였을 수 있으므로 사용한 분의 설명과 영수증을 먼저 봅니다.`,
         top.유형수 > 1 || top.확인할건수 >= 5 ? 3 : 2, top.확인할금액, [...(people?.ids ?? []), ...txns.ids, ...(mix?.ids ?? []), ...(leave?.ids ?? []), ...(shared?.ids ?? [])], q.alertIds({ refs: refs(top.entity_code, txns.rows.map((x) => x.txn_id)), limit: 12 })));
       q.act(top.entity_code, 'CRD', 3, `${call(top.이름, top.직위)}에게 ${top.확인할건수}건의 영수증과 만난 상대, 사용 목적을 받아 확인하고, 개인 사용이 섞여 있으면 정산에서 뺍니다.`);
     }
     const next = people?.rows.slice(1).find((p) => p.확인할건수 >= 3);
     if (next) {
-      findings.push(finding(`${next.법인} ${call(next.이름, next.직위)}에게도 ${next.확인할건수}건이 있습니다`, `${spoken(next.유형들)} 유형이고 합치면 ${won(next.확인할금액)}입니다. ${next.유형수 > 1 ? '유형이 겹치므로 함께 확인합니다.' : '같은 유형이 되풀이되는 것이라 업무상 늘 있는 일인지부터 묻습니다.'}`, next.확인할건수 >= 5 ? 3 : 2, next.확인할금액, people?.ids ?? [], q.alertIds({ refs: refs(next.entity_code, await mine(next)), limit: 8 })));
+      findings.push(finding(`${next.법인} ${call(next.이름, next.직위)}에게도 ${next.확인할건수}건이 있습니다`, `${next.유형들} 유형이고 합치면 ${won(next.확인할금액)}입니다. ${next.유형수 > 1 ? '유형이 겹치므로 함께 확인합니다.' : '같은 유형이 되풀이되는 것이라 업무상 늘 있는 일인지부터 묻습니다.'}`, next.확인할건수 >= 5 ? 3 : 2, next.확인할금액, people?.ids ?? [], q.alertIds({ refs: refs(next.entity_code, await mine(next)), limit: 8 })));
       q.act(next.entity_code, 'CRD', 5, `${call(next.이름, next.직위)}의 카드 사용 ${next.확인할건수}건이 규정에 맞는지 확인합니다.`);
     }
     const common = kind?.rows[0];
-    if (common) findings.push(finding(`가장 많은 유형은 ${spoken(common.유형)}입니다`, `${common.인원}명이 ${common.건수}건, ${josa(won(common.금액), '을', '를')} 썼습니다. ${common.인원 >= 4 ? '여러 사람에게서 나오므로 한 분씩 따지기보다 규정을 다시 안내하는 편이 낫습니다.' : '몇 사람에게 몰려 있어 그분들의 업무 상황을 먼저 확인합니다.'}`, 2, common.금액, kind?.ids ?? [], q.alertIds({ indicators: [String(common.indicator_id)], since: q.period.from, limit: 8 })));
+    if (common) findings.push(finding(`가장 많은 유형은 ${common.유형}입니다`, `${common.인원}명이 ${common.건수}건, ${josa(won(common.금액), '을', '를')} 썼습니다. ${common.인원 >= 4 ? '여러 사람에게서 나오므로 한 분씩 따지기보다 규정을 다시 안내하는 편이 낫습니다.' : '몇 사람에게 몰려 있어 그분들의 업무 상황을 먼저 확인합니다.'}`, 2, common.금액, kind?.ids ?? [], q.alertIds({ indicators: [String(common.indicator_id)], since: q.period.from, limit: 8 })));
     if (grown?.rows.length) {
       const g = grown.rows[0];
       findings.push(finding(`${g.법인} ${call(g.이름, g.직위)}의 사용금액이 가장 많이 늘었습니다`, `이 기간에 ${josa(won(g.이번금액), '을', '를')} 써서 바로 앞 같은 기간의 ${won(g.앞금액)}보다 ${won(g.늘어난금액)} 많습니다. 기준에 걸린 건은 없으므로 맡은 일이 바뀌었는지 정도만 확인하면 됩니다.`, 1, g.늘어난금액, grown.ids));
@@ -183,7 +183,7 @@ FROM card_transactions t JOIN entities e ON e.entity_code = t.entity_code WHERE 
         use.rows.length ? `${word} 동안 법인카드로 ${int(sum(use.rows, (x) => x.사용건수))}건, ${josa(won(sum(use.rows, (x) => x.사용금액)), '을', '를')} 썼고 그 가운데 확인이 필요한 건은 ${flagged ? `${int(flagged)}건입니다` : '없습니다'}.` : `${word} 동안 쓴 법인카드가 없습니다.`,
         ...(top ? [`${top.법인}의 ${call(top.이름, top.직위)}에게 가장 많은 유형이 겹쳐 있어 먼저 살폈습니다.`] : []),
         ...(flagged && biggest && !q.single ? [`확인할 금액은 ${josa(biggest.법인, '이', '가')} ${won(biggest.확인할금액)}으로 가장 크고, 이 법인 사용금액의 ${pct(biggest.비중)}입니다.`] : []),
-        ...(common ? [`유형으로는 ${josa(spoken(common.유형), '이', '가')} ${common.건수}건으로 가장 많습니다.`] : []),
+        ...(common ? [`유형으로는 ${josa(common.유형, '이', '가')} ${common.건수}건으로 가장 많습니다.`] : []),
         ...(sorts?.rows.length && !flagged ? [`가장 많이 쓴 업종은 ${sorts.rows[0].업종}입니다.`] : []),
         unpaid.rows.length ? `쓴 지 한 달이 넘도록 정산하지 않은 건도 ${int(sum(unpaid.rows, (x) => x.미정산건수))}건 있습니다.` : '정산이 밀린 건은 없습니다.',
       ],

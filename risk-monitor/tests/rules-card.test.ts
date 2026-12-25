@@ -49,7 +49,7 @@ test('CRD-01 휴일 사용: 토·일요일과 그 법인 소재국의 공휴일'
   use('friday', '2026-12-11 23:59:59');
   use('monday', '2026-12-14 00:00:00');
   use('under', '2026-12-12 12:00:00', { amount_krw: 49_999 });
-  use('taxi', '2026-12-12 12:00:00', { merchant_category: '택시·대중교통' });
+  use('taxi', '2026-12-12 12:00:00', { merchant_category: '택시와 대중교통' });
   use('nocat', '2026-12-12 13:00:00', { merchant_category: null });
   use('vnWork', '2026-10-09 12:00:00', { entity_code: 'VN11' });
   use('vnHoliday', '2026-09-02 12:00:00', { entity_code: 'VN11' }); // 수요일 베트남 국경일
@@ -70,7 +70,7 @@ test('CRD-02 심야 사용: 자정을 넘는 구간의 양 끝', () => {
   use('d0459', '2026-12-11 04:59:59', { amount_krw: 50_000 });
   use('e0500', '2026-12-11 05:00:00');
   use('under', '2026-12-11 01:00:00', { amount_krw: 49_999 });
-  use('taxi', '2026-12-11 01:00:00', { merchant_category: '택시·대중교통' });
+  use('taxi', '2026-12-11 01:00:00', { merchant_category: '택시와 대중교통' });
   use('dateOnly', '2026-12-11');
   assert.deepEqual(f.refs('CRD-02'), ['b2300', 'c0000', 'd0459']);
   assert.deepEqual(f.refs('CRD-02', { night_from: 22, night_to: 0 }), ['a2259', 'b2300']);

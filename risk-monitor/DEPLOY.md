@@ -102,7 +102,7 @@ CREATE USER risk_reader IDENTIFIED BY "…"; GRANT CREATE SESSION TO risk_reader
 | MySQL, MariaDB | MariaDB 실제 서버로 시험했습니다. MySQL 서버로는 시험하지 못했습니다 |
 | SQL Server, Oracle | 드라이버를 흉내 낸 시험만 했습니다. 처음 붙일 때 연결 시험부터 해 주세요 |
 | SQLite 파일 | `data/import` 폴더(또는 `RM_SQLITE_DIR`)에 넣어 둔 파일을 읽습니다 |
-| CSV, 엑셀 | 파일 하나 30MB까지 올립니다 |
+| CSV, 엑셀 | 파일 하나 20MB까지 올립니다 |
 | REST | JSON 응답. 사내 주소를 부르려면 `RM_ALLOW_PRIVATE_REST=1`을 켭니다 |
 
 - SAP은 S/4HANA나 ECC의 DB에 직접 붙기보다, 표를 내려받은 중간 DB나 파일을 읽는 편이 안전합니다. 사용권과 지원 조건도 SAP 담당자와 확인해 주세요.

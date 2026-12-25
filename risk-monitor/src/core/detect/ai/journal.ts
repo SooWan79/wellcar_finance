@@ -1,4 +1,4 @@
-// AI-JNL 드문 전표 조합. 차변·대변 계정 조합이 법인 안과 그룹 전체에서 얼마나 드문지, 작성자와 계정의 만남이 낯선지 본다.
+// AI-JNL 드문 전표 조합. 차변과 대변 계정의 조합이 법인 안과 그룹 전체에서 얼마나 드문지, 작성자와 계정의 만남이 낯선지 본다.
 import type { AiContext, AiFinding, AiResult, DetectorImpl } from './types.ts';
 import type { Fact } from '../../types.ts';
 import { dateKo, int, josa, won } from '../../format.ts';

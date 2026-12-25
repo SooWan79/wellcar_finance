@@ -1,4 +1,4 @@
-// AI-DUP 비슷한 송장·거래처. 번호를 살짝 바꾼 이중 청구와 이름을 달리해 두 번 등록된 거래처를 짝지어 찾는다.
+// AI-DUP 비슷한 송장과 거래처. 번호를 살짝 바꾼 이중 청구와 이름을 달리해 두 번 등록된 거래처를 짝지어 찾는다.
 import type { AiContext, AiFinding, AiResult, DetectorImpl } from './types.ts';
 import type { Fact } from '../../types.ts';
 import { dateKo, josa, pct, won } from '../../format.ts';

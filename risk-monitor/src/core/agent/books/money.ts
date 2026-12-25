@@ -342,7 +342,7 @@ FROM vendors v JOIN entities e ON e.entity_code = v.entity_code WHERE ${cond.joi
       tell: (r) => (r.length ? `${r[0].법인}에서 ${r[0].인원수}명의 급여 ${josa(won(r[0].급여금액), '이', '가')} 한 계좌로 나갔습니다.` : '급여는 모두 서로 다른 계좌로 나갔습니다.'),
     }) : null;
     const watch = await q.look<Watch>({
-      title: '거래처 이름을 제재·주의 명단과 맞춰 봅니다', as: '주의 명단과 이름이 같은 거래처', keys: ['entity_code', 'vendor_id'], chart: { type: 'table' },
+      title: '거래처 이름을 제재나 주의 명단과 맞춰 봅니다', as: '주의 명단과 이름이 같은 거래처', keys: ['entity_code', 'vendor_id'], chart: { type: 'table' },
       sql: `SELECT v.entity_code, v.vendor_id, e.short_name AS 법인, v.vendor_name AS 거래처, w.reason AS 등재사유, (SELECT coalesce(sum(p.amount_krw), 0) FROM payments p WHERE p.entity_code = v.entity_code AND p.vendor_id = v.vendor_id AND ${q.within('p.paid_at')}) AS 지급금액 FROM vendors v JOIN watchlist w ON norm_name(w.party_name) = norm_name(v.vendor_name) JOIN entities e ON e.entity_code = v.entity_code ORDER BY 지급금액 DESC`,
       tell: (r) => (r.length ? `${names(r.map((x) => x.거래처))}의 이름이 명단과 같습니다.` : '명단과 이름이 같은 거래처는 없습니다.'),
     });

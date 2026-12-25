@@ -41,12 +41,11 @@ function Report({ r }: { r: AgentReport }) {
     toast('보고서를 지웠습니다.');
   });
   const again = () => { agentJob.start({ goal: r.goal, scope: r.scope, scopeLabel: r.scope === 'ALL' || entity(r.scope) ? r.scope_label : nameOf(r.scope), user: user.id }); go('agent'); };
-  const mine = r.author === user.name || user.role === 'admin';
   const acts = (
     <div className="acts">
       <Btn icon="refresh" onClick={again}>{phone ? '다시 분석' : '같은 목표로 다시 분석'}</Btn>
       <Btn kind="primary" icon="download" busy={saving} onClick={() => void save()}>HTML 파일로 저장</Btn>
-      {mine && <Menu label="보고서 메뉴" items={[{ label: '보고서 지우기', icon: 'trash', danger: true, disabled: removing, run: () => void remove() }]} />}
+      {r.mine && <Menu label="보고서 메뉴" items={[{ label: '보고서 지우기', icon: 'trash', danger: true, disabled: removing, run: () => void remove() }]} />}
     </div>
   );
   return (

@@ -9,7 +9,7 @@ export type HumanVerdict = Exclude<Verdict, '조건해소'>;
 
 /** 좁은 칸에는 짧은 이름, 고르는 자리에는 풀어 쓴 이름 */
 export const processShort = (p: ProcessCode): string => PROCESS_SHORT[p] ?? p;
-export const processLong = (p: ProcessCode): string => (PROCESS_NAME[p] ?? p).replace(/·/g, ', ');
+export const processLong = (p: ProcessCode): string => PROCESS_NAME[p] ?? p;
 
 /** 첫 문장에서 세는 이름 */
 export const COUNTED: Record<AlertStatus | 'open' | 'all', string> = {

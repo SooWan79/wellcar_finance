@@ -45,7 +45,7 @@ function sound(r: AgentReport, id: string): void {
   assert.deepEqual(looseNumbers(said, r.evidence, `${r.goal} 최근 ${BOOK[id.split(' ')[0]]?.days}일`), [], `${id}: 근거에 없는 숫자`);
   // 어색한 조사, 덜 채워진 자리, 쓰지 않기로 한 표기
   // 따온 알림 설명에 든 지표의 정식 이름은 그대로 둔다
-  const odd = textOf(r).replace('제재·주의 명단', '').match(/.{0,30}(undefined|null|NaN|\[object|을\(를\)|이\(가\)|은\(는\)|[·→—–!]| {2}).{0,30}/);
+  const odd = textOf(r).match(/.{0,30}(undefined|null|NaN|\[object|을\(를\)|이\(가\)|은\(는\)|[·→—–!]| {2}).{0,30}/);
   assert.equal(odd?.[0], undefined, id);
   assert.doesNotMatch(textOf(r), /횡령|부정행위|범인|혐의|빼돌/, `${id}: 사람을 단정하는 말`);
 }

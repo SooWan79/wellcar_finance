@@ -1,4 +1,4 @@
-// AI-PAY 지급·송장 이상 패턴. 지급마다 특징별 '드묾'을 구하고 Isolation Forest로 여러 특징이 함께 어긋난 건을 고른다.
+// AI-PAY 지급과 송장 이상 패턴. 지급마다 특징별 '드묾'을 구하고 Isolation Forest로 여러 특징이 함께 어긋난 건을 고른다.
 import type { AiContext, AiFinding, AiResult, DetectorImpl } from './types.ts';
 import type { Fact } from '../../types.ts';
 import { dateKo, dateTimeKo, dec, josa, won } from '../../format.ts';

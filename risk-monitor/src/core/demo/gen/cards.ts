@@ -10,17 +10,17 @@ import type { AccountName } from './accounts.ts';
 
 interface Kind { center: number; spread: number; max: number; hours: [number, number]; purpose: string[] }
 const KIND: Partial<Record<MerchantCategory, Kind>> = {
-  일반음식점: { center: 46_000, spread: 0.62, max: 230_000, hours: [11, 20], purpose: ['회의비', '복리후생비', '회의비'] }, 카페: { center: 13_500, spread: 0.55, max: 60_000, hours: [8, 17], purpose: ['회의비', '복리후생비'] }, '택시·대중교통': { center: 15_500, spread: 0.65, max: 90_000, hours: [7, 23], purpose: ['여비교통비'] },
+  일반음식점: { center: 46_000, spread: 0.62, max: 230_000, hours: [11, 20], purpose: ['회의비', '복리후생비', '회의비'] }, 카페: { center: 13_500, spread: 0.55, max: 60_000, hours: [8, 17], purpose: ['회의비', '복리후생비'] }, '택시와 대중교통': { center: 15_500, spread: 0.65, max: 90_000, hours: [7, 23], purpose: ['여비교통비'] },
   주유: { center: 62_000, spread: 0.35, max: 140_000, hours: [7, 21], purpose: ['차량유지비'] }, 주차: { center: 7_500, spread: 0.7, max: 40_000, hours: [8, 21], purpose: ['차량유지비'] }, 마트: { center: 38_000, spread: 0.6, max: 190_000, hours: [9, 19], purpose: ['소모품비', '복리후생비'] }, 편의점: { center: 8_200, spread: 0.6, max: 45_000, hours: [8, 21], purpose: ['복리후생비'] },
   온라인쇼핑: { center: 52_000, spread: 0.75, max: 420_000, hours: [9, 18], purpose: ['소모품비'] }, 사무용품: { center: 37_000, spread: 0.7, max: 320_000, hours: [9, 18], purpose: ['소모품비'] }, 통신: { center: 44_000, spread: 0.4, max: 180_000, hours: [9, 18], purpose: ['통신비'] }, 소프트웨어: { center: 118_000, spread: 0.7, max: 900_000, hours: [9, 18], purpose: ['소모품비'] },
-  '택배·물류': { center: 10_500, spread: 0.5, max: 60_000, hours: [9, 18], purpose: ['통신비'] }, 숙박: { center: 124_000, spread: 0.3, max: 330_000, hours: [17, 22], purpose: ['여비교통비'] }, 항공: { center: 390_000, spread: 0.45, max: 1_900_000, hours: [9, 18], purpose: ['여비교통비'] },
+  '택배와 물류': { center: 10_500, spread: 0.5, max: 60_000, hours: [9, 18], purpose: ['통신비'] }, 숙박: { center: 124_000, spread: 0.3, max: 330_000, hours: [17, 22], purpose: ['여비교통비'] }, 항공: { center: 390_000, spread: 0.45, max: 1_900_000, hours: [9, 18], purpose: ['여비교통비'] },
 };
 /** 물가 차이 */
 const PRICE: Record<string, number> = { KR: 1, VN: 0.62, CN: 0.75, US: 1.45, DE: 1.3, ID: 0.55, JP: 1.1 };
 const CURRENCY: Record<string, string> = { KR: 'KRW', VN: 'VND', CN: 'CNY', US: 'USD', DE: 'EUR', ID: 'IDR', JP: 'JPY' };
 const HABIT: Record<string, [MerchantCategory, number][]> = {
-  영업: [['일반음식점', 5], ['카페', 3], ['주유', 3], ['주차', 2.5], ['택시·대중교통', 2.5]], 총무: [['사무용품', 3], ['마트', 3], ['온라인쇼핑', 3], ['택배·물류', 2], ['통신', 1], ['일반음식점', 1.5]], 전산: [['소프트웨어', 3], ['온라인쇼핑', 1.5], ['통신', 1.5], ['일반음식점', 2], ['카페', 1.5]],
-  현장: [['일반음식점', 5], ['주유', 2], ['편의점', 2], ['카페', 1.5], ['마트', 0.8]], 사무: [['일반음식점', 5], ['카페', 3], ['택시·대중교통', 2.5], ['택배·물류', 0.6], ['편의점', 1]],
+  영업: [['일반음식점', 5], ['카페', 3], ['주유', 3], ['주차', 2.5], ['택시와 대중교통', 2.5]], 총무: [['사무용품', 3], ['마트', 3], ['온라인쇼핑', 3], ['택배와 물류', 2], ['통신', 1], ['일반음식점', 1.5]], 전산: [['소프트웨어', 3], ['온라인쇼핑', 1.5], ['통신', 1.5], ['일반음식점', 2], ['카페', 1.5]],
+  현장: [['일반음식점', 5], ['주유', 2], ['편의점', 2], ['카페', 1.5], ['마트', 0.8]], 사무: [['일반음식점', 5], ['카페', 3], ['택시와 대중교통', 2.5], ['택배와 물류', 0.6], ['편의점', 1]],
 };
 const habitOf = (s: Staff): string => (/영업|브랜드/.test(s.job) ? '영업' : /총무|경영지원/.test(s.job) ? '총무' : /전산/.test(s.job) ? '전산' : /생산|시공|현장|운송|매장|창고/.test(s.job) ? '현장' : '사무');
 
@@ -93,7 +93,7 @@ export function makeCards(c: Ctx, must: Staff[]): void {
       const day = addDays(from, rng.int(0, Math.max(0, diffDays(from, to))));
       const off = w.cal.isOff(c.country, day);
       // 쉬는 날에는 이동과 작은 결제만 남긴다
-      if (off && !(['주유', '주차', '택시·대중교통'].includes(category) || (category === '편의점' && rng.chance(0.3)))) continue;
+      if (off && !(['주유', '주차', '택시와 대중교통'].includes(category) || (category === '편의점' && rng.chance(0.3)))) continue;
       if (s.busy.has(day)) continue;
       const merchant = rng.pick(favorite.get(category) ?? [undefined as never]);
       const key = `${s.id}|${day}|${merchant}`;
@@ -115,7 +115,7 @@ export function makeCards(c: Ctx, must: Staff[]): void {
     if (b > a) swipe(c, s, { category: '숙박', at: at(rng, b, 7, 10), amount: roundTo(diffDays(a, b) * 118_000 * PRICE[place.country] * rng.range(0.85, 1.2), 100), purpose: '여비교통비', ...place });
     for (let d = a; d <= b; d = addDays(d, 1)) {
       const off = w.cal.isOff(c.country, d) || w.cal.isOff(place.country, d);
-      if (rng.chance(0.6)) usual(c, s, '택시·대중교통', d, undefined, place);
+      if (rng.chance(0.6)) usual(c, s, '택시와 대중교통', d, undefined, place);
       if (!off && rng.chance(0.7)) usual(c, s, '일반음식점', d, undefined, place);
     }
   }

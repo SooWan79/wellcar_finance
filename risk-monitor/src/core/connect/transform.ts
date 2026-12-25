@@ -8,7 +8,7 @@ import type { DateStyle } from './parse.ts';
 
 export const TRANSFORM_LABEL: Record<TransformName, string> = {
   none: '그대로', trim: '앞뒤 빈칸 없애기', number: '숫자로', int: '정수로', date: '날짜로', datetime: '일시로', month: '연월로', upper: '대문자로',
-  flag: '예·아니오로', code: '변환표로 바꾸기', concat: '이어 붙이기', fx_krw: '환율로 원화 계산', minus_sign: '뒤에 붙은 음수 기호 읽기', strip_zero: '앞자리 0 없애기',
+  flag: '예나 아니오로', code: '변환표로 바꾸기', concat: '이어 붙이기', fx_krw: '환율로 원화 계산', minus_sign: '뒤에 붙은 음수 기호 읽기', strip_zero: '앞자리 0 없애기',
   sap_amount: 'SAP 금액 읽기',
 };
 
@@ -41,7 +41,7 @@ export function coerce(type: ColType, v: SourceValue | undefined, style: DateSty
   }
 }
 
-const TYPE_NAME: Record<ColType, string> = { text: '글자', date: '날짜', datetime: '일시', month: '연월', flag: '예·아니오', int: '정수', num: '숫자', pct: '숫자', krw: '금액' };
+const TYPE_NAME: Record<ColType, string> = { text: '글자', date: '날짜', datetime: '일시', month: '연월', flag: '예 또는 아니오', int: '정수', num: '숫자', pct: '숫자', krw: '금액' };
 
 /** 매핑을 한 번 풀어 두고 행마다 쓴다. 결과는 표준 표의 열 순서를 따른다 */
 export function compileRow(table: TableDef, columns: Record<string, ColumnMapping>, env: ConvertEnv): (get: Getter) => SqlValue[] {

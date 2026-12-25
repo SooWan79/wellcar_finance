@@ -187,7 +187,7 @@ test('답은 존댓말의 완결된 문장이고 기계 말투가 없다', async
   for (const q of ['올해 월별 지급액 추이', '법인별 매출 전월 대비', '업무별 위험도', '법인별 매출과 영업이익', '발주 없이 들어온 송장', '매입액이 10억 넘는 거래처', '중대재해 몇 건']) {
     const { answer } = (await ask(q)).turn;
     assert.match(answer, /(니다|세요)\.$/, q);
-    assert.doesNotMatch(answer, /→|·(?!경비|지급|회계|채권|생산|급여|보안|법무|환경)|—|!|undefined|null|NaN|\{|\[/, answer);
+    assert.doesNotMatch(answer, /→|·|—|!|undefined|null|NaN|\{|\[/, answer);
   }
 });
 
