@@ -54,6 +54,16 @@ describe('새 거래 넣기', () => {
   });
 });
 
+test('휴일에 다시 나간 지급은 이어서 확인할 일에 휴일이 아니라 다시 나간 것으로 적는다', async () => {
+  const a = await demoApp({ today: '2026-12-25' });
+  await a.call('admin', 'POST', '/api/demo/live', { id: 'L1' });   // 첫 줄은 금액이 더 큰 이 건이 차지한다
+  const made = (await a.call<{ alerts: AlertItem[] }>('admin', 'POST', '/api/demo/live', { id: 'L3' })).json.alerts;
+  assert.deepEqual(made.map((x) => [x.indicator_id, x.priority]).sort(), [['P2P-01', made[0].priority], ['TRY-02', made[0].priority]]);
+  const ids = new Set(made.map((x) => x.alert_id));
+  assert.deepEqual((await a.call<Dashboard>('admin', 'GET', '/api/dashboard')).json.todo.filter((t) => ids.has(t.alert_id)).map((t) => t.indicator_id), ['P2P-01']);
+  a.close();
+});
+
 describe('겹쳐 누르기와 초기화', () => {
   let a: DemoApp;
   before(async () => { a = await demoApp(); });

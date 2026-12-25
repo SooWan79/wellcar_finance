@@ -36,7 +36,8 @@ export const LEAD = `${PRIORITY} * (CASE WHEN a.ref_type = 'kri' THEN 0.5 WHEN a
 
 const ORDER = {
   lead: LEAD,
-  priority: 'priority DESC, a.event_date DESC, a.alert_id DESC',
+  // 점수와 날짜가 같으면 늦게 점검한 것부터, 한 번의 점검 안에서는 번호순이다. 같은 거래를 여러 지표가 잡았을 때 '휴일에 나간 돈'보다 '다시 나간 돈'이 앞에 온다
+  priority: "priority DESC, a.event_date DESC, a.source = 'AI', a.detected_at DESC, a.alert_id",
   recent: 'a.detected_at DESC, a.alert_id DESC',
   amount: 'abs(coalesce(a.amount_krw, 0)) DESC, a.alert_id DESC',
 } as const;
