@@ -1,0 +1,24 @@
+.en-list .table td:first-child { width: 26%; }
+.en-name { display: flex; align-items: center; gap: 4px; } .en-name > span { display: grid; min-width: 0; } .en-name strong { font-weight: 500; }
+.en-name > button, .en-name > i { width: 24px; height: 24px; flex: none; } .en-name > button { display: grid; place-items: center; border: 0; padding: 0; background: none; border-radius: 6px; color: var(--ink2); } .en-name > button:hover { background: var(--line); } .en-name > button[aria-expanded='false'] .icon { transform: rotate(-90deg); }
+.en-score { display: inline-flex; align-items: center; gap: 8px; } .en-score .sev { min-width: 36px; text-align: center; }
+.en-link:hover { text-decoration: none; } .en-link:hover .health { text-decoration: underline; text-underline-offset: 3px; }
+
+/* 옆 창 */
+.en-now { border: 1px solid var(--line); border-radius: 10px; } .en-now li { border-top: 1px solid var(--line); } .en-now li:first-child { border-top: 0; }
+.en-now a { display: flex; align-items: center; gap: 10px; min-height: 46px; padding: 8px 12px; color: var(--ink); } .en-now a:hover { background: var(--hover); text-decoration: none; } .en-now a > span:first-child { width: 84px; color: var(--ink2); flex: none; } .en-now strong { display: inline-flex; align-items: center; gap: 8px; font-variant-numeric: tabular-nums; } .en-now small { margin-left: auto; } .en-now a > .icon { color: var(--ink3); margin-left: auto; } .en-now small + .icon { margin-left: 0; }
+.en-kv { grid-template-columns: repeat(3, minmax(0, 1fr)); padding-top: 4px; }
+
+/* 점검을 시작하기까지. 끝난 일은 파랗게 표시하고 다음 일만 크게 */
+.en-start { padding-bottom: 14px; border-bottom: 1px solid var(--line); } .en-start h3 { font-size: 16px; margin-bottom: 12px; }
+.en-start li { display: flex; gap: 12px; position: relative; padding-bottom: 18px; } .en-start li:last-child { padding-bottom: 0; } .en-start li:not(:last-child)::before { content: ''; position: absolute; left: 10px; top: 24px; bottom: 2px; width: 1px; background: var(--line2); }
+.en-dot { width: 21px; height: 21px; margin-top: 1px; border-radius: 50%; border: 1.5px solid var(--edge); display: grid; place-items: center; flex: none; } .done > .en-dot { background: var(--blue); border-color: var(--blue); color: var(--on-blue); } .next > .en-dot { border: 6px solid var(--blue); }
+.en-start li > div { min-width: 0; display: grid; justify-items: start; gap: 2px; } .en-start li p { color: var(--ink2); font-size: 13.5px; } .en-start li a { font-size: 13.5px; } .en-start li .btn { margin-top: 8px; font-size: 14px; } .en-start li strong small { font-weight: 400; color: var(--blue); }
+
+.en-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: start; } .en-form > .notice, .en-full { grid-column: 1 / -1; }
+
+@media (max-width: 760px) {
+  .en-kv { grid-template-columns: repeat(2, minmax(0, 1fr)); } .en-form { grid-template-columns: minmax(0, 1fr); }
+  .en-name > button { width: 40px; height: 40px; margin: -4px -6px -4px -10px; } .en-name > i { width: 0; } .en-start li a:not(.btn) { padding: 8px 0; }
+  .en-now a > span:first-child { width: 76px; } .en-now small { white-space: normal; text-align: right; }
+}

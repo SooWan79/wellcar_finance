@@ -1,0 +1,91 @@
+// 사용자 추가와 고치기, 비밀번호 정하기
+import { useState } from 'react';
+import type { UserRow } from '../../../core/api/contract.ts';
+import type { Role } from '../../../core/types.ts';
+import { josa } from '../../../core/format.ts';
+import { api } from '../../lib/api.ts';
+import { useSession } from '../../lib/session.tsx';
+import { messageOf, refreshAll, toast, useAction } from '../../lib/store.ts';
+import { Btn, Check, Dialog, Field, Input, Notice, Switch, cx } from '../../ui/index.ts';
+import { ROLES, ROLE_DESC, ROLE_NAME } from './roles.ts';
+
+/** 법인 나무. 위를 고르면 아래는 함께 보이므로 따로 고르지 못한다 */
+function ScopeTree({ value, onChange }: { value: string[]; onChange: (v: string[]) => void }) {
+  const { session } = useSession();
+  return (
+    <ul className="ad-tree">{session.entities.map((e) => {
+      const above = e.path.some((p) => p !== e.entity_code && value.includes(p));
+      const on = above || value.includes(e.entity_code);
+      // 위를 고르면 이미 골라 둔 아래는 뜻이 없어 지운다
+      const toggle = (v: boolean) => onChange(v ? [...value.filter((c) => !session.entities.find((x) => x.entity_code === c)?.path.includes(e.entity_code)), e.entity_code] : value.filter((c) => c !== e.entity_code));
+      return <li key={e.entity_code} className={`ad-d${Math.min(3, e.path.length - 1)}`}><Check checked={on} disabled={above} onToggle={toggle}>{e.short_name}</Check></li>;
+    })}</ul>
+  );
+}
+
+function Password({ user }: { user: UserRow }) {
+  const { session } = useSession();
+  const [pw, setPw] = useState('');
+  const [fail, setFail] = useState<string | null>(null);
+  const [open, setOpen] = useState(false);
+  const me = user.id === session.user?.id;
+  const [save, busy] = useAction(async () => {
+    setFail(null);
+    try {
+      await api.post(`/api/users/${user.id}/password`, { password: pw });
+      setPw(''); setOpen(false); refreshAll();
+      toast(`${user.name}님의 비밀번호를 정했습니다. 쓰던 기기에서는 다시 로그인해야 합니다.`);
+    } catch (e) { setFail(messageOf(e)); }
+  });
+  if (!open) return <div className="ad-line"><span>비밀번호<small>{user.has_password === false ? '아직 정하지 않았습니다.' : '정해 두었습니다. 다시 볼 수는 없습니다.'}</small></span><Btn size="sm" onClick={() => setOpen(true)}>{user.has_password === false ? '비밀번호 정하기' : '새로 정하기'}</Btn></div>;
+  return (
+    <form className="stack-s" onSubmit={(e) => { e.preventDefault(); void save(); }}>
+      <Field label="새 비밀번호" error={fail} hint={me ? '저장하면 이 화면에서도 다시 로그인해야 합니다.' : '8자 이상으로 정하고, 본인에게 직접 알려 주세요.'}><Input type="password" autoComplete="new-password" autoFocus value={pw} onChange={(e) => setPw(e.target.value)} /></Field>
+      <div className="row"><Btn type="submit" busy={busy} disabled={!pw}>비밀번호 저장</Btn><Btn kind="quiet" onClick={() => { setOpen(false); setPw(''); setFail(null); }}>그만두기</Btn></div>
+    </form>
+  );
+}
+
+export function UserDialog({ user, onClose }: { user: UserRow | null; onClose: () => void }) {
+  const { session } = useSession();
+  const [d, setD] = useState({ login: user?.login ?? '', name: user?.name ?? '', title: user?.title ?? '', role: (user?.role ?? 'entity') as Role, active: user?.active ?? true, password: '' });
+  // 전체를 볼 수 있는 사람은 가장 위 법인을 고른 것과 같다
+  const top = session.entities.filter((e) => e.parent_code === null).map((e) => e.entity_code);
+  const [scope, setScope] = useState<string[]>(!user ? [] : user.scope.includes('*') ? top : user.scope);
+  const [tried, setTried] = useState(false);
+  const [fail, setFail] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const set = (x: Partial<typeof d>) => { setD({ ...d, ...x }); setFail(null); };
+  const all = top.length > 0 && top.every((c) => scope.includes(c));
+  const err = { login: !d.login.trim() && '로그인할 때 쓸 아이디를 적어 주세요.', name: !d.name.trim() && '이름을 적어 주세요.', scope: d.role !== 'admin' && !scope.length && '볼 수 있는 법인을 하나 이상 골라 주세요.', password: !user && !d.password && '처음 쓸 비밀번호를 적어 주세요.' };
+  const save = async () => {
+    setTried(true); setFail(null);
+    if (busy || Object.values(err).some(Boolean)) return;
+    setBusy(true);
+    const body = { name: d.name.trim(), title: d.title.trim(), role: d.role, scope: d.role === 'admin' || all ? ['*'] : scope };
+    try {
+      if (user) await api.put(`/api/users/${user.id}`, { ...body, active: d.active });
+      else await api.post('/api/users', { ...body, login: d.login.trim(), password: d.password });
+      refreshAll();
+      toast(user ? `${d.name.trim()}님의 정보를 고쳤습니다.` : `${josa(`${d.name.trim()}님`, '을', '를')} 추가했습니다. 아이디와 비밀번호를 알려 주세요.`);
+      onClose();
+    } catch (e) { setFail(messageOf(e)); } finally { setBusy(false); }
+  };
+  return (
+    <Dialog side open busy={busy} onClose={onClose} title={user ? user.name : '사용자 추가'} sub={user ? `아이디 ${user.login}` : undefined} foot={<><Btn onClick={onClose} disabled={busy}>그만두기</Btn><Btn kind="primary" busy={busy} onClick={() => void save()}>{user ? '저장' : '사용자 추가'}</Btn></>}>
+      <form className="stack" onSubmit={(e) => { e.preventDefault(); void save(); }}>
+        {!user && <Field label="아이디" error={(tried && err.login) || null}><Input autoComplete="off" value={d.login} onChange={(e) => set({ login: e.target.value })} /></Field>}
+        <div className="ad-two">
+          <Field label="이름" error={(tried && err.name) || null}><Input autoComplete="off" value={d.name} onChange={(e) => set({ name: e.target.value })} /></Field>
+          <Field label="직책" optional><Input autoComplete="off" value={d.title} placeholder="예: 내부통제팀장" onChange={(e) => set({ title: e.target.value })} /></Field>
+        </div>
+        {!user && <Field label="처음 쓸 비밀번호" error={(tried && err.password) || null} hint="8자 이상으로 정하고, 본인에게 직접 알려 주세요."><Input type="password" autoComplete="new-password" value={d.password} onChange={(e) => set({ password: e.target.value })} /></Field>}
+        <fieldset className="ad-role"><legend>역할</legend>{ROLES.map((r) => <label key={r} className={cx(d.role === r && 'on')}><input type="radio" name="role" checked={d.role === r} onChange={() => set({ role: r })} /><span><strong>{ROLE_NAME[r]}</strong><small>{ROLE_DESC[r]}</small></span></label>)}</fieldset>
+        <div className="field"><label>볼 수 있는 법인</label>{d.role === 'admin' ? <p className="hint">시스템 관리자는 늘 모든 법인을 봅니다.</p> : <><p className="hint">위 법인을 고르면 그 아래 법인도 함께 보입니다.</p><ScopeTree value={scope} onChange={(v) => { setScope(v); setFail(null); }} />{tried && err.scope && <p className="err" role="alert">{err.scope}</p>}</>}</div>
+        {fail && <Notice tone="bad">{fail}</Notice>}
+        <button type="submit" hidden />
+      </form>
+      {user && <div className="stack ad-access"><div className="ad-line"><span>시스템 사용<small>끄면 바로 로그아웃되고 다시 들어올 수 없습니다. 지난 기록은 남습니다.</small></span><Switch hideLabel label="시스템 사용" on={d.active} onToggle={(v) => set({ active: v })} /></div><Password user={user} /></div>}
+    </Dialog>
+  );
+}

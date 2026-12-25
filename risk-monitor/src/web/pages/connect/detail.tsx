@@ -1,0 +1,93 @@
+// 연결 하나. 지금 자료가 잘 들어오는지, 마지막으로 무엇이 얼마나 들어왔는지, 언제 또 받는지
+import { useEffect, useRef, useState } from 'react';
+import type { ConnectorDetail } from '../../../core/api/contract.ts';
+import { KIND } from '../../../core/connect/kinds.ts';
+import { dateTimeKo, int, josa } from '../../../core/format.ts';
+import { api } from '../../lib/api.ts';
+import { go, href, patchQuery, useRoute } from '../../lib/router.ts';
+import { useSession } from '../../lib/session.tsx';
+import { refreshAll, toast, useAction, usePhone } from '../../lib/store.ts';
+import { Btn, Dialog, Kv, LinkBtn, Menu, Notice, PageHead, Sheet, ask } from '../../ui/index.ts';
+import { quoted, scheduleText } from './data.ts';
+import { TestResult, useTest } from './fields.tsx';
+import { History, RunSheet } from './run.tsx';
+import { SettingsDialog } from './settings.tsx';
+import { FlowView, useSync } from './sync.tsx';
+import { UploadBox, useUpload } from './upload.tsx';
+
+function UploadDialog({ d, onClose, onDone }: { d: ConnectorDetail; onClose: () => void; onDone: () => void }) {
+  const u = useUpload({ entity_code: d.connector.entity_code, name: d.connector.name });
+  const [send, busy] = useAction(async () => { if (await u.send()) { refreshAll(); toast('파일을 올렸습니다. 수집하면 새 파일의 자료로 바뀝니다.'); onDone(); } });
+  return <Dialog open onClose={onClose} busy={busy} title="파일 올리기" sub="이름이 같은 파일은 새것으로 바뀌고, 맞춰 둔 표와 열은 그대로 씁니다." foot={<><Btn onClick={onClose} disabled={busy}>그만두기</Btn><Btn kind="primary" busy={busy} disabled={!u.files.length} onClick={() => void send()}>올리기</Btn></>}><UploadBox u={u} /></Dialog>;
+}
+
+export function Detail({ d, reload }: { d: ConnectorDetail; reload: () => void }) {
+  const c = d.connector;
+  const { session, can, entity } = useSession();
+  const { q } = useRoute();
+  // 휴대폰에서는 단추가 왼쪽 끝에 있어 메뉴를 오른쪽으로 편다
+  const phone = usePhone();
+  const { flow, error, start } = useSync(c.id, c.name);
+  const [box, setBox] = useState<'set' | 'file' | null>(null);
+  const [edit, sync] = [can('connector.edit'), can('connector.sync')];
+  const kind = KIND[c.kind];
+  const test = useTest(() => ({ id: c.id, kind: c.kind, config: c.config }));
+  const [retest] = useAction(async () => { await test.run(); refreshAll(); });
+  const on = d.mappings.filter((m) => m.enabled);
+
+  // 다른 화면에서 '다시 수집'을 눌러 왔으면 바로 시작한다. 새로 고쳐도 또 돌지 않게 주소에서 지운다
+  const asked = q.get('sync') === '1';
+  const once = useRef(false);
+  useEffect(() => { if (asked && !once.current && sync && on.length) { once.current = true; patchQuery({ sync: null }); void start(); } }, [asked, on.length]); // eslint-disable-line react-hooks/exhaustive-deps
+  // 예약이나 다른 사람이 돌린 수집이 끝나면 저절로 새로 보인다
+  const elsewhere = c.status === '수집중' && !flow;
+  useEffect(() => { if (!elsewhere) return; const t = setInterval(reload, 2500); return () => clearInterval(t); }, [elsewhere, reload]);
+
+  const picked = d.runs.find((r) => r.id === q.get('run'));
+  const good = d.runs.find((r) => r.tables.length > 0) ?? null;
+  const shown = picked ?? good;
+  const failed = c.status === '오류';
+  const [remove] = useAction(async () => {
+    if (!(await ask({ title: `${quoted(c.name, '을', '를')} 지울까요?`, text: '접속 정보, 맞춘 표, 수집 이력이 지워집니다. 이미 받은 자료와 알림은 그대로 남지만 더는 새로 받지 않습니다.', ok: '연결 지우기', danger: true }))) return;
+    await api.del(`/api/connectors/${c.id}`);
+    go('connect');
+    refreshAll();
+    toast('연결을 지웠습니다.');
+  });
+  const title = flow || elsewhere ? `${josa(c.name, '이', '가')} 자료를 받고 있습니다` : failed ? `${josa(c.name, '이', '가')} 자료를 받지 못하고 있습니다` : !on.length ? `${c.name}에서 받을 표를 아직 정하지 않았습니다` : !c.last_sync_at ? `${josa(c.name, '은', '는')} 첫 수집을 기다리고 있습니다` : `${c.name}에서 ${dateTimeKo(c.last_sync_at, session.today)}에 자료를 받았습니다`;
+  const files = c.kind === 'file' && edit;
+  return (
+    <>
+      <PageHead back={{ href: href('connect'), label: '데이터 연결' }} title={title} sub={`${entity(c.entity_code)?.entity_name ?? c.short_name}, ${c.kind_label}${on.length ? `, 받는 표 ${int(on.length)}개` : ''}`}
+        actions={<>
+          {edit && <Menu items={[{ label: '설정 고치기', icon: 'edit', run: () => setBox('set') }, files && { label: '파일 올리기', icon: 'upload', run: () => setBox('file') }, { label: '연결 지우기', icon: 'trash', danger: true, run: () => void remove() }]} label="연결 다루기" kind="plain" align={phone ? 'left' : 'right'} />}
+          {on.length > 0 ? sync && <Btn kind="primary" icon="refresh" busy={!!flow || elsewhere} onClick={() => { patchQuery({ run: null }); void start(); }}>{flow || elsewhere ? '받는 중' : c.last_sync_at ? '지금 수집' : '첫 수집'}</Btn> : edit && <LinkBtn kind="primary" icon="table" href={href('connect', { view: 'map' }, c.id)}>표 맞추기</LinkBtn>}
+        </>} />
+      <div className="stack">
+        {error && <Notice tone="bad">{error}</Notice>}
+        {!flow && failed && <Notice tone="bad" action={edit && !test.result ? <Btn size="sm" busy={test.busy} onClick={() => void retest()}>접속 시험</Btn> : undefined}><strong>{c.message}</strong> {c.last_sync_at ? `지금 화면들은 ${dateTimeKo(c.last_sync_at, session.today)}에 받은 자료로 점검합니다.` : ''} {sync ? '원천이 켜져 있는지 확인하고 다시 수집해 주세요.' : '그룹 리스크관리실에 알려 주세요.'}</Notice>}
+        {test.result && <TestResult r={test.result} />}
+        {flow && <FlowView flow={flow} mappings={d.mappings} />}
+        <div className="split">
+          <div className="stack">
+            {!flow && (on.length > 0 || shown) && <RunSheet key={shown?.id ?? 'none'} run={shown} mappings={d.mappings} onMap={sync ? (target) => go('connect', { view: 'map', table: target }, c.id) : undefined} actions={sync && <LinkBtn size="sm" href={href('connect', { view: 'map' }, c.id)}>{edit ? '맞춘 표 고치기' : '맞춘 표 보기'}</LinkBtn>} />}
+            {!on.length && !shown && <Sheet><p className="muted">받을 표를 고르고 열을 맞추면 수집을 시작할 수 있습니다. 표 이름과 열 이름을 보고 먼저 자동으로 맞춰 드립니다.</p></Sheet>}
+          </div>
+          <div className="stack">
+            <Sheet title="예약과 접속" actions={edit && <Btn size="sm" onClick={() => setBox('set')}>고치기</Btn>}>
+              <Kv className="cn-kv" items={[
+                { label: '받는 때', value: scheduleText(c.schedule) },
+                ...(c.next_sync_at ? [{ label: '다음 예정', value: dateTimeKo(c.next_sync_at, session.today) }] : []),
+                ...(sync ? [{ label: c.kind === 'file' ? '올린 파일' : '주소', value: c.endpoint || '-' }, ...kind.fields.filter((f) => ['user', 'schema', 'company'].includes(f.key) && c.config[f.key]).map((f) => ({ label: f.label, value: String(c.config[f.key]) })), ...(c.has_secret ? [{ label: '비밀번호', value: '저장해 둠' }] : [])] : []),
+                { label: '마지막 접속 시험', value: c.last_test_at ? dateTimeKo(c.last_test_at, session.today) : '한 적 없음' },
+              ]} />
+            </Sheet>
+            <History runs={d.runs} now={shown?.id ?? null} onPick={(id) => patchQuery({ run: id })} />
+          </div>
+        </div>
+      </div>
+      {box === 'set' && <SettingsDialog c={c} onClose={() => setBox(null)} />}
+      {box === 'file' && <UploadDialog d={d} onClose={() => setBox(null)} onDone={() => setBox(null)} />}
+    </>
+  );
+}

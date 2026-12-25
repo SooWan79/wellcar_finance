@@ -1,0 +1,45 @@
+/* 산업 고르기와 매트릭스 */
+.lb-industry { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; font-size: 13px; }
+.lb-matrix .heatgrid button { font-size: 13px; font-weight: 500; color: var(--ink); font-variant-numeric: tabular-nums; }
+.lb-matrix .heatgrid button::after { content: attr(data-n); }
+.lb-matrix .heatgrid .q4, .lb-matrix .heatgrid .q5 { color: var(--on-q4); font-weight: 600; }
+.lb-matrix .heatgrid button:disabled { cursor: default; } .lb-matrix .heatgrid button:disabled:hover { outline: 0; }
+.lb-matrix .heatgrid button[aria-pressed='true'] { outline: 2.5px solid var(--ink); outline-offset: 1px; }
+.lb-matrix .heatgrid th { font-size: 12px; color: var(--ink2); } .lb-matrix .heatgrid thead td, .lb-matrix .heatgrid tbody th { width: 60px; }
+
+/* 좁히는 줄 */
+.lb-narrow { display: grid; grid-template-columns: minmax(240px, 1.6fr) repeat(3, minmax(0, 1fr)); gap: 8px; } .lb-narrow .chips { grid-column: 1 / -1; } .lb-narrow .select { display: flex; }
+
+/* 목록 */
+.lb-list { scroll-margin-top: 14px; }
+.lb-name { display: grid; gap: 1px; min-width: 260px; } .lb-name strong { font-weight: 600; font-size: 14px; } .lb-name small { font-size: 13px; color: var(--ink2); line-height: 1.5; }
+.lb-list .table td { vertical-align: top; } .lb-list .r small { white-space: nowrap; overflow: visible; } .lb-list .sheet-head { align-items: center; margin-bottom: 8px; }
+
+/* 고른 것을 담는 줄 */
+.lb-bar { position: sticky; bottom: 14px; z-index: 6; display: flex; align-items: center; gap: 10px; padding: 11px 14px 11px 20px; border-radius: 12px; background: var(--sheet); border: 1px solid var(--line2); box-shadow: var(--shadow); }
+.lb-bar p { margin-right: auto; display: flex; flex-wrap: wrap; gap: 0 8px; } .lb-bar p span { color: var(--ink2); }
+
+/* 옆 창 */
+.lb-say { font-size: 15px; line-height: 1.65; } .lb-tags { gap: 5px; margin-top: -4px; }
+.lb-where { display: flex; flex-wrap: wrap; gap: 4px 14px; } .lb-where .off { color: var(--ink3); }
+.lb-own { padding-top: 12px; border-top: 1px solid var(--line); }
+.lb-addone { display: flex; gap: 8px; width: 100%; } .lb-addone .select { flex: 1; display: flex; } .lb-addone > .btn:only-child { margin-left: auto; }
+
+/* 만들기와 고치기 */
+.lb-form { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); } .lb-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 18px; } .lb-three { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.lb-pick { gap: 7px; justify-items: start; } .lb-pick > .select { width: min(100%, 360px); } .lb-label { font-size: 13px; font-weight: 500; color: var(--ink2); }
+.lb-controls { display: grid; gap: 7px; width: 100%; } .lb-controls:empty { display: none; } .lb-controls li { display: grid; grid-template-columns: minmax(0, 1fr) 88px 88px 36px; gap: 7px; }
+.lb-wrong { margin-right: auto; align-self: center; }
+
+@media (max-width: 1080px) { .lb-narrow { grid-template-columns: repeat(3, minmax(0, 1fr)); } .lb-narrow .searchbox { grid-column: 1 / -1; } }
+@media (max-width: 760px) {
+  /* 칸이 스무 줄이라 휴대폰에서는 표 대신 아래의 고르는 줄로 좁힌다 */
+  .lb-matrix { display: none; }
+  .lb-industry .chips { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin: 0 -12px; padding: 0 12px; } .lb-industry { display: grid; grid-template-columns: minmax(0, 1fr); } .lb-industry .chip, .lb-narrow .chip { min-height: 40px; }
+  .lb-industry .check { min-height: 40px; align-items: center; } .lb-industry .check input { margin: 0; }
+  .lb-narrow { grid-template-columns: repeat(2, minmax(0, 1fr)); } .lb-narrow .select:last-of-type { grid-column: 1 / -1; }
+  .lb-narrow .chips { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin: 0 -12px; padding: 0 12px; }
+  .lb-name { min-width: 0; } .lb-list .cards .pl-two small { display: none; } .lb-list .sheet-head { flex-wrap: wrap; } .lb-list .card-top > .check { padding: 12px; margin: -11px -8px -12px -12px; }
+  .lb-bar { bottom: calc(66px + env(safe-area-inset-bottom)); display: grid; grid-template-columns: minmax(0, 1fr) auto; padding: 12px; gap: 8px; } .lb-bar .select { display: flex; grid-column: 1 / -1; } .lb-bar .btn-primary { grid-column: 1 / -1; }
+  .lb-two, .lb-three { grid-template-columns: minmax(0, 1fr); } .lb-controls li { grid-template-columns: 1fr 1fr 42px; } .lb-controls li > .input { grid-column: 1 / -1; } .dlg-foot:has(.lb-wrong) { flex-wrap: wrap; } .lb-wrong { width: 100%; }
+}

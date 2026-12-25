@@ -1,6 +1,74 @@
-import { PAGES } from '../../shell/nav.ts';
-import { Empty, PageHead } from '../../ui/index.ts';
+// 법인 관리. 어느 법인을 점검하고 있는지 나무 모양 표로 보이고, 고른 법인은 옆 창에서 다룬다.
+import type { EntityRow } from '../../../core/api/contract.ts';
+import { dateTimeKo, dec, int } from '../../../core/format.ts';
+import { go, href, patchQuery, useRoute } from '../../lib/router.ts';
+import { useSession } from '../../lib/session.tsx';
+import { useApi, usePhone } from '../../lib/store.ts';
+import { Btn, Dialog, Empty, Health, Icon, LevelTag, Load, PageHead, Sheet, Table, Tag } from '../../ui/index.ts';
+import type { Col } from '../../ui/index.ts';
+import { INDUSTRY_SHORT, headline, unfolded } from './data.ts';
+import { EntityForm } from './form.tsx';
+import { EntityPanel } from './panel.tsx';
+import './entities.css';
 
-export default function Page() {
-  return <><PageHead title={PAGES.entities.name} /><Empty title="아직 만들지 않은 화면입니다" icon={PAGES.entities.icon} /></>;
+const StateTag = ({ e }: { e: EntityRow }) => (e.status === '운영' ? <span className="muted">운영</span> : <Tag tone={e.status === '준비' ? 'blue' : 'gray'}>{e.status === '준비' ? '준비 중' : '중단'}</Tag>);
+
+function Tree({ rows, active }: { rows: EntityRow[]; active: string | null }) {
+  const { session } = useSession();
+  const { q } = useRoute();
+  const phone = usePhone();
+  const folded = new Set((q.get('fold') ?? '').split(',').filter(Boolean));
+  const base = Math.min(...rows.map((e) => e.depth));
+  const kids = (e: EntityRow) => rows.filter((x) => x.parent_code === e.entity_code).length;
+  const toggle = (code: string) => { if (!folded.delete(code)) folded.add(code); patchQuery({ fold: [...folded].join(',') }); };
+  const shown = unfolded(rows, folded);
+  const cols: Col<EntityRow>[] = [
+    { key: 'name', label: '법인', phone: 'title', render: (e) => (
+      <span className="en-name" style={{ paddingLeft: (e.depth - base) * 22 }}>
+        {kids(e) > 0 ? <button type="button" aria-expanded={!folded.has(e.entity_code)} aria-label={`${e.short_name} 하위 법인 ${folded.has(e.entity_code) ? '펴기' : '접기'}`} onClick={() => toggle(e.entity_code)}><Icon name="down" size={16} /></button> : <i />}
+        <span><strong>{e.entity_name}</strong><small>{e.entity_code}{folded.has(e.entity_code) && `, 하위 ${kids(e)}곳 접음`}</small></span>
+      </span>
+    ) },
+    { key: 'country', label: '나라', render: (e) => e.country_name },
+    { key: 'industry', label: '업종', phone: 'hide', render: (e) => INDUSTRY_SHORT[e.industry] },
+    { key: 'own', label: '지분율', align: 'right', phone: 'hide', render: (e) => `${dec(e.ownership_pct, 2)}%` },
+    { key: 'score', label: '위험 점수', align: 'right', phone: 'side', render: (e) => (e.status === '운영' ? <span className="en-score"><b>{int(e.score)}</b><LevelTag value={e.level} /></span> : phone ? <StateTag e={e} /> : <span className="muted">없음</span>) },
+    { key: 'open', label: '열린 알림', align: 'right', render: (e) => (e.open ? <a href={href('alerts', { status: 'open', entity: e.entity_code })}>{int(e.open)}건</a> : <span className="muted">없음</span>) },
+    { key: 'risks', label: '담은 리스크', align: 'right', phone: 'hide', render: (e) => <a href={href('pool', {}, e.entity_code)}>{e.risks ? `${int(e.risks)}개` : '담기'}</a> },
+    { key: 'link', label: '자료 연결', render: (e) => (e.connector_status ? <a className="en-link" href={href('connect', { entity: e.entity_code })}><Health value={e.connector_status} /></a> : <span className="muted">없음</span>) },
+    { key: 'last', label: '마지막 수집', phone: 'hide', render: (e) => (e.last_sync_at ? <span className="num">{dateTimeKo(e.last_sync_at, session.today)}</span> : <span className="muted">아직 없음</span>) },
+    { key: 'status', label: '상태', phone: 'hide', render: (e) => <StateTag e={e} /> },
+  ];
+  return <Table label="법인 목록" rows={shown} rowKey={(e) => e.entity_code} cols={cols} active={active} onRow={(e) => go('entities', Object.fromEntries(q), e.entity_code)} />;
+}
+
+export default function Entities() {
+  const { id, q: params } = useRoute();
+  const { scope, can } = useSession();
+  const q = useApi<EntityRow[]>('/api/entities?scope=ALL');
+  const edit = can('entity.edit');
+  const back = (patch: Record<string, string | null> = {}) => go('entities', { ...Object.fromEntries(params), edit: null, new: null, parent: null, ...patch });
+  return (
+    <Load q={q} lines={9}>{(all) => {
+      const rows = scope === 'ALL' ? all : all.filter((e) => e.path.includes(scope));
+      const one = id ? all.find((e) => e.entity_code === id) : undefined;
+      const parents = all.filter((e) => all.some((x) => x.parent_code === e.entity_code));
+      const folded = (params.get('fold') ?? '').split(',').filter(Boolean).length;
+      const branch = rows.length > 4 ? parents.filter((e) => e.depth > 0 && rows.includes(e)) : [];
+      const ready = rows.find((e) => e.status === '준비');
+      if (!all.length) return <Sheet><Empty icon="tree" title="등록한 법인이 없습니다" action={edit && <Btn kind="primary" icon="plus" onClick={() => go('entities', { new: 1 })}>최상위 회사 등록</Btn>}>지주회사나 본사부터 등록하고 그 아래에 계열사를 더해 주세요.</Empty>{params.get('new') && <EntityForm open tree={[]} onClose={back} onSaved={() => back()} />}</Sheet>;
+      return (
+        <>
+          <PageHead title={headline(rows)} sub={ready && rows.length > 1 ? <>남은 준비를 마치면 점검을 시작할 수 있습니다. <a href={href('entities', Object.fromEntries(params), ready.entity_code)}>{ready.short_name} 준비하기</a></> : undefined} actions={<>{branch.length > 0 && <Btn onClick={() => patchQuery({ fold: folded ? null : branch.map((e) => e.entity_code).join(',') })}>{folded ? '모두 펴기' : '하위 법인 접기'}</Btn>}{edit && <Btn kind="primary" icon="plus" onClick={() => go('entities', { ...Object.fromEntries(params), new: 1 })}>법인 추가</Btn>}</>} />
+          <Sheet flush className="en-list">
+            <Tree rows={rows} active={id} />
+          </Sheet>
+          {id && !one && <Dialog side open onClose={back} title="법인을 찾을 수 없습니다"><Empty title="지웠거나 볼 수 없는 법인입니다">목록에서 다시 골라 주세요.</Empty></Dialog>}
+          {one && !params.get('edit') && <EntityPanel key={one.entity_code} e={one} tree={all} onClose={() => back()} />}
+          {one && params.get('edit') && edit && <EntityForm open key={`edit${one.entity_code}`} e={one} tree={all} onClose={() => go('entities', { ...Object.fromEntries(params), edit: null }, one.entity_code)} onSaved={(r) => go('entities', { ...Object.fromEntries(params), edit: null }, r.entity_code)} />}
+          {!id && params.get('new') && edit && <EntityForm open tree={all} onClose={() => back()} onSaved={(r) => go('entities', { ...Object.fromEntries(params), new: null, parent: null }, r.entity_code)} parent={params.get('parent')} />}
+        </>
+      );
+    }}</Load>
+  );
 }

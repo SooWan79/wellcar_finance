@@ -1,0 +1,178 @@
+// 데이터 연결 점검. 세 폭이 함께 돌므로 폭마다 다른 연결을 수집하고, 만든 연결은 끝에 지운다.
+const MINE = { wide: { sync: 'CN12', make: 'KR50' }, phone: { sync: 'VN11', make: 'KR60' }, dark: { sync: 'DE21', make: 'ID61' } };
+const call = (ui, method, path, body) => ui.page.evaluate(async ([m, p, b]) => { const r = await fetch(p, { method: m, headers: { 'content-type': 'application/json', 'x-requested-with': 'risk-monitor' }, body: b ? JSON.stringify(b) : undefined }); return r.json(); }, [method, path, body]);
+const items = async (ui, scope = 'ALL') => (await call(ui, 'GET', `/api/connectors?scope=${scope}`)).items;
+const field = (ui, label) => ui.$(`.field:has(label:text-is("${label}")) :is(input, select)`).first();
+const dialog = (ui) => ui.$('dialog[open]').last();
+const idOf = async (ui) => (await ui.hash).slice('#connect-'.length).split('?')[0];
+const made = (ui) => `시험 ${ui.view}`;
+const clean = async (ui) => { for (const c of await items(ui)) if (c.name === made(ui)) await call(ui, 'DELETE', `/api/connectors/${c.id}`); };
+const VENDORS = '거래처코드,거래처명,사업자번호,은행,계좌번호\nZ001,가온테스트상사,123-45-67890,한빛은행,110-222-333333\nZ002,나루테스트,234-56-78901,여울은행,220-333-444444\n';
+
+export default {
+  name: '데이터 연결', user: 'admin',
+  steps: [
+    ['첫 문장이 문제 있는 연결을 말하고, 목록이 자료와 같다', async (ui) => {
+      await clean(ui);
+      await ui.goto('#connect');
+      const list = await items(ui);
+      const main = await ui.text('main');
+      for (const c of list.filter((x) => !x.name.startsWith('시험 '))) ui.ok(main.includes(c.name), `${c.name}이 없습니다`);
+      const bad = list.filter((c) => c.status === '오류');
+      if (bad.length === 1) { ui.ok((await ui.text('h1')).includes(bad[0].name), `첫 문장: ${await ui.text('h1')}`); ui.ok(main.includes(bad[0].message), '까닭이 보이지 않습니다'); }
+      ui.ok(main.includes('전자 인디아'), '연결 없는 법인을 알리지 않습니다');
+      await ui.shot('connect');
+    }],
+    ['지금 수집을 누르면 흐름이 보이고 결과가 바뀐다', async (ui) => {
+      const c = (await items(ui, MINE[ui.view].sync)).find((x) => x.entity_code === MINE[ui.view].sync);
+      await ui.goto(`#connect-${c.id}`);
+      await ui.shot('connect-before');
+      const before = (await call(ui, 'GET', `/api/connectors/${c.id}`)).runs.length;
+      await ui.$('main .btn-primary').click();
+      await ui.page.waitForSelector('.cn-flow li');
+      await ui.shot('connect-flow');
+      await ui.page.waitForSelector('.cn-flow', { state: 'detached', timeout: 60_000 });
+      await ui.settle();
+      const now = await call(ui, 'GET', `/api/connectors/${c.id}`);
+      ui.ok(now.runs.length === before + 1 && now.runs[0].status !== '실패', '수집 이력이 늘지 않았습니다');
+      const rows = now.runs[0].tables.reduce((n, t) => n + t.written, 0).toLocaleString('ko-KR');
+      ui.ok((await ui.text('main')).includes(`${rows}행을 받았습니다`), `받은 행 수가 다릅니다. ${rows}행이어야 합니다`);
+      ui.ok(await ui.count('main .notice-bad') === 0 && now.connector.status === '정상', '오류 안내가 그대로입니다');
+      await ui.$('main table tbody tr, main .cards li, main .card').first().click();
+      ui.ok(await dialog(ui).locator('.cn-checks li').count() > 0, '표를 눌러도 점검 결과가 없습니다');
+      await ui.shot('connect-checks');
+      await ui.page.keyboard.press('Escape'); await ui.settle();
+    }],
+    ['지난 수집을 고르면 그때의 결과로 바뀐다', async (ui) => {
+      const d = await call(ui, 'GET', `/api/connectors/${await idOf(ui)}`);
+      const old = d.runs.filter((r) => r.tables.length).at(-1);
+      await ui.$('.cn-runs button').nth(d.runs.findIndex((r) => r.id === old.id)).click();
+      ui.ok((await ui.hash).includes(`run=${old.id}`), '고른 수집이 주소에 없습니다');
+      ui.ok((await ui.text('main')).includes(`${old.tables.reduce((n, t) => n + t.written, 0).toLocaleString('ko-KR')}행을 받았습니다`), '그때의 숫자가 아닙니다');
+    }],
+    ['설정을 고치면 예약이 바뀐다', async (ui) => {
+      const id = await idOf(ui);
+      const was = (await call(ui, 'GET', `/api/connectors/${id}`)).connector;
+      await ui.$('main').getByRole('button', { name: '고치기', exact: true }).click();
+      await ui.click('dialog[open] >> text="매시간"');
+      await ui.click('dialog[open] button:has-text("접속 시험")');
+      await ui.page.waitForSelector('dialog[open] .notice');
+      await ui.shot('connect-settings');
+      await ui.click('dialog[open] button:has-text("설정 저장")');
+      await ui.page.waitForFunction(() => !document.querySelector('dialog[open]'));
+      await ui.settle();
+      ui.ok((await call(ui, 'GET', `/api/connectors/${id}`)).connector.schedule === '매시간', '저장되지 않았습니다');
+      ui.ok((await ui.text('main')).includes('매시간 정각'), '화면이 바뀌지 않았습니다');
+      await call(ui, 'PUT', `/api/connectors/${id}`, { name: was.name, config: was.config, schedule: was.schedule });
+    }],
+    ['접속하지 못하면 까닭을 말한다', async (ui) => {
+      await ui.goto('#connect?new=1&entity=IN14');
+      await ui.shot('connect-kinds');
+      await ui.click('.cn-kinds button:has-text("PostgreSQL")');
+      ui.ok((await ui.text('main')).includes('읽기 권한만 있는 계정'), '읽기 전용 계정 안내가 없습니다');
+      await ui.click('main button:has-text("접속 시험")');
+      ui.ok((await ui.text('main')).includes('적어 주세요'), '빈칸을 알리지 않습니다');
+      await field(ui, '연결 이름').fill(made(ui));
+      await field(ui, '서버 주소').fill('127.0.0.1');
+      await field(ui, '포트').fill('1');
+      await field(ui, 'DB 이름').fill('erp');
+      await field(ui, '사용자').fill('reader');
+      await ui.click('main button:has-text("접속 시험")');
+      await ui.page.waitForSelector('main .notice-bad');
+      ui.ok((await ui.text('main .notice-bad')).length > 20, '까닭이 없습니다');
+      ui.ok(await ui.count('main button:has-text("접속은 나중에 하고 저장")') === 1, '그대로 저장할 길이 없습니다');
+      await ui.shot('connect-fail');
+    }],
+    ['연결을 만들어 표를 맞추고 첫 수집까지 한다', async (ui) => {
+      const entity = MINE[ui.view].make;
+      await ui.goto(`#connect?new=1&entity=${entity}&kind=sample`);
+      await field(ui, '연결 이름').fill(made(ui));
+      await ui.click('main button:has-text("접속 시험")');
+      await ui.click('main button:has-text("저장하고 표 맞추기")');
+      await ui.page.waitForSelector('main table tbody tr, main .cards li, main .card, main [role=switch]');
+      await ui.settle();
+      const id = await idOf(ui);
+      ui.ok((await items(ui, entity)).some((c) => c.id === id && c.name === made(ui)), '연결이 저장되지 않았습니다');
+      await ui.shot('connect-map');
+      await ui.click('main button:has-text("저장하고 첫 수집")');
+      await ui.page.waitForFunction(() => /첫 수집|행을 받았습니다/.test(document.querySelector('main').innerText) && !document.querySelector('.cn-flow') && /행을 받았습니다/.test(document.querySelector('main').innerText), undefined, { timeout: 60_000 });
+      const d = await call(ui, 'GET', `/api/connectors/${id}`);
+      ui.ok(d.connector.mapped > 20 && d.runs.length === 1 && d.connector.status === '정상', `첫 수집이 끝나지 않았습니다: ${JSON.stringify(d.connector)}`);
+      await ui.click('main button[aria-label="연결 다루기"]');
+      await ui.page.getByText('연결 지우기').first().click();
+      await ui.page.locator('dialog[open] button:has-text("연결 지우기")').click();
+      await ui.page.waitForFunction(() => location.hash === '#connect');
+      ui.ok(!(await items(ui)).some((c) => c.id === id), '지워지지 않았습니다');
+    }],
+    ['파일을 올려 열을 고치고 미리 본다', async (ui) => {
+      await ui.goto('#connect?new=1&entity=IN14&kind=file');
+      await field(ui, '연결 이름').fill(made(ui));
+      await ui.$('main input[type=file]').setInputFiles([{ name: 'memo.docx', mimeType: 'application/octet-stream', buffer: Buffer.from('x') }]);
+      ui.ok((await ui.text('main .notice-bad')).includes('CSV'), '못 읽는 파일을 알리지 않습니다');
+      await ui.$('main input[type=file]').setInputFiles([{ name: '거래처.csv', mimeType: 'text/csv', buffer: Buffer.from(VENDORS) }]);
+      await ui.shot('connect-upload');
+      await ui.click('main button:has-text("올리고 표 맞추기")');
+      await ui.page.waitForSelector('main [role=switch]');
+      await ui.settle();
+      const id = await idOf(ui);
+      await ui.goto(`#connect-${id}?view=map&first=1&table=vendors`);
+      await dialog(ui).locator('.cn-col').first().waitFor();
+      await dialog(ui).locator('select[aria-label^="거래처명에"]').selectOption('사업자번호');
+      await dialog(ui).getByText('미리 보기', { exact: true }).click();
+      await ui.settle();
+      await dialog(ui).locator('table').waitFor();
+      const t = await dialog(ui).locator('table').innerText();
+      ui.ok(t.includes('Z001') && !t.includes('가온테스트상사'), `고친 짝으로 미리 보이지 않습니다: ${t.slice(0, 120)}`);
+      await dialog(ui).getByText('열 맞추기', { exact: true }).click();
+      await dialog(ui).locator('select[aria-label^="거래처명에"]').selectOption('거래처명');
+      await ui.shot('connect-columns');
+      await ui.click('dialog[open] button:has-text("다 봤습니다")');
+      ui.ok(!(await ui.hash).includes('table='), '창이 닫히지 않았습니다');
+      await clean(ui);
+      await ui.goto('#connect');
+    }],
+    ['맞춘 표를 고쳐 저장해도 함께 읽는 표와 조건이 남는다', async (ui) => {
+      const [c] = (await items(ui, 'KR30')).filter((x) => x.mapped > 20);
+      const before = (await call(ui, 'GET', `/api/connectors/${c.id}`)).mappings;
+      if (ui.view === 'wide') {
+        await ui.goto(`#connect-${c.id}?view=map`);
+        ui.ok(await ui.$('main button:has-text("맞춘 표 저장")').isDisabled(), '바꾼 것이 없는데 저장할 수 있습니다');
+        await ui.$('main [role=switch]').last().click();
+        await ui.click('main button:has-text("맞춘 표 저장")');
+        await ui.page.waitForFunction(() => !location.hash.includes('view=map'));
+        const after = (await call(ui, 'GET', `/api/connectors/${c.id}`)).mappings;
+        ui.ok(Math.abs(after.filter((m) => m.enabled).length - before.filter((m) => m.enabled).length) === 1, '끈 표가 저장되지 않았습니다');
+        // 서버가 칸의 순서를 바꿔 담을 수 있어 이름순으로 맞춰 견준다
+        const flat = (v) => (Array.isArray(v) ? v.map(flat) : v && typeof v === 'object' ? Object.keys(v).sort().map((k) => [k, flat(v[k])]) : v ?? null);
+        const keep = (l) => JSON.stringify(l.map((m) => [m.target, flat(m.lookups), flat(m.filter), flat(m.watermarkColumn), m.origin]).sort());
+        ui.ok(keep(after) === keep(before), '함께 읽는 표나 조건이 사라졌습니다');
+        await call(ui, 'PUT', `/api/connectors/${c.id}/mappings`, { mappings: before });
+      }
+      await ui.goto('#connect-NOPE');
+      ui.ok((await ui.text('main')).includes('찾을 수 없습니다'), '없는 연결을 알리지 않습니다');
+      await ui.goto('#connect');
+    }],
+    ['리스크관리실은 수집만, 담당자와 감사는 보기만 한다', async (ui) => {
+      await ui.as('서민영');
+      await ui.goto('#connect');
+      ui.ok(await ui.count('main :text("새 연결")') === 0, '리스크관리실에 새 연결이 보입니다');
+      const [c] = await items(ui, 'KR20');
+      await ui.goto(`#connect-${c.id}`);
+      ui.ok(await ui.count('main button:has-text("지금 수집")') === 1 && await ui.count('main button[aria-label="연결 다루기"]') === 0, '리스크관리실의 버튼이 다릅니다');
+      await ui.goto(`#connect-${c.id}?view=map&table=vendors`);
+      await dialog(ui).locator('.cn-col').first().waitFor();
+      ui.ok(await dialog(ui).locator('select').count() === 0, '고칠 수 없는 사람에게 고르는 칸이 보입니다');
+      await ui.page.keyboard.press('Escape');
+      for (const who of ['황보람', '백승아']) {
+        await ui.as(who);
+        await ui.goto(`#connect-${c.id}`);
+        const t = await ui.text('main');
+        ui.ok(await ui.count('main .btn-primary') === 0 && !t.includes('주소'), `${who}에게 보이면 안 될 것이 있습니다`);
+      }
+      await ui.shot('connect-viewer');
+      await ui.goto('#connect');
+      const t = await ui.text('main');
+      ui.ok(!t.includes('더존 iU'), '맡지 않은 법인의 연결이 보입니다');
+    }],
+  ],
+};

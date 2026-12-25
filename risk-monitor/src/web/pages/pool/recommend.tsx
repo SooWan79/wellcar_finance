@@ -1,0 +1,56 @@
+// 추천: 업종, 나라, 고유위험으로 고른 리스크를 까닭과 함께 보이고 한꺼번에 담는다
+import { useEffect, useMemo, useState } from 'react';
+import type { PoolView, Recommendation } from '../../../core/api/contract.ts';
+import { int } from '../../../core/format.ts';
+import { api } from '../../lib/api.ts';
+import { useAction, useApi } from '../../lib/store.ts';
+import { Btn, Check, Dialog, Empty, Load, Tag } from '../../ui/index.ts';
+import { plain, processName, tellChange } from './shared.tsx';
+
+export function Recommend({ v, open, onClose }: { v: PoolView; open: boolean; onClose: () => void }) {
+  const code = v.entity.entity_code;
+  const q = useApi<Recommendation[]>(open ? `/api/pool/${encodeURIComponent(code)}/recommend` : null);
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const rest = useMemo(() => (q.data ?? []).filter((r) => !r.inPool), [q.data]);
+  const must = rest.filter((r) => r.mandatory && !r.excluded);
+  // 꼭 필요한 것은 미리 골라 둔다. 이미 검토하고 제외한 것은 고르지 않는다
+  useEffect(() => { if (open && !q.loading) setPicked(new Set(rest.filter((r) => r.mandatory && !r.excluded).map((r) => r.risk.id))); }, [open, q.loading, rest]);
+  const [add, busy] = useAction(async () => {
+    const ids = rest.filter((r) => picked.has(r.risk.id)).map((r) => r.risk.id);
+    const view = await api.post<PoolView>(`/api/pool/${encodeURIComponent(code)}/add`, { riskIds: ids, source: '추천' });
+    onClose();
+    tellChange(view, `${v.entity.short_name} Pool에 리스크 ${int(ids.length)}개를 담았습니다`);
+  });
+  const toggle = (id: string) => setPicked((s) => { const n = new Set(s); if (!n.delete(id)) n.add(id); return n; });
+  // 준비 중인 법인은 자료가 아직 없는 것이 당연해 줄마다 되풀이하지 않는다
+  const why = (r: Recommendation) => r.reasons.filter((x) => v.entity.status !== '준비' || !x.includes('자료를 연결해야')).map((x) => plain(x).replace('바로 상시', '상시'));
+  const group = (title: string, sub: string, list: Recommendation[]) => list.length > 0 && (
+    <section className="pl-rec">
+      <h3>{title} <b>{int(list.length)}개</b></h3><p className="hint">{sub}</p>
+      <ul>{list.map((r) => (
+        <li key={r.risk.id}>
+          <Check checked={picked.has(r.risk.id)} onToggle={() => toggle(r.risk.id)}>
+            <span className="pl-rec-main"><span><strong>{r.risk.name}</strong>{r.excluded && <Tag tone="amber">앞서 제외함</Tag>}</span><span>{processName(r.risk.process)}. {why(r).join(', ')}.</span></span>
+          </Check>
+          <span className="num pl-rec-score" title="추천 점수">{r.score}점</span>
+        </li>
+      ))}</ul>
+    </section>
+  );
+  return (
+    <Dialog open={open} size="lg" busy={busy} onClose={onClose} title={`${v.entity.short_name}에 맞는 리스크를 골랐습니다`} sub="업종, 나라, 고유위험, 바로 점검할 수 있는지를 따져 100점 만점으로 매겼습니다."
+      foot={rest.length ? <><span className="pl-picked">{picked.size ? `${int(picked.size)}개를 골랐습니다.` : '담을 리스크를 골라 주세요.'}</span><Btn disabled={busy} onClick={onClose}>그만두기</Btn><Btn kind="primary" busy={busy} disabled={!picked.size} onClick={() => void add()}>{picked.size ? `${int(picked.size)}개 담기` : '담기'}</Btn></> : undefined}>
+      <Load q={q} lines={8}>{() => (!rest.length ? <Empty icon="check" title="추천할 리스크를 이미 모두 담았습니다" action={<Btn onClick={onClose}>닫기</Btn>} /> : (
+        <div className="stack">
+          <div className="row">
+            {must.length > 0 && <Btn size="sm" onClick={() => setPicked(new Set(must.map((r) => r.risk.id)))}>꼭 필요한 것만 고르기</Btn>}
+            <Btn size="sm" onClick={() => setPicked(new Set(rest.filter((r) => !r.excluded).map((r) => r.risk.id)))}>모두 고르기</Btn>
+            {picked.size > 0 && <Btn size="sm" kind="quiet" onClick={() => setPicked(new Set())}>고르기 풀기</Btn>}
+          </div>
+          {group('꼭 필요한 것', '이 업종이나 나라에서 고유위험이 16점 이상인 리스크입니다.', rest.filter((r) => r.mandatory))}
+          {group('함께 볼 만한 것', '업종과 나라에 맞지만 급하지는 않은 리스크입니다.', rest.filter((r) => !r.mandatory))}
+        </div>
+      ))}</Load>
+    </Dialog>
+  );
+}
