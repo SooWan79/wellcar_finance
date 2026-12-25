@@ -17,8 +17,8 @@ const WORDS = new Set(`가장 건 건수 걸린 거래처 계약 계정 계좌 �
 실패 실패한 안 알림 앞 앞선 업무 여신 연체 열린 영수증 영업 영업이익률 오래 오래된 우리 움직인 위험도 이번 인원 일수 일시 일억당 임직원 입고 작성자 장부 재고 전결 전체 접속 정보 종결 종류 주 줄인 지급 지난 지표 직원 처리 처리한 첫 초과근무
 총액 충돌 코드 퇴사 특권 평균 평소 품목 한도 합계 현금 혼자 확인할 활성 회전 회전일수 횟수 휴가 큰 값 없는 없음
 거래 거래일 결제 유형 겹치면 생기는일 단가 종료일 체결일 변경자 요청자 등록자 승인자 담당자 구분 그가맹점 그달 그때 사용액 급한 같은 계좌가 기준을 넘기까지 늦은 다지급한 대변 차변 동료 등록자이자 작성자이자 발주일 송장일 입고일 입출고일
-멈춘 반품까지 받는 발생 이름 보유 사고 국가 도시 연장근로 연장수당 월말 음수 이체 자산 장부가액 재직 전표 정산 메모 조정 조치 종료 지금까지 지급액 지급한 차이 참석자 참여 업체 채권채무 처분 청구 초과 특수관계 판관비율 대비율 함께 쓰는 휴업 영업이익`.split(/\s+/));
-const SPELL: Record<string, string> = { 기한전: '기한 전', 석달: '석 달', 일억당: '1억 원당', 생기는일: '생기는 일', 그가맹점: '그 가맹점', 다지급한: '다 지급한', 채권채무: '채권이나 채무', 판관비율: '판매관리비 비율' };
+멈춘 반품까지 받는 발생 이름 보유 사고 국가 도시 연장근로 연장수당 월말 넘긴 사간곳 월 한도를 음수 이체 자산 장부가액 재직 전표 정산 메모 조정 조치 종료 지금까지 지급액 지급한 차이 참석자 참여 업체 채권채무 처분 청구 초과 특수관계 판관비율 대비율 함께 쓰는 휴업 영업이익`.split(/\s+/));
+const SPELL: Record<string, string> = { 사간곳: '사 간 곳', 최근1년거래액: '최근 1년 거래액', '1인당금액': '1인당 금액', 기한전: '기한 전', 석달: '석 달', 일억당: '1억 원당', 생기는일: '생기는 일', 그가맹점: '그 가맹점', 다지급한: '다 지급한', 채권채무: '채권이나 채무', 판관비율: '판매관리비 비율' };
 export function spaced(name: string): string {
   if (name.length < 3 || !/^[가-힣]+$/.test(name) || WORDS.has(name)) return SPELL[name] ?? name;
   // 낱말 수가 가장 적게 나뉘는 길을 고른다
@@ -33,12 +33,23 @@ export function spaced(name: string): string {
   return best[name.length]?.map((w) => SPELL[w] ?? w).join(' ') ?? name;
 }
 
+/** 원화 열에 붙인 별명들. '미수금', '발주합계'처럼 이름만으로는 금액인지 알 수 없는 것이 있다 */
+const moneyAs = (sql: string): Set<string> => {
+  const out = new Set<string>();
+  const tables = tablesIn(sql);
+  for (const [, how, col, as] of sql.matchAll(/(?:\b(count|sum|max|min|avg|abs)\(\s*)?(?:\w+\.)?(\w+)\)?(?:\s*-\s*(?:\w+\.)?\w+)?\s+AS\s+"?([^\s",)]+)/gi)) {
+    if (how?.toLowerCase() !== 'count' && (/_krw$/i.test(col) || tables.some((t) => column(t, col)?.type === 'krw'))) out.add(as);
+  }
+  return out;
+};
+
 /** 열 이름으로 라벨과 형식을 정하고, 실제 값과 맞지 않으면 값에 맞춘다. SQL에서 붙인 한글 별명은 띄어 써서 라벨로 삼는다 */
 export function describeResult(r: ResultSet, hints: Record<string, Partial<Omit<ResultColumn, 'name'>>> = {}, sql = ''): ResultColumn[] {
   const tables = tablesIn(sql);
+  const money = moneyAs(sql);
   return r.columns.map((name, i) => {
     const known = tables.map((t) => column(t, name)).find((c) => c);
-    const guess = known ? { label: known.label, format: formatOf(known.type) } : describeColumn(name);
+    const guess = known ? { label: known.label, format: formatOf(known.type) } : money.has(name) ? { ...describeColumn(name), format: 'krw' as const } : describeColumn(name);
     const values = r.rows.map((x) => x[i]).filter((v) => v != null && v !== '').slice(0, 200);
     let format: ValueFormat = hints[name]?.format ?? guess.format;
     if (values.length) {

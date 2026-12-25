@@ -80,7 +80,7 @@ const MORE: [string, string, string][] = [
   ['지난주 지급액', '지급액', "SELECT SUM(amount_krw) FROM payments WHERE date(paid_at) BETWEEN '2026-12-14' AND '2026-12-20'"],
   ['해외 법인 매출', '매출', `SELECT SUM(amount_krw) FROM ar_invoices WHERE revenue_date ${Y} AND entity_code IN (SELECT entity_code FROM entities WHERE entity_type = 'OVERSEAS')`],
   ['국내 법인 매입액 합계', '매입액', `SELECT SUM(amount_krw) FROM ap_invoices WHERE posting_date ${Y} AND entity_code IN (SELECT entity_code FROM entities WHERE country = 'KR')`],
-  ['카드 평균 결제 금액', '평균 카드 사용액', "SELECT AVG(amount_krw) FROM card_transactions WHERE used_at >= '2026-01-01' AND approval_status = '승인' AND amount_krw > 0"],
+  ['카드 평균 결제 금액', '한 건 평균 카드 사용액', "SELECT AVG(amount_krw) FROM card_transactions WHERE used_at >= '2026-01-01' AND approval_status = '승인' AND amount_krw > 0"],
   ['요일별 카드 사용', '카드 사용액', `SELECT SUM(${NET}) FROM card_transactions WHERE used_at >= '2026-01-01' GROUP BY strftime('%w', used_at)`],
   ['월급 총액 월별', '급여', "SELECT SUM(gross_pay_krw) FROM payroll WHERE month >= '2026-01' GROUP BY month"],
   ['재고 금액이 큰 창고', '재고 금액', 'SELECT SUM(value_krw) FROM inventory_balances b WHERE month = (SELECT max(month) FROM inventory_balances WHERE entity_code = b.entity_code) GROUP BY entity_code, warehouse'],
@@ -252,7 +252,7 @@ test('비슷한 말을 다른 뜻으로 읽지 않는다', async () => {
   assert.match(top.turn.answer, /가장 많습니다/);
   // 계좌를 바꾼 이력만 본다. 주소나 대표자를 바꾼 것은 뺀다
   assert.equal((await rows('거래처 계좌 변경 이력')).length, app.mart.raw("SELECT count(*) FROM vendor_changes WHERE field = '계좌번호' AND changed_at >= '2026-01-01'", {}, 1).rows[0][0]);
-  assert.equal((await rows('이번 달에 새로 생긴 알림')).length, app.mart.raw("SELECT count(*) FROM risk_alerts WHERE status = '신규' AND event_date >= '2026-12-01'", {}, 1).rows[0][0]);
+  assert.equal((await rows('이번 달에 새로 생긴 알림')).length, app.mart.raw("SELECT count(*) FROM risk_alerts WHERE detected_at LIKE '2026-12%'", {}, 1).rows[0][0]);
   assert.equal((await rows('휴가 유형별 건수')).reduce((n, r) => n + Number(r[1]), 0), app.mart.raw("SELECT count(*) FROM leaves WHERE start_date BETWEEN '2026-01-01' AND '2026-12-24'", {}, 1).rows[0][0]);
   assert.equal((await rows('로그인 실패 급증')).length, 2);
   assert.match((await ask('법인카드 한도 초과한 사람')).turn.answer, /월 한도 초과/);
@@ -275,4 +275,107 @@ test('원장을 다시 훑기에 자료가 너무 많으면 찾아 둔 알림으
   app.ctx.query = own;
   assert.match(small.answer, /이미 찾아 둔 알림으로 답했습니다/);
   assert.equal(small.data!.result.rows.length, app.mart.raw("SELECT count(*) FROM risk_alerts WHERE indicator_id = 'HRM-02'", {}, 1).rows[0][0]);
+});
+
+const one = (text: string): unknown => sql(text)[0][0];
+const CARD_OK = "approval_status <> '취소' AND used_at >= '2026-01-01'";
+/** 물음, 직접 쓴 SQL, 답에 있어야 할 말. 답의 첫 숫자 열이나 줄 수가 SQL의 값과 같아야 한다 */
+const HEARD: [question: string, text: string, said: RegExp][] = [
+  // 들어온 사람과 나간 사람
+  ['퇴직자 명단', "SELECT count(*) FROM employees WHERE status = '퇴직'", /퇴직자는 모두/],
+  ['지난달 퇴사자', "SELECT count(*) FROM employees WHERE resign_date LIKE '2026-11%'", /퇴사한 날 기준/],
+  ['올해 입사자 명단', "SELECT count(*) FROM employees WHERE hire_date BETWEEN '2026-01-01' AND '2026-12-24'", /입사한 날 기준/],
+  ['입사자 명단', "SELECT count(*) FROM employees WHERE hire_date BETWEEN '2026-01-01' AND '2026-12-24'", /기간을 말씀하지 않으셔서 입사한 날 기준/],
+  ['이번 분기에 새로 뽑은 직원 몇 명', "SELECT count(*) FROM employees WHERE hire_date BETWEEN '2026-10-01' AND '2026-12-24'", /입사한 날 기준/],
+  ['부장급 이상 몇 명', "SELECT count(*) FROM employees WHERE position IN ('부장', '임원') AND status <> '퇴직'", /부장, 임원/],
+  ['육아휴직 중인 직원 수', "SELECT count(*) FROM leaves WHERE leave_type = '육아휴직' AND '2026-12-24' BETWEEN start_date AND end_date", /육아휴직 중인/],
+  ['오늘 휴가 중인 직원 수', "SELECT count(DISTINCT entity_code || emp_id) FROM leaves WHERE leave_type <> '육아휴직' AND '2026-12-24' BETWEEN start_date AND end_date", /육아휴직 중인 직원은 넣지 않았습니다/],
+  // 나라
+  ['일본에서 쓴 카드 사용액', `SELECT sum(amount_krw) FROM card_transactions WHERE country = 'JP' AND ${CARD_OK}`, /일본에서 쓴/],
+  ['베트남에서 쓴 카드 사용액', `SELECT sum(amount_krw) FROM card_transactions WHERE country = 'VN' AND ${CARD_OK}`, /베트남에서 쓴/],
+  ['전자 베트남에서 쓴 카드 사용액', `SELECT sum(amount_krw) FROM card_transactions WHERE entity_code = 'VN11' AND ${CARD_OK}`, /^전자 베트남의/],
+  ['독일 거래처 매입액', "SELECT sum(i.amount_krw) FROM ap_invoices i JOIN vendors v USING (entity_code, vendor_id) WHERE v.country = 'DE' AND i.posting_date BETWEEN '2026-01-01' AND '2026-12-24'", /독일에 있는 거래처로 보았습니다/],
+  // 알림을 찾은 날과 끝낸 날
+  ['지난달에 새로 찾은 알림', "SELECT count(*) FROM risk_alerts WHERE detected_at LIKE '2026-11%'", /알림을 찾은 날 기준/],
+  ['지난달에 닫은 알림', "SELECT count(*) FROM risk_alerts WHERE closed_at LIKE '2026-11%'", /알림을 끝낸 날 기준/],
+  // 문 닫은 거래처와의 거래
+  ['휴업 거래처에 지급한 거 있어?', "SELECT count(*) FROM payments p JOIN vendors v USING (entity_code, vendor_id) WHERE v.status = '휴업'", /휴업 거래처 지급/],
+  ['폐업한 업체에 송금한 건', "SELECT count(*) FROM payments p JOIN vendors v USING (entity_code, vendor_id) WHERE v.status = '폐업'", /폐업 거래처 지급/],
+  ['폐업한 거래처랑 거래하는거 있나', "SELECT count(*) FROM ap_invoices i JOIN vendors v USING (entity_code, vendor_id) WHERE v.status = '폐업'", /송장으로 보았습니다/],
+  // 날수, 시각, 요일
+  ['미수금 60일 넘은거', "SELECT count(*) FROM ar_invoices WHERE status <> '완납' AND due_date < date('2026-12-24', '-60 days')", /60일 넘게 지난/],
+  ['정산 안 한 카드 30일 이상 된 거 몇 건', "SELECT count(*) FROM card_transactions WHERE settlement_status <> '정산완료' AND approval_status <> '취소' AND date(used_at) <= date('2026-12-24', '-30 days')", /30일 이상 정산하지 않은/],
+  ['지급기일보다 30일 넘게 늦게 준 건', "SELECT count(*) FROM payments p JOIN ap_invoices i USING (entity_code, invoice_id) WHERE julianday(date(p.paid_at)) - julianday(i.due_date) > 30 AND p.paid_at >= '2026-01-01'", /30일 넘게 늦게/],
+  ['지난주 금요일 카드 사용 건수', "SELECT count(*) FROM card_transactions WHERE approval_status <> '취소' AND date(used_at) = '2026-12-18'", /12월 18일/],
+  ['월요일에 쓴 카드 사용액', `SELECT sum(amount_krw) FROM card_transactions WHERE strftime('%w', used_at) = '1' AND ${CARD_OK}`, /월요일/],
+  ['평일 카드 사용액', `SELECT sum(amount_krw) FROM card_transactions WHERE strftime('%w', used_at) BETWEEN '1' AND '5' AND ${CARD_OK}`, /공휴일도 들어/],
+  ['오전에 나간 지급 건수', "SELECT count(*) FROM payments WHERE substr(paid_at, 12, 2) < '12' AND length(paid_at) > 10 AND paid_at >= '2026-01-01'", /오전에/],
+  ['12월 들어 발주한 금액 합계', "SELECT sum(amount_krw) FROM purchase_orders WHERE po_date >= '2026-12-01'", /2026년 12월/],
+  ['지난 반기 전자 매출', "SELECT sum(amount_krw) FROM ar_invoices WHERE entity_code = 'KR10' AND revenue_date BETWEEN '2026-01-01' AND '2026-06-30'", /상반기/],
+  // 비용, 카드, 통제, 재무
+  ['접대비 계정 전표 금액 올해', "SELECT sum(amount_krw) FROM journal_entries WHERE account_debit IN (SELECT account_code FROM accounts WHERE account_name = '접대비') AND posting_date >= '2026-01-01'", /접대비 계정/],
+  ['광고비 이번 분기 얼마 썼어', "SELECT sum(amount_krw) FROM journal_entries WHERE account_debit IN (SELECT account_code FROM accounts WHERE account_name = '광고선전비') AND posting_date >= '2026-10-01'", /광고선전비 계정/],
+  ['카드 취소액', "SELECT sum(abs(amount_krw)) FROM card_transactions WHERE approval_status = '취소' AND used_at >= '2026-01-01'", /카드 취소액/],
+  ['지난달 수금한 금액', "SELECT sum(collected_krw) FROM ar_invoices WHERE collected_date LIKE '2026-11%'", /수금한 날 기준/],
+  ['계약번호 없는 발주 몇 건', "SELECT count(*) FROM purchase_orders WHERE coalesce(contract_no, '') = '' AND po_date >= '2026-01-01'", /계약번호가 없는/],
+  ['지급실행 권한 가진 사람 몇 명', "SELECT count(DISTINCT a.entity_code || a.emp_id) FROM user_roles r JOIN user_accounts a USING (entity_code, account_id) WHERE r.role_name = '지급실행' AND a.status <> '삭제'", /지급실행 권한/],
+  ['유동비율 150% 아래인 법인', "SELECT count(*) FROM monthly_financials WHERE month = '2026-11' AND 100.0 * current_assets_krw / current_liabilities_krw < 150", /유동비율/],
+  ['올해 산재 몇 건', "SELECT count(*) FROM safety_incidents WHERE severity <> '아차사고' AND occurred_at >= '2026-01-01'", /아차사고를 넣지 않았습니다/],
+];
+for (const [q, text, said] of HEARD) test(`알아듣는다: ${q}`, async () => {
+  const { turn } = await ask(q);
+  assert.ok(turn.data, turn.answer);
+  const [rows, want] = [turn.data.result.rows, round(one(text))];
+  const list = turn.data.result.columns.some((c) => /_id$|_no$|emp_name/.test(c)) || /법인$/.test(q);
+  if (!list) assert.equal(round(rows[0][0]), want, `${turn.answer}\n${turn.sql}`);
+  else assert.ok(rows.length === want || turn.answer.includes(`${Number(want).toLocaleString('en-US')}건`), `${rows.length} ${want}\n${turn.sql}`);
+  assert.match(turn.answer, said);
+  assert.doesNotMatch(turn.answer, /→|·|—|!|undefined|null|NaN|\{|\[/, turn.answer);
+});
+
+test('카드의 국가별은 쓴 나라이고, 법인의 나라로 나눈 답은 그렇다고 적는다', async () => {
+  const { turn, id } = await ask('카드 국가별 사용액');
+  assert.deepEqual(column(turn, '카드 사용액').flat(), sql(`SELECT sum(amount_krw) FROM card_transactions WHERE ${CARD_OK} GROUP BY country ORDER BY 1 DESC`).map((r) => r[0]));
+  assert.equal(column(turn, '쓴 나라').flat()[0], '대한민국');
+  // 나라로 나눈 답에 이어 물으면 법인이 아니라 나라다
+  const next = (await ask('베트남은?', id)).turn;
+  assert.equal(next.data!.result.rows[0][0], one(`SELECT sum(amount_krw) FROM card_transactions WHERE country = 'VN' AND ${CARD_OK}`));
+  assert.match((await ask('국가별 매출')).turn.answer, /국가는 법인이 있는 나라로 나누었습니다/);
+});
+
+test('입사자와 퇴사자를 바꾸어 이어 물으면 앞의 조건을 남기지 않는다', async () => {
+  const { id } = await ask('올해 퇴직자 몇 명');
+  assert.equal((await ask('입사자는?', id)).turn.data!.result.rows[0][0], one("SELECT count(*) FROM employees WHERE hire_date BETWEEN '2026-01-01' AND '2026-12-24'"));
+});
+
+test('새로 배운 말도 답의 숫자를 바꾸면 흘려듣지 않는다', async () => {
+  const no = ['취소된 주문 많은 고객', '퇴직자랑 입사자 수 비교', '일본 매출', '신입사원 카드 사용액', '적자 전환한 법인', '평일 매출', '지난주 금요일까지 지급액', '12월 15일까지 지급액', '9시 이후 로그인 기록', '부장급 이상이 승인한 발주', '오전 발주 건수', '지난달에 휴가 중인 직원 수', '발주작성이랑 발주승인 둘 다 가진 계정', '이력서 많은 직원', '많은 거래처 내역'];
+  for (const q of no) {
+    const { turn } = await ask(q);
+    assert.equal(turn.data, null, `${q}: ${turn.answer}`);
+    assert.match(turn.answer, /(?:니다|세요)\.$/, turn.answer);
+  }
+});
+
+test('많은 사람의 명단은 줄을 늘어놓지 않고 사람을 견준다', async () => {
+  const { turn } = await ask('카드 많이 쓴 사람 명단');
+  assert.equal(column(turn, '카드 사용액').flat()[0], one(`SELECT sum(amount_krw) FROM card_transactions WHERE ${CARD_OK} GROUP BY entity_code, emp_id ORDER BY 1 DESC LIMIT 1`));
+});
+
+test('말일까지는 하루가 아니라 그날까지다', async () => {
+  const { turn } = await ask('이번 달 말일까지 만기인 송장 몇 건');
+  assert.equal(turn.data!.result.rows[0][0], one("SELECT count(*) FROM ap_invoices WHERE status <> '지급완료' AND due_date BETWEEN '2026-12-24' AND '2026-12-31'"));
+  assert.equal((await ask('지난달 말일 입금액')).turn.data!.result.rows[0][0], one("SELECT sum(amount_krw) FROM bank_transactions WHERE direction = '입금' AND txn_at LIKE '2026-11-30%'"));
+});
+
+test('막힌 말은 물은 사람이 적은 낱말로 알리고, 권하는 질문은 같은 자료에서 고른다', async () => {
+  const { turn: hr } = await ask('퇴사자 뾰족한 거');
+  assert.match(hr.answer, /'뾰족한'/);
+  assert.match((await ask('케미컬사 매출')).turn.answer, /'케미컬사'/);
+  assert.ok(hr.options!.every((q) => /퇴직|입사|직원/.test(q)), hr.options!.join(', '));
+  const { turn: bank } = await ask('지난주 은행 입금 뚱뚱하게');
+  assert.ok(bank.options!.every((q) => /입금|입출금/.test(q)), bank.options!.join(', '));
+  assert.ok(!(await ask('직원 수')).turn.followups.some((q) => /직원별 직원 수/.test(q)));
+  const { turn } = await ask('은행별 출금액 지난달');
+  assert.deepEqual(column(turn, '이체 출금액').flat(), sql("SELECT sum(amount_krw) FROM bank_transactions WHERE direction = '출금' AND txn_at LIKE '2026-11%' GROUP BY bank_name ORDER BY 1 DESC").map((r) => r[0]));
 });

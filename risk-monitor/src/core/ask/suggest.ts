@@ -14,6 +14,11 @@ const GROUPS: { group: string; items: Sample[] }[] = [
   { group: '위험 알림', items: [s('risk_alerts', '지금 열려 있는 위험 알림은 몇 건이야?'), s('risk_scores', '가장 위험한 법인은?', true), s('risk_alerts', '프로세스별 알림 건수'), s('risk_alerts', '담당자별로 처리 중인 알림')] },
 ];
 
+/** 처음 화면에는 없지만, 그 자료를 묻다가 막혔을 때 권할 질문 */
+const NEARBY: Sample[] = [
+  s('employees', '올해 퇴직자 명단'), s('employees', '올해 입사자 명단'), s('employees', '부서별 직원 수'), s('bank_transactions', '은행별 입출금 합계'), s('bank_transactions', '이번 달 입금액 합계'), s('purchase_orders', '거래처별 발주액 상위 10곳'), s('purchase_orders', '계약번호 없는 발주'), s('goods_receipts', '아직 입고 안 된 발주'),
+  s('vendors', '올해 새로 등록한 거래처'), s('customers', '올해 새로 등록한 고객'), s('contracts', '자동갱신 계약 목록'), s('contracts', '계약 종류별 계약 수'), s('quality_claims', '고객별 클레임 건수'), s('quality_claims', '클레임 원인별 건수'), s('leaves', '휴가 종류별 건수'), s('business_trips', '해외 출장 국가별 건수'), s('user_roles', '발주승인 권한 가진 사람'),
+];
 export interface SampleEnv { mart: Db; codes: string[] }
 function usable(env: SampleEnv): (x: Sample) => boolean {
   const seen = new Map<string, boolean>();
@@ -32,7 +37,7 @@ export function suggestions(env: SampleEnv): { group: string; items: string[] }[
 export function samples(env: SampleEnv, near?: string): string[] {
   const ok = usable(env);
   const groups = [...GROUPS].sort((a, b) => Number(b.items.some((x) => x.table === near)) - Number(a.items.some((x) => x.table === near)));
-  const first = groups[0].items.some((x) => x.table === near) ? groups[0].items : [];
+  const first = [...NEARBY.filter((x) => x.table === near), ...(groups[0].items.some((x) => x.table === near) ? groups[0].items : [])];
   // 물은 자료와 상관없으면 묶음마다 하나씩 고른다
   return [...first, ...groups.map((g) => g.items[0]), ...groups.flatMap((g) => g.items.slice(1))].filter((x, i, all) => all.indexOf(x) === i).slice(0, 14).filter(ok).map((x) => x.q);
 }

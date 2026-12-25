@@ -57,7 +57,8 @@ src/core/         서버와 브라우저가 함께 쓰는 것
   detect/         지표 카탈로그(catalog.ts), 규칙 SQL(rules/), AI 탐지기(ai/), 엔진(engine.ts)
   library/ pool/  리스크 라이브러리와 추천, 통제기술서 엑셀
   connect/        연결 종류, 자동 맞추기, 변환, 수집, 적재 점검. 엑셀 쓰기(`xlsx-write.ts`)는 A4 가로에 맞추고 쪽마다 머리글을 되풀이한다
-  ask/            질문 해석(parse, semantic, rules), SQL 만들기(compile), 답 쓰기(answer), 거절(refuse), SQL 가드(sqlguard.ts)
+  ask/            질문 해석(parse, semantic, rules, text, period, numbers), SQL 만들기(compile), 빈 달 채우기와 마감 확인(complete), 답 쓰기(answer),
+                  권하는 질문(suggest), 거절(refuse), SQL 가드(sqlguard.ts)
   agent/          심층 분석. books/가 절차, 모델이 있으면 도구 호출로 돈다
   docs/           문서 읽기, 항목 뽑기, 원장 찾기와 대조
   services/       화면이 쓰는 계산. demo/는 가상 자료 만들기
@@ -80,7 +81,7 @@ src/demo/         브라우저에서 도는 데모. 서버 대신 app.request()�
 - **위험도 점수** = 100×(1−e^(−S/30)), 20, 45, 70에서 단계를 나눕니다. 법인 점수는 가장 나쁜 업무의 점수입니다.
 - **기한**: 위험 3일, 경고 7일, 주의 14일, 참고 30일(`DUE_DAYS`).
 - **분석 보고서의 숫자는 모두 근거 표에 있어야 합니다.** 표에 없는 차이나 비율을 문장에서 새로 계산해 적지 않습니다(`tests/agent-books.test.ts`).
-- **질문하기는 못 알아들은 말이 있으면 답하지 않고 그 말을 알려 줍니다.** 조건을 흘려듣고 숫자를 내는 것이 가장 나쁜 잘못입니다. 그냥 넘겨도 되는 말만 `text.ts`의 `FILL`에 넣으세요.
+- **질문하기는 못 알아들은 말이 있으면 답하지 않고 그 말을 알려 줍니다.** 조건을 흘려듣고 숫자를 내는 것이 가장 나쁜 잘못입니다. 그냥 넘겨도 되는 말만 `text.ts`의 `FILL`에 넣으세요. 새 말을 더하면 `tests/ask-words.test.ts`의 `HEARD`에 직접 쓴 SQL과 함께 적고, 뜻을 정하지 못하는 말은 거절 목록에 적습니다.
 - **아무도 보지 않은 AI 알림은 점수가 흔들린 것만으로 닫지 않습니다.** 원장 행이 없어졌을 때, 탐지기를 껐을 때, 문턱이나 기준을 바꿨을 때, 담당자의 판단을 배웠을 때, 비율 알림이 새 달로 이어졌을 때만 닫고 까닭을 이력에 적습니다(`detect/engine.ts`의 `whyClose`).
 - **알림마다 맡을 사람이 있습니다**(`ownerFinder`): 지표와 이어진 리스크의 담당자, 그 업무를 가장 많이 맡은 사람, 그 법인 Pool을 가장 많이 맡은 사람 순입니다. 증빙 대사와 직접 등록도 같은 규칙을 씁니다.
 - **직접 만든 지표**가 500건(`CUSTOM_MAX`)을 넘기면 계산하지 않고 앞의 알림을 그대로 둡니다. 앞의 500건만 보면 잘린 거래의 알림이 닫힙니다.
@@ -103,6 +104,7 @@ src/demo/         브라우저에서 도는 데모. 서버 대신 app.request()�
 
 - 「리스크 상시모니터링 데모」 https://claude.ai/artifact/KJDeKwYgABhPLPENFKvH3Y (slug `942bee8d-2791-4e62-bee8-775359df3ebb`). 만든 사람만 보는 상태로 만들었고, 공유는 사용자가 페이지의 공유 메뉴에서 합니다.
 - 다시 올리기: `npm run build:demo` 뒤 `dist/demo/`의 파일 다섯 개를 함께 올립니다. `index.html`과 `ocr/core.js`, `ocr/worker.js`, `ocr/kor.txt`, `ocr/eng.txt`(사진 읽기에 필요). 같은 slug에 올려야 링크가 이어집니다. 새로 만들면 사용자가 가진 링크가 끊깁니다.
+  `ocr/file/`의 네 파일은 페이지를 파일로 직접 열 때(file://)만 쓰므로 링크에는 올리지 않습니다. 데모를 폴더째 건넬 때는 `dist/demo/`를 통째로 건넵니다.
 - 이 페이지는 기능 세 가지를 켜 두었습니다(다시 올려도 남습니다): `sample`(보는 사람의 Claude로 답하기, 단추를 눌렀을 때만), `downloads`(파일 저장), `ui`.
 - 페이지 안에서는 `alert`, `confirm`, `<a download>`, 다른 사이트 요청이 막힙니다. 저장은 `src/web/lib/host.ts`의 `saveFile`을 씁니다. 한글 데이터 파일은 `.gz`가 거절되어 글자(base64)로 싣습니다.
 - 상태는 브라우저(IndexedDB `rm-demo`)에 7일 남고, '처음 상태로'를 누르면 지웁니다.

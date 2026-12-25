@@ -52,18 +52,41 @@ const PCT = '\\d+(?:\\.\\d+)? ?(?:%|퍼센트|프로|percent)';
 export const readPct = (t: Reading): { r: Range; at: number } | null => range(t, PCT, (s) => Number(/[\d.]+/.exec(s)?.[0] ?? 0));
 export const readHours = (t: Reading): { r: Range; at: number } | null => range(t, '\\d+ ?시간', (s) => Number(/\d+/.exec(s)?.[0] ?? 0));
 export const readScore = (t: Reading): { r: Range; at: number } | null => range(t, '\\d+ ?점', (s) => Number(/\d+/.exec(s)?.[0] ?? 0));
+/** 시각 범위 '밤 10시 이후', '오전 9시 전', '밤 10시부터 새벽 5시까지'. 낮인지 밤인지 모르는 '7시 이후'는 읽지 않는다 */
+export function readClock(t: Reading): [number, number] | null {
+  const P = '(새벽|아침|오전|낮|오후|저녁|밤)';
+  const at = (p: string | undefined, n: number): number | null => {
+    if (n > 24 || (!p && n < 13)) return null;
+    if (!p || n > 12) return n;
+    if (n === 12) return /밤|새벽|오전/.test(p) ? 24 : 12;
+    return /오후|저녁|밤/.test(p) || (p === '낮' && n < 7) ? (p === '밤' && n < 5 ? n : n + 12) : n;
+  };
+  let m = new RegExp(`${P}? ?(\\d{1,2})시 ?(?:부터|에서|~|-) ?(?:다음 ?날 ?)?${P}? ?(\\d{1,2})시(?: ?까지| ?사이)?(?:에|의)?`).exec(t.s);
+  if (m) {
+    const [a, b] = [at(m[1], +m[2]), at(m[3] ?? m[1], +m[4])];
+    if (a === null || b === null || a % 24 === b % 24) return null;
+    t.eat(m.index, m.index + m[0].length);
+    return [a % 24, b];
+  }
+  m = new RegExp(`${P}? ?(\\d{1,2})시(?: ?(?:이후|부터|넘어서?|넘은|지나서?)(?:에|의)?| ?(이전|전|까지)(?:에|의)?)`).exec(t.s);
+  if (!m) return null;
+  const h = at(m[1], +m[2]);
+  if (h === null) return null;
+  t.eat(m.index, m.index + m[0].length);
+  return m[3] ? [0, h] : [h % 24, h % 24 < 6 ? 6 : 24];
+}
 /** '10번 이상 실패한', '5건 넘는' */
 export const readTimes = (t: Reading): { r: Range; at: number } | null => range(t, '\\d+ ?(?:번|회|건|차례)', (s) => Number(/\d+/.exec(s)?.[0] ?? 0));
 
 const DAY: Record<string, number> = { 일: 1, 주: 7, 주일: 7, 개월: 30, 달: 30, 년: 365 };
 const WORD: Record<string, number> = { 한: 1, 두: 2, 세: 3, 석: 3, 네: 4, 넉: 4, 다섯: 5, 여섯: 6 };
 const SPAN = '(\\d{1,4}|한|두|세|석|네|넉|다섯|여섯) ?(일|주일|주|개 ?월|달|년)';
-export interface Days { n: number; how: 'over' | 'within' }
+export interface Days { n: number; how: 'over' | 'within'; /** '이상'이면 그날도 넣는다 */ ge?: true }
 /** 날수 조건. 기간(최근 30일)은 먼저 읽고 지웠다고 본다. 자리를 없애 앞뒤 말이 이어지게 한다 */
 export function readDays(t: Reading): Days | null {
   const n = (m: RegExpExecArray): number => (WORD[m[1]] ?? Number(m[1])) * DAY[m[2].replace(' ', '')];
   const over = t.cut(new RegExp(`${SPAN}(?:이|을)? ?(?:이상|넘게|넘은|넘는|넘긴|초과(?:한|하는)?|지나도록|이나|째|지난|지나도|동안(?= ?[가-힣]*(?:않|안)))`));
-  if (over) return { n: n(over), how: 'over' };
+  if (over) return { n: n(over), how: 'over', ...(/이상/.test(over[0]) ? { ge: true as const } : {}) };
   const within = t.cut(new RegExp(`${SPAN} ?(?:안에|이내에?|내에?(?= |$)|안(?:으로|에서)?(?= |$)|안에서|도 ?안 ?(?:된|돼)|이 ?안 ?된|만에)`));
   return within ? { n: n(within), how: 'within' } : null;
 }

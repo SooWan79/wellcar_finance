@@ -34,7 +34,7 @@ export function periodText(p: Period, today: string): string {
   if (month && !partial) return p.say === month ? month : `${p.say}(${month})`;
   const span = `${dateKo(p.from)}부터 ${dateKo(p.to, p.from)}까지`;
   if (partial) return `${p.say}(${span})`;
-  return p.unit === 'range' && /부터/.test(p.say) ? p.say : `${p.say}(${span})`;
+  return /부터/.test(p.say) ? p.say : `${p.say}(${span})`;
 }
 /** 열 이름에 쓰는 짧은 말 */
 export function periodShort(p: Period): string {
@@ -82,18 +82,36 @@ export function readPeriod(t: Reading, today: string, ahead = false): Period | n
   let m: RegExpExecArray | null;
 
   // '내일까지 처리할', '올해 안에 끝나는'은 오늘부터 그날까지다
-  const until = ahead ? /(이번 ?주|금주|다음 ?주|내주|차주|이번 ?달|이달|다음 ?달|내달|익월|이번 ?분기|다음 ?분기|올해|금년|내년|연말|월말|이달 ?말|이번 ?달 ?말|내일|모레)(?: ?말)? ?(까지|안에|안으로|이내에?|내에)(?:의|는)?/ : null;
+  const until = ahead ? /(이번 ?주|금주|다음 ?주|내주|차주|이번 ?달|이달|다음 ?달|내달|익월|이번 ?분기|다음 ?분기|올해|금년|내년|연말|월말|이달 ?말|이번 ?달 ?말|내일|모레|이번 ?주 ?[월화수목금토일]요일|다음 ?주 ?[월화수목금토일]요일)(?: ?말일?)? ?(까지|안에|안으로|이내에?|내에)(?:의|는)?/ : null;
   if (until) {
     m = t.take(until);
     if (m) {
       const w = m[1].replace(/ /g, '');
       const week = (n: number): string => addDays(weekStart(today), 7 * n + 6);
       const qEnd = (n: number): string => monthEnd(addMonths(`${y}-${p2(q * 3)}`, 3 * n));
-      const end = /^(이번주|금주)$/.test(w) ? week(0) : /^(다음주|내주|차주)$/.test(w) ? week(1) : /^(이번달|이달|월말|이달말|이번달말)$/.test(w) ? monthEnd(cur) : /^(다음달|내달|익월)$/.test(w) ? monthEnd(back(-1))
+      const dow = /^(이번|다음)주([월화수목금토일])요일$/.exec(w);
+      const end = dow ? addDays(week(dow[1] === '다음' ? 0 : -1), '월화수목금토일'.indexOf(dow[2]) + 1) : /^(이번주|금주)$/.test(w) ? week(0) : /^(다음주|내주|차주)$/.test(w) ? week(1) : /^(이번달|이달|월말|이달말|이번달말)$/.test(w) ? monthEnd(cur) : /^(다음달|내달|익월)$/.test(w) ? monthEnd(back(-1))
         : w === '이번분기' ? qEnd(0) : w === '다음분기' ? qEnd(1) : /^(올해|금년|연말)$/.test(w) ? `${y}-12-31` : w === '내년' ? `${y + 1}-12-31` : addDays(today, w === '모레' ? 2 : 1);
       return { from: today, to: end, end, unit: 'range', say: `${m[1]}까지` };
     }
   }
+  // 요일이나 말일로 집은 하루
+  m = t.take(/(지지난|지난|저번|이번|금) ?주 ?(월|화|수|목|금|토|일)요일(?! ?(?:까지|이전|전|이후|부터))/) ?? t.take(/(지난|저번) ?(월|화|수|목|금|토|일)요일(?! ?(?:까지|이전|전|이후|부터))/);
+  if (m) {
+    const day = '월화수목금토일'.indexOf(m[2]);
+    const near = addDays(weekStart(today), day);
+    const d = /주/.test(m[0]) ? addDays(near, m[1] === '지지난' ? -14 : /이번|금/.test(m[1]) ? 0 : -7) : near < today ? near : addDays(near, -7);
+    return make(d, d, 'day', dateKo(d), today);
+  }
+  if (t.take(/(?:지난|저번) ?주말(?:에|의)?/)) { const w = addDays(weekStart(today), -2); return make(w, addDays(w, 1), 'range', `${dateKo(w)}부터 ${dateKo(addDays(w, 1))}까지`, today); }
+  m = t.take(/(지난 ?달|저번 ?달|전월|이번 ?달|이달|(\d{1,2}) ?월) ?(?:의 ?)?(?:말일|마지막 ?날)(?! ?(?:까지|이전|전))/);
+  if (m) { const d = monthEnd(m[2] ? near(+m[2]) : /이/.test(m[1]) ? cur : back(1)); return make(d, d, 'day', dateKo(d), today); }
+  if (t.take(/작년 ?이 ?(?:맘때|때쯤?|무렵|시기)(?:쯤|에|의)*/)) return monthPeriod(back(12), today, '작년 이맘때');
+  const now = '(?: ?(?:오늘|지금|현재|어제)까지)?';
+  if (t.take(new RegExp(`(?:이번 ?달 ?초|이달 ?초|월초) ?(?:부터|이후)${now}`))) return monthPeriod(cur, today, '이번 달');
+  if (t.take(new RegExp(`(?:올해 ?초|연초) ?(?:부터|이후)${now}`))) return year(y, today, '올해');
+  if (t.take(/(?:이번|올|당) ?반기(?!별)/)) return half(y, +today.slice(5, 7) < 7 ? 1 : 2, today);
+  if (t.take(/(?:지난|저번|전|직전) ?반기(?!별)/)) return +today.slice(5, 7) < 7 ? half(y - 1, 2, today) : half(y, 1, today);
   // 날짜 두 개를 이은 기간
   m = t.take(new RegExp(`(?:${YR})?(\\d{1,2}) ?월 ?(\\d{1,2}) ?일 ?(?:부터|에서|~|-) ?(?:(\\d{1,2}) ?월 ?)?(\\d{1,2}) ?일(?: ?까지)?`));
   if (m) {
@@ -113,22 +131,22 @@ export function readPeriod(t: Reading, today: string, ahead = false): Period | n
   }
   m = t.take(/(20\d{2}) ?[-.년] ?(\d{1,2}) ?[-.월] ?(\d{1,2}) ?일?(?!\d)/);
   if (m) { const d = valid(`${m[1]}-${p2(+m[2])}-${p2(+m[3])}`); if (d) return make(d, d, 'day', dateKo(d), today); }
-  m = t.take(/(\d{1,2}) ?월 ?(\d{1,2}) ?일/);
-  if (m) { const d = valid(`${near(+m[1])}-${p2(+m[2])}`); if (d) { const e = d > today ? backYear(d) : d; return make(e, e, 'day', dateKo(e), today); } }
-  m = t.take(new RegExp(`(?:${YR})(\\d{1,2}) ?월(?: ?달)?( ?부터| ?이후| ?까지)?`));
+  m = t.take(/(\d{1,2}) ?월 ?(\d{1,2}) ?일(?! ?(?:이전|전|까지))( ?(?:부터|이후)(?: ?(?:오늘|지금|현재)까지)?)?/);
+  if (m) { const d = valid(`${near(+m[1])}-${p2(+m[2])}`); if (d) { const e = d > today ? backYear(d) : d; return m[3] ? make(e, today, 'range', `${dateKo(e)}부터 오늘까지`, today) : make(e, e, 'day', dateKo(e), today); } }
+  m = t.take(new RegExp(`(?:${YR})(\\d{1,2}) ?월(?: ?달)?( ?부터(?: ?(?:오늘|지금|현재)까지)?| ?이후| ?들어(?:서|와서)?| ?까지)?`));
   if (m && +m[2] >= 1 && +m[2] <= 12) return since(monthPeriod(`${yearOf(m[1])}-${p2(+m[2])}`, today), m[3]);
   m = t.take(/(20\d{2})[-.](\d{1,2})(?![\d.])/);
   if (m && +m[2] >= 1 && +m[2] <= 12) return monthPeriod(`${m[1]}-${p2(+m[2])}`, today);
-  m = t.take(new RegExp(`(?:${YR})?([1-4]) ?(?:분기|q)( ?부터| ?이후| ?까지)?(?!별|마다)`)) ?? t.take(new RegExp(`(?:${YR})?q ?([1-4])`));
+  m = t.take(new RegExp(`(?:${YR})?([1-4]) ?(?:분기|q)( ?부터(?: ?(?:오늘|지금|현재)까지)?| ?이후| ?들어(?:서|와서)?| ?까지)?(?!별|마다)`)) ?? t.take(new RegExp(`(?:${YR})?q ?([1-4])`));
   if (m) { const yy = yearOf(m[1]) ?? (+m[2] <= q ? y : y - 1); return since(quarter(yy, +m[2], today), m[3]); }
   m = t.take(new RegExp(`(?:${YR})?(상|하) ?반기( ?부터| ?이후)?(?!별|마다)`));
   if (m) { const h = m[2] === '상' ? 1 : 2; const yy = yearOf(m[1]) ?? (h === 2 && +today.slice(5, 7) < 7 ? y - 1 : y); return since(half(yy, h, today), m[3]); }
-  m = t.take(/(?<!\d)(\d{1,2}) ?월(?: ?달)?( ?부터| ?이후| ?까지)?(?!별|마다|[가-힣]{0,1}말)/);
+  m = t.take(/(?<!\d)(\d{1,2}) ?월(?: ?달)?( ?부터(?: ?(?:오늘|지금|현재)까지)?| ?이후| ?들어(?:서|와서)?| ?까지)?(?!별|마다|[가-힣]{0,1}말)/);
   if (m && +m[1] >= 1 && +m[1] <= 12) return since(monthPeriod(near(+m[1]), today), m[2]);
 
   function since(p: Period, tail: string | undefined): Period {
     if (!tail) return p;
-    if (/까지/.test(tail)) return make(`${p.from.slice(0, 4)}-01-01`, p.end, 'range', `${p.from.slice(0, 4)}년 1월부터 ${p.say.replace(/^\d{4}년 /, '')}까지`, today);
+    if (/^ ?까지/.test(tail)) return make(`${p.from.slice(0, 4)}-01-01`, p.end, 'range', `${p.from.slice(0, 4)}년 1월부터 ${p.say.replace(/^\d{4}년 /, '')}까지`, today);
     return make(p.from, today, 'range', `${p.say}부터 오늘까지`, today);
   }
 
@@ -169,6 +187,6 @@ export function readPeriod(t: Reading, today: string, ahead = false): Period | n
   if (t.take(/올해|금년|올 ?한 ?해|연초 ?부터|이번 ?해|당해/)) return year(y, today, '올해');
   m = t.take(/(20\d{2}) ?년도?/);
   if (m) return year(+m[1], today);
-  if (t.take(/(?<![가-힣])(?<!(?:가장|제일) ?)(?:최근|요즘|근래)(?:에|의)?(?=[ \u0001]|$)/)) return recentDays(30, today, '최근 한 달');
+  if (t.take(/(?<![가-힣])(?<!(?:가장|제일) ?)(?:최근|요즘|요새|근래)(?:에|의)?(?=[ \u0001]|$)/)) return recentDays(30, today, '최근 한 달');
   return null;
 }

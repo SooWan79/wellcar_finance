@@ -2,11 +2,12 @@
 import type { ChartSpec, ResultSet, ValueFormat } from '../types.ts';
 import type { ResultColumn } from '../api/contract.ts';
 import type { DetectConfig } from '../detect/config.ts';
+import { josa } from '../format.ts';
 import { addDays, monthOf } from '../time.ts';
 import { CURRENCY, BASES, COND, DIMS, MEASURES, VALUES, timeDims } from './semantic.ts';
 import type { Base, Col, DimKey, Measure } from './semantic.ts';
-import type { Limit, Plan } from './plan.ts';
-import { isTime } from './plan.ts';
+import type { CondUse, Limit, PerUnit, Plan, ValueUse } from './plan.ts';
+import { isTime, seen } from './plan.ts';
 import { earlier, periodShort } from './period.ts';
 import type { Period } from './period.ts';
 import { lit, ruleBase, ruleSql } from './rules.ts';
@@ -50,23 +51,62 @@ const PER_ENTITY_LATEST = new Set(['monthly_financials']);
 export function measureOf(key: string, base: string): Measure {
   if (key === 'rule_count') return { key, label: '건수', words: [], base, sql: 'COUNT(*)', format: 'int', desc: '지표의 조건에 맞는 건의 수입니다.' };
   if (key === 'rule_amount') return { key, label: '관련 금액', words: [], base, sql: `SUM(${ruleBase(base.slice(5)).amount ?? '0'})`, format: 'krw', desc: '지표의 조건에 맞는 건의 금액 합계입니다.' };
-  if (key.startsWith('avg:')) { const m = MEASURES[key.slice(4)]; return { ...m, key, label: `평균 ${m.label}`, sql: m.sql.replace(/^SUM/, 'AVG'), ratio: true, desc: `${m.label}의 한 건 평균입니다.`, parts: [['건수', 'COUNT(*)', 'int']] }; }
+  if (key.startsWith('avg:')) { const m = MEASURES[key.slice(4)]; return { ...m, key, label: `한 건 평균 ${m.label}`, sql: m.sql.replace(/^SUM/, 'AVG'), ratio: true, desc: `${m.label}의 한 건 평균입니다.`, parts: [['건수', 'COUNT(*)', 'int']] }; }
+  // 'per:month:11:sales'는 열한 달로 나눈 월평균이다. 법인마다 결산한 달이 다를 수 있는 월별 재무는 실제로 있는 달로 나눈다
+  if (key.startsWith('per:')) {
+    const [, unit, n, ...rest] = key.split(':');
+    const m = measureOf(rest.join(':'), base);
+    const b = BASES[m.base];
+    const by = b.dateType === 'month' && unit === 'month' ? `COUNT(DISTINCT ${b.date})` : `${n}.0`;
+    return { ...m, key, label: `${PER_SAY[unit as PerUnit]} ${m.label}`, sql: `${m.sql} / ${by}`, format: m.format === 'int' ? 'num' : m.format, unit: m.format === 'int' ? m.unit ?? b.unit : m.unit, ratio: true, row: undefined, desc: `${josa(m.label, '을', '를')} 기간으로 나눈 값입니다.`, parts: [[`기간 전체 ${m.label}`, m.sql, m.format]] };
+  }
   if (key.startsWith('count:')) { const m = MEASURES[key.slice(6)]; return { ...m, key, label: '건수', sql: 'COUNT(*)', format: 'int', ratio: undefined, parts: undefined, once: undefined, desc: `${m.label}에 해당하는 건의 수입니다.` }; }
   return MEASURES[key];
 }
+/** 기간으로 나눈 평균을 부르는 말 */
+const PER_SAY: Record<PerUnit, string> = { day: '하루 평균', week: '주 평균', month: '월평균', quarter: '분기 평균', year: '연평균' };
 export const measuresOf = (p: Plan): Measure[] => p.measures.map((k) => measureOf(k, p.base));
 
 /** 기간을 만기나 기한으로 재는 물음에서 볼 날짜 */
 export const DUE: Record<string, { sql: string; label: string }> = { contracts: { sql: 'ct.end_date', label: '끝나는 날' }, ap_invoices: { sql: 'i.due_date', label: '지급 기일' }, ar_invoices: { sql: 'r.due_date', label: '회수 기일' }, risk_alerts: { sql: 'a.due_date', label: '처리 기한' }, safety_inspections: { sql: 'sp.planned_date', label: '점검 예정일' } };
 
+/** 물은 말에 따라 달리 재는 날짜 */
+const OTHER_DAY: Record<NonNullable<Plan['by']>, { base: string; sql: string; label: string }> = {
+  found: { base: 'risk_alerts', sql: 'a.detected_at', label: '알림을 찾은 날' }, closed: { base: 'risk_alerts', sql: 'a.closed_at', label: '알림을 끝낸 날' }, entered: { base: 'journal_entries', sql: 'j.entry_at', label: '전표를 입력한 날' },
+};
+const hourSay = (h: number): string => (h % 24 === 0 ? '밤 12시' : h === 12 ? '낮 12시' : h < 6 ? `새벽 ${h}시` : h < 12 ? `오전 ${h}시` : h < 18 ? `오후 ${h - 12}시` : `밤 ${h - 12}시`);
+/** 조건을 부르는 말에 질문에 나온 날수와 시각을 넣는다 */
+export function condSay(c: CondUse, label = COND[c.key].label): string {
+  const n = c.n ?? COND[c.key].n;
+  // 0일을 넘긴 것은 하루라도 늦은 것이다
+  const text = n === 0 ? label.replace(/ ?\{n\}일( 넘게)?/, '') : c.ge ? label.replace(/\{n\}일 (?:넘게|넘겨)/, `${n}일 이상`) : label;
+  return text.replace('{n}', String(n ?? '')).replace('{h}', c.h && c.h[1] - c.h[0] === 12 && c.h[0] % 12 === 0 ? (c.h[0] ? '오후' : '오전') : c.h ? `${hourSay(c.h[0])}부터 ${hourSay(c.h[1])} 사이` : '');
+}
 /** '가장 오래된'을 어느 날짜로 잴지. 받을 돈과 줄 돈은 기한부터, 나머지는 자료의 날짜부터 잰다 */
 export const AGE: Record<string, string> = { ar_invoices: 'r.due_date', ap_invoices: 'i.due_date', user_accounts: 'ua.last_login_date', employees: 'u.hire_date' };
 
+/** 뒤집어 물을 수 있는 조건과, 뺀 것을 부르는 말. 뜻이 분명하지 않은 것(곧 끝나는, 오래 쓰지 않은)은 뒤집지 않는다 */
+export const EXCEPT: Record<string, string> = {
+  workday: '평일', no_contract: '계약번호가 없는 건', auto_renew: '자동 갱신 계약', night: '심야', dawn: '새벽', weekend: '주말', holiday: '휴일', public_holiday: '공휴일', abroad: '해외 사용', no_receipt: '영수증이 없는 건', foreign: '외화 거래', related: '특수관계자', subcontract: '하도급 거래처', manual: '수기 전표', reversal: '역분개 전표', resigned: '퇴직자',
+  new_vendor: '신규 거래처', new_customer: '신규 고객', closed_vendor: '휴폐업한 거래처', overdue: '연체된 건', ai_found: 'AI가 찾은 건', rule_found: 'Rule 지표가 찾은 건', self_approved: '작성자와 승인자가 같은 건', open_alert: '미해결 건', closed_alert: '종결된 건', working: '처리 중인 건',
+  advance: '가지급금 전표', disposed: '처분한 자산', has_defect: '불합격 건', no_approval: '승인 없는 건', no_memo: '적요가 없는 건', unsettled: '미정산 건', no_invoice: '송장 없는 건',
+};
+/** 빼고 본 것들의 이름. 답과 다시 쓴 질문에 적는다 */
+export const exceptOf = (p: Plan): string[] => [
+  ...p.names.filter((n) => n.not).map((n) => (n.names.length === 1 ? n.names[0] : n.say)), ...p.conds.filter((c) => c.not).map((c) => EXCEPT[c.key]),
+  ...p.values.filter((v) => v.not).map((v) => (v.dim === 'severity' && typeof v.value === 'number' ? `${v.say.split(' ')[0]} 등급` : v.say)),
+];
+/** 고른 것(또는 뺀 것)만 남기는 식. 뺄 때 값이 비어 있는 행이 함께 사라지지 않게 한다 */
+const pick = (sql: string, vs: (string | number)[], not?: boolean): string => (not ? (vs.length === 1 ? `${sql} IS NOT ${lit(vs[0])}` : `coalesce(${sql}, '') NOT IN (${vs.map(lit).join(', ')})`) : vs.length === 1 ? `${sql} = ${lit(vs[0])}` : `${sql} IN (${vs.map(lit).join(', ')})`);
+
+/** 기준을 부르는 이름. 카드의 국가는 '쓴 나라'처럼 자료마다 뜻이 다른 것이 있다 */
+export const dimLabel = (b: Base, d: DimKey): string => b.dims[d]?.label ?? DIMS[d].label;
+
 /** 날짜를 따로 재는 측정값이면 시간 기준도 그 날짜로 바꾼다 */
-export function baseOf(p: Pick<Plan, 'base' | 'rule' | 'due'>, m?: Measure): Base {
+export function baseOf(p: Pick<Plan, 'base' | 'rule' | 'due' | 'by'>, m?: Measure): Base {
   const id = p.base.startsWith('rule:') ? p.base.slice(5) : null;
   const b = id ? ruleBase(id, m?.rule?.amount) : BASES[p.base];
-  const d = p.due && DUE[p.base] ? { ...DUE[p.base], type: 'date' as const } : m?.date;
+  const d = p.due && DUE[p.base] ? { ...DUE[p.base], type: 'date' as const } : p.by && OTHER_DAY[p.by].base === p.base ? { ...OTHER_DAY[p.by], type: 'datetime' as const } : m?.date;
   return d ? { ...b, date: d.sql, dateType: d.type, dateLabel: d.label, dims: { ...b.dims, ...timeDims(d.sql, d.type) } } : b;
 }
 /** 지표의 기준값으로 돌릴 때 법인마다 다른 기준을 지킨다 */
@@ -88,10 +128,19 @@ class Query {
   need(keys: string[] | undefined): void {
     for (const k of keys ?? []) { this.need(this.base.joins[k]?.needs); this.joins.add(k); }
   }
-  fill(sql: string, n?: number): string { return sql.replace(/\{today\}/g, lit(this.env.today)).replace(/\{n\}/g, String(n ?? '')); }
+  fill(sql: string, c?: CondUse): string {
+    const n = c && (c.n ?? COND[c.key].n);
+    return (c?.ge ? sql.replace(/([<>]) (?=date\(\{today\}, '-\{n\}|\{n\})/g, '$1= ') : sql).replace(/\{today\}/g, lit(this.env.today)).replace(/\{n\}/g, String(n ?? '')).replace(/\{h:([\w.]+)\}/g, (_, col: string) => {
+      const [from, to] = c?.h ?? [0, 24];
+      const at = `substr(${col}, 12, 2)`;
+      const h = (x: number): string => `'${String(x).padStart(2, '0')}'`;
+      const span = [from > 0 ? `${at} >= ${h(from)}` : '', to < 24 ? `${at} < ${h(to)}` : ''].filter(Boolean);
+      return `(length(${col}) > 10 AND ${from > to ? `(${span.join(' OR ')})` : span.join(' AND ')})`;
+    });
+  }
   dim(d: DimKey): Col {
     const c = this.base.dims[d];
-    if (!c) throw new PlanError(`${this.base.noun} 자료는 ${DIMS[d].label}별로 나눌 수 없습니다.`);
+    if (!c) throw new PlanError(`${this.base.noun} 자료는 ${DIMS[d].label}별로 나눌 수 없습니다. 다른 기준으로 바꾸어 물어봐 주세요.`);
     this.need(c.joins);
     if (d === 'assignee' && this.env.users.size) return { ...c, sql: `CASE ${c.sql} ${[...this.env.users].slice(0, 200).map(([id, name]) => `WHEN ${lit(id)} THEN ${lit(name)}`).join(' ')} END`, key: c.sql };
     return c;
@@ -128,6 +177,7 @@ function filters(p: Plan, x: Query, m: Measure | undefined, period: Period | nul
   if (mw) x.where.push(x.fill(mw));
   x.need(m?.joins);
   if (p.entities.length) x.where.push(`${base.a}.entity_code IN (${p.entities.map(lit).join(', ')})`);
+  if (p.without?.length) x.where.push(pick(`${base.a}.entity_code`, p.without, true));
   if (p.etype) { x.need(['e']); x.where.push(p.etype === 'KR' ? "e.country = 'KR'" : `e.entity_type = ${lit(p.etype)}`); }
   if (base.table === 'risk_scores') { const all = !p.dims.includes('process') && !p.values.some((v) => v.dim === 'process'); x.where.push(all ? "rs.process = 'ALL'" : "rs.process <> 'ALL'"); }
   if (period) x.period(period);
@@ -140,7 +190,7 @@ function filters(p: Plan, x: Query, m: Measure | undefined, period: Period | nul
   if (!opt.skipConds) for (const w of condSql(p, x)) x.where.push(w);
   for (const n of p.names) {
     const c = x.dim(n.dim);
-    x.where.push(n.names.length === 1 ? `${c.sql} = ${lit(n.names[0])}` : `${c.sql} IN (${n.names.map(lit).join(', ')})`);
+    x.where.push(pick(c.sql, n.names, n.not));
   }
   for (const l of p.limits) {
     if (l.on === 'row') { if (!base.amount) throw new PlanError(`${base.noun} 자료에는 건별 금액이 없어 금액으로 고를 수 없습니다.`); x.where.push(limitSql(base.amount, l)); }
@@ -151,28 +201,31 @@ function filters(p: Plan, x: Query, m: Measure | undefined, period: Period | nul
 /** 조건과 정해진 값. 같은 기준의 값이 여럿이면 하나라도 맞으면 된다 */
 function condSql(p: Plan, x: Query): string[] {
   const out: string[] = [];
-  const { table, noun } = x.base;
+  const { table } = x.base;
+  const noun = table.startsWith('rule:') ? `'${x.base.noun}'` : x.base.noun;
   for (const c of p.conds) {
     const on = COND[c.key].on[table];
-    if (!on) throw new PlanError(`${noun} 자료에는 '${COND[c.key].label.replace('{n}', String(c.n ?? COND[c.key].n ?? ''))}'이라는 조건을 걸 수 없습니다.`);
+    if (!on) throw new PlanError(`${noun} 자료에서는 '${c.say ?? condSay(c)}'에 맞는 것만 골라 볼 수 없습니다. 그 말을 빼거나 다른 자료로 물어봐 주세요.`);
     x.need(on.joins);
-    if (on.sql) out.push(x.fill(on.sql, c.n ?? COND[c.key].n));
+    if (on.sql) out.push(c.not ? `(${x.fill(on.sql, c)}) IS NOT TRUE` : x.fill(on.sql, c));
   }
-  const by = new Map<string, (string | number)[]>();
+  const by = new Map<string, { sql: string; not?: true; vs: (string | number)[] }>();
+  const add = (sql: string, v: ValueUse): void => { const k = `${v.not ? '-' : ''}${sql}`; const g = by.get(k) ?? { sql, not: v.not, vs: [] }; g.vs.push(v.value); by.set(k, g); };
   for (const v of p.values) {
     const on = VALUES.find((w) => w.dim === v.dim && w.value === v.value && w.on[table])?.on[table];
     if (!on) {
       // 지표로 찾은 결과는 보이는 열로 고른다
       const col = x.base.dims[v.dim];
-      if (!col) throw new PlanError(`${noun} 자료에서는 '${v.say}'만 골라 볼 수 없습니다.`);
+      // 이 자료의 나라는 법인이 있는 나라다. 법인이 없는 나라를 말했으면 거래 상대의 나라를 물은 것일 수 있다
+      if (!col || (v.dim === 'country' && !col.label)) throw new PlanError(`${noun} 자료에서는 '${v.say}'만 골라 볼 수 없습니다. 그 말을 빼거나 다른 자료로 물어봐 주세요.`);
       x.need(col.joins);
-      by.set(col.sql, [...(by.get(col.sql) ?? []), v.value]);
+      add(col.sql, v);
       continue;
     }
     x.need(on.joins);
-    by.set(on.sql, [...(by.get(on.sql) ?? []), v.value]);
+    add(on.sql, v);
   }
-  for (const [sql, vs] of by) out.push(vs.length === 1 ? `${sql} = ${lit(vs[0])}` : `${sql} IN (${vs.map(lit).join(', ')})`);
+  for (const g of by.values()) out.push(pick(g.sql, g.vs, g.not));
   return out;
 }
 
@@ -184,8 +237,10 @@ const canCount = (m: Measure, b: Base): boolean => m.sql.startsWith('SUM(') && m
 /** 비중이 전체 가운데 이 조건의 몫을 묻는 것인지, 묶음마다의 몫을 묻는 것인지 */
 export const shareOfCond = (p: Plan): boolean => p.share === true && (p.conds.length > 0 || p.values.length > 0) && (!p.dims.length || p.dims.every((d) => isTime(d) || d === 'entity' || d === 'country' || d === 'dept'));
 
-export function compile(p: Plan, env: CompileEnv): Compiled {
-  const codes = env.codes.filter((c) => !p.entities.length || p.entities.includes(c));
+export function compile(asked: Plan, env: CompileEnv): Compiled {
+  const p = seen(asked);
+  const codes = env.codes.filter((c) => (!p.entities.length || p.entities.includes(c)) && !p.without?.includes(c));
+  if (!codes.length && p.without?.length) throw new PlanError('말씀하신 법인을 빼면 볼 수 있는 법인이 남지 않습니다. 다른 법인이나 기준을 말씀해 주세요.');
   const wide = codes.length > 1;
   const ms = measuresOf(p);
   const hints: Compiled['hints'] = {};
@@ -208,14 +263,16 @@ export function compile(p: Plan, env: CompileEnv): Compiled {
     // 통화를 가려 물었으면 그 통화로 얼마였는지도 보여 준다
     const cur = p.values.some((v) => v.dim === 'currency') || p.conds.some((c) => c.key === 'foreign') ? CURRENCY.find(([t]) => t === base.table)?.[1] : undefined;
     if (cur && base.table !== 'fx_exposures') cols.splice(Math.max(2, cols.length - 1), 0, `${cur}.currency`, `${cur}.amount`);
+    // 퇴직자는 퇴사한 순서로, 찾은 날로 고른 알림은 찾은 날과 함께 보인다
+    if (base.date && !cols.some((c) => c.split(' AS ')[0] === base.date)) cols.unshift(base.date);
     const due = p.conds.some((c) => c.key.startsWith('overdue')) || m?.key === 'overdue_ar' || m?.key === 'late_inspection';
-    const dueCol = { ap_invoices: 'i.due_date', ar_invoices: 'r.due_date', safety_inspections: 'sp.planned_date', risk_alerts: 'a.due_date', contracts: 'ct.end_date' }[base.table];
+    const dueCol = { ap_invoices: 'i.due_date', ar_invoices: 'r.due_date', safety_inspections: 'sp.planned_date', risk_alerts: 'a.due_date', contracts: 'ct.end_date', purchase_orders: 'o.delivery_due' }[base.table];
     if (due && dueCol) extra(`CAST(julianday(${lit(env.today)}) - julianday(${dueCol}) AS INTEGER)`, '지난 날수', 'days');
     const limit = Math.min(p.top ?? LIST_LIMIT, 1000);
     const money = m?.row ?? base.amount;
     const date = base.date ? `${base.date} DESC` : null;
     const age = AGE[base.table] ?? base.date;
-    const order = p.sort === 'oldest' && age ? age : p.sort === 'recent' || !money ? (base.order && p.sort !== 'recent' ? base.order : date) : p.sort === 'desc' ? `${money} DESC` : p.sort === 'asc' ? `${money}` : base.order ?? date;
+    const order = p.sort === 'oldest' && age ? age : p.sort === 'recent' || !money ? (base.order && p.sort !== 'recent' && !m?.date ? base.order : date) : p.sort === 'desc' ? `${money} DESC` : p.sort === 'asc' ? `${money}` : base.order ?? date;
     const sql = head(`SELECT ${cols.join(', ')}\n${x.from()}${x.cond()}\nORDER BY ${order ?? cols[0].split(' AS ')[0]}\nLIMIT ${limit}`);
     const t = new Query(base, env);
     filters(p, t, m, p.period, { list: true });
@@ -226,12 +283,13 @@ export function compile(p: Plan, env: CompileEnv): Compiled {
   }
 
   // ───── 합계 ─────
-  const dims: Compiled['dims'] = p.dims.map((key) => ({ key, name: DIMS[key].label }));
+  const dims: Compiled['dims'] = p.dims.map((key) => ({ key, name: dimLabel(baseOf(p, ms[0]), key) }));
   const cols: MeasureCol[] = [];
   const main = ms[0];
   const ofCond = shareOfCond(p) && additive(main);
-  const local = wide && p.dims.some((d) => DIMS[d].local) && !p.dims.includes('entity');
-  const sameWhere = ms.every((m) => m.base === main.base && m.where === main.where && m.date === main.date && !m.once) && !p.compare;
+  // 계정 아이디는 법인끼리 겹칠 수 있다. 계정과목은 온 그룹이 함께 쓴다
+  const local = wide && p.dims.some((d) => DIMS[d].local || (d === 'account' && baseOf(p, main).dims.account?.key?.includes('entity_code'))) && !p.dims.includes('entity');
+  const sameWhere = ms.every((m) => m.base === main.base && m.where === main.where && m.date === main.date && !!m.now === !!main.now && !m.once) && !p.compare;
   const time = p.dims.filter(isTime);
   const others = p.dims.filter((d) => !isTime(d));
 
@@ -300,7 +358,7 @@ export function compile(p: Plan, env: CompileEnv): Compiled {
         pieces.push({ m, period: p.period, col: { name: `${tag}${a}`, key: m.key, format: m.format, role: 'main', label: `${tag}${a}` } });
         pieces.push({ m, period: before, col: { name: `${tag}${b}`, key: m.key, format: m.format, role: 'prev', label: `${tag}${b}` } });
       }
-    } else for (const m of ms) pieces.push({ m, period: p.period, col: { name: m.label, key: m.key, format: m.format, role: 'main', label: m.label } });
+    } else for (const m of ms) pieces.push({ m, period: m.now && p.assumed && !time.length ? null : p.period, col: { name: m.label, key: m.key, format: m.format, role: 'main', label: m.label } });
     const n = names.length;
     const parts = pieces.map(({ m, period }, i) => {
       const { x, keys, shown } = block(m, period);
@@ -339,7 +397,7 @@ export function compile(p: Plan, env: CompileEnv): Compiled {
   let totals: string | null = null;
   if (dims.length && !main.perEntity && main.key !== 'risk_score' && !main.once && !having.length && !(main.latest && time.length)) {
     const x = new Query(baseOf({ ...p, base: ruleId ? p.base : main.base }, main), env);
-    filters({ ...p, dims: [] }, x, main, p.period, { skipConds: ofCond });
+    filters({ ...p, dims: [] }, x, main, main.now && p.assumed && !time.length ? null : p.period, { skipConds: ofCond });
     let expr = main.sql;
     if (ofCond) { const cond = condSql(p, x).map((w) => (/ OR /.test(w) ? `(${w})` : w)).join(' AND '); expr = `100.0 * SUM(CASE WHEN ${cond} THEN ${inner(main)} ELSE 0 END) / ${main.sql}`; }
     totals = head(`SELECT COUNT(*) AS n, ${expr} AS total\n${x.from()}${x.cond()}`);

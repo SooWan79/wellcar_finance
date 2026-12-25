@@ -3,11 +3,12 @@ import type { DimKey } from './semantic.ts';
 import type { Period } from './period.ts';
 import type { Range } from './numbers.ts';
 
-export interface CondUse { key: string; n?: number }
-export interface ValueUse { dim: DimKey; value: string | number; /** 문장에 쓸 말 */ say: string }
-export interface NameUse { dim: 'vendor' | 'customer' | 'emp' | 'merchant' | 'item' | 'dept' | 'project' | 'site' | 'warehouse' | 'indicator' | 'account'; names: string[]; /** 물은 말 그대로 */ say: string }
+export interface CondUse { key: string; n?: number; /** '이상'이라고 하면 그 날수도 넣는다 */ ge?: true; /** 시작과 끝 시각. 끝은 넣지 않는다 */ h?: [number, number]; /** '심야 빼고'처럼 이 조건에 드는 것을 뺀다 */ not?: true; /** 물은 말 그대로. 이 조건을 걸 수 없다고 알릴 때 쓴다 */ say?: string }
+export interface ValueUse { dim: DimKey; value: string | number; /** 문장에 쓸 말 */ say: string; /** 이 값을 뺀 나머지를 본다 */ not?: true }
+export interface NameUse { dim: 'vendor' | 'customer' | 'emp' | 'merchant' | 'item' | 'dept' | 'project' | 'site' | 'warehouse' | 'indicator' | 'account'; names: string[]; /** 물은 말 그대로 */ say: string; /** 이 이름을 뺀 나머지를 본다 */ not?: true }
 export interface Limit extends Range { /** 무엇을 견주는지. row 건별 금액, value 측정값의 건별 값, group 묶은 값, count 묶음의 건수 */ on: 'row' | 'value' | 'group' | 'count'; kind: 'krw' | 'pct' | 'hours' | 'int' | 'num' }
 
+export type PerUnit = 'day' | 'week' | 'month' | 'quarter' | 'year';
 export interface Plan {
   kind: 'agg' | 'list';
   /** 뜻 사전의 표 이름이나 'rule:지표번호' */
@@ -20,8 +21,12 @@ export interface Plan {
   assumed?: boolean;
   /** 기간을 거래한 날이 아니라 만기나 기한으로 재는지(다음 주에 지급할 송장, 올해 끝나는 계약) */
   due?: 'next' | 'past';
+  /** 기간을 자료의 기본 날짜가 아닌 다른 날로 재는지. found 알림을 찾은 날, closed 알림을 끝낸 날, entered 전표를 입력한 날 */
+  by?: 'found' | 'closed' | 'entered';
   /** 비워 두면 볼 수 있는 모든 법인 */
   entities: string[];
+  /** '전자 빼고'처럼 뺄 법인 */
+  without?: string[];
   etype?: 'HQ' | 'DOMESTIC' | 'OVERSEAS' | 'KR';
   conds: CondUse[];
   values: ValueUse[];
@@ -34,6 +39,8 @@ export interface Plan {
   /** true면 조건이 있을 때 전체 가운데 그 조건의 몫을, 'each'면 묶음마다의 몫을 본다 */
   share?: boolean | 'each';
   compare?: 'prev' | 'yoy';
+  /** '월평균'처럼 기간으로 나눈 평균. 온전히 끝난 단위만 세므로 실제로 본 기간이 물은 기간보다 짧을 수 있다 */
+  per?: { unit: PerUnit; n: number; period: Period };
   rule?: { id: string; params: Record<string, number> };
   /** 값보다 먼저 알려야 할 말(견줄 자료가 모자란 때처럼 그냥 읽으면 잘못 알게 되는 것) */
   lead?: string;
@@ -42,5 +49,7 @@ export interface Plan {
 }
 
 export const emptyPlan = (): Plan => ({ kind: 'agg', base: '', measures: [], dims: [], period: null, entities: [], conds: [], values: [], names: [], limits: [], notes: [] });
+/** 계산과 답에 쓸 기간. 물은 기간은 이어 묻기에 쓰려고 그대로 남겨 둔다 */
+export const seen = (p: Plan): Plan => (p.per ? { ...p, period: p.per.period } : p);
 export const TIME: DimKey[] = ['year', 'quarter', 'month', 'week', 'day'];
 export const isTime = (d: DimKey): boolean => TIME.includes(d);

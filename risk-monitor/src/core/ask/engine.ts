@@ -8,6 +8,7 @@ import { josa } from '../format.ts';
 import { nextPlans, renderQuestion, writeAnswer } from './answer.ts';
 import type { AnswerEnv, Total } from './answer.ts';
 import { PlanError, chartFor, compile } from './compile.ts';
+import { fillTimes, monthNotes } from './complete.ts';
 import { explainSqlError } from './execute.ts';
 import { parse } from './parse.ts';
 import type { ParseEnv } from './parse.ts';
@@ -95,7 +96,8 @@ export async function answer(question: string, prev: Plan | null, env: EngineEnv
     const said = [...new Set(r.words)].slice(0, 3).map((w) => `'${w}'`).join(', ');
     // '매입액'처럼 한 낱말뿐이면 권할 질문이 되지 못한다
     const near = r.plan ? questions([r.plan], env, 1).filter((q) => q.includes(' ')) : [];
-    const options = fillUp(near, env, 3, r.plan?.base);
+    const options = fillUp(near, env, 3, r.plan?.base ?? r.near);
+    if (r.reason) return reply(r.reason, options, prev);
     if (said) return reply(`${josa(said, '이라는', '라는')} 말을 볼 수 있는 자료에서 찾지 못했습니다. 이름이라면 정확한 이름인지 확인해 주시고, 다른 말로 바꾸어 물어봐 주셔도 됩니다. 아래 질문에는 바로 답할 수 있습니다.`, options, prev);
     return reply(r.plan && prev ? '앞 질문에서 무엇을 바꾸어 볼지 알아듣지 못했습니다. 기간이나 법인, 나누어 볼 기준을 말씀해 주세요.' : '무엇을 보고 싶으신지 알아듣지 못했습니다. 매입, 지급, 매출, 카드, 전표, 재고, 알림처럼 볼 자료와 기간을 함께 적어 주세요.', options, prev);
   }
@@ -125,7 +127,7 @@ async function run(plan: Plan, question: string, env: EngineEnv, on: Progress): 
   const c = compile(plan, compileEnv(env));
   on.status('자료를 조회하고 있습니다');
   const t0 = performance.now();
-  const result = await env.query(c.sql, MAX_ROWS);
+  const { result, note } = fillTimes(plan, c, await env.query(c.sql, MAX_ROWS), env);
   const { amountAt } = c;
   const all = amountAt !== undefined && result.rows.length > 0 && result.rows.length < c.limit && !result.truncated;
   const sums = c.totals && !all ? await env.query(c.totals, 1) : null;
@@ -135,7 +137,7 @@ async function run(plan: Plan, question: string, env: EngineEnv, on: Progress): 
   on.data(data);
   const row = sums?.rows[0];
   const total: Total | null = all ? { n: result.rows.length, total: result.rows.every((r) => r[amountAt] == null) ? null : result.rows.reduce((a, r) => a + Number(r[amountAt] ?? 0), 0) } : row ? { n: Number(row[0] ?? 0), total: row[1] == null ? null : Number(row[1]) } : null;
-  const text = writeAnswer(plan, c, result, columns, total, answerEnv(env));
+  const text = writeAnswer({ ...plan, notes: [...note, ...monthNotes(plan, env), ...plan.notes] }, c, result, columns, total, answerEnv(env));
   // 찾은 것이 없으면 조건을 푼 질문을 권한다
   const none = !result.rows.length || (!plan.dims.length && result.rows[0].every((v) => !v)) || total?.n === 0;
   const from = none ? { ...plan, conds: [], limits: [], values: [], names: [], ...(plan.kind === 'list' ? { period: null } : {}) } : plan;
