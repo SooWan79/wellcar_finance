@@ -1,6 +1,6 @@
 // 흐름도를 파워포인트로: 전체 흐름(L4) 한 장과, L4마다 자세한 흐름 한 장. 상자와 연결선이 모두 고칠 수 있는 도형입니다.
 import { Slide, SLIDE, presentation } from './pptx.js';
-import { mapOf, INK } from './map.js';
+import { mapOf, INK, CHIP_AT } from './map.js';
 import { kidIds, codeOf, levelNames, shortCode } from './views.js';
 import { textWidth } from './text.js';
 
@@ -31,9 +31,10 @@ function box(slide, b, k, X, Y, say) {
   const x = X(b.x), y = Y(b.y), w = b.w * k, h = b.h * k;
   if (b.kind === 'start' || b.kind === 'end') {
     const shape = slide.shape(x, y, w, h, { name: b.kind === 'start' ? '시작' : '끝', geom: 'ellipse', fill: INK.paper, stroke: INK.ink, sw: (b.kind === 'end' ? 3 : 1.3) * k });
-    slide.shape(X(b.cx - 52), y + h + 3 * k, 104 * k, 40 * k, { name: b.name, anchor: 't', text: [say(b.name, 10.5, { color: INK.ink2 })] });
+    slide.shape(X(b.cx - 30), y + h + 3 * k, 60 * k, 18 * k, { name: `${b.name} 이름`, anchor: 't', text: [say(b.name, 10.5, { color: INK.ink2 })] });
     return { b, shape };
   }
+  if (b.kind === 'away') return { b, shape: slide.shape(x, y, w, h, { name: `이어지는 업무: ${b.name}`, geom: 'homePlate', adj: 30000, fill: INK.paper, stroke: INK.ink3, sw: 1.2 * k, pad: [8 * k, 2 * k], text: [{ ...say(b.name, 10.5, { color: INK.ink2 }), align: 'l' }] }) };
   const fix = b.status === 'fix', tail = b.chips.length ? b.below * k : 0;
   return slide.group(`${b.code} ${b.name}`, x, y, w, h + tail, (to) => {
     const name = { t: b.name, size: (b.kind === 'decision' ? 12 : 13) * k, bold: true, mark: b.status === 'draft' ? INK.hl : '', wave: fix ? INK.red : '' }, foot = b.kind === 'decision' ? '' : [b.systems.join(', '), b.effort].filter(Boolean).join(' / ');
@@ -43,14 +44,14 @@ function box(slide, b, k, X, Y, say) {
     if (b.status === 'checked') slide.shape(x + w - 26 * k, top, 20 * k, 16 * k, { name: '현업 확인', text: [say('✓', 14, { bold: true, color: INK.blue })] }, to);
     if (b.status === 'approved') slide.shape(x + w - 38 * k, top, 31 * k, 15 * k, { name: '승인', fill: INK.ink, text: [say('승인', 9.5, { bold: true, color: INK.paper })] }, to);
     if (fix) slide.shape(x + w - 66 * k, top, 60 * k, 15 * k, { name: '수정 요청', text: [say('수정 요청', 10, { bold: true, color: INK.red })] }, to);
-    if (b.issues) slide.shape(x + 9 * k, y - 8 * k, 58 * k, 15 * k, { name: '문제점', fill: INK.paper, stroke: INK.ink, sw: 1, text: [say(`문제점 ${b.issues}`, 9.5)] }, to);
-    if (tail) slide.shape(x + 14 * k, y + h + 2 * k, w - 14 * k, tail, { name: '데이터', anchor: 't', text: b.chips.map((c) => ({ align: 'l', runs: [...(DIR[c.dir] ? [{ t: `${DIR[c.dir]} `, size: 9.5 * k, color: INK.ink3 }] : []), { t: c.name, size: 11 * k, color: INK.ink2 }] })) }, to);
+    if (b.issues) slide.shape(x + 9 * k, y - 10 * k, 58 * k, 15 * k, { name: '문제점', fill: INK.paper, stroke: INK.ink, sw: 1, text: [say(`문제점 ${b.issues}`, 9.5)] }, to);
+    if (tail) slide.shape(x + CHIP_AT[b.kind] * k, y + h + 2 * k, w - CHIP_AT[b.kind] * k, tail, { name: '데이터', anchor: 't', text: b.chips.map((c) => ({ align: 'l', runs: [...(DIR[c.dir] ? [{ t: `${DIR[c.dir]} `, size: 9.5 * k, color: INK.ink3 }] : []), { t: c.name, size: 11 * k, color: INK.ink2 }] })) }, to);
     return { b, shape };
   });
 }
 
 function foot(slide, left, page) {
-  slide.shape(40, 684, 700, 18, { name: '표시 설명', text: [{ align: 'l', runs: [{ t: '초안', size: 11, mark: INK.hl }, { t: '      ✓ ', size: 11, bold: true, color: INK.blue }, { t: '현업 확인      ', size: 11, color: INK.ink2 }, { t: '승인', size: 11, bold: true }, { t: '      ', size: 11 }, { t: '수정 요청', size: 11, wave: INK.red }, { t: '      점선 테두리: AI 추정, 점선 화살표: 되돌아감', size: 11, color: INK.ink2 }] }] });
+  slide.shape(40, 684, 700, 18, { name: '표시 설명', text: [{ align: 'l', runs: [{ t: '초안', size: 11, mark: INK.hl }, { t: '      ✓ ', size: 11, bold: true, color: INK.blue }, { t: '현업 확인      ', size: 11, color: INK.ink2 }, { t: '승인', size: 11, bold: true }, { t: '      ', size: 11 }, { t: '수정 요청', size: 11, wave: INK.red }, { t: '      점선 테두리: AI 추정, 점선 화살표: 되돌아감, 뾰족한 이름표: 이어지는 업무', size: 11, color: INK.ink2 }] }] });
   slide.shape(740, 684, 500, 18, { name: '쪽 정보', text: [{ align: 'r', runs: [{ t: `${left}, ${page}쪽`, size: 11, color: INK.ink3 }] }] });
 }
 

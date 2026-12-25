@@ -122,3 +122,16 @@ test('추정한 스텝은 L5 하나로 모아 묻고, 문장의 조사가 맞는
   assert.equal(RULES.E1.ask(f), '‘제출본 접수’를 할 때 ‘메일 접수’, ‘첨부 저장’도 하시나요? 실제와 다르면 어떻게 하시는지 알려 주세요.');
   assert.equal(RULES.N1.ask({ name: '취합', missing: ['걸리는 시간'], also: [{ name: '정합성 점검' }] }), '‘취합’의 ‘정합성 점검’은 각각 걸리는 시간이 어떻게 되나요?');
 });
+
+test('끝나는 길이 없는 되돌이를 찾는다. 다른 갈래가 끝나거나 판단의 갈래가 모자란 것이면 따로 알리지 않는다', () => {
+  const draw = (names, list, kind) => {
+    const k = new Kit(), ids = k.kids(k.path('경영 > 기획 > 계획 > 단계'), names), tx = new Tx(k.g), id = (n) => ids[names.indexOf(n)];
+    for (const [a, b, label = ''] of list) tx.link('NEXT', id(a), id(b), { label });
+    if (kind) tx.set(id(kind), { kind: 'decision' });
+    return check(k.g).filter((f) => f.rule === 'F4' || f.rule === 'F2').map((f) => [f.rule, k.g.node(f.on).name]);
+  };
+  const loop = [['취합', '점검'], ['점검', '다시 요청'], ['다시 요청', '취합']];
+  assert.deepEqual(draw(['취합', '점검', '다시 요청'], loop), [['F4', '다시 요청']]);
+  assert.deepEqual(draw(['취합', '점검', '다시 요청'], loop, '다시 요청'), [['F2', '다시 요청']]);
+  assert.deepEqual(draw(['취합', '점검', '다시 요청', '마감'], [...loop, ['점검', '마감', '적합']]), []);
+});

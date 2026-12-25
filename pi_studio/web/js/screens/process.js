@@ -50,7 +50,7 @@ export function Process(app, id, q) {
         app.small ? h('select', { class: 'field', 'aria-label': '업무 고르기', value: root, onchange: (e) => app.jump(app.link('map', e.target.value)) }, optionsOf(g).map(([v, name]) => h('option', { key: v, value: v }, name)))
           : h('nav', { class: 'crumbs', 'aria-label': '위치' }, up.map((u) => [h('a', { key: u.id, href: app.link('map', u.id, { view: view === 'flow' ? '' : view }) }, u.name), h('i', { key: `${u.id}i` }, '›')]), h('b', null, Lv(top.level), ' ', top.name)),
         h('div', { class: 'canvas-bar' }, top.level >= 3 && kidIds(g, root).length ? Tabs({ label: '보기', list: VIEWS, on: view, pick: (v) => app.jump(to({ view: v === 'flow' ? '' : v })) }) : null, tools, open)),
-      canvas, view === 'flow' && levels.length && !app.small && top.level >= 3 ? Legend({ data: kept.data }) : null),
+      canvas, view === 'flow' && levels.length && !app.small && top.level >= 3 ? Legend({ map: mapOf(g, root, level, { data: kept.data }), data: kept.data }) : null),
     app.small ? q.sel && h('aside', { class: 'side-panel sheet' }, UnitPanel(app, sel, { close: () => pick('') })) : !wide && h('aside', { class: 'side-panel' }, UnitPanel(app, shown, { close: shut })),
     app.small && !q.sel && h('div', { class: 'phone-def' }, Btn({ onclick: () => pick(root) }, `‘${top.name}’ 정의 보기`)));
 }

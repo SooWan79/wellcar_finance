@@ -19,10 +19,10 @@ const preset = (name, adj = '') => `<a:prstGeom prst="${name}"><a:avLst>${adj}</
 export class Slide {
   constructor(title, note = '') { this.title = title; this.note = note; this.parts = []; this.last = 9; }
   id() { return ++this.last; }
-  // s: { geom: rect|ellipse|diamond, fill, stroke, sw, dash, text, anchor, pad, name }
+  // s: { geom: rect|ellipse|diamond|homePlate, adj, fill, stroke, sw, dash, text, anchor, pad, name }
   shape(x, y, w, h, s = {}, to = this.parts) {
     const id = this.id();
-    to.push(`<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="${xml(s.name || '도형')}"/><p:cNvSpPr${!s.fill && !s.stroke ? ' txBox="1"' : ''}/><p:nvPr/></p:nvSpPr><p:spPr>${xfrm(x, y, w, h)}${s.geom === 'diamond' ? DIAMOND : preset(s.geom || 'rect')}${s.fill ? solid(s.fill) : '<a:noFill/>'}${line(s)}</p:spPr>${body(s)}</p:sp>`);
+    to.push(`<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="${xml(s.name || '도형')}"/><p:cNvSpPr${!s.fill && !s.stroke ? ' txBox="1"' : ''}/><p:nvPr/></p:nvSpPr><p:spPr>${xfrm(x, y, w, h)}${s.geom === 'diamond' ? DIAMOND : preset(s.geom || 'rect', s.adj ? `<a:gd name="adj" fmla="val ${s.adj}"/>` : '')}${s.fill ? solid(s.fill) : '<a:noFill/>'}${line(s)}</p:spPr>${body(s)}</p:sp>`);
     return id;
   }
   // 함께 움직이는 묶음. draw(담을 곳)이 그 안을 그립니다.

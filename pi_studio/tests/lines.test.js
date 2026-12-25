@@ -6,6 +6,7 @@ import { parseOutline } from '../core/outline.js';
 import { kidsOf, shortCode, evidenceOf, orgOf, findByName, ioOf, levelCounts, commentsOf } from '../core/views.js';
 import { flowOf, siblingLinks } from '../core/flow.js';
 import { Tx } from '../core/graph.js';
+import { mapOf } from '../core/map.js';
 
 const start = () => {
   const k = new Kit(), l3 = k.path('경영관리 > 경영기획 > 사업계획');
@@ -178,4 +179,32 @@ test('되돌아가는 것으로 끝난 업무는 다음 업무로 억지로 잇�
 회의 상정`).lines, { root: l3, answers });
   const f = flowOf(g, l3, 4), name = (x) => g.node(x).name;
   assert.deepEqual(f.edges.map((e) => `${name(e.from)}>${name(e.to)}`).sort(), ['목표에 맞는지 판단>조정', '목표에 맞는지 판단>회의 상정', '손익 계산>목표에 맞는지 판단', '조정>손익 계산'].sort());
+});
+
+test('다른 갈래로 이미 지나온 업무에 다시 들어가면 되돌아가는 것으로 본다', () => {
+  // 3.2에서 미달이면 3.3(조정) → 3.1로 되돌아가고, 4.2에서 보완이 나와도 3.3으로 되돌아간다
+  const k = new Kit(), top = k.path('경영 > 기획 > 계획'), [a, b] = k.kids(top, ['손익', '확정']);
+  const [a1, a2, a3] = k.kids(a, ['추정', '맞는지', '조정']), [b1, b2, b3] = k.kids(b, ['보고서', '보완할지', '승인']);
+  k.next(a1, a2); k.next(a2, a3, '미달'); k.next(a3, a1); k.next(a2, b1, '달성'); k.next(b1, b2); k.next(b2, a3, '보완'); k.next(b2, b3, '없음');
+  const f = flowOf(k.g, top, 5);
+  assert.deepEqual(f.edges.filter((e) => e.back).map((e) => `${e.from}>${e.to}`).sort(), [`${a3}>${a1}`, `${b2}>${a3}`].sort());
+  assert.deepEqual(f.ends, [b3], '되돌아가기만 하는 조정은 끝이 아니다');
+  assert.equal(mapOf(k.g, top, 5).phases.length, 2, '단계가 섞이지 않아 위쪽 띠를 그릴 수 있다');
+});
+
+test('적힌 차례와 실제 순서가 다르면 실제 순서를 따른다', () => {
+  const draw = (names, list) => { const k = new Kit(), top = k.path('경영 > 기획 > 계획 > 단계'), ids = k.kids(top, names), tx = new Tx(k.g); for (const [a, b, label = ''] of list) tx.link('NEXT', ids[names.indexOf(a)], ids[names.indexOf(b)], { label }); return flowOf(k.g, top, 5).edges.filter((e) => e.back).map((e) => e.label); };
+  assert.deepEqual(draw(['처음', '나중', '중간'], [['처음', '중간'], ['중간', '나중'], ['나중', '중간', '다시']]), ['다시']);
+  assert.deepEqual(draw(['가', '나', '다', '라'], [['가', '나'], ['가', '다'], ['다', '라'], ['라', '나']]), [], '돌지 않고 모이기만 하면 되돌아가는 것이 아니다');
+});
+
+test('업무의 일부만 그려도 전체와 같은 흐름이고, 잘린 선은 이어지는 업무 이름표로 보인다', () => {
+  const k = new Kit(), top = k.path('경영 > 기획 > 계획'), [a, b] = k.kids(top, ['손익', '확정']), other = k.path('경영 > 기획 > 예산 편성');
+  const [a1, a2, a3] = k.kids(a, ['추정', '맞는지', '조정']), [b1, b2, b3] = k.kids(b, ['보고서', '보완할지', '승인']);
+  k.next(a1, a2); k.next(a2, a3, '미달'); k.next(a3, a1); k.next(a2, b1, '달성'); k.next(b1, b2); k.next(b2, a3, '보완'); k.next(b2, b3, '없음'); k.next(b3, other, '예산으로');
+  const tell = (root, level = 5) => { const m = mapOf(k.g, root, level), name = new Map(m.boxes.map((x) => [x.id, x.kind === 'away' ? `[${x.name}]` : x.name])); return m.lines.filter((l) => !m.boxes.every((x) => x.kind !== 'away' && x.kind !== 'start' && x.kind !== 'end') && [l.from, l.to].some((id) => ['away', 'start', 'end'].includes(m.boxes.find((x) => x.id === id).kind))).map((l) => `${name.get(l.from)} ${l.back ? '-->' : '->'} ${name.get(l.to)}${l.label ? ` (${l.label})` : ''}`).sort(); };
+  assert.deepEqual(tell(a), ['[2.2 보완할지] --> 조정 (보완)', '맞는지 -> [2 확정] (달성)', '시작 -> 추정'].sort());
+  assert.deepEqual(tell(b), ['[1.2 맞는지] -> 보고서 (달성)', '보완할지 --> [1.3 조정] (보완)', '승인 -> [예산 편성] (예산으로)'].sort(), '묶음의 가운데에서 오면 어느 업무인지까지 적는다');
+  assert.deepEqual(tell(top), ['시작 -> 추정', '승인 -> [예산 편성] (예산으로)'].sort(), '업무 전체에는 다른 업무로 가는 것만 남는다');
+  assert.equal(mapOf(k.g, a, 5).boxes.find((x) => x.name === '2 확정').unit, b, '이름표를 누르면 그 업무로 간다');
 });

@@ -1,6 +1,7 @@
 // 브라우저 점검에 쓰는 도구. Playwright는 전역에 설치된 것을 씁니다(NODE_PATH=$(npm root -g)).
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
+import { inflateRawSync } from 'node:zlib';
 import path from 'node:path';
 
 const { chromium } = createRequire(import.meta.url)('playwright');
@@ -46,5 +47,15 @@ export async function open({ shots = process.env.SHOT_DIR } = {}) {
   return { person, step, finish, errors };
 }
 
+// 엑셀·PPT 파일(ZIP)을 목차부터 읽습니다: 이름 → 내용
+export function unzip(buf) {
+  const out = new Map();
+  for (let i = 0, at = buf.readUInt32LE(buf.length - 6); i < buf.readUInt16LE(buf.length - 12); i++) {
+    const n = buf.readUInt16LE(at + 28), from = buf.readUInt32LE(at + 42), body = from + 30 + buf.readUInt16LE(from + 26) + buf.readUInt16LE(from + 28), raw = buf.subarray(body, body + buf.readUInt32LE(at + 20));
+    out.set(buf.toString('utf8', at + 46, at + 46 + n), buf.readUInt16LE(at + 10) ? inflateRawSync(raw) : raw);
+    at += 46 + n + buf.readUInt16LE(at + 30) + buf.readUInt16LE(at + 32);
+  }
+  return out;
+}
 export function must(ok, what) { if (!ok) throw new Error(what); }
 export function same(a, b, what) { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${what}: ${JSON.stringify(a)} ≠ ${JSON.stringify(b)}`); }

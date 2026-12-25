@@ -7,7 +7,7 @@ import { columnsOf } from './flow.js';
 import { textWidth } from './text.js';
 
 export const SIZE = {
-  boxW: 178, boxH: 74, diamondW: 178, diamondH: 100, marker: 24,
+  boxW: 178, boxH: 74, diamondW: 178, diamondH: 100, marker: 24, awayW: 124, awayH: 40,
   lane: 108,       // 부서 이름 칸
   gap: 36,         // 칸 사이 최소 간격
   row: 16,         // 줄 사이 최소 간격
@@ -17,8 +17,8 @@ export const SIZE = {
 
 const POSITIVE = /^(적합|정상|통과|승인|예|네|y|yes|ok|완료|확정|해당|이상 ?없음|충족)$/i;
 
-// cells: [{ id, lane, kind: 'work'|'decision'|'start'|'end', below, room, phase }]
-// below: 상자 아래에 붙일 데이터 표시의 높이, room: 상자보다 넓게 잡아 둘 폭(시작·끝 표시 아래의 이름)
+// cells: [{ id, lane, kind: 'work'|'decision'|'start'|'end'|'away', below, phase }]
+// below: 상자 아래에 붙일 데이터 표시의 높이
 // phase: 큰 단계의 차례 번호. 적어 두면 단계끼리 칸이 겹치지 않게 벌립니다.
 // edges: [{ from, to, label, back }]
 // lanes: 부서 순서(없으면 나온 차례대로)
@@ -130,9 +130,9 @@ export function layout({ cells, edges, lanes }, size = SIZE) {
   const vLanes = V.map(assignTracks), hLanes = H.map(assignTracks);
 
   // 6) 실제 좌표
-  const wide = (c) => (c.kind === 'decision' ? S.diamondW : c.kind === 'work' ? S.boxW : S.marker);
-  const tall = (c) => (c.kind === 'decision' ? S.diamondH : c.kind === 'work' ? S.boxH : S.marker);
-  const colW = Array.from({ length: cols }, (_, x) => Math.max(S.marker, ...all.filter((c) => c.col === x).map((c) => Math.max(wide(c), c.room || 0))));
+  const wide = (c) => ({ decision: S.diamondW, work: S.boxW, away: S.awayW }[c.kind] || S.marker);
+  const tall = (c) => ({ decision: S.diamondH, work: S.boxH, away: S.awayH }[c.kind] || S.marker);
+  const colW = Array.from({ length: cols }, (_, x) => Math.max(S.marker, ...all.filter((c) => c.col === x).map(wide)));
   const vW = vLanes.map((n, x) => {
     const roomy = x > 0 && x < cols ? S.gap : 0;
     const label = Math.max(0, ...routes.filter((r) => r.out === 'R' && r.e.label && r.a.col + 1 === x).map((r) => textWidth(r.e.label) + 16 + (r.straight ? 0 : n * S.track)));
@@ -169,10 +169,20 @@ export function layout({ cells, edges, lanes }, size = SIZE) {
   // 판단은 꼭짓점으로 나가고 비스듬한 변으로 들어옵니다.
   const anchor = (c, side, leaving) => {
     const edge = side === 'T' ? c.y : c.y + c.h;
-    if (c.kind === 'decision') { const dx = leaving ? 0 : 24, dy = (c.h / 2) * (dx / (c.w / 2)); return [c.cx + dx, side === 'T' ? edge + dy : edge - dy]; }
+    if (c.kind === 'decision') { // 아래에 데이터 표시가 있으면 그 왼쪽으로 드나듭니다
+      const dx = side === 'B' && c.below ? (leaving ? -44 : -60) : leaving ? 0 : 24, dy = (c.h / 2) * (Math.abs(dx) / (c.w / 2));
+      return [c.cx + dx, side === 'T' ? edge + dy : edge - dy];
+    }
     if (c.kind !== 'work') return [c.cx, edge];
     if (side === 'B' && c.below) return [c.x + (leaving ? 7 : 16), edge];
     return [c.cx + (leaving ? -18 : 18), edge];
+  };
+  // 나가는 선과 들어오는 선이 한 통로에서 서로 물려 같은 높이에 포개질 때는, 들어오는 끝을 조금 내려 붙입니다.
+  const lower = (r) => {
+    const s = r.segs.at(-1), b = r.b;
+    if (r.in !== 'L' || !s || !V[s.no].some((o) => o.track > s.track && o.r.a !== r.a && o.r.b !== b && o.pins.some((p) => p.side === 0 && p.at === b.yo))) return [b.x, b.cy];
+    const half = b.h / 2, dy = Math.min(9, half * 0.6);
+    return [b.kind === 'work' || b.kind === 'away' ? b.x : b.kind === 'decision' ? b.x + (dy / half) * (b.w / 2) : b.cx - Math.sqrt(half ** 2 - dy ** 2), b.cy + dy];
   };
   const lines = routes.map((r) => {
     const pts = [];
@@ -182,7 +192,7 @@ export function layout({ cells, edges, lanes }, size = SIZE) {
       const [px, py] = pts.at(-1);
       if (seg.type === 'V') { const vx = vPos(seg); pts.push([vx, py]); } else { const hy = hPos(seg); pts.push([px, hy]); }
     }
-    const end = r.in === 'L' ? [b.x, b.cy] : anchor(b, r.in, false);
+    const end = r.in === 'L' ? lower(r) : anchor(b, r.in, false);
     const [px, py] = pts.at(-1);
     if (!r.straight) pts.push(r.in === 'L' ? [px, end[1]] : [end[0], py]);
     pts.push(end);
@@ -243,7 +253,7 @@ function assignTracks(segs) {
 // 나가는 쪽에 가까울수록 좋게 봅니다(갈래는 나가는 곳에서 읽히므로).
 function placeLabels(lines, boxes, { left, width, height }) {
   const hit = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h, put = [];
-  const solid = boxes.flatMap((b) => [{ x: b.x, y: b.y, w: b.w, h: b.h + (b.below || 0) }, ...(b.kind === 'work' ? [{ x: b.x, y: b.y - 9, w: 70, h: 9 }] : [])]); // 상자 왼쪽 위에는 문제점 표시가 걸칩니다
+  const solid = boxes.flatMap((b) => [{ x: b.x, y: b.y, w: b.w, h: b.h + (b.below || 0) }, ...(b.kind === 'work' ? [{ x: b.x, y: b.y - 11, w: 70, h: 11 }] : [])]); // 상자 왼쪽 위에는 문제점 표시가 걸칩니다
   const wires = lines.flatMap((l) => l.points.slice(1).map((q, i) => { const p = l.points[i]; return { x: Math.min(p[0], q[0]) - 0.5, y: Math.min(p[1], q[1]) - 0.5, w: Math.abs(p[0] - q[0]) + 1, h: Math.abs(p[1] - q[1]) + 1 }; }));
   for (const l of lines) {
     if (!l.label) continue;

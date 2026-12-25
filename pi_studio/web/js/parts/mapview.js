@@ -1,7 +1,7 @@
 // 흐름도와 연결도를 화면에 그리고 움직이는 부분: 확대, 끌어서 옮기기, 고르기, 휴대폰의 차례 목록
 import { h, cx } from '../lib/dom.js';
 import { Btn, Code, Dir, Mark, icon } from './bits.js';
-import { boxShapes, lineShapes, labelShapes } from '../../core/map.js';
+import { boxShapes, lineShapes, labelShapes, plate } from '../../core/map.js';
 import { contextShapes, contextLine, contextHeads } from '../../core/context.js';
 import { wrap } from '../../core/text.js';
 
@@ -24,7 +24,7 @@ function body(map) {
     map.lanes.map((l, i) => h('rect', { x: 0, y: l.y, width: map.width, height: l.h, class: i % 2 ? 'f-lane' : 'f-paper' })),
     [...map.lanes.slice(1).map((l) => l.y), map.height].map((y) => h('path', { d: `M0 ${r1(y)}H${map.width}`, class: 's-rule f-none' })),
     map.lines.flatMap(lineShapes).map(Shape), map.lines.flatMap(labelShapes).map(Shape),
-    map.boxes.map((b) => h('g', b.kind === 'start' || b.kind === 'end' ? { key: b.id } : { key: b.id, class: 'box', 'data-id': b.id, role: 'button', 'aria-label': `${b.code} ${b.name}` }, boxShapes(b).map(Shape)))));
+    map.boxes.map((b) => h('g', b.kind === 'start' || b.kind === 'end' ? { key: b.id } : { key: b.id, class: cx('box', b.kind), 'data-id': b.unit || b.id, role: 'button', 'aria-label': b.unit ? `이어지는 업무 ${b.name}` : `${b.code} ${b.name}` }, boxShapes(b).map(Shape)))));
   return drawn.get(map);
 }
 
@@ -95,22 +95,27 @@ export function MapView(app, { map, sel, pick, enter, pickData }) {
 }
 
 // 흐름도에 쓰는 표시 설명
-export const Legend = ({ data }) => h('div', { class: 'legend' }, h('span', null, h('span', { class: 'name draft' }, '초안')), h('span', null, Mark({ status: 'checked', text: true })), h('span', null, Mark({ status: 'approved' })), h('span', null, h('span', { class: 'name fix' }, '수정 요청')), h('span', null, h('i', { class: 'dash' }), 'AI 추정'), data && [h('span', { key: 'i' }, Dir('in'), 'Input'), h('span', { key: 's' }, Dir('share'), '공유'), h('span', { key: 'o' }, Dir('out'), 'Output')]);
+const key = (shape) => h('svg', { width: 24, height: 12, viewBox: '0 0 24 12', 'aria-hidden': 'true' }, Shape(shape));
+export const Legend = ({ map, data }) => h('div', { class: 'legend' }, h('span', null, h('span', { class: 'name draft' }, '초안')), h('span', null, Mark({ status: 'checked', text: true })), h('span', null, Mark({ status: 'approved' })), h('span', null, h('span', { class: 'name fix' }, '수정 요청')), h('span', null, h('i', { class: 'dash' }), 'AI 추정'),
+  map?.lines.some((l) => l.back) && h('span', { key: 'b' }, key({ k: 'path', d: 'M0 6h24', stroke: 'ink', sw: 1.3, dash: '5 4' }), '되돌아감'), map?.boxes.some((b) => b.kind === 'away') && h('span', { key: 'a' }, key(plate(1, 0.6, 22, 10.8)), '이어지는 업무'), data && [h('span', { key: 'i' }, Dir('in'), 'Input'), h('span', { key: 's' }, Dir('share'), '공유'), h('span', { key: 'o' }, Dir('out'), 'Output')]);
 
 // 휴대폰: 같은 흐름을 위에서 아래로 읽는 목록
 export function StepList(app, { map, sel, pick, g }) {
-  const lane = new Map(map.lanes.map((l) => [l.id, l.name])), steps = map.boxes.filter((b) => b.kind === 'work' || b.kind === 'decision').sort((a, b) => a.col - b.col || a.cy - b.cy), at = new Map(steps.map((b, i) => [b.id, i]));
+  const lane = new Map(map.lanes.map((l) => [l.id, l.name])), steps = map.boxes.filter((b) => b.kind === 'work' || b.kind === 'decision').sort((a, b) => a.col - b.col || a.cy - b.cy), at = new Map(steps.map((b, i) => [b.id, i])), tags = new Map(map.boxes.filter((b) => b.kind === 'away').map((b) => [b.id, b]));
   let phase = '';
   return h('ol', { class: 'steps-list' }, steps.map((b, i) => {
     const p = map.phases.find((x) => b.cx >= x.x && b.cx < x.x + x.w), head = p && p.id !== phase ? p : null;
     if (p) phase = p.id;
-    const outs = map.lines.filter((l) => l.from === b.id && at.has(l.to)), tell = outs.filter((l) => l.label || l.back || at.get(l.to) !== i + 1);
+    // 바로 다음 줄로 이어지지 않는 것만 글로 적습니다.
+    const name = (id) => (tags.has(id) ? tags.get(id).name : `${steps[at.get(id)].code} ${steps[at.get(id)].name}`), outs = map.lines.filter((l) => l.from === b.id && (tags.has(l.to) || (at.has(l.to) && (l.label || l.back || at.get(l.to) !== i + 1))));
+    const came = map.lines.filter((l) => l.to === b.id && tags.has(l.from)).map((l) => [l.from, `${l.back ? '되돌아온 곳' : '앞 업무'}: ${name(l.from)}${l.label ? ` (${l.label})` : ''}`]), goes = outs.map((l) => [l.to, `${l.label || (l.back ? '' : '다음 업무')}${l.label || !l.back ? ': ' : ''}${l.back ? '되돌아감, ' : ''}${name(l.to)}`]);
+    const lines = (list) => (list.length ? h('ul', { class: 'outs' }, list.map(([k, t]) => h('li', { key: k }, t))) : null);
     return [head && h('li', { key: `h${head.id}`, class: 'phase-head' }, `${head.code} ${head.name}`),
-      h('li', { key: b.id, class: cx('step', b.kind === 'decision' && 'decision', b.status, b.id === sel && 'on') }, h('button', { type: 'button', onclick: () => pick(b.id) },
+      h('li', { key: b.id, class: cx('step', b.kind === 'decision' && 'decision', b.status, b.id === sel && 'on') }, lines(came), h('button', { type: 'button', onclick: () => pick(b.id) },
         h('span', { class: 'step-top' }, Code(g, b.id), b.kind === 'decision' && h('span', { class: 'tag' }, '판단'), h('span', { class: cx(!lane.get(b.lane) && 'bad') }, lane.get(b.lane) || '담당 미정'), h('span', { class: 'fill' }), Mark({ status: b.status })),
         h('b', { class: cx('name', b.status, b.inferred && 'guess') }, b.name), (b.systems.length || b.effort) && h('small', null, [b.systems.join(', '), b.effort].filter(Boolean).join(', ')),
         b.chips.length ? h('span', { class: 'chips' }, b.chips.map((c, k) => h('span', { key: k }, c.dir !== 'more' && Dir(c.dir), c.name))) : null),
-      tell.length ? h('ul', { class: 'outs' }, tell.map((l) => h('li', { key: l.to }, l.label ? `${l.label}: ` : '', l.back ? '되돌아감, ' : '', steps[at.get(l.to)].code, ' ', steps[at.get(l.to)].name))) : null)];
+      lines(goes))];
   }));
 }
 

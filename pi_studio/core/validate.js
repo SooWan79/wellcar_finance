@@ -99,7 +99,8 @@ function scan(g) {
   // 되돌이에서 빠져나올 수 있는지: 업무마다 L5로 펼쳐 봅니다
   for (const p of units.filter((u) => u.level === 3 && started.has(u.id))) {
     const flow = flowOf(g, p.id, 5);
-    if (flow.cells.length > 1 && !flow.ends.length && flow.cells.length) add('F4', flow.edges.find((e) => e.back)?.from || flow.cells[0], '되돌아가기만 하고 끝나는 길이 없습니다.');
+    const stuck = flow.endless && flow.ends.find((c) => g.node(c).kind === 'work' || g.outs(c, 'NEXT').length > 1); // 갈래가 모자란 판단은 F2가 알립니다
+    if (stuck) add('F4', stuck, '되돌아가기만 하고 끝나는 길이 없습니다.');
   }
 
   // 데이터

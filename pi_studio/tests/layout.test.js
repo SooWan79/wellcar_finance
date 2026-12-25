@@ -19,6 +19,9 @@ function randomFlow(seed) {
 
 const segments = (line) => line.points.slice(1).map((p, i) => ({ x1: Math.min(p[0], line.points[i][0]), x2: Math.max(p[0], line.points[i][0]), y1: Math.min(p[1], line.points[i][1]), y2: Math.max(p[1], line.points[i][1]) }));
 
+// 선이 마름모 안쪽으로 들어간 깊이(0이면 변에 닿기만 함)
+const deep = (b, s) => { let most = 0; for (let k = 0; k <= 40; k++) most = Math.max(most, 1 - Math.abs(s.x1 + ((s.x2 - s.x1) * k) / 40 - b.cx) / (b.w / 2) - Math.abs(s.y1 + ((s.y2 - s.y1) * k) / 40 - b.cy) / (b.h / 2)); return most; };
+
 function problems(flow, out) {
   const bad = [], box = new Map(out.boxes.map((b) => [b.id, b]));
   for (const b of out.boxes) {
@@ -29,8 +32,8 @@ function problems(flow, out) {
   for (const line of out.lines) {
     for (const s of segments(line)) {
       if (s.x1 !== s.x2 && s.y1 !== s.y2) bad.push(`${line.from}>${line.to} 비스듬한 선`);
-      for (const b of out.boxes) { // 상자 안쪽을 지나면 안 된다. 판단(마름모)의 비스듬한 변에 닿는 자기 선은 빼고 본다
-        if (b.kind === 'decision' && (b.id === line.from || b.id === line.to) && s.x1 === s.x2 && Math.abs(s.x1 - b.cx) <= 24) continue;
+      for (const b of out.boxes) { // 상자 안쪽을 지나면 안 된다. 판단(마름모)으로 드나드는 선은 비스듬한 변에 닿기만 해야 한다
+        if (b.kind === 'decision' && (b.id === line.from || b.id === line.to)) { if (deep(b, s) > 0.02) bad.push(`${line.from}>${line.to}가 마름모 ${b.id}를 지남`); continue; }
         if (s.x1 < b.x + b.w - 0.5 && s.x2 > b.x + 0.5 && s.y1 < b.y + b.h - 0.5 && s.y2 > b.y + 0.5) bad.push(`${line.from}>${line.to}가 ${b.id}를 지남`);
       }
       if (s.x1 < 0 || s.x2 > out.width || s.y1 < 0 || s.y2 > out.height) bad.push(`${line.from}>${line.to}가 그림 밖`);
@@ -65,10 +68,10 @@ test('무작위 흐름 600개: 상자 겹침, 상자를 지나는 선, 비스듬
   assert.deepEqual(fails.slice(0, 5), []);
 });
 
-test('무작위 흐름에서 서로 다른 선이 포개지는 일이 거의 없다', () => {
-  let worst = 0, dirty = 0;
-  for (let seed = 1; seed <= 600; seed++) { const o = overlap(layout(randomFlow(seed))); if (o > 1) dirty++; worst = Math.max(worst, o); }
-  assert.ok(dirty <= 12, `포개진 그림 ${dirty}개, 가장 긴 것 ${worst}px`);
+test('무작위 흐름에서 서로 다른 선이 포개지지 않는다', () => {
+  const dirty = [];
+  for (let seed = 1; seed <= 600; seed++) { const o = overlap(layout(randomFlow(seed))); if (o > 1) dirty.push(`${seed}: ${Math.round(o)}px`); }
+  assert.deepEqual(dirty, []);
 });
 
 test('한 줄로 이어지는 업무는 곧은 화살표로 그린다', () => {

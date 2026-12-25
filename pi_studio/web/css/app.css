@@ -153,8 +153,12 @@ textarea.field { display: block; line-height: 1.6; resize: vertical; }
 .page.narrow { max-width: 460px; }
 .page.wide-page { max-width: 1480px; }
 .page section { margin-top: 34px; }
+.preview { border: 1px solid var(--line); background: #ffffff; overflow: auto; max-height: 460px; }
+.preview img { display: block; width: 100%; height: auto; min-width: 640px; }
+.files .acts { margin-top: 14px; }
 .page > .tablebox { margin-top: 16px; }
 .page .empty { padding-inline: 0; }
+.page section > h2 + .lead { margin-top: 4px; }
 .page section > h2 + *, .page section > .page-head + * { margin-top: 12px; }
 .page-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 12px 24px; }
 .plain:is(main) { padding: 48px 24px; max-width: 640px; margin: 0 auto; }

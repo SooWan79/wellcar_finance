@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createApp } from '../server/app.js';
 import { fakeAi } from './fake_ai.js';
-import { open, must, same, PHONE } from './ui_kit.js';
+import { open, must, same, unzip, PHONE } from './ui_kit.js';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pi-ui-'));
 const app = await createApp({ dataDir: dir, ai: fakeAi(), log: (m) => console.log('  서버:', m) });
@@ -290,13 +290,26 @@ try {
     await lead.shot('13-cypher');
   });
 
-  await step('산출물: 흐름도 그림과 프로젝트 파일을 받는다', async () => {
+  await step('산출물: 엑셀, PPT, 그림, Cypher, 프로젝트 파일을 받는다', async () => {
     await lead.menu('산출물');
+    await p.locator('.preview img').waitFor();
     await lead.shot('14-files');
+    const said = '목록을 두 번 적는 게 번거롭습니다', book = async () => { const f = await lead.save(() => lead.click('엑셀 받기')); must(/As-Is 정의서 .*\.xlsx$/.test(f.name), f.name); return unzip(f.bytes()); };
+    const plain = await book(), all = (z) => [...z].filter(([n]) => n.endsWith('.xml')).map(([, d]) => d.toString()).join('');
+    must([...plain.keys()].some((n) => n.startsWith('xl/media/')), '흐름도 그림이 들어 있다');
+    must(all(plain).includes('업체 선정') && !all(plain).includes(said), '업무는 들어가고 인터뷰 원문은 빠진다');
+    await p.getByLabel('흐름도 그림 넣기').uncheck();
+    await p.getByLabel('인터뷰 원문과 검토 의견 넣기').check();
+    const full = await book();
+    must(![...full.keys()].some((n) => n.startsWith('xl/media/')) && all(full).includes(said), '그림을 빼고 원문을 넣는다');
+    const deck = await lead.save(() => lead.click('PPT 받기'));
+    must(/흐름도 .*\.pptx$/.test(deck.name) && [...unzip(deck.bytes()).keys()].filter((n) => /^ppt\/slides\/slide\d+\.xml$/.test(n)).length > 1, 'PPT 장 수');
     const svg = await lead.save(() => lead.click('SVG 받기'));
     must(/흐름도 L5\.svg$/.test(svg.name) && svg.text().startsWith('<svg'), `SVG ${svg.name}`);
     const png = await lead.save(() => lead.click('PNG 받기'));
     same([...png.bytes().subarray(0, 4)], [137, 80, 78, 71], 'PNG 머리글');
+    const script = await lead.save(() => lead.click('Cypher 받기'));
+    must(script.name.endsWith('.cypher') && script.text().includes('MERGE (n:Unit') && !script.text().includes(said), 'Cypher 스크립트');
     const json = await lead.save(() => lead.click('JSON 받기'));
     packed = json.text();
     same(JSON.parse(packed).format, 'pi-studio', '프로젝트 파일');
@@ -331,6 +344,15 @@ try {
       }
     }));
     await phone.shot('15-phone', { fullPage: false });
+  });
+
+  await step('업무 일부의 흐름도: 이어지는 업무 이름표를 누르면 그 업무가 열린다', async () => {
+    const id = /#\/p\/(\w+)/.exec(p.url())[1], part = await p.evaluate(async (pid) => (await (await fetch(`/api/p/${pid}`)).json()).graph.nodes.find((n) => n.name === '전사 손익 작성·조정').id, id);
+    await lead.go(`#/p/${id}/map/${part}`, '.map-svg');
+    must(await p.locator('.box.away').count() >= 3, '앞 업무, 다음 업무, 되돌아온 곳');
+    await p.getByRole('button', { name: '이어지는 업무 4 사업계획 확정·배포' }).click();
+    await p.locator('.def-head h2', { hasText: '사업계획 확정·배포' }).waitFor();
+    await lead.shot('15-part');
   });
 
   await step('계정을 만들고, 새 계정으로 들어와 비밀번호를 바꾼다', async () => {

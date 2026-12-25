@@ -1,11 +1,12 @@
 // 흐름도 한 장. 그래프에서 상자·부서 줄·화살표를 모아 배치하고, 화면·SVG·PPT가 함께 쓰는 모델을 만듭니다.
-import { flowOf, siblingLinks } from './flow.js';
+import { flowOf } from './flow.js';
 import { layout, pathOfLine } from './layout.js';
-import { orgOf, shortCode, codeOf, rollOf, systemsOf, ioOf, issuesOf, parentOf, atLevel, kidIds } from './views.js';
+import { orgOf, shortCode, codeOf, rollOf, systemsOf, ioOf, issuesOf, atLevel, kidIds } from './views.js';
 import { wrap, clip, textWidth } from './text.js';
 
 export const NO_ORG = '담당 미정';
 const CHIP = 19, CHIPS = 5;
+export const CHIP_AT = { work: 24, decision: 56 }; // 상자 왼쪽에서 데이터 표시까지. 그 왼쪽은 아래로 드나드는 선의 자리입니다.
 
 // 상자 하나가 주고받는 데이터. 함께 쓴다고 적은 데이터는 공유로만 보여 줍니다.
 export function chipsOf(g, id) {
@@ -18,7 +19,7 @@ export function chipsOf(g, id) {
   ];
 }
 
-// root를 level까지 펼친 흐름도. 업무(L3)의 일부만 그릴 때는 앞뒤 업무 이름을 시작·끝에 적습니다.
+// root를 level까지 펼친 흐름도
 export function mapOf(g, root, level, { data = false } = {}) {
   return g.memo(`map:${root}:${level}:${data}`, () => {
     const flow = flowOf(g, root, level), top = g.node(root);
@@ -32,34 +33,35 @@ export function mapOf(g, root, level, { data = false } = {}) {
         effort: u.effort, systems: systemsOf(g, id).map((s) => s.name), mode: u.mode, issues: issuesOf(g, id, true).length,
       };
     });
-    const { before, after } = neighbours(g, root, top);
-    const edges = [...flow.edges];
-    const room = (name) => Math.max(...wrap(name, 92, 10.5, 3).map((t) => textWidth(t, 10.5)));
-    if (flow.starts.length) { cells.push({ id: 'start', kind: 'start', lane: laneOf(flow.starts[0]), name: before, status: '', room: room(before) }); for (const c of flow.starts) edges.push({ from: 'start', to: c, label: '', implied: true }); }
-    if (flow.ends.length) { cells.push({ id: 'end', kind: 'end', lane: laneOf(flow.ends.at(-1)), name: after, status: '', room: room(after) }); for (const c of flow.ends) edges.push({ from: c, to: 'end', label: '', implied: true }); }
+    // 이 그림 밖의 업무와 이어진 화살표: 이어지는 업무의 이름표를 달아 줍니다. 다음 묶음의 처음으로 가면 묶음 이름을, 되돌아가거나 가운데로 들어가면 어느 업무인지까지 적습니다.
+    const edges = [...flow.edges], tags = new Map(), home = atLevel(g, root, 3)?.id, whole = home && home !== root ? flowOf(g, home, level).edges : [], back = new Set(flow.edges.filter((e) => e.back).map((e) => `${e.from}>${e.to}`)), mine = new Map(cells.map((c) => [c.id, c]));
+    const midway = (o, group) => { const [near, far] = o.dir === 'out' ? ['to', 'from'] : ['from', 'to']; return o.back || !group || whole.some((e) => !e.back && e[near] === o.unit && atLevel(g, e[far], top.level)?.id === group.id); };
+    for (const o of flow.outside) {
+      const l3 = atLevel(g, o.unit, 3), far = l3 && l3.id !== home, group = atLevel(g, o.unit, top.level), u = far ? l3 : midway(o, group) ? atLevel(g, o.unit, Math.max(5, top.level)) || g.node(o.unit) : group, id = `${o.dir}${o.back ? '-' : '+'}${u.id}`, [from, to] = o.dir === 'in' ? [id, o.cell] : [o.cell, id];
+      if (!tags.has(id)) tags.set(id, { id, kind: 'away', unit: u.id, dir: o.dir, lane: laneOf(o.cell), name: far ? u.name : `${shortCode(g, u.id)} ${u.name}`, near: o.cell, status: '' });
+      const twin = edges.find((e) => e.from === from && e.to === to);
+      if (twin) { if (!twin.label) twin.label = o.label; } else edges.push({ from, to, label: o.label, implied: o.implied });
+      if (o.back) back.add(`${from}>${to}`);
+    }
+    const ends = { start: flow.starts, end: flow.ends };
+    for (const [id, list] of Object.entries(ends)) if (list.length) { cells.push({ id, kind: id, near: list.at(id === 'start' ? 0 : -1), lane: laneOf(list.at(id === 'start' ? 0 : -1)), name: id === 'start' ? '시작' : '끝', status: '' }); for (const c of list) edges.push({ from: id === 'start' ? id : c, to: id === 'start' ? c : id, label: '', implied: true }); }
+    cells.push(...tags.values());
     if (level - top.level > 1) {
       const rank = new Map(kidIds(g, root).map((k, i) => [k, i])), phase = (id) => rank.get(atLevel(g, id, top.level + 1)?.id) ?? 0;
-      for (const c of cells) c.phase = c.kind === 'start' ? phase(flow.starts[0]) : c.kind === 'end' ? phase(flow.ends.at(-1)) : phase(c.id);
+      for (const c of cells) c.phase = phase(c.near || c.id);
     }
-    const order = [cells.find((c) => c.kind === 'start'), ...cells.filter((c) => c.kind !== 'start' && c.kind !== 'end'), cells.find((c) => c.kind === 'end')].filter(Boolean);
-    const L = layout({ cells: order, edges, lanes: [...new Set(cells.filter((c) => c.kind !== 'start' && c.kind !== 'end').map((c) => c.lane))] });
+    const beside = (id, dir) => [...tags.values()].filter((t) => t.near === id && t.dir === dir);
+    const order = [...cells.filter((c) => c.kind === 'start'), ...[...mine.values()].flatMap((c) => [...beside(c.id, 'in'), c, ...beside(c.id, 'out')]), ...cells.filter((c) => c.kind === 'end')];
+    const L = layout({ cells: order, edges, lanes: [...new Set([...mine.values()].map((c) => c.lane))] });
     const info = new Map(cells.map((c) => [c.id, c]));
     const boxes = L.boxes.map((b) => ({ ...info.get(b.id), ...b }));
     return {
       root, level, title: top.name, code: codeOf(g, root), width: L.width, height: L.height, laneWidth: L.laneWidth, boxes,
-      lines: L.lines.map((l) => ({ ...l, d: pathOfLine(l.points) })),
+      lines: L.lines.map((l) => ({ ...l, back: back.has(`${l.from}>${l.to}`), d: pathOfLine(l.points) })),
       lanes: L.lanes.map((l) => ({ ...l, name: l.id ? g.node(l.id).name : NO_ORG })),
       phases: phasesOf(g, top, level, boxes, L.columns),
     };
   });
-}
-
-// 앞뒤 업무: 같은 묶음의 형제끼리 이어진 순서를 봅니다.
-function neighbours(g, root, top) {
-  const parent = top.level > 3 && parentOf(g, root);
-  if (!parent) return { before: '시작', after: '끝' };
-  const links = siblingLinks(g, parent.id), name = (list, end) => (list.length ? `${g.node(list[0]).name}${list.length > 1 ? ` 외 ${list.length - 1}` : ''}` : end);
-  return { before: name(links.filter((l) => l.b === root && l.ahead).map((l) => l.a), '시작'), after: name(links.filter((l) => l.a === root && l.ahead).map((l) => l.b), '끝') };
 }
 
 // 위쪽 띠: 상자들이 어느 상위 묶음에 드는지. 묶음끼리 칸이 겹치면 그리지 않습니다.
@@ -67,7 +69,7 @@ function phasesOf(g, top, level, boxes, columns) {
   if (level - top.level < 2) return [];
   const spans = new Map();
   for (const b of boxes) {
-    if (b.kind === 'start' || b.kind === 'end') continue;
+    if (b.kind !== 'work' && b.kind !== 'decision') continue;
     const p = atLevel(g, b.id, top.level + 1)?.id || b.id, s = spans.get(p) || { id: p, lo: b.col, hi: b.col };
     s.lo = Math.min(s.lo, b.col); s.hi = Math.max(s.hi, b.col);
     spans.set(p, s);
@@ -119,11 +121,17 @@ export function dirShapes(dir, x, y) {
   return [];
 }
 
+// 다른 흐름도로 이어지는 자리: 끝이 뾰족한 이름표
+export const plate = (x, y, w, h) => ({ k: 'poly', points: [[x, y], [x + w - h * 0.3, y], [x + w, y + h / 2], [x + w - h * 0.3, y + h], [x, y + h]], fill: 'paper', stroke: 'ink3', sw: 1.2 });
+
 export function boxShapes(b) {
   const { x, y, w, h, cx } = b, dash = b.inferred ? '4 3' : '';
   if (b.kind === 'start' || b.kind === 'end') {
-    const lines = wrap(b.name, 92, 10.5, 3);
-    return [{ k: 'circle', x: cx, y: b.cy, r: w / 2 - 1, fill: 'paper', stroke: 'ink', sw: b.kind === 'end' ? 3.4 : 1.3 }, ...lines.map((t, i) => text(cx, y + h + 13 + i * 13, t, { size: 10.5, fill: 'ink2', anchor: 'middle' }))];
+    return [{ k: 'circle', x: cx, y: b.cy, r: w / 2 - 1, fill: 'paper', stroke: 'ink', sw: b.kind === 'end' ? 3.4 : 1.3 }, text(cx, y + h + 13, b.name, { size: 10.5, fill: 'ink2', anchor: 'middle' })];
+  }
+  if (b.kind === 'away') {
+    const lines = wrap(b.name, w - 24, 11, 2);
+    return [plate(x, y, w, h), ...lines.map((t, i) => text(x + 9, b.cy + 4 + (i - (lines.length - 1) / 2) * 14, t, { size: 11, fill: 'ink2' }))];
   }
   const edge = b.status === 'fix' ? 'red' : 'ink', out = [];
   if (b.kind === 'decision') {
@@ -142,10 +150,11 @@ export function boxShapes(b) {
     if (time) out.push(text(x + w - 10, y + h - 8, time, { size: 10.5, fill: 'ink2', anchor: 'end' }));
     out.push(...markShapes(b.status, x + w - 8, y + 6));
   }
-  if (b.issues) { const t = `문제점 ${b.issues}`, tw = textWidth(t, 10) + 10, left = b.kind === 'decision' ? x + 14 : x + 9; out.push(rect(left, y - (b.kind === 'decision' ? -8 : 8), tw, 15, { fill: 'paper', stroke: 'ink', sw: 1, r: 2 }), text(left + 5, y + (b.kind === 'decision' ? 19 : 3), t, { size: 10 })); }
+  if (b.issues) { const t = `문제점 ${b.issues}`, tw = textWidth(t, 10) + 10, left = b.kind === 'decision' ? x + 14 : x + 9; out.push(rect(left, y - (b.kind === 'decision' ? -8 : 10), tw, 15, { fill: 'paper', stroke: 'ink', sw: 1, r: 2 }), text(left + 5, y + (b.kind === 'decision' ? 19 : 1), t, { size: 10 })); }
+  const left = x + CHIP_AT[b.kind];
   b.chips.forEach((c, i) => {
     const cy = y + h + 15 + i * CHIP;
-    out.push(...dirShapes(c.dir, x + 24, cy - 3.5), text(x + (c.dir === 'more' ? 24 : 41), cy, clip(c.name, w - 44, 11), { size: 11, fill: c.dir === 'more' ? 'ink3' : 'ink2', data: c.id }));
+    out.push(...dirShapes(c.dir, left, cy - 3.5), text(left + (c.dir === 'more' ? 0 : 17), cy, clip(c.name, x + w - left - 20, 11), { size: 11, fill: c.dir === 'more' ? 'ink3' : 'ink2', data: c.id }));
   });
   return out;
 }

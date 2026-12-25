@@ -3,10 +3,17 @@
 // 순서(NEXT)는 어느 단계에나 적을 수 있습니다. 펼친 단계보다 위에 적힌 순서는
 // 앞 묶음의 마지막 상자 → 뒷 묶음의 첫 상자로 내려 잇고, 아래에 적힌 순서는 위 상자끼리의 화살표로 올립니다.
 // 순서를 직접 적지 않은 묶음(drawn이 아님)은 적힌 차례대로 이어진다고 보고 implied로 표시합니다.
-import { kidIds, underIds, isLeaf, ancestorsOf, parentOf, linksOf } from './views.js';
+import { kidIds, underIds, isLeaf, ancestorsOf, parentOf, linksOf, atLevel } from './views.js';
 
 export function flowOf(g, root, level) {
-  return g.memo(`flow:${root}:${level}`, () => build(g, root, level));
+  return g.memo(`flow:${root}:${level}`, () => { const top = atLevel(g, root, 3); return top && top.id !== root ? part(g, flowOf(g, top.id, level), root) : build(g, root, level); });
+}
+
+// L4 아래의 일부만 볼 때는 업무(L3) 전체의 흐름에서 그 부분을 잘라 냅니다. 그래야 어디서 보아도 같은 흐름입니다.
+function part(g, full, root) {
+  const mine = new Set(underIds(g, root).filter((id) => id !== root)), has = (id) => mine.has(id);
+  const cut = full.edges.filter((e) => has(e.from) !== has(e.to)).map(({ from, to, label, back, implied }) => ({ cell: has(from) ? from : to, unit: has(from) ? to : from, dir: has(from) ? 'out' : 'in', label, back, implied }));
+  return { ...full, root, cells: full.cells.filter(has), edges: full.edges.filter((e) => has(e.from) && has(e.to)), outside: [...cut, ...full.outside.filter((o) => has(o.cell))], starts: full.starts.filter(has), ends: full.ends.filter(has) };
 }
 
 function build(g, root, level) {
@@ -32,7 +39,8 @@ function build(g, root, level) {
   const firsts = (u) => (owner.has(u) ? [owner.get(u)] : edgeKids(u, 'first'));
   const lasts = (u) => (owner.has(u) ? [owner.get(u)] : edgeKids(u, 'last'));
 
-  const edges = new Map(), outside = [];
+  const edges = new Map(), outside = []; // outside: 다른 업무(L3)와 이어진 화살표
+  const leave = (list, unit, label, dir) => { for (const cell of list) outside.push({ cell, unit, dir, label: label || '', back: false, implied: false }); };
   const put = (from, to, label, implied, source) => {
     if (from === to) return;
     const key = `${from}>${to}`, old = edges.get(key);
@@ -45,11 +53,11 @@ function build(g, root, level) {
   for (const id of all) {
     for (const e of g.outs(id, 'NEXT')) {
       const a = owner.get(e.from), b = owner.get(e.to);
-      if (!inside.has(e.to)) { outside.push({ cells: lasts(e.from), unit: e.to, label: e.label, dir: 'out' }); continue; }
+      if (!inside.has(e.to)) { leave(lasts(e.from), e.to, e.label, 'out'); continue; }
       if (a && b) put(a, b, e.label, false, e);
       else high.push(e);
     }
-    for (const e of g.ins(id, 'NEXT')) if (!inside.has(e.from)) outside.push({ cells: firsts(e.to), unit: e.from, label: e.label, dir: 'in' });
+    for (const e of g.ins(id, 'NEXT')) if (!inside.has(e.from)) leave(firsts(e.to), e.from, e.label, 'in');
   }
   // 상자보다 위에 적힌 순서. 이미 아래 단계에서 더 자세히 이어 두었으면 그쪽을 따릅니다.
   const joined = (a, b) => {
@@ -65,12 +73,10 @@ function build(g, root, level) {
 
   const list = [...edges.values()];
   markReturns(cells, list, order);
-  const hasIn = new Set(list.filter((e) => !e.back).map((e) => e.to)), hasOut = new Set(list.filter((e) => !e.back).map((e) => e.from));
-  return {
-    root, level, cells, edges: list, outside,
-    starts: cells.filter((c) => !hasIn.has(c)),
-    ends: cells.filter((c) => !hasOut.has(c)),
-  };
+  const ahead = list.filter((e) => !e.back), away = (dir) => outside.filter((o) => o.dir === dir).map((o) => o.cell);
+  const hasIn = new Set([...ahead.map((e) => e.to), ...away('in')]), hasOut = new Set([...ahead.map((e) => e.from), ...away('out')]), leaves = new Set([...list.map((e) => e.from), ...away('out')]);
+  const last = cells.filter((c) => !hasOut.has(c)), ends = last.filter((c) => !leaves.has(c)), endless = cells.length > 1 && !ends.length && !away('out').length; // 되돌아가기만 하는 업무는 끝이 아닙니다
+  return { root, level, cells, edges: list, outside, starts: cells.filter((c) => !hasIn.has(c)), ends: endless ? last : ends, endless };
 }
 
 // 한 묶음 안 형제들의 순서. 아래 단계에 적힌 것도 형제 수준으로 끌어올려 봅니다.
@@ -135,6 +141,13 @@ export function markReturns(cells, edges, order = new Map(cells.map((c, i) => [c
     state.set(c, 2);
   };
   for (const c of [...cells.filter((x) => !indeg.get(x)), ...cells]) if (!state.has(c)) visit(c);
+  // 고리 안에서 차례를 거슬러, 앞 업무에서 이미 들어온 곳으로 다시 가는 화살표도 되돌아가는 것입니다.
+  const reach = (from, to) => { const seen = new Set([from]), queue = [from]; for (const c of queue) for (const e of outs.get(c)) { if (e.to === to) return true; if (!seen.has(e.to)) { seen.add(e.to); queue.push(e.to); } } return false; };
+  for (const e of edges) {
+    if (e.back || order.get(e.to) > order.get(e.from)) continue;
+    const entered = edges.some((x) => x !== e && x.to === e.to && !x.back && order.get(x.from) < order.get(x.to));
+    if (entered && reach(e.to, e.from)) e.back = true;
+  }
   return edges;
 }
 

@@ -1,5 +1,5 @@
 // 흐름도를 SVG 파일로. 제목과 표시 설명을 붙여 그 자체로 읽을 수 있는 그림을 만듭니다.
-import { INK, boxShapes, lineShapes, labelShapes, markShapes, dirShapes } from './map.js';
+import { INK, boxShapes, lineShapes, labelShapes, markShapes, dirShapes, plate } from './map.js';
 import { wrap, textWidth } from './text.js';
 
 export const FONT = "'IBM Plex Sans KR', 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans KR', sans-serif";
@@ -45,6 +45,8 @@ export function svgOf(map, { project = '', levelName = '', date = '', ink = INK 
   item(markShapes('approved', x + 28, y - 11), 28, '승인');
   item([{ k: 'path', d: `M${x} ${y - 3}q1.5 -3 3 0t3 0t3 0t3 0t3 0t3 0`, stroke: 'red', sw: 1.4 }], 18, '수정 요청');
   item([{ k: 'rect', x, y: y - 10, w: 22, h: 12, stroke: 'ink', sw: 1.2, dash: '4 3' }], 22, 'AI 추정');
+  if (map.lines.some((l) => l.back)) item([{ k: 'path', d: `M${x} ${y - 4}h24`, stroke: 'ink', sw: 1.3, dash: '5 4' }], 24, '되돌아감');
+  if (map.boxes.some((b) => b.kind === 'away')) item([plate(x, y - 10, 24, 12)], 24, '이어지는 업무');
   if (map.boxes.some((b) => b.chips?.length)) for (const [d, label] of [['in', 'Input'], ['share', '공유 데이터'], ['out', 'Output']]) item(dirShapes(d, x, y - 4), 12, label);
   out.push(key.join(''), '</svg>');
   return out.join('');
