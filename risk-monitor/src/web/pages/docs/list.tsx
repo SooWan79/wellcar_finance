@@ -101,7 +101,7 @@ export function List() {
         <Sheet className="dc-list">
           <Tabs label="대사 결과" value={status} options={tabs} onPick={(v) => patchQuery({ status: v || null, page: null })} />
           <div className="dc-bar">
-            <SearchBox value={text} onChange={setText} placeholder="거래처, 파일 이름, 원장 번호로 찾기" />
+            <SearchBox value={text} onChange={setText} placeholder="거래처, 파일, 번호 찾기" />
             <Select aria-label="문서 종류" value={kind} onPick={(v) => patchQuery({ kind: v || null, page: null })} options={[{ value: '', label: '모든 종류' }, ...kindOptions]} />
           </div>
           <Load q={list} lines={6}>{(d) => (

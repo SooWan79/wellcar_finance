@@ -101,7 +101,8 @@ export function useEdges<T extends HTMLElement>(ref: RefObject<T | null>, on: un
     const el = ref.current;
     if (!el) return;
     const read = () => {
-      const rest = el.scrollWidth - el.clientWidth;
+      // 밀리지 않는 상자(휴대폰의 카드 목록)는 넘쳐도 잘리지 않는다
+      const rest = getComputedStyle(el).overflowX === 'visible' ? 0 : el.scrollWidth - el.clientWidth;
       const more = rest < 3 ? '' : `${el.scrollLeft > 2 ? 'l' : ''}${el.scrollLeft < rest - 2 ? 'r' : ''}`;
       if (more) el.dataset.more = more; else delete el.dataset.more;
     };

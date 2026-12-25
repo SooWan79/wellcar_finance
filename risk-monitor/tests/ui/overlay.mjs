@@ -2,6 +2,14 @@
 const inside = (ui, sel) => ui.page.evaluate((s) => !!document.activeElement?.closest(s), sel);
 const now = (ui) => ui.page.evaluate(() => { const e = document.activeElement; return e ? `${e.tagName} ${e.getAttribute('aria-label') ?? e.textContent?.trim().slice(0, 40) ?? ''}` : '없음'; });
 
+const open = (ui) => ui.count('dialog[open]');
+const gone = (ui) => ui.page.waitForFunction(() => !document.querySelector('dialog[open]'), undefined, { timeout: 5000 });
+/** 뒤로 가기. page.goBack은 새로 고침을 기다려 같은 주소에서 멈추므로 브라우저처럼 기록만 옮긴다 */
+const back = async (ui, n = -1) => { await ui.page.evaluate((k) => history.go(k), n); await ui.page.waitForTimeout(350); };
+const at = async (ui, want) => { const h = await ui.hash; ui.ok(h === want, `주소가 ${want}이 아니라 ${h}입니다`); };
+/** 앞 기록을 알고 있는 데서 시작한다 */
+const begin = async (ui, ...to) => { for (const h of to) await ui.goto(h); await ui.page.waitForTimeout(100); };
+
 export default {
   name: '창과 펼침 판', user: 'admin',
   steps: [
@@ -76,5 +84,80 @@ export default {
       ui.ok(await ui.page.evaluate(() => document.activeElement?.id === 'main' || !!document.activeElement?.closest('main')), `본문으로 가지 않습니다: ${await now(ui)}`);
       ui.ok((await ui.hash).startsWith('#board') || (await ui.hash) === '', `주소가 바뀌었습니다: ${await ui.hash}`);
     }, 'wide,dark'],
+    ['뒤로 가면 창만 닫히고, 적은 것이 있으면 묻는다', async (ui) => {
+      await begin(ui, '#board', '#library');
+      await ui.click('main button:has-text("직접 만들기")');
+      await ui.$('dialog[open] input').first().fill('현장 안전모 미착용');
+      await back(ui);
+      ui.ok(await open(ui) === 2, `버릴지 묻지 않았습니다. 열린 창 ${await open(ui)}개`);
+      await ui.click('dialog[open] button:has-text("계속 고치기")');
+      await ui.page.waitForTimeout(150);
+      ui.ok(await open(ui) === 1 && await ui.$('dialog[open] input').first().inputValue() === '현장 안전모 미착용', '적던 것이 남아 있지 않습니다');
+      // 묻는 창에서 뒤로 가면 그 창만 닫힌다
+      await back(ui); await back(ui);
+      ui.ok(await open(ui) === 1, `묻는 창에서 뒤로 갔더니 열린 창이 ${await open(ui)}개입니다`);
+      await back(ui);
+      await ui.click('dialog[open] button:has-text("버리기")');
+      await gone(ui); await ui.page.waitForTimeout(300);
+      await at(ui, '#library');
+      await back(ui); await at(ui, '#board');
+    }],
+    ['주소로 여는 창도 뒤로 가면 닫히고 보던 화면에 남는다', async (ui) => {
+      await begin(ui, '#board', '#admin');
+      await ui.click('main .tap');
+      await ui.page.waitForSelector('dialog[open]');
+      ui.ok(/user=/.test(await ui.hash), `주소에 창이 없습니다: ${await ui.hash}`);
+      await ui.page.waitForTimeout(100);
+      await back(ui); await gone(ui); await at(ui, '#admin');
+      await back(ui); await at(ui, '#board');
+      await begin(ui, '#entities');
+      await ui.click('main .tap strong');
+      await ui.page.waitForSelector('dialog[open]'); await ui.page.waitForTimeout(100);
+      await back(ui); await gone(ui); await at(ui, '#entities');
+      await back(ui); await at(ui, '#board');
+    }],
+    ['단추로 닫으면 헛기록이 남지 않고, 앞으로 가도 새로 고쳐도 마찬가지다', async (ui) => {
+      await begin(ui, '#board', '#admin');
+      for (let i = 0; i < 2; i += 1) { await ui.click('main button:has-text("사용자 추가")'); await ui.page.waitForTimeout(100); await ui.click('dialog[open] [aria-label="닫기"]'); await gone(ui); await ui.page.waitForTimeout(250); }
+      await at(ui, '#admin');
+      await back(ui, 1); await at(ui, '#admin'); ui.ok(!await open(ui), '앞으로 갔더니 창이 있습니다');
+      await back(ui); await at(ui, '#board');
+      await begin(ui, '#admin');
+      await ui.click('main button:has-text("사용자 추가")'); await ui.page.waitForTimeout(100);
+      await ui.page.reload(); await ui.page.waitForSelector('.topbar', { timeout: 60_000 }); await ui.settle(); await ui.page.waitForTimeout(300);
+      await ui.click('dialog[open] [aria-label="닫기"]').catch(() => {});
+      await ui.page.waitForTimeout(300);
+      await back(ui); await at(ui, '#board');
+    }],
+    ['창에서 바꾼 조건은 닫아도 남고, 창의 링크로 다녀와도 기록이 어긋나지 않는다', async (ui) => {
+      await begin(ui, '#board', '#alerts');
+      if (ui.view === 'phone') {
+        await ui.click('.al-bar button:has-text("거르기")');
+        await ui.click('dialog[open] .check >> nth=0'); await ui.page.waitForTimeout(150);
+        const h = await ui.hash; ui.ok(h !== '#alerts', '조건이 주소에 없습니다');
+        await back(ui); await gone(ui); await at(ui, h);
+        await ui.click('.bottom button:has-text("전체")'); await ui.page.waitForTimeout(100);
+        await ui.click('dialog[open] a:has-text("리스크 지표")'); await gone(ui); await ui.page.waitForTimeout(300);
+        await at(ui, '#kri'); await back(ui); await at(ui, h); ui.ok(!await open(ui), '돌아왔더니 창이 있습니다');
+        await back(ui); await at(ui, '#board');
+        return;
+      }
+      await begin(ui, '#entities');
+      await ui.click('main .tap strong'); await ui.page.waitForSelector('dialog[open]'); await ui.page.waitForTimeout(100);
+      const h = await ui.hash;
+      await ui.click('dialog[open] a[href^="#pool-"]'); await gone(ui); await ui.page.waitForTimeout(300);
+      ui.ok((await ui.hash).startsWith('#pool-'), `링크로 가지 않았습니다: ${await ui.hash}`);
+      await back(ui); await at(ui, h); await ui.page.waitForSelector('dialog[open]');
+      await back(ui); await gone(ui); await back(ui); await at(ui, '#alerts');
+    }],
+    ['Esc를 잇달아 눌러도 창이 먹통이 되지 않는다', async (ui) => {
+      await begin(ui, '#library');
+      await ui.click('main button:has-text("직접 만들기")');
+      await ui.$('dialog[open] input').first().fill('시험');
+      for (let i = 0; i < 4; i += 1) { await ui.page.keyboard.press('Escape'); await ui.page.waitForTimeout(120); }
+      if (await open(ui) < 2) await ui.click('dialog[open] [aria-label="닫기"]');
+      ui.ok(await open(ui) === 2, `묻는 창이 뜨지 않습니다. 열린 창 ${await open(ui)}개`);
+      await ui.click('dialog[open] button:has-text("버리기")'); await gone(ui);
+    }],
   ],
 };

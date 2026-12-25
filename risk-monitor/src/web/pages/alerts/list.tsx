@@ -8,7 +8,7 @@ import type { AlertStatus } from '../../../core/types.ts';
 import { go, href, patchQuery, useRoute } from '../../lib/router.ts';
 import { useScoped, useSession } from '../../lib/session.tsx';
 import { saveSheets } from '../../lib/sheet.ts';
-import { toast, useAction, usePhone } from '../../lib/store.ts';
+import { toast, useAction, useMedia, usePhone } from '../../lib/store.ts';
 import { ageText } from '../../views/alerts.tsx';
 import { Btn, Circle, Empty, LinkBtn, Load, PageHead, Pager, Sev, Sheet, SourceTag, StatusTag, Table, Tabs } from '../../ui/index.ts';
 import type { Col } from '../../ui/index.ts';
@@ -47,6 +47,7 @@ const exportRow = (a: AlertItem): (string | number | null)[] => [a.alert_id, SEV
 function useCols(): Col<AlertItem>[] {
   const { session, scope, entity } = useSession();
   const phone = usePhone();
+  const tight = useMedia('(max-width: 1000px), (min-width: 1081px) and (max-width: 1160px)');
   const due = (a: AlertItem) => { const t = dueShort(a, session.today); return t && <small className={isLate(a, session.today) ? 'red' : undefined}>{t}</small>; };
   const link = (a: AlertItem) => <a className="al-title" href={href('alert', {}, a.alert_id)} tabIndex={-1} onClick={() => enter(a.alert_id)}><strong>{a.title}</strong></a>;
   if (phone) return [
@@ -60,13 +61,15 @@ function useCols(): Col<AlertItem>[] {
     ) },
   ];
   const single = scope !== 'ALL' && !entity(scope)?.children.length;
+  // 좁으면 담당자를 법인 아래에 적어 기한이 잘리지 않게 한다
+  const under = tight && !single;
   return [
     { key: 'severity', label: '심각도', width: 66, render: (a) => <Sev value={a.severity} /> },
     { key: 'title', label: '알림', wrap: true, render: (a) => <span className="al-two">{link(a)}<small>{a.source === 'RULE' ? `Rule 지표, ${a.indicator_name}` : <><SourceTag value={a.source} /> {a.source === 'AI' ? a.indicator_name : ''}</>}</small></span> },
-    ...(single ? [] : [{ key: 'entity', label: '법인', render: (a: AlertItem) => a.short_name }]),
+    ...(single ? [] : [{ key: 'entity', label: '법인', render: (a: AlertItem) => (under ? <span className="al-two al-under"><span>{a.short_name}</span><small title={a.assignee_name ?? undefined}>{a.assignee_name ?? '담당자 없음'}</small></span> : a.short_name) }]),
     { key: 'amount', label: '금액', align: 'right', render: (a) => (a.amount_krw == null ? <span className="muted">-</span> : <strong>{won(a.amount_krw)}</strong>) },
     { key: 'status', label: '상태', render: (a) => <StatusTag value={a.status} verdict={a.verdict} /> },
-    { key: 'who', label: '담당자', render: (a) => (a.assignee_name ? <span className="al-who" title={a.assignee_name}>{a.assignee_name}</span> : <span className="muted">없음</span>) },
+    ...(under ? [] : [{ key: 'who', label: '담당자', render: (a: AlertItem) => (a.assignee_name ? <span className="al-who" title={a.assignee_name}>{a.assignee_name}</span> : <span className="muted">없음</span>) }]),
     { key: 'age', label: '지난 날', align: 'right', render: (a) => <span className="al-two"><span>{ageText(a.age_days)}</span>{due(a)}</span> },
   ];
 }

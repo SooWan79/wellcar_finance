@@ -49,7 +49,7 @@ export function ConnectList() {
         ...(sync ? [{ key: 'at', label: '주소', phone: 'hide', render: (c) => <span className="clip cn-at" title={c.endpoint}>{c.endpoint}</span> } as Col<ConnectorView>] : []),
         { key: 'status', label: '상태', phone: 'side', render: (c) => <Health value={c.status} title={c.message ?? undefined} /> },
         { key: 'last', label: '마지막 수집', render: (c) => <span className="num">{c.last_sync_at ? dateTimeKo(c.last_sync_at, session.today) : '아직 없음'}</span>, sort: (c) => c.last_sync_at },
-        { key: 'next', label: '다음 예정', phone: 'hide', render: (c) => <span className="num muted">{c.next_sync_at ? dateTimeKo(c.next_sync_at, session.today) : scheduleText(c.schedule)}</span> },
+        { key: 'next', label: '다음 예정', wide: true, phone: 'hide', render: (c) => <span className="num muted">{c.next_sync_at ? dateTimeKo(c.next_sync_at, session.today) : scheduleText(c.schedule)}</span> },
         { key: 'mapped', label: '받는 표', align: 'right', phone: 'hide', render: (c) => `${int(c.mapped)}개` },
         { key: 'rows', label: '행 수', align: 'right', render: (c) => int(c.rows), sort: (c) => c.rows },
       ];

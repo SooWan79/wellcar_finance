@@ -11,8 +11,8 @@ const Unsure = () => <Tag tone="amber" title="글자가 흐려 잘못 읽었을 
 
 const Mark = ({ r }: { r: DocCompare }) => (r.verdict === '문서에 없음' || r.verdict === '원장에 없음' ? <span className="dc-skip" role="img" aria-label="견주지 않음" /> : <PencilMark ok={r.verdict !== '불일치'} />);
 
-/** 번호와 날짜는 한 줄로 둔다. 회사 이름처럼 긴 것만 줄을 바꾼다 */
-const short = (v: string): string => (v.length <= 20 && !/[가-힣]{3,}/.test(v) ? 'num-w one' : 'num-w');
+/** 번호와 날짜는 한 줄로 둔다. 회사 이름처럼 긴 것과, 날짜 뒤에 시각이 붙은 것은 자리가 좁으면 줄을 바꾼다 */
+const short = (v: string): string => (v.length <= 20 && !/[가-힣]{3,}|\d:\d/.test(v) ? 'num-w one' : 'num-w');
 function Value({ r, side }: { r: DocCompare; side: 'doc' | 'erp' }) {
   const v = valueText(r[side], r.format);
   if (r[side] == null || r[side] === '') return <span className="muted">없음</span>;

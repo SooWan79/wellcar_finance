@@ -104,7 +104,8 @@ export default {
       await ui.page.setViewportSize(size); await ui.settle();
     }, 'wide'],
     ['닫은 알림은 흐리게 하지 않고 종결이라고 적는다', async (ui) => {
-      await ui.goto('#cards');
+      // 닫은 건이 몇 째 쪽에 있는지는 오늘 날짜에 따라 다르다
+      for (const page of [1, 2, 3]) { await ui.goto(`#cards?page=${page}`); if (await ui.count('.cd-flags .tag:has-text("종결")')) break; }
       ui.ok(await ui.count('.cd-flags .tag:has-text("종결")') > 0, '종결 표시가 없습니다');
       ui.ok(await ui.$('.cd-flags *').evaluateAll((l) => l.every((e) => getComputedStyle(e).opacity === '1')), '흐린 글자가 있습니다');
     }],

@@ -38,7 +38,7 @@ export function Overview() {
         { key: 'high', label: '위험 단계', align: 'right', phone: 'side', sort: (r) => r.high, render: (r) => (r.high ? link(href('pool', { level: 3 }, r.entity_code), `${phone ? '위험 ' : ''}${int(r.high)}개`, 'pl-high') : r.total ? <span className="muted">{phone ? '위험 없음' : '없음'}</span> : phone ? start(r) : '') },
         { key: 'total', label: '담은 리스크', align: 'right', sort: (r) => r.total, render: (r) => (r.total ? `${int(r.total)}개` : none) },
         { key: 'auto', label: '지표로 점검', align: 'right', sort: (r) => (r.total ? r.auto / r.total : null), render: (r) => (r.total ? <span className="pl-share"><i aria-hidden="true"><b style={{ width: `${(r.auto / r.total) * 100}%` }} /></i>{int(r.auto)}개</span> : none) },
-        { key: 'manual', label: '사람이 평가', align: 'right', sort: (r) => r.manual, render: (r) => (r.manual ? link(href('pool', { way: 'manual' }, r.entity_code), `${int(r.manual)}개`) : none) },
+        { key: 'manual', label: '사람이 평가', wide: true, align: 'right', sort: (r) => r.manual, render: (r) => (r.manual ? link(href('pool', { way: 'manual' }, r.entity_code), `${int(r.manual)}개`) : none) },
         { key: 'open', label: '열린 알림', align: 'right', sort: (r) => r.open, render: (r) => (r.open ? link(href('alerts', { status: 'open', entity: r.entity_code }), `${int(r.open)}건`) : none) },
         { key: 'at', label: '마지막으로 바꾼 때', align: 'right', sort: (r) => r.updated_at, render: (r) => (!r.total && !phone && start(r)) || <span className="muted">{r.updated_at ? dateKo(r.updated_at, session.today) : '바꾼 적 없음'}</span> },
       ];

@@ -70,7 +70,7 @@ function Body({ d, onDone }: { d: DocDetail; onDone: (d: DocDetail) => void }) {
         <div className="stack">
           {phone && form && <Sheet className="dc-fold"><Fold title="문서 그림 보기" open><Picture d={d} /></Fold></Sheet>}
           <Done d={d} />
-          {form ? <><Edit key={d.id} d={d} onDone={onDone} onKind={() => setEditing(true)} onClose={d.status === '실패' ? undefined : () => setEditing(false)} /></> : d.status === '실패' ? null : <Result d={d} onDone={onDone} onEdit={() => { setEditing(true); window.scrollTo(0, 0); }} />}
+          {form ? <><Edit key={d.id} d={d} onDone={onDone} onKind={() => setEditing(true)} onClose={d.status === '실패' ? undefined : () => setEditing(false)} onSaved={() => { setEditing(false); window.scrollTo(0, 0); }} /></> : d.status === '실패' ? null : <Result d={d} onDone={onDone} onEdit={() => { setEditing(true); window.scrollTo(0, 0); }} />}
           {phone && actions && <div className="dc-acts">{actions}</div>}
           {phone && !form && <Sheet className="dc-fold"><Fold title="문서 그림 보기"><Picture d={d} /></Fold></Sheet>}
         </div>

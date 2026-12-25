@@ -141,10 +141,14 @@ export default {
       await ui.page.waitForSelector('main .tag-amber');
       ui.ok((await ui.text('main')).includes('재직 상태 확인') && !(await ui.text('h1')).includes('모두'), `확인할 값을 알리지 않습니다: ${await ui.text('h1')}`);
       await ui.goto(`#connect-${id}?view=map&first=1&table=employees`);
+      const seq = () => dialog(ui).locator('.cn-codes select').evaluateAll((l) => l.map((e) => e.getAttribute('aria-label')).join());
+      const was = await seq();
       await dialog(ui).locator('select[aria-label="1의 뜻"]').selectOption('재직');
+      ui.ok(await seq() === was, `뜻을 고르자 줄이 자리를 옮겼습니다: ${was} 다음 ${await seq()}`);
       ui.ok((await dialog(ui).innerText()).includes('3건'), '값마다 몇 건인지 보이지 않습니다');
       await ui.shot('connect-codes');
       await dialog(ui).locator('select[aria-label="9의 뜻"]').selectOption('퇴직');
+      ui.ok(await seq() === was, '마지막 뜻을 고르자 줄이 자리를 옮겼습니다');
       ui.ok((await dialog(ui).innerText()).includes('비어 있는 열 가운데 지표가 쓰는 열'), '지표가 쓰는 빈 열을 알리지 않습니다');
       await ui.click('dialog[open] button:has-text("다 봤습니다")');
       ui.ok(await ui.count('main .tag-amber') === 0, '다 이었는데 확인할 것이 남아 있습니다');

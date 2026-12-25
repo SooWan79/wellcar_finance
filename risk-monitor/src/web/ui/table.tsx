@@ -21,6 +21,8 @@ export interface Col<T> {
   phone?: 'title' | 'side' | 'hide';
   /** 길면 줄이지 않고 줄을 바꾼다 */
   wrap?: boolean;
+  /** 표가 좁아지는 폭(761~900, 옆 메뉴가 생기는 1081~1160)에서는 뺀다. 상세에서도 볼 수 있는 열에만 붙인다 */
+  wide?: boolean;
 }
 export interface TableProps<T> {
   cols: Col<T>[];
@@ -115,7 +117,7 @@ export function Table<T>({ cols, rows, rowKey, onRow, picked, onPick, pickLabel,
         <thead><tr>
           {picked && <th className="pick"><Check checked={all} label="보이는 줄 모두 고르기" some={list.some((r) => picked.has(rowKey(r)))} onToggle={(v) => onPick?.(v ? new Set([...picked, ...list.map(rowKey)]) : new Set([...picked].filter((id) => !list.some((r) => rowKey(r) === id))))} /></th>}
           {cols.map((c) => (
-            <th key={c.key} style={{ width: c.width }} className={cx(c.align === 'right' && 'r', c.align === 'center' && 'c')} aria-sort={sort?.key === c.key ? (sort.dir === 1 ? 'ascending' : 'descending') : undefined}>
+            <th key={c.key} style={{ width: c.width }} className={cx(c.align === 'right' && 'r', c.align === 'center' && 'c', c.wide && 'wide')} aria-sort={sort?.key === c.key ? (sort.dir === 1 ? 'ascending' : 'descending') : undefined}>
               {c.sort ? <button type="button" onClick={() => setSort(sort?.key === c.key ? (sort.dir === -1 ? { key: c.key, dir: 1 } : null) : { key: c.key, dir: -1 })}>{c.label}<Icon name={sort?.key === c.key ? (sort.dir === 1 ? 'up' : 'down') : 'sort'} size={13} /></button> : c.label}
             </th>
           ))}
@@ -126,7 +128,7 @@ export function Table<T>({ cols, rows, rowKey, onRow, picked, onPick, pickLabel,
             return (
               <tr key={id} className={cx(onRow && 'tap', active === id && 'on', picked?.has(id) && 'picked')} {...rowProps(r)}>
                 {picked && <td className="pick"><Check checked={picked.has(id)} label={pickName(r)} onToggle={() => toggle(id)} /></td>}
-                {cols.map((c) => <td key={c.key} id={c === head ? `${ids}${i}` : undefined} className={cx(c.align === 'right' && 'r', c.align === 'center' && 'c', c.wrap && 'wrap')}>{c === head && opener(i)}{c.render(r, i)}</td>)}
+                {cols.map((c) => <td key={c.key} id={c === head ? `${ids}${i}` : undefined} className={cx(c.align === 'right' && 'r', c.align === 'center' && 'c', c.wrap && 'wrap', c.wide && 'wide')}>{c === head && opener(i)}{c.render(r, i)}</td>)}
               </tr>
             );
           })}

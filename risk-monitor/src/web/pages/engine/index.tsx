@@ -19,7 +19,7 @@ export function runResult(r: RunSummary): string {
 }
 
 function Head({ runs }: { runs: RunSummary[] }) {
-  const { session, scope, entity, can } = useSession();
+  const { session, scope, entity, can, whole } = useSession();
   const mine = session.entities.filter((e) => scope === 'ALL' || e.path.includes(scope));
   const live = mine.filter((e) => e.status === '운영').length;
   const [ready, stopped] = [mine.filter((e) => e.status === '준비'), mine.filter((e) => e.status === '중단')];
@@ -35,13 +35,15 @@ function Head({ runs }: { runs: RunSummary[] }) {
   }
   const [r, before] = [runs[0], runs.find((x) => x.status === '완료')];
   const at = (s: string): string => dateTimeKo(s, session.today);
+  // 점검 기록은 그룹 전체를 한 번에 센 것이다. 일부 법인만 보는 사람이 자기 알림 수로 읽지 않게 한다
+  const group = whole && scope === 'ALL' ? '' : '그룹 전체에 ';
   const title = !r ? '아직 점검한 적이 없습니다'
     : r.status === '실행중' ? `${at(r.started_at)}에 시작한 점검이 돌고 있습니다`
     : r.status === '실패' ? `${at(r.started_at)}에 시작한 점검이 끝나지 못했습니다`
-    : r.created + r.reopened ? `${at(r.finished_at ?? r.started_at)} 점검에서 알림 ${int(r.created + r.reopened)}건이 새로 나왔습니다`
-    : `${at(r.finished_at ?? r.started_at)} 점검에서 새로 나온 알림은 없습니다`;
+    : r.created + r.reopened ? `${at(r.finished_at ?? r.started_at)} 점검에서 ${group}알림 ${int(r.created + r.reopened)}건이 새로 나왔습니다`
+    : `${at(r.finished_at ?? r.started_at)} 점검에서 ${group}새로 나온 알림은 없습니다`;
   const sub = !r ? `지금 점검을 누르면 운영 중인 법인 ${int(live)}곳에서 리스크 Pool에 담긴 지표와 AI 탐지기를 돌립니다.${wait}`
-    : r.status === '완료' ? `${scope === 'ALL' ? '' : '그룹 전체에서 '}지표 ${int(r.indicators)}개와 AI 탐지기 ${int(r.detectors)}개를 ${dec(r.ms / 1000)}초 만에 돌렸습니다.${r.resolved ? ` 조건이 풀린 알림 ${int(r.resolved)}건은 저절로 닫았습니다.` : ''}${wait}`
+    : r.status === '완료' ? `지표 ${int(r.indicators)}개와 AI 탐지기 ${int(r.detectors)}개를 ${dec(r.ms / 1000)}초 만에 돌렸습니다.${r.resolved ? ` 조건이 풀린 알림 ${int(r.resolved)}건은 저절로 닫았습니다.` : ''}${whole || !(r.created + r.reopened) ? '' : ' 담당 법인의 알림은 알림 목록에서 볼 수 있습니다.'}${wait}`
     : `${r.error ?? ''} ${before ? `마지막으로 끝난 점검은 ${at(before.finished_at ?? before.started_at)}입니다.` : ''}`.trim();
   return <PageHead title={title} sub={sub} actions={<RunButton kind="primary" />} />;
 }

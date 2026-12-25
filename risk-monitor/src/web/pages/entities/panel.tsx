@@ -4,12 +4,12 @@ import type { ReactNode } from 'react';
 import type { ConnectorView, EntityRow, PoolView } from '../../../core/api/contract.ts';
 import { dateTimeKo, dec, int, josa, won } from '../../../core/format.ts';
 import { api } from '../../lib/api.ts';
-import { go, href, useRoute } from '../../lib/router.ts';
+import { href, useRoute } from '../../lib/router.ts';
 import { useSession } from '../../lib/session.tsx';
 import { messageOf, refreshAll, toast, useAction, useApi } from '../../lib/store.ts';
 import { Btn, Dialog, Health, Icon, Kv, LevelTag, LinkBtn, Load, Notice, Tag, ask, cx } from '../../ui/index.ts';
 import { RunButton } from '../../views/run.tsx';
-import { INDUSTRY_SHORT, holidayText } from './data.ts';
+import { INDUSTRY_SHORT, holidayText, show } from './data.ts';
 import { StartButton } from './start.tsx';
 
 interface Step { name: string; done: boolean; /** 하지 않아도 점검은 된다 */ optional?: boolean; text: ReactNode; act?: { label: string; href: string } }
@@ -82,7 +82,7 @@ export function EntityPanel({ e, tree, onClose }: { e: EntityRow; tree: EntityRo
     refreshAll();
     toast(`${josa(e.entity_name, '을', '를')} 지웠습니다.`);
   });
-  const edit = () => go('entities', { ...Object.fromEntries(q), edit: 1 }, e.entity_code);
+  const edit = () => show({ ...Object.fromEntries(q), edit: 1 }, e.entity_code);
   return (
     <Dialog side open onClose={onClose} busy={busy} title={e.entity_name} sub={<>{e.country_name}, {INDUSTRY_SHORT[e.industry]} 업종{e.status !== '운영' && <> <Tag tone={e.status === '준비' ? 'blue' : 'gray'}>{e.status === '준비' ? '준비 중' : '중단'}</Tag></>}</>}
       foot={can('entity.edit') ? <>{e.status === '운영' && <RunButton codes={[e.entity_code]} />}<Btn icon="edit" onClick={edit}>정보 고치기</Btn></> : e.status === '운영' && can('run') ? <RunButton codes={[e.entity_code]} /> : undefined}>

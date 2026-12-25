@@ -45,6 +45,7 @@ export function RunDialog({ open, onClose, codes, why }: { open: boolean; onClos
     <Dialog open={open} onClose={close} busy={!!p} size="sm" title={end ? '점검을 마쳤습니다' : '지금 점검하기'} sub={end || p ? undefined : where}
       foot={p ? null : end ? <><Btn onClick={close}>닫기</Btn>{(end.created > 0 || end.reopened > 0) && <LinkBtn kind="primary" href={href('alerts', { status: 'open', sort: 'recent' })}>새 알림 보기</LinkBtn>}</> : <><Btn onClick={close}>그만두기</Btn><Btn kind="primary" icon="play" onClick={() => void run()}>점검 시작</Btn></>}>
       {fail && <Notice tone="bad">{fail}</Notice>}
+      {end?.error && <Notice tone="warn">{end.error}</Notice>}
       {p ? <div className="run-now"><p>{p.label}</p><Progress value={p.done / Math.max(1, p.total)} /></div>
         : end ? <p>{resultText(end)} 지표 {int(end.indicators)}개와 AI 탐지기 {int(end.detectors)}개를 돌리는 데 {dec(end.ms / 1000)}초 걸렸습니다.{waiting.length > 0 && ` 운영을 시작하지 않은 ${waiting.length > 1 ? `법인 ${int(waiting.length)}곳은` : josa(waiting[0].short_name, '은', '는')} 점검하지 않았습니다.`}</p>
         : <p className="dlg-text">{why ?? '리스크 Pool에 담긴 지표와 AI 탐지기를 지금 자료로 다시 돌립니다. 이미 처리한 알림은 그대로 둡니다.'}</p>}

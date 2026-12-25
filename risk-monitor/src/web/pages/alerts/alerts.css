@@ -11,7 +11,7 @@
 .al-sect { display: grid; gap: 8px; }
 .al-tools { display: flex; justify-content: flex-end; } .al-list .table-wrap { margin-top: 8px; } .al-list .pick .check { vertical-align: middle; } .al-list .pick .check input { margin: 0; }
 .al-two { display: grid; } .al-title { color: inherit; } .al-title:hover { color: var(--blue); } .al-title strong { font-weight: 500; font-size: 14px; } .al-two small { white-space: nowrap; }
-.al-two .tag { margin-right: 3px; font-size: 12px; padding: 0 5px; } .al-who { display: block; max-width: 124px; overflow: hidden; text-overflow: ellipsis; }
+.al-two .tag { margin-right: 3px; font-size: 12px; padding: 0 5px; } .al-under small { max-width: 116px; overflow: hidden; text-overflow: ellipsis; } .al-who { display: block; max-width: 124px; overflow: hidden; text-overflow: ellipsis; }
 .al-list small.red { color: var(--red); }
 .al-list .table .on td { background: none; box-shadow: inset 0 0 0 100vmax color-mix(in srgb, var(--hover) 70%, transparent); } .al-list .table .picked td { background: var(--blue-wash); box-shadow: none; }
 .al-all { font-size: 13px; color: var(--ink2); padding: 6px 10px; } .al-all button { border: 0; background: none; padding: 4px 0; color: var(--blue); font-weight: 500; }
@@ -58,7 +58,7 @@
 .al-moves { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; } .al-moves .btn { padding: 6px 8px; } .al-moves .btn-primary, .al-moves .btn:only-child { grid-column: 1 / -1; min-height: 40px; } .al-moves .btn-primary + .btn:last-child { grid-column: 1 / -1; }
 .al-act > .field, .al-say { border-top: 1px solid var(--line); padding-top: 12px; }
 .al-act .select { width: 100%; }
-.al-answer { outline: 1.5px solid var(--blue); outline-offset: -1.5px; } .al-answer blockquote { margin: 0 0 14px; padding: 10px 14px; border-radius: 10px; background: var(--inset); } .al-answer blockquote footer { font-size: 12.5px; color: var(--ink3); margin-top: 2px; }
+.al-answer { outline: 1.5px solid var(--blue); outline-offset: -1.5px; } .al-answer blockquote, .al-quote { padding: 10px 14px; border-radius: 10px; background: var(--inset); } .al-answer blockquote { margin: 0 0 14px; } .al-quote { margin: 0; } .al-quote p { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 15em; overflow: auto; } .al-answer blockquote footer, .al-quote footer { font-size: 12.5px; color: var(--ink3); margin-top: 2px; }
 
 /* 이력 */
 .al-log ol { position: relative; display: grid; align-content: start; } .al-log li { position: relative; padding: 0 0 14px 18px; } .al-log li::before { content: ''; position: absolute; left: 3px; top: 7px; width: 7px; height: 7px; border-radius: 50%; background: var(--edge); } .al-log li::after { content: ''; position: absolute; left: 6px; top: 17px; bottom: -4px; width: 1px; background: var(--line2); } .al-log li:last-child { padding-bottom: 0; } .al-log li:last-child::after { display: none; } .al-log li:last-child::before { background: var(--ink); }
@@ -66,7 +66,7 @@
 
 @media (max-width: 1240px) { .al-body { grid-template-columns: minmax(0, 1fr) 312px; } .al-book { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 960px) {
-  .al-list .table th, .al-list .table td { padding-left: 6px; padding-right: 6px; } .al-who { max-width: 84px; }
+  .al-list .table th, .al-list .table td { padding-left: 6px; padding-right: 6px; } .al-list td.wrap .al-two small { white-space: normal; } .al-who { max-width: 84px; }
   .al-body { grid-template-columns: minmax(0, 1fr); padding-bottom: 72px; } .narrow-only { display: inline-flex; }
   .al-dock { position: fixed; z-index: 29; inset: auto 0 0; display: flex; gap: 8px; padding: 10px 18px calc(10px + env(safe-area-inset-bottom)); background: var(--sheet); border-top: 1px solid var(--line2); } .al-dock .btn { flex: 1; } .al-dock .btn-primary { flex: 1.6; }
   .dlg .al-act { padding: 0; }

@@ -4,6 +4,10 @@ import { holidaysFirmTo } from '../../../core/calendar/holidays.ts';
 import { INDUSTRIES } from '../../../core/library/axes.ts';
 import { int, josa } from '../../../core/format.ts';
 import type { IndustryCode } from '../../../core/types.ts';
+import { goTo, href } from '../../lib/router.ts';
+
+/** 옆 창은 화면이 아니라서 여닫을 때 뒤로 가기 기록을 늘리지 않는다 */
+export const show = (params: Record<string, string | number | null>, code?: string): void => goTo(href('entities', params, code), { replace: true });
 
 export const INDUSTRY_SHORT = Object.fromEntries(INDUSTRIES.map((i) => [i.code, i.short])) as Record<IndustryCode, string>;
 

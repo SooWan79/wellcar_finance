@@ -1,5 +1,5 @@
 // 라이브러리와 Pool 화면이 함께 쓰는 조각: 점수 표시, 옆 창 여닫기, 바꾼 뒤 알리기
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import type { ReactNode } from 'react';
 import type { PoolChange, PoolIndicator, PoolView, Ref } from '../../../core/api/contract.ts';
 import { int } from '../../../core/format.ts';
@@ -7,7 +7,7 @@ import { CHAIN_NAME, INDUSTRY_NAME, PROCESS_NAME } from '../../../core/library/a
 import { poolLevel } from '../../../core/pool/bands.ts';
 import { LEVEL_LABEL } from '../../../core/types.ts';
 import type { Level, LibraryRisk, RiskControl } from '../../../core/types.ts';
-import { currentRoute, goTo, href, patchQuery, useRoute } from '../../lib/router.ts';
+import { href, patchQuery, useRoute } from '../../lib/router.ts';
 import { useSession } from '../../lib/session.tsx';
 import { refreshAll, store, toast } from '../../lib/store.ts';
 import { Btn, Dialog, LevelTag, Tag, cx } from '../../ui/index.ts';
@@ -22,17 +22,9 @@ export function ScoreTag({ score }: { score: number }) {
   return <LevelTag value={level}>{LEVEL_LABEL[level]} {score}점</LevelTag>;
 }
 
-/** 옆 창을 주소에 둔다. 뒤로 가기로 닫히고, 닫으면 목록의 조건과 자리가 그대로다 */
+/** 옆 창을 주소에 둔다. 링크로 나누거나 새로 고쳐도 열려 있고, 닫으면 목록의 조건과 자리가 그대로다 */
 export function usePanel(key = 'risk'): { value: string | null; open: (v: string) => void; close: () => void } {
-  const { q } = useRoute();
-  const value = q.get(key);
-  const pushed = useRef(false);
-  useEffect(() => { if (!value) pushed.current = false; }, [value]);
-  return {
-    value,
-    open: (v) => { const r = currentRoute(); pushed.current = true; goTo(href(r.page, { ...Object.fromEntries(r.q), [key]: v }, r.id ?? undefined)); },
-    close: () => { if (pushed.current) { pushed.current = false; history.back(); } else patchQuery({ [key]: null }); },
-  };
+  return { value: useRoute().q.get(key), open: (v) => patchQuery({ [key]: v }), close: () => patchQuery({ [key]: null }) };
 }
 
 // ───────────── 바꾼 뒤 알리기 ─────────────

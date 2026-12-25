@@ -14,6 +14,7 @@ export default {
       ui.ok(runs[0].created + runs[0].reopened ? h1.includes(`${runs[0].created + runs[0].reopened}건`) : h1.includes('새로 나온 알림은 없습니다'), `첫 문장이 마지막 점검과 다릅니다: ${h1}`);
       ui.ok(await ui.count(line(ui, '.eg-main .sheet-flush')) === list.length, '탐지기 수가 다릅니다');
       ui.ok(num((await ui.text('.eg-main .sheet-flush h2')).replace('90일', '')) === list.reduce((a, d) => a + d.flagged, 0), '찾은 건수가 다릅니다');
+      ui.ok(!h1.includes('그룹 전체에'), '모두 보는 사람에게 그룹 전체라고 거듭 말합니다');
       await ui.shot('detectors');
     }],
     ['운영 중인 법인이 없는 범위에서는 점검했다고 하지 않고 할 일을 말한다', async (ui) => {
@@ -124,6 +125,11 @@ export default {
         ui.ok(await ui.count('main button:has-text("지금 점검")') === 0 && await ui.count('main button:has-text("바꾸기")') === 0, `${who}에게 고치는 버튼이 보입니다`);
       }
       ui.ok(!(await ui.text('main')).includes('전자 베트남'), '다른 법인이 보입니다');
+      // 점검 기록은 그룹 전체의 수라 담당 법인의 수로 읽히면 안 된다
+      ui.ok((await ui.text('main h1')).includes('그룹 전체에'), `누구의 수인지 없습니다: ${await ui.text('main h1')}`);
+      await ui.goto('#engine?tab=runs');
+      const runs = await ui.text('.sheet-flush');
+      ui.ok(runs.includes('그룹 전체의 것입니다') && runs.includes('그룹 새 알림'), `기록이 그룹 전체의 수라고 하지 않습니다: ${runs.slice(0, 160)}`);
       await ui.shot('entity');
     }],
   ],

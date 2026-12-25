@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { AlertDetail } from '../../../core/api/contract.ts';
-import { dateKo, josa } from '../../../core/format.ts';
+import { dateKo, dateTimeKo, josa } from '../../../core/format.ts';
 import { STATUS_TEXT } from '../../../core/services/flow.ts';
 import { addDays } from '../../../core/time.ts';
 import type { AlertStatus, User } from '../../../core/types.ts';
@@ -92,6 +92,14 @@ export function Answer({ d, acts }: { d: AlertDetail; acts: Acts }) {
   );
 }
 
+export const lastSaid = (d: AlertDetail) => (d.alert.status === '소명완료' ? [...d.timeline].reverse().find((e) => e.kind === '소명' && e.note) : undefined);
+/** 마지막으로 받은 소명. 이것을 읽고 나서 종결을 고르게 처리하는 자리 가까이에 둔다 */
+export function Said({ d }: { d: AlertDetail }) {
+  const { session } = useSession();
+  const e = lastSaid(d);
+  return e ? <blockquote className="al-quote"><p>{e.note}</p><footer>{e.actor} 님이 {dateTimeKo(e.at, session.today)}에 남긴 소명입니다.</footer></blockquote> : null;
+}
+
 /** 지금 상태, 기한. 조회 전용에게는 담당자까지 글로 보인다 */
 export function StatusView({ d }: { d: AlertDetail }) {
   const { session } = useSession();
@@ -149,6 +157,7 @@ export function ActPanel({ d, acts, next, calm }: { d: AlertDetail; acts: Acts; 
     <Sheet className="al-act">
       {acts.notice}
       <div className="al-act-top"><StatusView d={d} />{acts.stamped && a.status === '종결' && <Stamp top={session.today.slice(2).replace(/-/g, '.')} main={acts.stamped === '예외승인' ? '예외' : acts.stamped} bottom={session.user!.name.split(' ').pop()!} />}</div>
+      <Said d={d} />
       {acts.stamped && next ? <Btn kind="primary" onClick={next}>다음 알림 보기</Btn> : null}
       {acts.doing && d.transitions.includes(acts.doing) ? <MoveForm key={acts.doing} d={d} to={acts.doing} acts={acts} /> : (
         <div className="al-moves">{list.map((t) => <Btn key={t} data-to={t} kind={t === best && !calm ? 'primary' : 'plain'} busy={acts.busy && t === '확인중' && a.status !== '종결'} disabled={acts.busy} onClick={() => pick(t)}>{moveLabel(a.status, t)}</Btn>)}</div>

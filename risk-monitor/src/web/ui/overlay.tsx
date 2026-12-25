@@ -1,6 +1,7 @@
 // 위에 뜨는 것: 창, 옆 서랍, 메뉴, 확인 묻기, 알림 띠
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
+import { onBack } from '../lib/router.ts';
 import { closeToast, store, toasts } from '../lib/store.ts';
 import { Btn, cx } from './basic.tsx';
 import type { BtnProps } from './basic.tsx';
@@ -20,6 +21,9 @@ export function Dialog({ open, onClose, title, sub, children, foot, size = 'md',
   const ref = useRef<HTMLDialogElement>(null);
   const from = useRef<Element | null>(null);
   const id = useId();
+  const leave = useRef(() => {});
+  leave.current = () => { if (!busy) onClose(); };
+  useEffect(() => (open ? onBack(() => leave.current()) : undefined), [open]);
   useEffect(() => {
     const d = ref.current;
     if (!d) return;
@@ -38,7 +42,11 @@ export function Dialog({ open, onClose, title, sub, children, foot, size = 'md',
   useEffect(() => { const d = ref.current; return () => { if (d?.open) { d.close(); queueMicrotask(() => giveBack(from.current)); } }; }, []);
   const down = useRef(false);
   return (
-    <dialog ref={ref} tabIndex={-1} className={cx('dlg', side ? 'dlg-side' : 'dlg-mid', `dlg-${size}`)} aria-labelledby={id} onCancel={(e) => { if (e.target !== e.currentTarget) return; /* 파일 고르기를 그만둔 것도 올라온다 */ e.preventDefault(); if (!busy) onClose(); }} onMouseDown={(e) => { down.current = e.target === ref.current; }} onClick={(e) => { if (down.current && e.target === ref.current && !busy) onClose(); }}>
+    <dialog ref={ref} tabIndex={-1} className={cx('dlg', side ? 'dlg-side' : 'dlg-mid', `dlg-${size}`)} aria-labelledby={id} onCancel={(e) => { if (e.target !== e.currentTarget /* 파일 고르기를 그만둔 것도 올라온다 */ || !e.nativeEvent.cancelable) return; e.preventDefault(); leave.current(); }} onClose={(e) => {
+      // Esc나 안드로이드의 뒤로 단추를 잇달아 누르면 브라우저가 묻지 않고 닫는다. 다시 띄우고 닫기 단추와 같은 길로 간다
+      if (e.target !== e.currentTarget || !open || ref.current?.open) return;
+      ref.current?.showModal(); leave.current();
+    }} onMouseDown={(e) => { down.current = e.target === ref.current; }} onClick={(e) => { if (down.current && e.target === ref.current) leave.current(); }}>
       {open && (
         <div className="dlg-box">
           <div className="dlg-head"><div><h2 id={id}>{title}</h2>{sub && <p>{sub}</p>}</div><Btn kind="quiet" icon="close" aria-label="닫기" disabled={busy} onClick={onClose} /></div>

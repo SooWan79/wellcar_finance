@@ -241,7 +241,7 @@ export default {
       ui.ok(await tab(ui, '종결') === 3, '모두 종결되지 않았습니다');
     }],
     ['근거에 문제 값과 원장이 보이고, 설명을 받을 수 있다', async (ui) => {
-      const id = http(ui) ? 'A-10334' : (await ui.goto('#alerts?source=AI'), await ui.$('.al-title').first().getAttribute('href')).slice(7);
+      const id = http(ui) ? (await get(ui, '/api/alerts?indicator=AI-CRD')).rows[0].alert_id : (await ui.goto('#alerts?source=AI'), await ui.$('.al-title').first().getAttribute('href')).slice(7);
       await ui.goto(`#alert-${id}`);
       ui.ok(await ui.count('.al-factors .hbars li') > 1, 'AI가 본 이유가 없습니다');
       ui.ok(await ui.count('.al-ledger .al-mark, .al-ledger .flag') > 0, '원장에 문제 값 표시가 없습니다');
@@ -255,8 +255,8 @@ export default {
     }],
     ['지표 알림은 달마다의 값을 그림으로 보인다', async (ui) => {
       if (!http(ui)) return;
-      await ui.goto('#alert-A-10287');
-      ui.ok(await ui.count('.al-ledger svg') > 0 && (await ui.text('.al-params')).includes('60% 이하'), '추이나 단계 기준이 없습니다');
+      await ui.goto(`#alert-${(await get(ui, '/api/alerts?indicator=P2P-15')).rows[0].alert_id}`);
+      ui.ok(await ui.count('.al-ledger svg') > 0 && (await ui.text('.al-params')).includes('20% 이상'), '추이나 단계 기준이 없습니다');
       await ui.shot('alert-kri');
     }],
     ['자료를 연결하지 않은 법인은 준비 중이라고 말한다', async (ui) => {
@@ -293,6 +293,18 @@ export default {
       ui.ok((await now(ui)).alert.status === '소명완료' && (await ui.text('.al-log')).includes('통화 기록을 남겼습니다.'), '소명이 남지 않았습니다');
       await ui.goto(`#alert-${other}`);
       ui.ok((await ui.text('main')).includes('이 알림을 찾지 못했습니다'), '다른 법인의 알림이 보입니다');
+    }],
+    ['소명이 도착한 알림은 처리 단추 가까이에서 소명을 읽는다', async (ui) => {
+      const id = await make(ui, 'VN11', `소명 읽을 알림 ${ui.view}`);
+      await post(ui, `/api/alerts/${id}/status`, { status: '소명요청', note: '받는 분을 확인한 기록을 보내 주세요.' });
+      await post(ui, `/api/alerts/${id}/comment`, { kind: '소명', note: '거래처 대표와 통화해 확인했습니다.' });
+      await ui.goto(`#alert-${id}`);
+      const shown = ui.$('.al-quote').first();
+      ui.ok((await shown.innerText()).includes('거래처 대표와 통화해 확인했습니다.'), '소명 글이 없습니다');
+      // 휴대폰은 첫 화면에서, 컴퓨터는 종결하기 바로 위에서 읽는다
+      const [b, h] = [await shown.boundingBox(), ui.page.viewportSize().height];
+      ui.ok(b.y + b.height < h - (ui.phone ? 130 : 0), `첫 화면에서 보이지 않습니다: ${Math.round(b.y)}px`);
+      if (ui.phone) { await panel(ui); ui.ok(await ui.$('dialog[open] .al-quote').isVisible(), '처리 창에 소명이 없습니다'); await shut(ui); }
     }],
     ['조회 전용은 처리할 수 없고 이력만 본다', async (ui) => {
       if (!http(ui)) return;

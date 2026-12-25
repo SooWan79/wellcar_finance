@@ -13,20 +13,24 @@ const whyText = (r: RunSummary): string => (r.by_name && r.trigger === '직접 �
 const count = (n: number) => (n ? <strong>{int(n)}건</strong> : <span className="muted">없음</span>);
 
 export function Runs({ list }: { list: RunSummary[] }) {
-  const { session } = useSession();
+  const { session, scope, whole } = useSession();
+  // 점검 한 번이 그룹 전체를 훑고 건수도 그렇게 남는다. 일부 법인만 보고 있으면 누구의 수인지 적는다
+  const group = !whole || scope !== 'ALL';
   const { q } = useRoute();
   if (!list.length) return <Sheet><Empty icon="clock" title="아직 점검한 기록이 없습니다" action={<RunButton />} /></Sheet>;
   const page = Math.min(Math.max(1, Number(q.get('page')) || 1), Math.ceil(list.length / SIZE));
   const bad = list.filter((r) => r.status === '실패').length;
+  // 끝까지 돌았지만 계산하지 못한 지표가 있던 점검
+  const part = list.filter((r) => r.status === '완료' && r.error).length;
   const made = list.reduce((a, r) => a + r.created, 0);
   return (
-    <Sheet flush title={`최근 점검 ${int(list.length)}번에서 새 알림 ${int(made)}건이 나왔습니다`} sub={bad ? `${int(bad)}번은 끝까지 돌지 못했습니다.` : '모두 끝까지 돌았습니다. 저절로 풀린 알림은 자료가 바뀌어 조건에 더는 맞지 않는 건입니다.'}>
+    <Sheet flush title={`최근 점검 ${int(list.length)}번에서 ${group ? '그룹 전체에 ' : ''}새 알림 ${int(made)}건이 나왔습니다`} sub={`${group ? `아래 건수는 ${whole ? '고른' : '담당'} 법인만이 아니라 그룹 전체의 것입니다. ` : ''}${bad ? `${int(bad)}번은 끝까지 돌지 못했습니다. ` : ''}${part ? `${int(part)}번은 계산하지 못한 지표가 있습니다. ` : ''}${bad || part ? '까닭은 시작 방법 아래에 적었습니다.' : '모두 끝까지 돌았습니다. 저절로 풀린 알림은 자료가 바뀌어 조건에 더는 맞지 않는 건입니다.'}`}>
       <Table label="실행 기록" rows={list.slice((page - 1) * SIZE, page * SIZE)} rowKey={(r) => r.id} cols={[
         { key: 'at', label: '시작한 때', phone: 'title', render: (r) => <span className="num">{dateTimeKo(r.started_at, session.today)}</span> },
         { key: 'why', label: '시작 방법', wrap: true, render: (r) => <span>{whyText(r)}{r.error && <small className="eg-error">{r.error}</small>}</span> },
-        { key: 'created', label: '새 알림', align: 'right', render: (r) => count(r.created + r.reopened) },
+        { key: 'created', label: group ? '그룹 새 알림' : '새 알림', align: 'right', render: (r) => count(r.created + r.reopened) },
         { key: 'resolved', label: '저절로 풀림', align: 'right', render: (r) => count(r.resolved) },
-        { key: 'open', label: '남은 알림', align: 'right', phone: 'hide', render: (r) => (r.status === '완료' ? `${int(r.open)}건` : '-') },
+        { key: 'open', label: group ? '그룹 남은 알림' : '남은 알림', align: 'right', phone: 'hide', render: (r) => (r.status === '완료' ? `${int(r.open)}건` : '-') },
         { key: 'ms', label: '걸린 시간', align: 'right', phone: 'hide', render: (r) => (r.finished_at ? `${dec(r.ms / 1000)}초` : '-') },
         { key: 'status', label: '결과', phone: 'side', render: (r) => <Health value={r.status} /> },
       ]} />

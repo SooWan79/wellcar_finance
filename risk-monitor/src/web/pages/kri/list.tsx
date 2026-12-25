@@ -7,7 +7,7 @@ import { LEVEL_LABEL } from '../../../core/types.ts';
 import type { Level } from '../../../core/types.ts';
 import { currentRoute, go, href, patchQuery, useRoute } from '../../lib/router.ts';
 import { useScoped, useSession } from '../../lib/session.tsx';
-import { useSettled } from '../../lib/store.ts';
+import { useMedia, useSettled } from '../../lib/store.ts';
 import { Btn, Chips, Circle, Empty, LevelTag, LinkBtn, Load, PageHead, SearchBox, Segment, Select, Sheet, Spark, Table, Tag, cx } from '../../ui/index.ts';
 import type { Col } from '../../ui/index.ts';
 import { kriText, worstFirst } from './text.ts';
@@ -52,18 +52,20 @@ function Head({ all, picked }: { all: IndicatorCard[]; picked: string }) {
   );
 }
 
-function columns(one: boolean): Col<IndicatorCard>[] {
+/** 좁으면 지표 이름이 꺾이지 않게 상세에서도 볼 수 있는 열을 뺀다 */
+function columns(one: boolean, tight: boolean): Col<IndicatorCard>[] {
   const off = (c: IndicatorCard): boolean => c.enabled === 0;
-  return [
+  const list: Col<IndicatorCard>[] = [
     { key: 'name', label: '지표', phone: 'title', wrap: true, render: (c) => <span className="kr-name"><strong>{c.name}</strong>{c.custom && <Tag tone="blue">직접 만듦</Tag>}</span> },
     { key: 'level', label: '단계', phone: 'side', width: 74, render: (c) => (off(c) ? <span className="muted">안 돎</span> : blank(c) ? <span className="muted">자료 없음</span> : <LevelTag value={c.level} />) },
-    ...(one ? [] : [{ key: 'worst', label: '가장 심한 법인', width: 176, render: (c: IndicatorCard) => (c.worst && c.level > 0 ? <span>{c.worst.short_name}{c.kind === 'exception' && c.worst.value !== c.value && <span className="muted"> {kriText(c, c.worst.value)}</span>}</span> : <span className="muted">없음</span>) }]),
+    ...(one ? [] : [{ key: 'worst', label: '가장 심한 법인', width: tight ? 140 : 176, render: (c: IndicatorCard) => (c.worst && c.level > 0 ? <span>{c.worst.short_name}{c.kind === 'exception' && c.worst.value !== c.value && <span className="muted"> {kriText(c, c.worst.value)}</span>}</span> : <span className="muted">없음</span>) }]),
     { key: 'value', label: '최근 값', align: 'right', width: 92, render: (c) => (off(c) ? '-' : <strong className={c.value ? undefined : 'kr-zero'}>{kriText(c, c.value)}</strong>) },
     { key: 'prev', label: '그 앞달', phone: 'hide', align: 'right', width: 84, render: (c) => <span className="muted">{off(c) ? '-' : kriText(c, c.prev)}</span> },
     { key: 'spark', label: '최근 13개월', phone: 'hide', width: 128, render: (c) => (off(c) || blank(c) ? null : <Spark values={c.spark.map((s) => (kriText(c, s.value) === '자본잠식' ? null : s.value))} level={c.level} width={106} label={`${c.name} 13개월 추이`} />) },
     { key: 'open', label: '열린 알림', align: 'right', width: 78, render: (c) => (c.open ? `${int(c.open)}건` : <span className="muted">없음</span>) },
     ...(one ? [] : [{ key: 'on', label: '켠 법인', phone: 'hide' as const, align: 'right' as const, width: 86, render: (c: IndicatorCard) => <span className="muted">{c.total}곳 중 {c.enabled}</span> }]),
   ];
+  return tight ? list.filter((c) => !['prev', 'spark', 'on'].includes(c.key)) : list;
 }
 
 function Rows({ all }: { all: IndicatorCard[] }) {
@@ -85,7 +87,9 @@ function Rows({ all }: { all: IndicatorCard[] }) {
   // 찾는 말이 있으면 돌지 않는 지표도 바로 보인다
   const shown = get('off') || word ? found : found.filter((c) => c.enabled > 0);
   const groups = PROCESSES.map((p) => ({ ...p, rows: shown.filter((c) => c.process === p.code).sort((a, b) => Number(b.enabled > 0) - Number(a.enabled > 0) || worstFirst(a, b)) })).filter((g) => g.rows.length);
-  const cols = useMemo(() => columns(one), [one]);
+  // 1081px부터는 옆 메뉴가 자리를 차지해 표가 다시 좁아진다
+  const tight = useMedia('(max-width: 1000px), (min-width: 1081px) and (max-width: 1200px)');
+  const cols = useMemo(() => columns(one, tight), [one, tight]);
   const dirty = !!(word || process || kind || level || get('custom'));
   const clear = () => { setText(''); patchQuery({ q: null, process: null, kind: null, level: null, custom: null }); };
   const metric = all.find((c) => c.kind === 'metric' && c.month);

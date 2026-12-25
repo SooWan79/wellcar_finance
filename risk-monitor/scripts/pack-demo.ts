@@ -27,4 +27,10 @@ if (mb > 15.5) throw new Error('게시할 수 있는 크기(16MB)를 넘을 수 
 const inPackage = (pkg: string, file: string): string => join(dirname(createRequire(import.meta.url).resolve(`${pkg}/package.json`)), file);
 copyFileSync(inPackage('tesseract.js-core', 'tesseract-core-simd-lstm.wasm.js'), join(root, 'dist/demo/ocr/core.js'));
 copyFileSync(inPackage('tesseract.js', 'dist/worker.min.js'), join(root, 'dist/demo/ocr/worker.js'));
+mkdirSync(join(root, 'dist/demo/ocr/file'), { recursive: true });
 for (const l of ['kor', 'eng']) writeFileSync(join(root, `dist/demo/ocr/${l}.txt`), readFileSync(inPackage(`@tesseract.js-data/${l}`, `4.0.0_best_int/${l}.traineddata.gz`)).toString('base64'));
+// 페이지를 파일로 직접 열면 곁의 파일은 스크립트로만 읽을 수 있다. 같은 자료를 글자로 감싸 함께 둔다. 링크에는 올리지 않아도 된다
+for (const n of ['core.js', 'worker.js', 'kor.txt', 'eng.txt']) {
+  const text = n.endsWith('.txt') ? readFileSync(join(root, 'dist/demo/ocr', n), 'utf8') : readFileSync(join(root, 'dist/demo/ocr', n)).toString('base64');
+  writeFileSync(join(root, `dist/demo/ocr/file/${n.split('.')[0]}.js`), `(window.rmOcrPart ??= {})['${n}'] = '${text}';\n`);
+}

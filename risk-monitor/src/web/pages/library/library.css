@@ -1,13 +1,13 @@
 /* 산업 고르기와 매트릭스 */
 .lb-industry { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; font-size: 13px; }
-.lb-matrix .heatgrid th { font-size: 12px; color: var(--ink2); } .lb-matrix .heatgrid thead td, .lb-matrix .heatgrid tbody th { width: 60px; }
+.lb-matrix .heatgrid th { font-size: 12px; color: var(--ink2); } .lb-matrix .heatgrid thead td, .lb-matrix .heatgrid tbody th { width: 60px; } @media (min-width: 761px) { .lb-matrix .heatgrid thead th { white-space: nowrap; padding: 0; } }
 
 /* 좁히는 줄 */
 .lb-narrow { display: grid; grid-template-columns: minmax(240px, 1.6fr) repeat(3, minmax(0, 1fr)); gap: 8px; } .lb-narrow .chips { grid-column: 1 / -1; } .lb-narrow .select { display: flex; }
 
 /* 목록 */
 .lb-list { scroll-margin-top: 14px; }
-.lb-name { display: grid; gap: 1px; min-width: 260px; } .lb-name strong { font-weight: 600; font-size: 14px; } .lb-name small { font-size: 13px; color: var(--ink2); line-height: 1.5; }
+.lb-name { display: grid; gap: 1px; min-width: 240px; } .lb-name strong { font-weight: 600; font-size: 14px; } .lb-name small { font-size: 13px; color: var(--ink2); line-height: 1.5; }
 .lb-list .table td { vertical-align: top; } .lb-list .r small { white-space: nowrap; overflow: visible; } .lb-list .sheet-head { align-items: center; margin-bottom: 8px; }
 
 /* 고른 것을 담는 줄 */

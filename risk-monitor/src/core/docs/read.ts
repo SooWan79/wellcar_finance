@@ -79,7 +79,7 @@ async function readImages(ctx: AppContext, u: Upload, pages: LlmFile[], stage: S
         return sure < 60 && r.kind !== 'unknown' ? { ...r, notes: [say('사진이 흐리거나 기울어 글자를 잘못 읽었을 수 있습니다. 읽은 값을 원본과 견줘 주세요.'), ...r.notes] } : r;
       } catch (e) {
         console.error('글자 인식 오류', e);
-        if (!u.sample) return blank(u.kind, `사진에서 글자를 읽지 못했습니다. 밝은 곳에서 반듯하게 다시 찍어 올리거나, 아래에서 직접 적어 주세요. ${FILL_IN}`);
+        if (!u.sample) return blank(u.kind, `${e instanceof ApiError ? e.message : '사진에서 글자를 읽지 못했습니다. 밝은 곳에서 반듯하게 다시 찍어 올리거나, 아래에서 직접 적어 주세요.'} ${FILL_IN}`);
       }
     }
     if (u.sample) return fromSample(u.sample);

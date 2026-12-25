@@ -57,7 +57,7 @@
   .dc-look { max-height: 66dvh; } .dc-look img { max-height: 66dvh; } .dc-near img { max-height: none; } .dc-reading .dc-look { min-height: 330px; }
   .card-title:has(.dc-card) { min-width: 0; flex: 1; } .dc-card { display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; } .dc-card > span { display: flex; align-items: baseline; gap: 4px 10px; } .dc-card > span > :last-child:not(a) { margin-left: auto; } .dc-card a { font-size: 15px; font-weight: 500; color: var(--ink); min-width: 0; overflow-wrap: anywhere; } .dc-card b { white-space: nowrap; } .dc-card small { font-weight: 400; min-width: 0; } .dc-card small + small { text-align: right; flex: none; }
   .dc-fold { padding: 4px 16px; } .dc-fold > .fold { border: 0; } .dc-fold .dc-pic { padding: 0; } .dc-fold > .fold > div { padding-bottom: 10px; }
-  .dc-cmp td { padding: 10px 6px; } .dc-cmp th { padding: 6px; } .dc-cmp .table { font-size: 13.5px; } .dc-item { white-space: normal; gap: 5px; min-width: 76px; }
+  .dc-cmp td { padding: 10px 6px; } .dc-cmp th { padding: 6px; } .dc-cmp .table { font-size: 13.5px; } .dc-cmp .num-w.one { white-space: normal; } .dc-item { white-space: normal; word-break: keep-all; gap: 5px; min-width: 94px; }
   .dc-cands li { flex-direction: column; align-items: stretch; gap: 8px; } .dc-cands li .btn { min-height: 42px; } .dc-no .field { flex: 1 1 100%; max-width: none; } .dc-no:has([role=alert]) .btn { margin-top: 0; } .dc-no .btn { flex: 1; }
   .dc-fields { grid-template-columns: minmax(0, 1fr); } .dc-foot .btn { flex: 1; }
   .dc-acts { display: flex; flex-wrap: wrap; gap: 8px; } .dc-acts > .btn { flex: 1 1 auto; } .dc-acts > .btn-primary { flex-basis: 100%; min-height: 46px; } .dc-acts > .pop { background: var(--sheet); border-radius: 8px; }

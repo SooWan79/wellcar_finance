@@ -10,7 +10,7 @@ import { useSession } from '../../lib/session.tsx';
 import { useApi, useMedia } from '../../lib/store.ts';
 import { AlertLines } from '../../views/alerts.tsx';
 import { Btn, Check, Circle, Dialog, Empty, Icon, LinkBtn, Load, Notice, Sev, Sheet, SourceTag, StatusTag, Tag } from '../../ui/index.ts';
-import { ActPanel, Answer, StatusView, useActs, wantsAnswer } from './act.tsx';
+import { ActPanel, Answer, Said, StatusView, lastSaid, useActs, wantsAnswer } from './act.tsx';
 import { enter, trail } from './data.ts';
 import { Explain } from './explain.tsx';
 import { Ledger } from './ledger.tsx';
@@ -100,6 +100,7 @@ function Body({ d, set, reload }: { d: AlertDetail; set: (d: AlertDetail) => voi
   const acts = useActs(d, set, reload);
   const answer = wantsAnswer(d, session.user!);
   const best = NEXT_BEST[d.alert.status];
+  const said = lastSaid(d);
   const can = best && d.transitions.includes(best) ? best : null;
   const start = (to: AlertStatus) => { if (to === '확인중') void acts.move({ status: to }); else { acts.choose(to); setOpen(true); } };
   const panel = <ActPanel d={d} acts={acts} next={n?.next ?? null} calm={answer} />;
@@ -110,6 +111,7 @@ function Body({ d, set, reload }: { d: AlertDetail; set: (d: AlertDetail) => voi
         {!narrow && answer && <Answer d={d} acts={acts} />}
         <Lead d={d} />
         {narrow && answer && <Answer d={d} acts={acts} />}
+        {narrow && said && <Sheet className="al-said" title="소명이 도착했습니다"><Said d={d} /></Sheet>}
         {narrow && acts.notice}
         {narrow && !open && acts.form.dirty && <Notice tone="warn" action={<Btn size="sm" onClick={() => setOpen(true)}>이어서 쓰기</Btn>}>저장하지 않은 처리 내용이 있습니다.</Notice>}
         <Why d={d} />

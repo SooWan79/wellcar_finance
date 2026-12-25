@@ -110,6 +110,21 @@ export default {
       await ui.click('dialog[open] .btn-danger');
       ui.ok(await ui.count('.dc-fields .field') === 0 && /읽은 값 고치기/.test(await now()), `열었던 버튼으로 돌아오지 않습니다: ${await now()}`);
     }, 'wide,dark'],
+    ['값을 적어 저장하면 양식이 닫히고 견준 결과가 있는 맨 위로 간다', async (ui) => {
+      await upload(ui, `자리-${ui.view}.txt`, receipt(ui, `자리식당${ui.view}`, '987,652,003'));
+      await ui.$('button:has-text("읽은 값 고치기")').first().click(); await ui.settle();
+      await ui.$('.dc-fields .field').filter({ hasText: '합계' }).locator('input').fill('5100');
+      await ui.click('.dc-foot .btn-primary');
+      await ui.page.waitForFunction(() => !document.querySelector('.dc-fields .field'), undefined, { timeout: 10_000 }); await ui.settle();
+      ui.ok(await ui.page.evaluate(() => scrollY) < 10, `결과가 보이는 자리로 가지 않았습니다: ${await ui.page.evaluate(() => scrollY)}px`);
+      await remove(ui);
+    }],
+    ['파일로 직접 연 데모도 곁의 도구로 사진을 읽는다', async (ui) => {
+      if (!ui.page.url().startsWith('file:')) return;
+      await ui.goto('#docs'); await ui.click('text=달빛초밥 영수증'); await opened(ui);
+      ui.ok((await ui.$('.dc').textContent()).includes('내장 글자 인식'), `곁의 ocr 폴더를 쓰지 않았습니다: ${(await ui.$('.dc').textContent()).slice(0, 300)}`);
+      await remove(ui);
+    }],
     ['원장 번호로 거래를 골라 다시 견준다', async (ui) => {
       if (!live(ui)) return;
       await upload(ui, `고르기-${ui.view}.txt`, receipt(ui, `고르기식당${ui.view}`, '987,651,002'));

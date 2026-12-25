@@ -1,6 +1,6 @@
 // 차트. 흑연(회색)이 보통 값, 빨강이 예외, 여러 계열은 정해진 순서의 색.
 // 모든 차트에 풍선 도움말과 '표로 보기'가 있다. 세로축은 하나만 쓴다.
-import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent, PointerEvent, ReactNode, RefObject } from 'react';
 import type { ResultColumn } from '../../core/api/contract.ts';
 import { dec, int, pct, show, won, wonShort } from '../../core/format.ts';
@@ -57,8 +57,24 @@ export function useWidth(ref: RefObject<HTMLElement | null>, first = 640): numbe
   }, [ref]);
   return w;
 }
+/** 마우스는 벗어나면 값을 지우고, 손가락은 떼도 남긴다 */
+const onLeave = (close: () => void) => (e: PointerEvent): void => { if (e.pointerType === 'mouse') close(); };
+/** 눌러서 남겨 둔 값은 차트 밖을 누르거나 화면을 넘기면 지운다 */
+function useAway(box: RefObject<HTMLElement | null>, on: boolean, close: () => void): void {
+  useEffect(() => {
+    if (!on) return;
+    const out = (e: globalThis.PointerEvent) => { if (!box.current?.contains(e.target as Node)) close(); };
+    const touch = matchMedia('(hover: none)').matches;
+    document.addEventListener('pointerdown', out);
+    if (touch) window.addEventListener('scroll', close, { capture: true, passive: true });
+    return () => { document.removeEventListener('pointerdown', out); window.removeEventListener('scroll', close, { capture: true }); };
+  }, [on]); // eslint-disable-line react-hooks/exhaustive-deps
+}
 // 글자 폭 어림: 한글은 한 글자가 크기만큼, 숫자와 영문은 절반 남짓
 export const textW = (s: string, size = 12): number => [...s].reduce((a, c) => a + (c.charCodeAt(0) > 0x2e80 ? size : size * 0.58), 0);
+
+/** 자료보다 훨씬 높은 기준선까지 담으면 자료가 바닥에 눌린다. 그런 기준선은 풍선과 표에만 적는다 */
+export const refInView = (value: number, top: number): boolean => top <= 0 || value <= top * 2.2;
 
 interface PlotProps {
   /** 무엇을 그린 차트인지 한 문장(읽어 주는 프로그램과 표의 이름) */
@@ -83,12 +99,12 @@ function Plot({ title, labels, series, format, height = 220, refs = [], onPick, 
   const [hover, setHover] = useState<number | null>(null);
   const [table, setTable] = useState(false);
   const tipId = useId();
+  useAway(box, hover != null, () => setHover(null));
   const colors = series.map((s, i) => s.color ?? (series.length === 1 ? PENCIL : SERIES[i % SERIES.length]));
 
   const sums = stacked ? labels.map((_, i) => series.reduce((a, s) => a + (s.values[i] ?? 0), 0)) : series.flatMap((s) => s.values.filter((v): v is number => v != null));
   const top = Math.max(0, ...sums);
-  // 자료보다 훨씬 높은 기준선까지 담으면 자료가 바닥에 눌린다. 그럴 때 기준선은 풍선과 표에만 적는다
-  const shownRefs = refs.filter((r) => top === 0 || r.value <= top * 2.2);
+  const shownRefs = refs.filter((r) => refInView(r.value, top));
   const ticks = niceTicks(Math.min(0, ...sums), Math.max(top, ...shownRefs.map((r) => r.value)) || 1, height < 170 ? 3 : 4);
   const [lo, hi] = [ticks[0], ticks[ticks.length - 1]];
   const left = Math.min(72, Math.max(24, ...ticks.map((t) => textW(axisText(t, format)) + 10)));
@@ -148,7 +164,7 @@ function Plot({ title, labels, series, format, height = 220, refs = [], onPick, 
             })}
             {line && draw(g)}
             {hover != null && line && <line className="cross" x1={x(hover)} x2={x(hover)} y1={mt} y2={mt + ih} />}
-            <rect x={left} y={mt} width={iw} height={ih + mb} fill="transparent" style={{ cursor: onPick ? 'pointer' : undefined }} onPointerMove={pick} onPointerDown={pick} onPointerLeave={() => setHover(null)} onClick={() => { if (hover != null) onPick?.(hover); }} />
+            <rect x={left} y={mt} width={iw} height={ih + mb} fill="transparent" style={{ cursor: onPick ? 'pointer' : undefined }} onPointerMove={pick} onPointerDown={pick} onPointerLeave={onLeave(() => setHover(null))} onClick={() => { if (hover != null) onPick?.(hover); }} />
           </svg>
           <div id={tipId} aria-live="polite">
             {hover != null && (
@@ -219,12 +235,24 @@ export function Lines({ area, ...p }: PlotProps & { area?: boolean }) {
   );
 }
 
+/** 마우스를 올리면 나오는 줄 설명(title)을 손가락으로 눌러도 보게 한다 */
+function useRowTip() {
+  const box = useRef<HTMLUListElement>(null);
+  const [at, setAt] = useState<string | number | null>(null);
+  useAway(box, at != null, () => setAt(null));
+  return {
+    box,
+    on: (key: string | number, text?: string) => (text ? { onClick: () => setAt(at === key ? null : key) } : {}),
+    show: (key: string | number, text?: string) => at === key && text && <span className="tip hb-tip" role="status">{text}</span>,
+  };
+}
 export interface HBarRow { key: string; label: ReactNode; value: number; /** 이 가운데 예외인 몫(빨간 막대) */ flagged?: number; /** 견줄 값(동료 평균 등). 막대 위에 세로 눈금으로 긋는다. 무엇인지는 화면이 글로 적는다 */ mark?: number; sub?: ReactNode; onClick?: () => void; /** 지금 고른 줄 */ on?: boolean; title?: string }
 /** 가로 막대 순위. 값은 막대 끝에 적는다 */
 export function HBars({ rows, format, label, color = PENCIL, max }: { rows: HBarRow[]; format?: ValueFormat; label: string; color?: string; max?: number }) {
   const top = max ?? Math.max(1e-9, ...rows.map((r) => Math.max(Math.abs(r.value), r.mark ?? 0)));
+  const tip = useRowTip();
   return (
-    <ul className="hbars" aria-label={label}>
+    <ul className="hbars" aria-label={label} ref={tip.box}>
       {rows.map((r) => {
         const bad = Math.min(r.flagged ?? 0, r.value);
         const inner = (
@@ -234,7 +262,7 @@ export function HBars({ rows, format, label, color = PENCIL, max }: { rows: HBar
             <span className="hb-value">{fullText(r.value, format)}</span>
           </>
         );
-        return <li key={r.key} title={r.title}>{r.onClick ? <button type="button" aria-pressed={r.on} onClick={r.onClick}>{inner}</button> : <div>{inner}</div>}</li>;
+        return <li key={r.key} title={r.title}>{r.onClick ? <button type="button" aria-pressed={r.on} onClick={r.onClick}>{inner}</button> : <div {...tip.on(r.key, r.title)}>{inner}</div>}{tip.show(r.key, r.title)}</li>;
       })}
     </ul>
   );
@@ -243,12 +271,13 @@ export function HBars({ rows, format, label, color = PENCIL, max }: { rows: HBar
 /** 눕힌 막대. 이름을 하나도 빼지 않고, 계열이 여럿이면 이름마다 막대를 겹쳐 놓는다 */
 function SideBars({ title, labels, series, format, refs = [], stacked }: PlotProps & { stacked?: boolean }) {
   const [all, setAll] = useState(false);
+  const tip = useRowTip();
+  const parts = (i: number) => (stacked ? series.filter((s) => s.values[i]).map((s) => `${s.name} ${fullText(s.values[i], format)}`).join(', ') : undefined);
   const colors = series.map((s, i) => s.color ?? (series.length === 1 ? PENCIL : SERIES[i % SERIES.length]));
   const sum = (i: number) => series.reduce((a, s) => a + (s.values[i] ?? 0), 0);
   const ends = [0, ...(stacked ? labels.map((_, i) => sum(i)) : series.flatMap((s) => s.values.map((v) => v ?? 0)))];
   const [lo, top] = [Math.min(...ends), Math.max(...ends)];
-  // 자료보다 훨씬 높은 기준선까지 담으면 막대가 모두 짧아진다
-  const near = refs.filter((r) => top <= 0 || r.value <= top * 2.2);
+  const near = refs.filter((r) => refInView(r.value, top));
   const hi = Math.max(top, ...near.map((r) => r.value));
   const at = (v: number) => `${((v - lo) / (hi - lo || 1)) * 100}%`;
   const wide = (v: number) => `${Math.max(0.5, (Math.abs(v) / (hi - lo || 1)) * 100)}%`;
@@ -256,15 +285,15 @@ function SideBars({ title, labels, series, format, refs = [], stacked }: PlotPro
   return (
     <div className="chart">
       {series.length > 1 && <div className="chart-bar"><ul className="legend">{series.map((s, i) => <li key={s.name}><i className="key-box" style={{ background: colors[i] }} />{s.name}</li>)}</ul></div>}
-      <ul className="hbars hbars-side" aria-label={title}>
+      <ul className="hbars hbars-side" aria-label={title} ref={tip.box}>
         {labels.slice(0, shown).map((l, i) => (
-          <li key={i} title={stacked ? series.filter((s) => s.values[i]).map((s) => `${s.name} ${fullText(s.values[i], format)}`).join(', ') : undefined}><div>
+          <li key={i} title={parts(i)}><div {...tip.on(i, parts(i))}>
             <span className="hb-label">{headText(l)}</span>
             <span className="hb-lines">{stacked
               ? <span className="hb-track"><span className="hb-fill" style={{ width: wide(sum(i)) }}>{series.map((s, k) => (s.values[i] ? <i key={s.name} style={{ flexGrow: s.values[i]!, background: colors[k] }} /> : null))}</span></span>
               : series.map((s, k) => <span key={s.name} className="hb-track">{s.values[i] != null && <i style={{ left: at(Math.min(0, s.values[i]!)), width: wide(s.values[i]!), background: colors[k] }} />}{near.map((r) => <s key={r.label} style={{ left: at(r.value) }} />)}</span>)}</span>
             <span className="hb-lines">{stacked ? <span className="hb-value">{fullText(sum(i), format)}</span> : series.map((s) => <span key={s.name} className="hb-value">{series.length > 1 && <span className="sr">{s.name} </span>}{fullText(s.values[i], format)}</span>)}</span>
-          </div></li>
+          </div>{tip.show(i, parts(i))}</li>
         ))}
       </ul>
       {refs.length > 0 && <p className="hint">{refs.map((r) => `${r.label} 기준은 ${fullText(r.value, format)}`).join(', ')}입니다.{near.length > 0 && ' 막대 위의 세로 눈금이 그 자리입니다.'}</p>}
@@ -336,9 +365,10 @@ export function HeatGrid({ rows, cols, values, format, label, onPick, mark, cell
       if (able(...to)) { setSpot(to); box.current?.querySelector<HTMLElement>(`[data-at="${to}"]`)?.focus(); return; }
     }
   };
+  useAway(box, !!tip, () => setTip(null));
   const over = (r: number, c: number, el: HTMLElement) => { const [a, b] = [el.getBoundingClientRect(), box.current!.getBoundingClientRect()]; setTip({ r, c, x: a.left - b.left + a.width / 2, y: a.bottom - b.top + 4 }); };
   return (
-    <div className="heatgrid-box" ref={box} onPointerLeave={() => setTip(null)}>
+    <div className="heatgrid-box" ref={box} onPointerLeave={onLeave(() => setTip(null))}>
       <table className={cx('heatgrid', numbers && 'heatgrid-n', long && 'heatgrid-long', !time && 'heatgrid-names')} aria-label={onPick ? `${label}. 화살표 키로 칸을 옮길 수 있습니다.` : label}>
         <thead><tr><td />{cols.map((c, i) => <th key={c + i} scope="col" aria-label={c} title={head(c, i) === c ? undefined : c}>{head(c, i)}</th>)}</tr></thead>
         <tbody>{rows.map((r, ri) => (
@@ -346,7 +376,7 @@ export function HeatGrid({ rows, cols, values, format, label, onPick, mark, cell
             const v = values[ri]?.[ci] ?? null;
             const m = mark?.(ri, ci) ?? 0;
             const none = numbers && !v;
-            return <td key={ci}><button type="button" tabIndex={stop?.[0] === ri && stop[1] === ci ? 0 : -1} data-at={`${ri},${ci}`} onKeyDown={(e) => move(e, ri, ci)} disabled={none || undefined} aria-pressed={picked && !none ? picked(ri, ci) : undefined} className={`q${step(v)}`} style={{ height: cell }} aria-label={`${r} ${c} ${unitText(v, format, unit)}${m ? `, 예외 ${m}건` : ''}`} onPointerEnter={(e) => over(ri, ci, e.currentTarget)} onFocus={(e) => { over(ri, ci, e.currentTarget); if (able(ri, ci)) setSpot([ri, ci]); }} onBlur={() => setTip(null)} onClick={() => onPick?.(ri, ci)}>{numbers && v ? show(v, format) : null}{m > 0 && <i />}</button></td>;
+            return <td key={ci}><button type="button" tabIndex={stop?.[0] === ri && stop[1] === ci ? 0 : -1} data-at={`${ri},${ci}`} onKeyDown={(e) => move(e, ri, ci)} disabled={none || undefined} aria-pressed={picked && !none ? picked(ri, ci) : undefined} className={`q${step(v)}`} style={{ height: cell }} aria-label={`${r} ${c} ${unitText(v, format, unit)}${m ? `, 예외 ${m}건` : ''}`} onPointerEnter={(e) => over(ri, ci, e.currentTarget)} onFocus={(e) => { over(ri, ci, e.currentTarget); if (able(ri, ci)) setSpot([ri, ci]); }} onBlur={() => setTip(null)} onClick={(e) => { over(ri, ci, e.currentTarget); onPick?.(ri, ci); }}>{numbers && v ? show(v, format) : null}{m > 0 && <i />}</button></td>;
           })}</tr>
         ))}</tbody>
       </table>
@@ -361,6 +391,7 @@ export function Scatter({ dots, xLabel, yLabel, xFormat, yFormat, title, height 
   const box = useRef<HTMLDivElement>(null);
   const w = useWidth(box);
   const [on, setOn] = useState<Dot | null>(null);
+  useAway(box, !!on, () => setOn(null));
   const xt = niceTicks(Math.min(0, ...dots.map((d) => d.x)), Math.max(...dots.map((d) => d.x), 0) || 1, 5);
   const yt = niceTicks(Math.min(0, ...dots.map((d) => d.y)), Math.max(...dots.map((d) => d.y), 0) || 1, 4);
   const left = Math.max(30, ...yt.map((t) => textW(axisText(t, yFormat)) + 10));
@@ -376,7 +407,7 @@ export function Scatter({ dots, xLabel, yLabel, xFormat, yFormat, title, height 
   };
   return (
     <div className="chart" ref={box}><div className="chart-plot" style={{ height }}>
-      <svg width={w} height={height} role="img" aria-label={title} onPointerMove={near} onPointerLeave={() => setOn(null)} onClick={() => { if (on) onPick?.(on); }}>
+      <svg width={w} height={height} role="img" aria-label={title} onPointerMove={near} onPointerDown={near} onPointerLeave={onLeave(() => setOn(null))} onClick={() => { if (on) onPick?.(on); }}>
         {yt.map((t) => <g key={t}><line x1={left} x2={w - mr} y1={Y(t)} y2={Y(t)} className="gridline" /><text x={left - 7} y={Y(t) + 4} textAnchor="end">{axisText(t, yFormat)}</text></g>)}
         {xt.map((t) => <text key={t} x={X(t)} y={height - 22} textAnchor="middle">{axisText(t, xFormat)}</text>)}
         <text x={left} y={12}>{yLabel}</text><text x={w - mr} y={height - 5} textAnchor="end">{xLabel}</text>

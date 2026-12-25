@@ -1,5 +1,5 @@
 // 표 하나의 열 맞추기와 미리 보기. 고친 것은 바로 초안에 담기고, 저장은 앞 화면에서 한다.
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { MapReview, Ref, ResultColumn, SourceColumn, SourceTable, TableMapping } from '../../../core/api/contract.ts';
 import type { ColumnDef, TableDef } from '../../../core/dict/tables.ts';
 import type { ColumnMapping, Lookup, TransformName } from '../../../core/connect/types.ts';
@@ -52,13 +52,25 @@ function Codes({ t, col, x, seen, onChange, edit }: { t: TableDef; col: ColumnDe
     onChange(unknown.length && !unknownValues(t, col, to, seen).length ? { ...to, confidence: undefined } : to);
   };
   const [from, setFrom] = useState('');
+  // 뜻을 고르면 '모르는 값'에서 '이은 값'이 된다. 그때 줄이 옮겨 가면 같은 자리를 다시 눌러 다른 값을 바꾸게 되므로 처음 본 순서를 지킨다
+  const order = useRef<string[]>([]);
+  const asked = useRef(false);
+  if (unknown.length && !asked.current) { asked.current = true; order.current = []; }
+  const rows = [...unknown.map((v) => ({ k: v.value, v: null as string | null, n: v.n as number | undefined, guess: v.guess })), ...pairs.filter(([k, v]) => (v || !col.enum) && !unknown.some((u) => u.value === k)).map(([k, v]) => ({ k, v: v as string | null, n: times.get(k), guess: undefined }))];
+  for (const r of rows) if (!order.current.includes(r.k)) order.current.push(r.k);
+  rows.sort((a, b) => order.current.indexOf(a.k) - order.current.indexOf(b.k));
   const say = (k: string) => (k === '' ? '빈칸' : k === '*' ? '나머지 모두' : k.split('|').join(', '));
   if (!edit) return <p className="hint">{[...pairs.map(([k, v]) => `${say(k)}: ${v}`), ...unknown.map((v) => `${say(v.value)}: 모르는 값 ${int(v.n)}건`)].join(', ')}</p>;
   return (
     <div className="cn-codes">
-      {unknown.length > 0 && <p className="hint">원천에 모르는 값이 {int(unknown.length)}가지 있습니다. 무슨 뜻인지 골라 주세요. 잇지 않으면 이 열을 보는 지표가 엉뚱하게 셀 수 있습니다.</p>}
-      {unknown.map((v) => <div key={`?${v.value}`}><span className="num">{say(v.value)} <small>{int(v.n)}건</small></span><Select aria-label={`${say(v.value)}의 뜻`} value="" onPick={(n) => n && set([...pairs.filter(([k]) => k !== v.value), [v.value, n]])} options={[{ value: '', label: v.guess ? `고르기 (${v.guess}?)` : '뜻을 골라 주세요' }, ...col.enum!.map((o) => ({ value: o, label: o }))]} /></div>)}
-      {pairs.filter(([, v]) => v || !col.enum).map(([k, v]) => <div key={k}><span className="num">{say(k)}{times.has(k) && <small> {int(times.get(k)!)}건</small>}</span>{col.enum ? <Select aria-label={`${say(k)}을 바꿀 값`} value={v} onPick={(n) => set(pairs.map((p) => (p[0] === k ? [k, n] : p)))} options={[...new Set([v, ...col.enum])].map((o) => ({ value: o, label: o }))} /> : <Input aria-label={`${say(k)}을 바꿀 값`} value={v} onChange={(e) => set(pairs.map((p) => (p[0] === k ? [k, e.target.value] : p)))} />}<Btn size="sm" kind="quiet" icon="close" aria-label={`${say(k)} 빼기`} onClick={() => set(pairs.filter((p) => p[0] !== k))} /></div>)}
+      {asked.current && <p className="hint">{unknown.length ? `원천에 모르는 값이 ${int(unknown.length)}가지 있습니다. 무슨 뜻인지 골라 주세요. 잇지 않으면 이 열을 보는 지표가 엉뚱하게 셀 수 있습니다.` : '원천에 있던 모르는 값의 뜻을 모두 골랐습니다. 잘못 고른 것이 있으면 여기에서 바로 바꿀 수 있습니다.'}</p>}
+      {rows.map(({ k, v, n, guess }) => (
+        <div key={k}><span className="num">{say(k)}{n != null && <small> {int(n)}건</small>}</span>
+          {v == null ? <Select aria-label={`${say(k)}의 뜻`} value="" onPick={(to) => to && set([...pairs.filter(([p]) => p !== k), [k, to]])} options={[{ value: '', label: guess ? `고르기 (${guess}?)` : '뜻을 골라 주세요' }, ...col.enum!.map((o) => ({ value: o, label: o }))]} />
+            : col.enum ? <Select aria-label={`${say(k)}의 뜻`} value={v} onPick={(to) => set(pairs.map((p) => (p[0] === k ? [k, to] : p)))} options={[...new Set([v, ...col.enum])].map((o) => ({ value: o, label: o }))} />
+            : <Input aria-label={`${say(k)}의 뜻`} value={v} onChange={(e) => set(pairs.map((p) => (p[0] === k ? [k, e.target.value] : p)))} />}
+          {v != null && <Btn size="sm" kind="quiet" icon="close" aria-label={`${say(k)} 빼기`} onClick={() => set(pairs.filter((p) => p[0] !== k))} />}</div>
+      ))}
       <div><Input aria-label="원천의 값" placeholder="원천의 다른 값" value={from} onChange={(e) => setFrom(e.target.value)} /><Btn size="sm" icon="plus" disabled={!from.trim() || pairs.some(([k]) => k === from.trim())} onClick={() => { set([...pairs, [from.trim(), col.enum?.[0] ?? '']]); setFrom(''); }}>값 더하기</Btn></div>
     </div>
   );

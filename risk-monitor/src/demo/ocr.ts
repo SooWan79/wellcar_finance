@@ -1,4 +1,5 @@
 // 사진 글자 읽기(데모 링크). 서버와 같은 도구를 브라우저 안에서 돌린다. 8MB쯤 되어 사진을 처음 읽을 때만 받는다.
+import { badRequest } from '../core/context.ts';
 import type { AppContext, OcrProvider } from '../core/context.ts';
 import { fromBase64, READ_SIDE } from '../core/docs/files.ts';
 
@@ -11,14 +12,25 @@ const PARTS = {
   'eng.txt': '@tesseract.js-data/eng@1.0.0/4.0.0_best_int/eng.traineddata.gz',
 };
 
+/** 파일로 직접 연 페이지는 곁의 파일을 fetch로 읽지 못한다. 같은 자료를 글자(base64)로 감싼 스크립트를 불러온다. 폴더가 없으면 null */
+const beside = (name: string): Promise<string | null> => new Promise((ok) => {
+  const box = window as { rmOcrPart?: Record<string, string> };
+  const s = document.createElement('script');
+  const end = () => { s.remove(); const text = box.rmOcrPart?.[name] ?? null; delete box.rmOcrPart?.[name]; ok(text); };
+  s.onload = end; s.onerror = end;
+  s.src = new URL(`ocr/file/${name.split('.')[0]}.js`, document.baseURI).href;
+  document.head.append(s);
+});
+
 async function part(name: keyof typeof PARTS): Promise<Uint8Array<ArrayBuffer>> {
   const urls = [CDN + PARTS[name]];
-  if (location.protocol !== 'file:') urls.unshift(new URL(`ocr/${name}`, document.baseURI).href);
+  if (location.protocol === 'file:') { const text = await beside(name); if (text) return fromBase64(text); } else urls.unshift(new URL(`ocr/${name}`, document.baseURI).href);
   for (const url of urls) {
     const r = await fetch(url).catch(() => null);
     if (r?.ok && !r.headers.get('content-type')?.includes('text/html')) return url.endsWith('.txt') ? fromBase64(await r.text()) : new Uint8Array(await r.arrayBuffer());
   }
-  throw new Error(`글자를 읽는 도구(${name})를 받지 못했습니다.`);
+  console.error(`글자를 읽는 도구(${name})를 받지 못했습니다.`);
+  throw badRequest('사진에서 글자를 읽는 도구를 받지 못했습니다. 인터넷 연결을 확인하고 다시 올려 주세요. 인터넷이 막힌 곳이라면 증빙 대사의 데모 문서로 해 보거나 아래에서 직접 적어 주세요.');
 }
 
 type Ask = (action: string, payload: object) => Promise<unknown>;

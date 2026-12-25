@@ -7,7 +7,7 @@ import type { IndicatorMeta } from '../../../core/types.ts';
 import { href } from '../../lib/router.ts';
 import { useSession } from '../../lib/session.tsx';
 import { useMedia } from '../../lib/store.ts';
-import { Btn, Columns, Empty, Fold, Kv, LevelTag, Lines, LinkBtn, Notice, Sheet, Spark, Table, Tag } from '../../ui/index.ts';
+import { Btn, Columns, Empty, Fold, Kv, LevelTag, Lines, LinkBtn, Notice, Sheet, Spark, Table, Tag, refInView } from '../../ui/index.ts';
 import type { Col } from '../../ui/index.ts';
 import { LIMITS, STATE_WHY, isWiped, kriText, limitText, paramText, stateOf } from './text.ts';
 
@@ -89,8 +89,11 @@ export function One({ d, row: r, onEdit }: { d: IndicatorDetail; row: IndicatorE
     note: (i: number) => { const v = r.values[i]; return isWiped(meta.id, v.value) ? '자본잠식' : v.value == null ? '자료 없음' : LEVEL_LABEL[v.level]; },
   };
   const has = r.values.some((v) => v.value != null);
+  // 차트가 그리지 않는 기준선을 있다고 하지 않는다
+  const top = Math.max(0, ...chart.series[0].values.map((v) => v ?? 0));
+  const lines = refs.some((x) => refInView(x.value, top)) ? '점선이 단계 기준입니다.' : `${refs[0].label} 단계의 기준은 ${kriText(meta, refs[0].value)}이고, 값보다 훨씬 높아 차트에는 그리지 않았습니다.`;
   return (
-    <Sheet className="kr-one" title={chartTitle(d, r)} sub={meta.kind === 'exception' ? `한 달 건수입니다. 이번 달은 ${+session.today.slice(8)}일까지 셌습니다.` : `한 달 값입니다. ${meta.format === 'num' ? `단위는 ${meta.unit}입니다. ` : ''}점선이 단계 기준입니다.`}>
+    <Sheet className="kr-one" title={chartTitle(d, r)} sub={meta.kind === 'exception' ? `한 달 건수입니다. 이번 달은 ${+session.today.slice(8)}일까지 셌습니다.` : `한 달 값입니다. ${meta.format === 'num' ? `단위는 ${meta.unit}입니다. ` : ''}${lines}`}>
       {has ? (meta.kind === 'exception' ? <Columns {...chart} partial /> : <Lines {...chart} />) : r.missing.length ? null : <p className="none">다음 점검이 끝나면 값이 채워집니다.</p>}
       {older(r) && <p className="hint">{monthNo(r.values[r.values.length - 1].month)} 자료가 아직 없어 {monthNo(r.month!)} 값을 지금 값으로 봅니다.</p>}
       {r.missing.length > 0 && <Notice tone="warn" action={can('connector.sync') ? <LinkBtn size="sm" href={href('connect', { entity: r.entity_code })}>데이터 연결로 가기</LinkBtn> : undefined}>{josa(`${quoted(r.missing)} 자료`, '이', '가')} 아직 들어오지 않았습니다. {has ? '이 자료가 있어야 찾을 수 있는 건은 빠져 있습니다.' : '자료를 받고 점검하면 값이 나옵니다.'}</Notice>}

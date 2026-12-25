@@ -17,7 +17,7 @@ const typeOf = (f: DocField): string => (f.format === 'date' || (f.format === 'd
 const toInput = (f: DocField): Value => (f.value == null ? (isMoney(f) ? null : '') : isMoney(f) ? Number(f.value) : typeOf(f) === 'datetime-local' ? String(f.value).replace(' ', 'T').slice(0, 16) : String(f.value));
 const toApi = (f: DocField, v: Value): Value => (v === '' ? null : typeOf(f) === 'datetime-local' ? String(v).replace('T', ' ') : v);
 
-export function Edit({ d, onDone, onClose, onKind }: { d: DocDetail; onDone: (d: DocDetail) => void; /** 읽은 값이 없어 꼭 적어야 할 때는 비운다 */ onClose?: () => void; /** 종류를 바꾸면 값을 마저 적도록 열어 둔다 */ onKind: () => void }) {
+export function Edit({ d, onDone, onClose, onKind, onSaved }: { d: DocDetail; onDone: (d: DocDetail) => void; /** 읽은 값이 없어 꼭 적어야 할 때는 비운다 */ onClose?: () => void; /** 종류를 바꾸면 값을 마저 적도록 열어 둔다 */ onKind: () => void; /** 저장이 끝나면 닫고 결과를 보인다 */ onSaved: () => void }) {
   const { session } = useSession();
   const [form, setForm] = useState<Record<string, Value>>({});
   const [entity, setEntity] = useState(d.entity_code ?? '');
@@ -35,7 +35,7 @@ export function Edit({ d, onDone, onClose, onKind }: { d: DocDetail; onDone: (d:
     const next = await api.put<DocDetail>(path, { fields: Object.fromEntries(changed.map((f) => [f.key, toApi(f, form[f.key])])), ...(moved ? { entity_code: entity } : {}) });
     onDone(next); refreshAll();
     toast(`고친 값으로 다시 견줬습니다. ${plainHeadline(headline(next))}.`);
-    onClose?.();
+    onSaved();
   });
   const close = async () => { if (!(changed.length || moved) || await askDiscard('고친 내용을 버릴까요?')) onClose?.(); };
   const box = useInline(onClose && (() => { if (!saving) void close(); }), ['[data-edit]']);
