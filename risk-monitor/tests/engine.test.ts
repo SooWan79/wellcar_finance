@@ -112,6 +112,15 @@ test('추천은 국내 전용 리스크를 해외법인에 권하지 않는다',
   assert.deepEqual(recommendFor(e, [a, b]).map((x) => x.risk.id), ['B']);
 });
 
+test('추천은 공통 리스크라도 그 업종이 하지 않는 업무는 권하지 않는다', () => {
+  const e = (industry: string) => ({ entity_code: 'E', entity_type: 'SUBSIDIARY', country: 'KR', country_name: '대한민국', industry }) as never;
+  const stock = { ...risk('재고', []), process: 'INV' as const, likelihood: 4, impact: 4 };
+  const lab = { ...risk('연구', []), process: 'RND' as const, likelihood: 4, impact: 4 };
+  const own = { ...lab, id: '전용', industries: ['LOGIS' as const] };
+  const ids = (industry: string): string[] => recommendFor(e(industry), [stock, lab, own]).map((x) => x.risk.id).sort();
+  assert.deepEqual([ids('MFG'), ids('HOLD'), ids('FIN'), ids('LOGIS')], [['연구', '재고'], [], [], ['재고', '전용']]);
+});
+
 test('예외형 지표마다 대표 건 약속이 있고 표와 열쇠가 맞다', () => {
   for (const i of INDICATORS) {
     if (i.kind === 'metric') { assert.equal(REFS[i.id], undefined, i.id); continue; }

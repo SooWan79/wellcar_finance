@@ -17,6 +17,7 @@ const TUNED: Tuned[] = [
   { id: 'P2P-14', entity: 'KR30', by: 'risk', ago: 97, params: { min_krw: 30_000_000 }, reason: '3천만 원 이상이면 입찰하도록 정한 건설의 구매 규정에 맞췄습니다.' },
   { id: 'HRM-03', entity: 'VN11', by: 'kr10', ago: 88, params: { hours: 40 }, reason: '한국 기준인 52시간 대신 베트남 노동법의 월 연장근로 한도 40시간을 넣었습니다.' },
   { id: 'TRY-02', entity: 'VN11', by: 'kr10', ago: 88, params: { night_from: 21, night_to: 7 }, reason: '현지 은행과 사무실 시간에 맞춰 밤 9시부터 아침 7시까지를 심야로 봅니다.' },
+  { id: 'HRM-03', entity: 'CN12', by: 'kr10', ago: 74, params: { hours: 36 }, reason: '중국 노동법의 월 연장근로 한도 36시간을 넣었습니다.' },
   { id: 'INV-02', entity: 'CN12', by: 'kr10', ago: 74, params: { min_krw: 20_000_000 }, reason: '작년 연말 실사 차이가 커서 더 작은 조정도 보기로 했습니다.' },
   { id: 'CRD-05', entity: 'KR40', by: 'risk', ago: 61, thresholds: { warn: 1, alert: 2, critical: 3 }, reason: '카드 월 한도 초과를 내부감사에서 지적받아 한 달에 세 건이면 위험으로 봅니다.' },
   { id: 'CRD-10', entity: 'KR50', by: 'risk', ago: 52, params: { min_krw: 50_000 }, reason: '의약품 판촉에 쓰이는 상품권은 적은 금액도 확인하기로 준법감시팀과 정했습니다.' },

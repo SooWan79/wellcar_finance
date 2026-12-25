@@ -8,6 +8,7 @@ import { DOC_LIMIT, checkImage, fromBase64, imageSize, served, sniff } from '../
 import { readMail } from '../src/core/docs/mail.ts';
 import { csvText, htmlText, tagsOf, xlsxText } from '../src/core/docs/plaintext.ts';
 import { readTaxXml, xmlText } from '../src/core/docs/taxxml.ts';
+import { stopwatch } from './helpers/clock.ts';
 
 const bytes = (s: string): Uint8Array => new TextEncoder().encode(s);
 const raw = (...n: (number | string)[]): Uint8Array => Uint8Array.from(n.flatMap((x) => (typeof x === 'string' ? [...x].map((c) => c.charCodeAt(0)) : [x])));
@@ -60,10 +61,10 @@ test('html에서 보이는 글만 꺼낸다', () => {
 });
 
 test('닫히지 않은 태그가 많아도 빨리 끝난다', () => {
-  const t = performance.now();
+  const t = stopwatch();
   htmlText('<!--'.repeat(200_000)); htmlText('<script>'.repeat(100_000)); htmlText('<'.repeat(500_000)); tagsOf('<row a="1">'.repeat(100_000), 'row');
   readMail(bytes(`From: a\nContent-Type: multipart/mixed; boundary=x\n\n${'--x\n'.repeat(100_000)}`));
-  assert.ok(performance.now() - t < 3000, `${Math.round(performance.now() - t)}ms`);
+  assert.ok(t() < 3000, `${Math.round(t())}ms`);
 });
 
 test('엑셀과 CSV의 표를 읽는다', async () => {
@@ -85,9 +86,9 @@ test('부풀어 오르는 엑셀은 풀지 않는다', async () => {
   const local = head(0x04034b50, [1000]); const central = head(0x02014b50, [1000]);
   const end = new Uint8Array(22); const e = new DataView(end.buffer); e.setUint32(0, 0x06054b50, true); e.setUint16(8, 1, true); e.setUint16(10, 1, true); e.setUint32(12, 46 + name.length, true); e.setUint32(16, 30 + name.length + chunk.length, true);
   const zip = new Uint8Array(Buffer.concat([local, name, chunk, central, name, end]));
-  const t = performance.now();
+  const t = stopwatch();
   await assert.rejects(xlsxText(zip), (x: Error & { status?: number }) => x.status === 400);
-  assert.ok(performance.now() - t < 5000);
+  assert.ok(t() < 5000);
 });
 
 const TAX = (enc = 'UTF-8') => `<?xml version="1.0" encoding="${enc}"?>

@@ -7,6 +7,7 @@ import { looseNumbers } from '../src/core/agent/check.ts';
 import { won } from '../src/core/format.ts';
 import { entityTree } from '../src/core/scope.ts';
 import { demoApp } from './helpers/demo.ts';
+import { stopwatch } from './helpers/clock.ts';
 
 const a = await demoApp();
 after(() => a.close());
@@ -58,9 +59,9 @@ test('절차 목록에는 아홉 가지가 있고 실행에 필요한 글이 모
 });
 
 for (const id of [...Object.keys(BOOK)]) test(`${BOOK[id].title}: 계획한 단계를 밟고 근거 있는 보고서로 끝난다`, async () => {
-  const t0 = performance.now();
+  const t0 = stopwatch();
   const { report, steps, plan, events } = await book('risk', id);
-  assert.ok(performance.now() - t0 < 1500);
+  assert.ok(t0() < 1500);
   assert.ok(plan.length >= 5 && plan.length <= 9, `계획 ${plan.length}단계`);
   assert.ok(steps.length >= 5 && steps.length <= 9, `${steps.length}단계`);
   for (const s of steps) assert.ok(s.state === 'done' && s.summary?.endsWith('.') && s.ms !== null, JSON.stringify(s));

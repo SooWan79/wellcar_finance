@@ -5,6 +5,7 @@ import type { Fixture } from './helpers/fixture.ts';
 import { addDays } from '../src/core/time.ts';
 import { show } from '../src/core/format.ts';
 import type { RuleHit } from '../src/core/detect/rules/types.ts';
+import { stopwatch } from './helpers/clock.ts';
 
 const M = 1_000_000;
 const LIMIT = 50 * M;
@@ -369,7 +370,7 @@ test('지급 1만 건에서도 규칙마다 금방 끝난다', () => {
   f.add('payments', ...rows.map((i): Rec => ({ ...at(i), payment_id: `P${i}`, invoice_id: `A${i}`, paid_at: `${addDays(day(i), 30)} 10:00:00`, amount: (i % 60) * M, amount_krw: (i % 60) * M, currency: 'KRW', payee_account: `100-${(i * 13) % 250}-9999`, created_by: `E${i % 40}`, approved_by: `E${(i + 1) % 40}` })));
   for (let i = 1; i <= 15; i += 1) {
     const id = `P2P-${String(i).padStart(2, '0')}`;
-    const times = [0, 1, 2].map(() => { const t = performance.now(); f.run(id); return performance.now() - t; });
+    const times = [0, 1, 2].map(() => { const t = stopwatch(); f.run(id); return t(); });
     const ms = Math.min(...times);
     if (process.env.SHOW_TIME) console.log(id, `${ms.toFixed(1)}ms`, f.run(id).length);
     assert.ok(ms < 200, `${id}: ${ms.toFixed(0)}ms`);

@@ -5,6 +5,7 @@ import { fixture } from './helpers/fixture.ts';
 import type { Fixture } from './helpers/fixture.ts';
 import { show } from '../src/core/format.ts';
 import { addDays } from '../src/core/time.ts';
+import { stopwatch } from './helpers/clock.ts';
 
 /** 지표를 돌리면서 문장과 근거가 온전한지 함께 본다 */
 function run(f: Fixture, id: string, params?: Parameters<Fixture['run']>[1], codes?: string[]) {
@@ -199,7 +200,7 @@ test('은행 거래 1만 건에서도 규칙 하나가 100ms 안에 끝난다', 
   f.add('production_orders', ...seq.map((i) => ({ prod_no: `N${i}`, prod_date: addDays('2025-10-01', i % 449), good_qty: 100, defect_qty: i % 7 })));
   f.add('monthly_financials', ...['2026-09', '2026-10', '2026-11'].map((m) => ({ month: m, cogs_krw: 100 })));
   for (const id of ['TRY-01', 'TRY-02', 'TRY-03', 'INV-01', 'INV-02', 'INV-03', 'INV-04', 'INV-05']) {
-    const ms = Math.min(...[1, 2, 3, 4].map(() => { const t = performance.now(); f.run(id); return performance.now() - t; }));
+    const ms = Math.min(...[1, 2, 3, 4].map(() => { const t = stopwatch(); f.run(id); return t(); }));
     assert.ok(ms < 100, `${id} ${ms.toFixed(0)}ms`);
   }
 });

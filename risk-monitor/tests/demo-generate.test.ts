@@ -11,6 +11,7 @@ import { INDICATORS } from '../src/core/detect/catalog.ts';
 import { REFS, isState } from '../src/core/detect/refs.ts';
 import { SOURCE_TABLES, TABLES } from '../src/core/dict/tables.ts';
 import { addDays, addMonths, diffDays, monthEnd } from '../src/core/time.ts';
+import { stopwatch } from './helpers/clock.ts';
 
 const DAYS = ['2026-12-24', '2027-01-01', '2027-01-02', '2027-03-01', '2027-07-05', '2028-02-29'];
 const TODAY = DAYS[0];
@@ -143,9 +144,9 @@ interface Made { db: Db; rows: number; byTable: Record<string, number>; truth: T
 
 async function make(today: string, seed?: number): Promise<Made> {
   const db = openNodeDb(':memory:');
-  const t = performance.now();
+  const t = stopwatch();
   const { rows, byTable } = await generateDemo(db, { today, seed });
-  const ms = performance.now() - t;
+  const ms = t();
   const last = addMonths(today.slice(0, 7), -1);
   const at = { today, last, last_day: monthEnd(last) };
   const hits = new Map(Object.entries(EXCEPTION).map(([id, sql]) => [id, db.all<Hit>(sql, at)]));

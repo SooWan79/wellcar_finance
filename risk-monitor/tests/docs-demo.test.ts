@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import type { DocDetail, DocItem, DocSample } from '../src/core/api/contract.ts';
 import { demoApp } from './helpers/demo.ts';
+import { stopwatch } from './helpers/clock.ts';
 
 let a: Awaited<ReturnType<typeof demoApp>>;
 before(async () => { a = await demoApp(); });
@@ -56,9 +57,9 @@ test('데모 문서를 모두 올려 보면 적어 둔 이야기대로 나온다
   };
   assert.deepEqual(samples.map((s) => s.id).sort(), Object.keys(want).sort());
   for (const [i, s] of samples.entries()) {
-    const t = performance.now();
+    const t = stopwatch();
     const { events } = await a.lines('risk', 'POST', '/api/docs', { name: `${s.id}.png`, mime: 'image/png', data: PNG(i + 1), sampleId: s.id });
-    const ms = performance.now() - t;
+    const ms = t();
     const d: DocDetail = events.at(-1).doc;
     assert.deepEqual([d.status, d.entity_code, d.engine, d.engine_label], [want[s.id][0], s.entity_code, 'sample', '데모 문서라서 미리 읽어 둔 값을 썼습니다'], s.id);
     if (want[s.id][1]) assert.match(d.findings.map((f) => f.text).join(), want[s.id][1]!, s.id); else assert.deepEqual(d.findings, [], s.id);
@@ -70,9 +71,9 @@ test('데모 문서를 모두 올려 보면 적어 둔 이야기대로 나온다
 test('조회는 150ms 안에 끝난다', async () => {
   const id = (await a.call('risk', 'GET', '/api/docs?size=1')).json.rows[0].id;
   for (const p of ['/api/docs', `/api/docs/${id}`, '/api/docs/samples', '/api/docs?q=PO&status=일치']) {
-    const t = performance.now();
+    const t = stopwatch();
     assert.equal((await a.call('risk', 'GET', p)).status, 200);
-    assert.ok(performance.now() - t < 150, `${p} ${Math.round(performance.now() - t)}ms`);
+    assert.ok(t() < 150, `${p} ${Math.round(t())}ms`);
   }
 });
 
@@ -83,7 +84,7 @@ test('원본 파일이 큰 문서가 쌓여도 목록이 느려지지 않는다'
     a.sys.run('INSERT INTO docs (id, name, mime, kind, entity_code, status, engine, payload, uploaded_by, uploaded_at, updated_at) SELECT :new, name, mime, kind, entity_code, status, engine, payload, uploaded_by, uploaded_at, updated_at FROM docs WHERE id = :id', { new: `big-${i}`, id });
     if (i < 20) a.sys.run('INSERT INTO doc_files (doc_id, hash, data) VALUES (:id, :id, :data)', { id: `big-${i}`, data: big });
   } });
-  const t = performance.now();
+  const t = stopwatch();
   assert.ok((await a.call('risk', 'GET', '/api/docs')).json.total > 2000);
-  assert.ok(performance.now() - t < 150, `${Math.round(performance.now() - t)}ms`);
+  assert.ok(t() < 150, `${Math.round(t())}ms`);
 });

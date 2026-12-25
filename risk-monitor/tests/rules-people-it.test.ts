@@ -7,6 +7,7 @@ import { addDays } from '../src/core/time.ts';
 import { show } from '../src/core/format.ts';
 import type { RuleHit } from '../src/core/detect/rules/types.ts';
 import type { SqlValue } from '../src/core/db/types.ts';
+import { stopwatch } from './helpers/clock.ts';
 
 type Rec = Record<string, SqlValue>;
 const IDS = INDICATORS.filter((x) => ['HRM', 'ITG', 'EHS'].includes(x.process)).map((x) => x.id);
@@ -225,9 +226,9 @@ test('급여 9천 건과 접속 기록 6천 건에서도 규칙 하나가 금방
   f.add('access_logs', ...Array.from({ length: 6000 }, (_, i) => ({ entity_code: ent(i), log_id: `L${i}`, account_id: `A${i % 40}`, accessed_at: `${addDays('2026-06-01', i % 200)} 03:00:00`, action: i % 3 ? '로그인실패' : '다운로드', record_count: i * 3 })));
   for (const id of IDS) {
     f.run(id);
-    const t0 = performance.now();
+    const t0 = stopwatch();
     f.run(id);
-    const ms = performance.now() - t0;
+    const ms = t0();
     assert.ok(ms < 500, `${id} ${Math.round(ms)}ms`);
   }
 });

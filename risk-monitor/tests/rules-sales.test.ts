@@ -5,6 +5,7 @@ import { fixture } from './helpers/fixture.ts';
 import type { Fixture } from './helpers/fixture.ts';
 import { show } from '../src/core/format.ts';
 import { addDays } from '../src/core/time.ts';
+import { stopwatch } from './helpers/clock.ts';
 
 /** 지표를 돌리면서 문장과 근거가 온전한지 함께 본다 */
 function run(f: Fixture, id: string, params?: Parameters<Fixture['run']>[1], codes?: string[]) {
@@ -172,7 +173,7 @@ test('매출 1만 건에서도 규칙 하나가 100ms 안에 끝난다', () => {
   f.add('sales_returns', ...seq.slice(0, 2000).map((i) => ({ return_id: `R${i}`, ar_id: `A${i}`, return_date: '2026-10-20', amount_krw: 1000 })));
   f.add('sales_orders', ...seq.map((i) => ({ so_no: `S${i}`, so_date: '2026-11-01', customer_id: `C${i % 300}`, discount_pct: i % 30, salesperson_id: 'E1', approver_id: 'E2', amount_krw: 1000 })));
   for (const id of ['O2C-01', 'O2C-02', 'O2C-03', 'O2C-04', 'O2C-05', 'O2C-06', 'O2C-07', 'O2C-08']) {
-    const ms = Math.min(...[1, 2, 3, 4].map(() => { const t = performance.now(); f.run(id); return performance.now() - t; }));
+    const ms = Math.min(...[1, 2, 3, 4].map(() => { const t = stopwatch(); f.run(id); return t(); }));
     assert.ok(ms < 100, `${id} ${ms.toFixed(0)}ms`);
   }
 });

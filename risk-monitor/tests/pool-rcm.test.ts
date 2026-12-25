@@ -7,6 +7,7 @@ import { writeXlsx } from '../src/core/connect/xlsx-write.ts';
 import type { SheetData } from '../src/core/connect/xlsx-write.ts';
 import { readFiles } from '../src/core/connect/files.ts';
 import { parseRcm, pickRcm, rcmSheet } from '../src/core/pool/rcm.ts';
+import { allRisks } from '../src/core/library/index.ts';
 import type { PoolImportResult, PoolImportRow, PoolView } from '../src/core/api/contract.ts';
 
 const read = async (sheets: SheetData[]): Promise<PoolImportRow[]> => {
@@ -30,14 +31,15 @@ test('받은 파일을 그대로 올리면 바뀌는 것이 없고, 고친 칸�
   const first = await a.call<PoolImportResult>('kr10', 'POST', '/api/pool/KR10/import', { rows: same });
   assert.deepEqual([first.status, first.json.added, first.json.updated, first.json.unchanged, first.json.unknown, first.json.errors], [200, 0, 0, v.items.length, [], []]);
 
+  // 아직 담지 않은 것을 번호만 적어 더한다. 소문자, 앞뒤 빈칸, 0을 뺀 번호도 알아본다
+  const out = allRisks(a.sys).find((r) => /-0\d$/.test(r.id) && !v.items.some((x) => x.risk.id === r.id))!.id;
   const on = main.rows.findIndex((r) => r[at(main, '적용 여부')] === '적용');
   const id = String(main.rows[on][0]);
   main.rows[on][at(main, '발생가능성')] = '１점';
   main.rows[on][at(main, '메모')] = '=SUM(1,2) "따옴표" <태그> & 줄\n바꿈';
-  main.rows.push(main.columns.map(() => null), main.columns.map((_, i) => (i === 0 ? ' r-ctr-3 ' : null)), main.columns.map((_, i) => (i === 0 ? 'R-ZZZ-01' : null)));
+  main.rows.push(main.columns.map(() => null), main.columns.map((_, i) => (i === 0 ? ` ${out.replace(/-0(\d)$/, '-$1').toLowerCase()} ` : null)), main.columns.map((_, i) => (i === 0 ? 'R-ZZZ-01' : null)));
   const edited = await a.call<PoolImportResult>('kr10', 'POST', '/api/pool/KR10/import', { rows: await read(sheets) });
-  const had = v.items.some((x) => x.risk.id === 'R-CTR-03');
-  assert.deepEqual([edited.json.added, edited.json.updated, edited.json.unknown, edited.json.errors], [had ? 0 : 1, 1, ['R-ZZZ-01'], []]);
+  assert.deepEqual([edited.json.added, edited.json.updated, edited.json.unknown, edited.json.errors], [1, 1, ['R-ZZZ-01'], []]);
   const x = edited.json.view.items.find((i) => i.risk.id === id)!;
   assert.deepEqual([x.likelihood, x.note], [1, '=SUM(1,2) "따옴표" <태그> & 줄\n바꿈']);
   // 고친 뒤 다시 받아 올려도 그대로다

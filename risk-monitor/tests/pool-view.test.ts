@@ -9,6 +9,7 @@ import { BASE_RISKS } from '../src/core/library/index.ts';
 import { DETECTORS, INDICATORS } from '../src/core/detect/catalog.ts';
 import type { PoolItem, PoolSummary, PoolView, Recommendation } from '../src/core/api/contract.ts';
 import { can } from '../src/core/auth/permissions.ts';
+import { stopwatch } from './helpers/clock.ts';
 
 let d: DemoApp;
 before(async () => { d = await demoApp(); });
@@ -64,7 +65,7 @@ test('현재 점수가 지표 단계와 열린 알림에서 따로 계산한 값
 test('자료 준비 상태는 실제 행 수와 맞고, 비어 있는 표가 앞에 온다', async () => {
   const v = await view(d, 'HQ01');
   assert.ok(v.readiness.length > 10);
-  assert.deepEqual(v.readiness.filter((r) => r.rows === 0).map((r) => r.table).sort(), ['inventory_adjustments', 'safety_incidents']);
+  assert.deepEqual(v.readiness.filter((r) => r.rows === 0).map((r) => r.table).sort(), ['fx_exposures', 'inventory_adjustments']);
   assert.ok(v.readiness.slice(0, 2).every((r) => r.rows === 0 && r.last === null && r.ready === false));
   const po = v.readiness.find((r) => r.table === 'purchase_orders')!;
   assert.deepEqual([po.rows, po.last], Object.values(d.mart.get("SELECT count(*) AS n, max(po_date) AS d FROM purchase_orders WHERE entity_code = 'HQ01'")!));
@@ -118,7 +119,7 @@ test('맡지 않은 법인의 Pool은 볼 수 없고, 없는 법인과 같은 �
 test('조회는 150ms 안에 끝난다', async () => {
   for (const path of ['/api/library', '/api/pool', '/api/pool/KR10', '/api/pool/KR10/recommend']) {
     let best = Infinity;
-    for (let i = 0; i < 4; i += 1) { const t = performance.now(); await d.call('risk', 'GET', path); best = Math.min(best, performance.now() - t); }
+    for (let i = 0; i < 4; i += 1) { const t = stopwatch(); await d.call('risk', 'GET', path); best = Math.min(best, t()); }
     assert.ok(best < 150, `${path} ${Math.round(best)}ms`);
   }
 });

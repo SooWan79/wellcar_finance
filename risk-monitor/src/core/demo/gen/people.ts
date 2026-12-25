@@ -7,6 +7,8 @@ import type { Ctx, Rec, Staff } from './world.ts';
 
 const BASE_PAY: Record<string, number> = { 사원: 3_150_000, 대리: 3_850_000, 과장: 4_750_000, 차장: 5_700_000, 부장: 6_900_000, 임원: 11_500_000 };
 const PAY_LEVEL: Record<string, number> = { KR: 1, VN: 0.34, CN: 0.52, US: 1.75, DE: 1.5, ID: 0.3 };
+/** 심지 않은 사람은 나라마다 정한 월 연장근로 한도(베트남 40시간, 중국 36시간, 그 밖은 52시간)를 넘지 않는다 */
+const MOST_HOURS: Record<string, number> = { VN: 39.5, CN: 35.5 };
 
 export const payDate = (c: Ctx, m: string): string => prevBiz(c, `${m}-25`);
 /** 급여 한 건. 연장수당은 시간당 통상임금의 1.5배로 셈한다 */
@@ -36,7 +38,7 @@ export function makePayroll(c: Ctx): void {
     for (const m of months) {
       if (String(s.row.hire_date) > addDays(`${m}-01`, 19) || (s.resign && monthOf(s.resign) < m)) continue;
       if (s.row.status === '휴직' && m >= monthOf(addDays(w.today, -118))) continue;
-      payRow(c, s, m, base, usual ? clamp(Math.round((usual + rng.normal() * (shift ? 4 : 2.5)) * 2) / 2, 0, 47) : 0);
+      payRow(c, s, m, base, usual ? clamp(Math.round((usual + rng.normal() * (shift ? 4 : 2.5)) * 2) / 2, 0, MOST_HOURS[c.country] ?? 47) : 0);
     }
   }
 }

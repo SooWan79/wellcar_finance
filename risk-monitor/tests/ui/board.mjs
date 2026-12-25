@@ -43,6 +43,7 @@ export default {
       await ui.shot('board-entity');
     }],
     ['처음 설치한 회사에는 빈 판 대신 지금 할 일을 보이고, 첫 점검을 마치면 사라진다', async (ui) => {
+      if (!ui.live) return; // 데모 파일은 응답을 바꿔치기할 서버가 없다
       await ui.as('임하준');
       const row = (await ui.page.evaluate(async () => (await fetch('/api/entities?scope=ALL')).json())).find((e) => e.entity_code === 'IN14');
       const at = { list: [], run: null };

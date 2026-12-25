@@ -13,6 +13,7 @@ import { testApp } from './helpers/app.ts';
 import { dealAmount } from './helpers/deals.ts';
 import { demoApp } from './helpers/demo.ts';
 import type { DemoApp } from './helpers/demo.ts';
+import { stopwatch } from './helpers/clock.ts';
 
 const TODAY = '2026-12-24';
 const day = (n: number, from = TODAY): string => new Date(Date.parse(`${from}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
@@ -177,7 +178,7 @@ describe('데모 자료의 상황판', () => {
   test('답하는 데 120ms를 넘지 않는다', async () => {
     await get('admin');
     const ms: number[] = [];
-    for (let i = 0; i < 5; i++) { const t = performance.now(); await get('admin'); ms.push(performance.now() - t); }
+    for (let i = 0; i < 5; i++) { const t = stopwatch(); await get('admin'); ms.push(t()); }
     assert.ok(ms.sort((x, y) => x - y)[2] < 120, ms.join(', '));
   });
 

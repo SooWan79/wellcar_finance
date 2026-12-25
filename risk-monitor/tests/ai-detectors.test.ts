@@ -13,6 +13,7 @@ import { rng } from '../src/core/detect/ai/ml.ts';
 import type { AiContext, AiFinding, AiResult } from '../src/core/detect/ai/types.ts';
 import type { Entity } from '../src/core/types.ts';
 import { addDays, addMonths, diffDays, isWeekend, monthsBetween } from '../src/core/time.ts';
+import { stopwatch } from './helpers/clock.ts';
 
 const TODAY = '2026-12-24';
 const START = '2025-10-01';
@@ -367,7 +368,7 @@ test('건수가 많은 자료에서도 하나에 0.7초, 모두 합쳐 3초 안�
   assert.ok(n > 60_000, `${n}행`);
   let total = 0;
   for (const id of IDS) {
-    const runs = [0, 1].map(() => { const t = performance.now(); detect(id, dirty); return performance.now() - t; });
+    const runs = [0, 1].map(() => { const t = stopwatch(); detect(id, dirty); return t(); });
     const ms = Math.min(...runs);
     total += ms;
     // 다른 시험과 함께 돌면 느려지므로 두 배까지 봐준다

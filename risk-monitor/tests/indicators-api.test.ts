@@ -6,6 +6,7 @@ import { demoApp } from './helpers/demo.ts';
 import type { DemoApp } from './helpers/demo.ts';
 import { seedPools } from '../src/core/demo/pools.ts';
 import type { IndicatorCard, IndicatorDetail, IndicatorEntityRow, IndicatorPreview } from '../src/core/api/contract.ts';
+import { stopwatch } from './helpers/clock.ts';
 
 const row = (d: IndicatorDetail, code: string): IndicatorEntityRow => {
   const r = d.entities.find((e) => e.entity_code === code);
@@ -39,7 +40,9 @@ describe('지표 목록과 상세', () => {
         }
         if (c.kind === 'metric' && c.enabled) {
           const worst = a.mart.get<{ entity_code: string; value: number; level: number }>(`SELECT entity_code, value, level FROM kri_values WHERE indicator_id = :id AND month = '2026-11' AND value IS NOT NULL AND entity_code IN (${list}) ORDER BY level DESC, value ${c.direction === 'high' ? 'DESC' : 'ASC'} LIMIT 1`, { id: c.id });
-          assert.deepEqual([c.value, c.level, c.worst?.entity_code], [worst?.value ?? null, worst?.level ?? 0, worst?.entity_code], c.id);
+          // 값과 단계가 같은 법인이 여럿이면 어느 쪽을 보여도 된다
+          const mine = c.worst && a.mart.get<{ value: number; level: number }>("SELECT value, level FROM kri_values WHERE indicator_id = :id AND month = '2026-11' AND entity_code = :e", { id: c.id, e: c.worst.entity_code });
+          assert.deepEqual([c.value, c.level, mine?.value, mine?.level, c.worst && scope.includes(c.worst.entity_code)], worst ? [worst.value, worst.level, worst.value, worst.level, true] : [null, 0, undefined, undefined, null], c.id);
         }
         if (!c.enabled) assert.deepEqual([c.level, c.value, c.worst], [0, null, null], c.id);
       }
@@ -48,7 +51,8 @@ describe('지표 목록과 상세', () => {
 
   it('Pool에 없는 지표도 꺼진 채로 목록에 있다', async () => {
     const { json } = await a.call<IndicatorCard[]>('vn11', 'GET', '/api/indicators');
-    const off = json.find((c) => c.id === 'P2P-10');
+    // 국내 하도급법 지표는 베트남 법인의 Pool에 담지 않는다
+    const off = json.find((c) => c.id === 'CMP-01');
     assert.deepEqual([off?.enabled, off?.total, off?.level], [0, 1, 0]);
   });
 
@@ -77,9 +81,9 @@ describe('지표 목록과 상세', () => {
   it('응답이 150ms 안에 온다', async () => {
     for (const path of ['/api/indicators', '/api/indicators/P2P-03', '/api/indicators/USR-01']) {
       await a.call('admin', 'GET', path);
-      const t = performance.now();
+      const t = stopwatch();
       await a.call('admin', 'GET', path);
-      assert.ok(performance.now() - t < 150, path);
+      assert.ok(t() < 150, path);
     }
   });
 });

@@ -48,7 +48,7 @@ function plan(a: A, rng: Rng, planted: boolean, old: boolean): Step[] {
   // 계속 이어지는 상태를 보는 지표는 상태가 그대로라 끝났다고 할 수 없다
   if (isState(a.indicator_id)) return rng.chance(0.2) ? [start, ask, reply, close('예외승인', w.예외승인, [0, 3])] : [start, ask, reply, fix];
   if (a.ref_type === 'kri') return rng.chance(0.5) ? [start, ask, reply, fix] : [start];
-  const kind = planted ? rng.weighted([['정탐', 0.86], ['예외승인', 0.14]] as const) : rng.weighted([['정탐', 0.36], ['오탐', 0.4], ['예외승인', 0.24]] as const);
+  const kind = planted ? rng.weighted([['정탐', 0.86], ['예외승인', 0.14]] as const) : rng.weighted([['정탐', 0.2], ['오탐', 0.5], ['예외승인', 0.3]] as const);
   if (kind === '오탐') return [start, close('오탐', rng.pick(w.오탐), [0, 3])];
   if (kind === '예외승인') return [start, ask, reply, close('예외승인', w.예외승인, [0, 3])];
   return rng.chance(0.6) ? [start, ask, reply, fix, close('정탐', rng.pick(w.정탐), [3, 14])] : [start, fix, close('정탐', rng.pick(w.정탐), [2, 10])];
@@ -68,6 +68,8 @@ export function seedHistory(o: SeedEnv): void {
   const { mart, sys } = o;
   const names = new Map(DEMO_USERS.map((u) => [u.id, u.name]));
   const truth = new Set(mart.all<{ k: string }>("SELECT entity_code || '|' || indicator_id || '|' || ref_type || '|' || ref_id AS k FROM _truth").map((r) => r.k));
+  /** 같은 거래를 규칙과 AI가 함께 찾았을 때 한쪽만 오탐으로 닫히지 않게, 심은 거래면 어느 지표로 찾았든 심은 것으로 본다 */
+  const spots = new Set(mart.all<{ k: string }>("SELECT DISTINCT entity_code || '|' || ref_type || '|' || ref_id AS k FROM _truth").map((r) => r.k));
   // 오늘 화면을 여는 시각이 언제든 어긋나지 않게, 사람이 한 일은 어제 저녁까지만 만든다
   const until = `${addDays(o.today, -1)} 18:30:00`;
   const events: (string | null)[][] = [];
@@ -80,7 +82,7 @@ export function seedHistory(o: SeedEnv): void {
       const rng = new Rng(4021, a.alert_id);
       const planted = truth.has(`${a.entity_code}|${a.indicator_id}|${a.ref_type}|${a.ref_id}`);
       const story = planted ? STORY[`${a.entity_code}|${a.indicator_id}`] : undefined;
-      let steps = story ? path(a, rng, story) : plan(a, rng, planted, diffDays(a.detected_at, o.today) > 60);
+      let steps = story ? path(a, rng, story) : plan(a, rng, planted || spots.has(`${a.entity_code}|${a.ref_type}|${a.ref_id}`), diffDays(a.detected_at, o.today) > 60);
       if (!planted && a.source === 'RULE' && a.severity === 1 && diffDays(a.detected_at, o.today) > 14) steps = [{ gap: [2, 9], to: '종결', verdict: '예외승인', note: '금액이 작고 되풀이되지 않아 기록만 남깁니다.' }];
       const who = a.assignee_id ?? 'risk';
       let at = a.detected_at;

@@ -6,6 +6,7 @@ import { demoApp } from './helpers/demo.ts';
 import type { DemoApp } from './helpers/demo.ts';
 import type { DetectorCard, IndicatorPreview } from '../src/core/api/contract.ts';
 import { DETECTORS } from '../src/core/detect/catalog.ts';
+import { stopwatch } from './helpers/clock.ts';
 
 describe('탐지기 목록과 설정', () => {
   let a: DemoApp;
@@ -71,9 +72,9 @@ describe('탐지기 목록과 설정', () => {
   it('권한 밖 법인을 고르면 막고 150ms 안에 답한다', async () => {
     assert.equal((await a.call('kr30', 'GET', '/api/detectors?scope=KR40')).status, 403);
     for (const path of ['/api/detectors', '/api/detectors/performance', '/api/runs']) {
-      const t = performance.now();
+      const t = stopwatch();
       assert.equal((await a.call('admin', 'GET', path)).status, 200);
-      assert.ok(performance.now() - t < 150, path);
+      assert.ok(t() < 150, path);
     }
   });
 });

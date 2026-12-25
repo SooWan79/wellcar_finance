@@ -5,6 +5,7 @@ import type { Fixture } from './helpers/fixture.ts';
 import { addDays } from '../src/core/time.ts';
 import { show } from '../src/core/format.ts';
 import type { RuleHit } from '../src/core/detect/rules/types.ts';
+import { stopwatch } from './helpers/clock.ts';
 
 const M = 1_000_000;
 type Rec = Parameters<Fixture['add']>[1];
@@ -171,7 +172,7 @@ test('지급 1만 건에서도 규칙마다 금방 끝난다', () => {
   f.add('ap_invoices', ...rows.map((i): Rec => ({ ...at(i), invoice_id: `A${i}`, po_no: `O${i}`, invoice_date: addDays(day(i), 6), posting_date: addDays(day(i), 7), amount_krw: (1 + (i % 60)) * M, status: '지급완료' })));
   f.add('payments', ...rows.map((i): Rec => ({ ...at(i), payment_id: `P${i}`, invoice_id: `A${i}`, paid_at: `${addDays(day(i), 40 + (i % 40))} 10:00:00`, amount_krw: (1 + (i % 60)) * M })));
   for (const id of ['CTR-01', 'CTR-02', 'CTR-03', 'CTR-04', 'CMP-01', 'CMP-02', 'CMP-03']) {
-    const times = [0, 1, 2].map(() => { const t = performance.now(); f.run(id); return performance.now() - t; });
+    const times = [0, 1, 2].map(() => { const t = stopwatch(); f.run(id); return t(); });
     const ms = Math.min(...times);
     if (process.env.SHOW_TIME) console.log(id, `${ms.toFixed(1)}ms`, f.run(id).length);
     assert.ok(ms < 200, `${id}: ${ms.toFixed(0)}ms`);

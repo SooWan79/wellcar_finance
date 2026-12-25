@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { extractText } from '../src/core/docs/extract.ts';
 import { bizNoValid, cleanValue, dateIn, digitSlip, lookalike, moneyIn, nameLike } from '../src/core/docs/values.ts';
+import { stopwatch } from './helpers/clock.ts';
 
 const pick = (text: string, ...keys: string[]) => { const x = extractText(text); return [x.kind, ...keys.map((k) => x.values[k] ?? null)]; };
 
@@ -56,9 +57,9 @@ test('제목만 보고도 종류를 안다', () => {
 test('빈 글, 뜻 없는 글, 아주 긴 글', () => {
   assert.deepEqual(extractText('').values, {});
   assert.equal(extractText('오늘 점심은 무엇을 먹을까요').kind, 'unknown');
-  const t = performance.now();
+  const t = stopwatch();
   extractText(`영수증\n${'합계 1,000 '.repeat(100_000)}`); extractText(`${'가나다 1 2 3 4\n'.repeat(50_000)}`);
-  assert.ok(performance.now() - t < 3000, `${Math.round(performance.now() - t)}ms`);
+  assert.ok(t() < 3000, `${Math.round(t())}ms`);
 });
 
 test('사람이 적은 값을 항목의 형식에 맞춘다', () => {

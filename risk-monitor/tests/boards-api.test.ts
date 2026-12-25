@@ -10,6 +10,7 @@ import { fitChart } from '../src/core/agent/chart.ts';
 import { entityTree } from '../src/core/scope.ts';
 import { MAX_WIDGETS, fillToday, tryWidget } from '../src/core/services/boards.ts';
 import { demoApp } from './helpers/demo.ts';
+import { stopwatch } from './helpers/clock.ts';
 
 type Call = (name: string, input: Record<string, unknown>) => Promise<string>;
 let script: (call: Call) => Promise<void> = async () => {};
@@ -76,9 +77,9 @@ test(':today는 따옴표 밖에서만 그날로 바뀐다', () => {
 test('공유된 대시보드는 보는 사람의 범위로 돈다', async () => {
   const board = (await list('kr20')).find((b) => b.name === '그룹 경영진 보기')!;
   assert.ok(board.shared && !board.mine && board.owner === '임하준');
-  const t0 = performance.now();
+  const t0 = stopwatch();
   const [mine, all] = [await data('kr20', board.id), await data('admin', board.id)];
-  assert.ok(performance.now() - t0 < 1000);
+  assert.ok(t0() < 1000);
   assert.deepEqual(Object.keys(mine.json), board.widgets.map((w) => w.id));
   for (const d of [...Object.values(mine.json), ...Object.values(all.json)]) assert.equal(d.error, undefined);
   assert.doesNotMatch(JSON.stringify(Object.values(mine.json).map((d) => d.result.rows)), /"(전자|건설|리테일|제약|로지스|홀딩스)"/);
@@ -150,9 +151,9 @@ test('목표에서 주제를 찾는다', () => {
 });
 
 test('모델이 없으면 준비된 위젯으로 대시보드를 만든다', async () => {
-  const t0 = performance.now();
+  const t0 = stopwatch();
   const { events, board } = await build(a, 'risk', '법인카드와 매출 채권을 함께 볼 대시보드를 만들어 주세요');
-  assert.ok(performance.now() - t0 < 500);
+  assert.ok(t0() < 500);
   assert.equal(events[0].t, 'plan');
   assert.ok(board.mine && board.widgets.length >= 4 && board.widgets.length <= 8);
   assert.ok(new Set(board.widgets.map((w) => w.chart.type)).size >= 3);

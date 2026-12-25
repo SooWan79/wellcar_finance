@@ -3,6 +3,7 @@ import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { demoApp } from './helpers/demo.ts';
 import type { AskTurn } from '../src/core/api/contract.ts';
+import { stopwatch } from './helpers/clock.ts';
 
 const app = await demoApp();
 after(() => app.close());
@@ -12,8 +13,8 @@ const USED = "approval_status = '승인' AND amount_krw > 0";
 const YEAR = "BETWEEN '2026-01-01' AND '2026-12-24'";
 const OVER = "julianday('2026-12-24') - julianday(due_date)";
 
-/** [질문, 볼 열들, 같은 값을 내야 하는 SQL, 줄 순서도 같아야 하는지, 답에 있어야 할 말] */
-type Case = [string, string[], string, ('순서' | '집합')?, RegExp?];
+/** [질문, 볼 열들, 같은 값을 내야 하는 SQL, 줄 순서도 같아야 하는지, 답에 있어야 할 말(가상 자료가 바뀌면 달라지는 숫자는 SQL 결과로 만든다)] */
+type Case = [string, string[], string, ('순서' | '집합')?, (RegExp | ((rows: unknown[][]) => string))?];
 const CASES: Case[] = [
   ['지난달 거래처별 매입 상위 10곳', ['매입액', '건수'], "SELECT SUM(amount_krw), COUNT(*) FROM ap_invoices WHERE posting_date LIKE '2026-11-%' GROUP BY entity_code, vendor_id ORDER BY 1 DESC LIMIT 10", '순서', /도담솔운수.*68억 249만 원.*2026년 11월/],
   ['올해 월별 지급액 추이', ['월', '지급액'], `SELECT substr(paid_at, 1, 7), SUM(amount_krw) FROM payments WHERE paid_at >= '2026-01-01' GROUP BY 1 ORDER BY 1`, '순서', /12월은 아직 끝나지 않아/],
@@ -50,11 +51,11 @@ const CASES: Case[] = [
   ['로그인 실패가 많은 계정', ['로그인 실패 건수'], "SELECT COUNT(*) FROM access_logs WHERE action = '로그인실패' AND accessed_at >= '2026-01-01' GROUP BY entity_code, account_id ORDER BY 1 DESC LIMIT 10", '순서', /34건/],
   ['사고 건수를 법인별로', ['사고 건수'], "SELECT COUNT(*) FROM safety_incidents WHERE occurred_at >= '2026-01-01' GROUP BY entity_code ORDER BY 1 DESC", '순서', /건설이 10건/],
   ['기한이 지난 안전 점검', ['inspection_id'], "SELECT inspection_id FROM safety_inspections WHERE done_date IS NULL AND planned_date < '2026-12-24'", '집합'],
-  ['지금 열려 있는 위험 알림은 몇 건이야?', ['알림 건수'], "SELECT COUNT(*) FROM risk_alerts WHERE status <> '종결' GROUP BY severity ORDER BY severity DESC", '순서', /모두 138건/],
+  ['지금 열려 있는 위험 알림은 몇 건이야?', ['알림 건수'], "SELECT COUNT(*) FROM risk_alerts WHERE status <> '종결' GROUP BY severity ORDER BY severity DESC", '순서', (r) => `모두 ${r.reduce((n, x) => n + Number(x[0]), 0)}건`],
   ['프로세스별 알림 건수', ['알림 건수'], `SELECT COUNT(*) FROM risk_alerts WHERE event_date ${YEAR} GROUP BY process ORDER BY 1 DESC`, '순서'],
-  ['가장 위험한 법인은?', ['위험도'], 'SELECT max(score) FROM risk_scores s WHERE score_date = (SELECT max(score_date) FROM risk_scores) GROUP BY entity_code ORDER BY 1 DESC', '순서', /건설이 93점/],
+  ['가장 위험한 법인은?', ['위험도'], 'SELECT max(score) FROM risk_scores s WHERE score_date = (SELECT max(score_date) FROM risk_scores) GROUP BY entity_code ORDER BY 1 DESC', '순서', (r) => `건설이 ${Math.round(Number(r[0][0]))}점`],
   ['오탐 비율이 높은 지표', ['오탐 비율', '끝낸 알림'], `SELECT 100.0 * SUM(verdict = '오탐') / COUNT(*), COUNT(*) FROM risk_alerts WHERE status = '종결' AND date(closed_at) ${YEAR} GROUP BY indicator_id`, '집합'],
-  ['담당자별로 처리 중인 알림', ['알림 건수'], "SELECT COUNT(*) FROM risk_alerts WHERE status IN ('확인중', '소명요청', '소명완료', '조치중') GROUP BY assignee_id ORDER BY 1 DESC", '순서', /오태경이 29건/],
+  ['담당자별로 처리 중인 알림', ['알림 건수'], "SELECT COUNT(*) FROM risk_alerts WHERE status IN ('확인중', '소명요청', '소명완료', '조치중') GROUP BY assignee_id ORDER BY 1 DESC", '순서', (r) => `오태경이 ${r[0][0]}건`],
   ['하도급 대금이 60일 넘은 건', ['invoice_id'], `SELECT i.invoice_id FROM ap_invoices i JOIN vendors v USING (entity_code, vendor_id) JOIN entities e USING (entity_code)
      LEFT JOIN (SELECT entity_code, po_no, min(gr_date) AS got FROM goods_receipts GROUP BY 1, 2) g ON g.entity_code = i.entity_code AND g.po_no = i.po_no
      LEFT JOIN (SELECT entity_code, invoice_id, max(date(paid_at)) AS paid, SUM(amount_krw) AS sum FROM payments GROUP BY 1, 2) p ON p.entity_code = i.entity_code AND p.invoice_id = i.invoice_id
@@ -70,17 +71,19 @@ const rowsOf = (t: AskTurn, cols: string[]): string[] => {
 };
 
 for (const [q, cols, sql, how, text] of CASES) test(q, async () => {
-  const t0 = performance.now();
+  const t0 = stopwatch();
   const r = await app.lines('admin', 'POST', '/api/ask', { question: q });
-  const ms = performance.now() - t0;
+  const ms = t0();
   assert.equal(r.status, 200);
   const turn = r.events.at(-1).turn as AskTurn;
   assert.equal(turn.error, null);
   assert.ok(turn.data, turn.answer);
-  const want = app.mart.raw(sql, {}, 5000).rows.map((x) => JSON.stringify(x.map(round)));
+  const truth = app.mart.raw(sql, {}, 5000).rows;
+  const want = truth.map((x) => JSON.stringify(x.map(round)));
   const got = rowsOf(turn, cols);
   if (how === '집합') { got.sort(); want.sort(); }
   assert.deepEqual(got, want);
-  if (text) assert.match(turn.answer, text);
+  if (typeof text === 'function') assert.ok(turn.answer.includes(text(truth)), `${turn.answer}\n기대: ${text(truth)}`);
+  else if (text) assert.match(turn.answer, text);
   assert.ok(ms < 300, `${q}: ${Math.round(ms)}ms`);
 });

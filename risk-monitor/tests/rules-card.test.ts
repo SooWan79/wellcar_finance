@@ -7,6 +7,7 @@ import { addDays } from '../src/core/time.ts';
 import { show } from '../src/core/format.ts';
 import type { RuleHit } from '../src/core/detect/rules/types.ts';
 import type { SqlValue } from '../src/core/db/types.ts';
+import { stopwatch } from './helpers/clock.ts';
 
 type Rec = Record<string, SqlValue>;
 const CRD = INDICATORS.filter((x) => x.process === 'CRD').map((x) => x.id);
@@ -361,9 +362,9 @@ test('카드 사용 1만 8천 건에서도 규칙 하나가 금방 끝난다', (
   f.add('employees', ...emps); f.add('cards', ...cards); f.add('leaves', ...leaves); f.add('card_transactions', ...txns);
   for (const id of CRD) {
     f.run(id);
-    const t0 = performance.now();
+    const t0 = stopwatch();
     f.run(id);
-    const ms = performance.now() - t0;
+    const ms = t0();
     // 목표는 100ms. 여러 시험이 함께 도는 기계에서도 흔들리지 않게 넉넉히 잡는다
     assert.ok(ms < 500, `${id} ${Math.round(ms)}ms`);
   }

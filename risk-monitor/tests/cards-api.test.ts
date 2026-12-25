@@ -8,6 +8,7 @@ import { maskCard } from '../src/core/services/cards.ts';
 import { testApp } from './helpers/app.ts';
 import { demoApp } from './helpers/demo.ts';
 import type { DemoApp } from './helpers/demo.ts';
+import { stopwatch } from './helpers/clock.ts';
 
 type Used = { entity_code: string; txn_id: string; card_id: string; emp_id: string | null; used_at: string; merchant_name: string; merchant_category: string | null; amount_krw: number; settlement_status: string; memo: string | null };
 type Txns = Page<CardTxn> & { amount: number };
@@ -163,7 +164,7 @@ describe('데모 자료의 법인카드', () => {
   test('답하는 데 150ms를 넘지 않는다', async () => {
     for (const p of ['summary', 'transactions?sort=risk', 'people/KR40/E1010']) {
       const ms: number[] = [];
-      for (let i = 0; i < 5; i++) { const t = performance.now(); await get('admin', p); ms.push(performance.now() - t); }
+      for (let i = 0; i < 5; i++) { const t = stopwatch(); await get('admin', p); ms.push(t()); }
       assert.ok(ms.sort((x, y) => x - y)[2] < 150, `${p} ${ms.join(', ')}`);
     }
   });

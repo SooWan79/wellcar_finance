@@ -42,10 +42,20 @@ export async function bootDemo(o: BootOptions): Promise<void> {
     seedConfig(o);
   });
   const scan = report(50, 92);
-  await runDetection({ mart, sys, now, today: () => today, newId, pause }, { trigger: '데모', backdate: true, onEvent: (e) => { if (e.t === 'progress') scan(e); } });
+  const engine = { mart, sys, now, today: () => today, newId, pause };
+  await runDetection(engine, { trigger: '데모', backdate: true, onEvent: (e) => { if (e.t === 'progress') scan(e); } });
 
   const rest: [string, () => void | Promise<void>][] = [
     ['처리 이력', () => seedHistory(o)],
+    // 탐지기는 지난 판정을 배워 점수를 고친다. 그 점수로 오늘 아침 점검까지 해 두어야, 화면에서 바로 점검을 눌러도 지난 거래가 새로 나오지 않는다
+    ['오늘 아침 점검', async () => {
+      const learned = sys.all<{ id: string }>('SELECT DISTINCT detector_id AS id FROM detector_feedback').map((r) => r.id);
+      if (!learned.length) return;
+      const at = [`${today} 06:10:04`, now()].sort()[0];
+      const run = await runDetection({ ...engine, now: () => at }, { trigger: '데모', only: learned });
+      sys.run('DELETE FROM detect_runs WHERE id = :id', { id: run.id });
+      sys.run('DELETE FROM notifications');
+    }],
     ['위험도', () => mart.tx(() => refreshScores(mart, today, mart.all<{ c: string }>('SELECT entity_code AS c FROM entities').map((r) => r.c)))],
     ['데이터 연결', () => seedConnectors(o)],
     ['증빙과 대시보드', async () => { await seedDocs(o); await seedAsk(o); await seedReports(o); await seedBoards(o); seedRuns(o); }],

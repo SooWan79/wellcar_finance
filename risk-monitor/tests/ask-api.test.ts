@@ -8,6 +8,7 @@ import { seedAsk } from '../src/core/demo/seed/ask.ts';
 import { LlmError } from '../src/core/llm/types.ts';
 import type { LlmProvider } from '../src/core/llm/types.ts';
 import { setSetting } from '../src/core/sys/schema.ts';
+import { stopwatch } from './helpers/clock.ts';
 
 const app = await demoApp();
 after(() => app.close());
@@ -38,12 +39,12 @@ test('빈 질문, 너무 긴 질문, 로그인하지 않은 사람은 받지 않
   assert.equal((await app.lines('admin', 'POST', '/api/ask', {})).status, 400);
   assert.equal((await app.lines('admin', 'POST', '/api/ask', { question: '가'.repeat(501) })).status, 400);
   assert.equal((await app.call(null, 'GET', '/api/ask/threads')).status, 401);
-  const t0 = performance.now();
+  const t0 = stopwatch();
   const { turn } = await ask('admin', '지난달 매입액 '.repeat(62).trim());
   assert.ok(turn.answer);
   const { turn: junk } = await ask('admin', '가나다라마바사 '.repeat(60).trim());
   assert.equal(junk.data, null);
-  assert.ok(performance.now() - t0 < 600);
+  assert.ok(t0() < 600);
 });
 
 test('볼 수 없는 법인은 모르는 이름과 똑같이 답한다', async () => {
@@ -138,9 +139,9 @@ test('계좌번호는 권한이 있는 사람에게만 그대로 보인다', asy
 
 test('조회 API는 150ms 안에 답한다', async () => {
   for (const path of ['/api/catalog', '/api/ask/suggestions', '/api/ask/threads']) {
-    const t0 = performance.now();
+    const t0 = stopwatch();
     await app.call('admin', 'GET', path);
-    assert.ok(performance.now() - t0 < 150, path);
+    assert.ok(t0() < 150, path);
   }
 });
 
@@ -260,7 +261,7 @@ test('데모 대화는 해석기와 가드를 실제로 거친 결과다', async
     }
   }
   let n = 0;
-  const t0 = performance.now();
+  const t0 = stopwatch();
   await seedAsk({ mart: app.mart, sys: app.sys, today: '2026-12-24', now: app.ctx.now, newId: (p) => { n += 1; return `${p}-t${n}`; }, seal: (s) => s });
-  assert.ok(performance.now() - t0 < 3000);
+  assert.ok(t0() < 3000);
 });

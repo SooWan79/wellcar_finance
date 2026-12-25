@@ -8,6 +8,7 @@ import { testApp } from './helpers/app.ts';
 import type { TestApp } from './helpers/app.ts';
 import { demoApp } from './helpers/demo.ts';
 import type { DemoApp } from './helpers/demo.ts';
+import { stopwatch } from './helpers/clock.ts';
 
 const NOW = '2026-12-24 09:00:00';
 const STATUSES: AlertStatus[] = ['신규', '확인중', '소명요청', '소명완료', '조치중', '종결'];
@@ -177,9 +178,9 @@ describe('작은 자료에서 알림 처리', () => {
 
   test('일괄 처리는 200건까지 한 번에 되고 빠르다', async () => {
     const ids = Array.from({ length: 200 }, () => put());
-    const t = performance.now();
+    const t = stopwatch();
     assert.deepEqual((await a.call('risk', 'POST', '/api/alerts/bulk', { ids, status: '종결', verdict: '오탐', note: '정기 자동이체입니다.' })).json, { updated: 200, skipped: 0 });
-    assert.ok(performance.now() - t < 2000);
+    assert.ok(t() < 2000);
     assert.equal(a.mart.get<{ n: number }>("SELECT count(*) AS n FROM risk_alerts WHERE status = '종결' AND verdict = '오탐'")!.n, 200);
   });
 
