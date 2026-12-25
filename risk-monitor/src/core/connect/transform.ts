@@ -5,11 +5,12 @@ import type { ColumnMapping, SourceValue, TransformName } from './types.ts';
 import { josa } from '../format.ts';
 import { parseDate, parseDateTime, parseFlag, parseMonth, parseNumber, shiftDecimal, toText } from './parse.ts';
 import type { DateStyle } from './parse.ts';
+import { PER_HUNDRED, currencyUnit, times } from './fx.ts';
 
 export const TRANSFORM_LABEL: Record<TransformName, string> = {
   none: '그대로', trim: '앞뒤 빈칸 없애기', number: '숫자로', int: '정수로', date: '날짜로', datetime: '일시로', month: '연월로', upper: '대문자로',
   flag: '예나 아니오로', code: '변환표로 바꾸기', concat: '이어 붙이기', fx_krw: '환율로 원화 계산', minus_sign: '뒤에 붙은 음수 기호 읽기', strip_zero: '앞자리 0 없애기',
-  sap_amount: 'SAP 금액 읽기',
+  sap_amount: 'SAP 금액 읽기', fx_rate: '100 단위 환율을 1 단위로',
 };
 
 /** SAP는 금액을 늘 소수 둘째 자리까지로 저장한다. 소수가 없는 통화는 실제 금액의 100분의 1로 들어 있다 */
@@ -20,8 +21,8 @@ export interface ConvertEnv {
   entity: { entity_code: string; currency: string; timezone: string; country: string };
   /** 그 달 환율. 없으면 그 전 달 가운데 가장 가까운 것 */
   rate(currency: string, month: string | null): number | null;
-  /** 읽지 못한 값이 있을 때 알린다. 같은 종류끼리 모아 세기 위해 예시는 따로 준다 */
-  issue(text: string, example?: string): void;
+  /** 읽지 못한 값이 있을 때 알린다. 같은 종류끼리 모아 세기 위해 예시는 따로 준다. noRate는 환율이 없는 통화 */
+  issue(text: string, example?: string, noRate?: string): void;
 }
 
 export type Getter = (name: string) => SourceValue | undefined;
@@ -62,7 +63,7 @@ export function compileRow(table: TableDef, columns: Record<string, ColumnMappin
     return out;
   };
 
-  const convert = (c: ColumnDef, m: ColumnMapping, get: Getter): SqlValue => {
+  const convert = (c: ColumnDef, m: ColumnMapping, get: Getter, out: SqlValue[]): SqlValue => {
     const from = m.from ?? [];
     if (!from.length) return m.value === undefined ? null : read(c, m.value);
     const v = get(from[0]);
@@ -100,26 +101,40 @@ export function compileRow(table: TableDef, columns: Record<string, ColumnMappin
         const per = from[2] ? parseNumber(get(from[2])) || 1 : 1;
         return Number(shiftDecimal(String(n), sapScale(currency))) / per;
       }
-      default: return read(c, v);
+      case 'fx_rate': {
+        const n = read(c, v);
+        if (n == null) return null;
+        const currency = out[currencyAt] as string | null;
+        const written = currencyUnit(columns.currency?.from?.[0] ? toText(get(columns.currency.from[0])) : null)?.unit;
+        const unit = from[1] ? Number((toText(get(from[1])) ?? '').replace(/[^\d.]/g, '')) || 1 : written ?? (currency && PER_HUNDRED.has(currency.toUpperCase()) ? 100 : 1);
+        return times(Number(n), 1 / unit);
+      }
+      default: return read(c, c.name === 'currency' ? currencyUnit(toText(v))?.code ?? v : v);
     }
+  };
+
+  const finish = (c: ColumnDef, m: ColumnMapping, v: SqlValue): SqlValue => {
+    if (m.factor && typeof v === 'number') return c.type === 'int' ? Math.round(times(v, m.factor)) : times(v, m.factor);
+    return m.prefix && c.type === 'text' && v != null && v !== '' ? m.prefix + v : v;
   };
 
   const toKrw = (c: ColumnDef, m: ColumnMapping, get: Getter, out: SqlValue[]): SqlValue => {
     const from = m.from ?? [];
-    const amount = from.length ? read(c, get(from[0])) : out[amountAt];
-    if (amount == null) return null;
+    const given = from.length ? read(c, get(from[0])) : out[amountAt];
+    if (given == null) return null;
+    const amount = from.length ? times(Number(given), m.factor) : Number(given);
     const currency = (from.length ? (from[1] ? toText(get(from[1])) : null) : (out[currencyAt] as string | null))?.toUpperCase() ?? env.entity.currency;
-    if (currency === 'KRW') return Math.round(Number(amount));
+    if (currency === 'KRW') return Math.round(amount);
     const day = from[2] ? parseDate(get(from[2]), style) : (out[dateAt] as string | null);
     const rate = env.rate(currency, day ? day.slice(0, 7) : null);
-    if (rate == null) { env.issue(`${currency} 환율이 없어 ${josa(c.label, '을', '를')} 비워 두었습니다`, day ?? ''); return null; }
-    return Math.round(Number(amount) * rate);
+    if (rate == null) { env.issue(`${currency} 환율이 없어 ${josa(c.label, '을', '를')} 비워 두었습니다`, day ?? '', currency); return null; }
+    return Math.round(amount * rate);
   };
 
   return (get) => {
     const out: SqlValue[] = new Array(cols.length).fill(null);
     if (entityAt >= 0) out[entityAt] = env.entity.entity_code;
-    for (const s of plain) out[s.i] = convert(s.c, s.m, get);
+    for (const s of plain) out[s.i] = finish(s.c, s.m, convert(s.c, s.m, get, out));
     for (const s of fx) out[s.i] = toKrw(s.c, s.m, get, out);
     return out;
   };
@@ -128,7 +143,7 @@ export function compileRow(table: TableDef, columns: Record<string, ColumnMappin
 /** 환율표에서 그 달 또는 그 전 달의 값을 찾는 함수를 만든다 */
 export function rateFinder(rows: { month: string; currency: string; rate_krw: number | null }[]): ConvertEnv['rate'] {
   const by = new Map<string, { month: string; rate: number }[]>();
-  for (const r of rows) if (r.rate_krw != null) by.set(r.currency, [...(by.get(r.currency) ?? []), { month: r.month, rate: r.rate_krw }]);
+  for (const r of rows) if (r.rate_krw != null && r.rate_krw > 0) { const k = r.currency.toUpperCase(); by.set(k, [...(by.get(k) ?? []), { month: r.month, rate: r.rate_krw }]); }
   for (const list of by.values()) list.sort((a, b) => b.month.localeCompare(a.month));
   return (currency, month) => (by.get(currency) ?? []).find((x) => !month || x.month <= month)?.rate ?? null;
 }

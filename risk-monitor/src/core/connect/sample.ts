@@ -1,6 +1,7 @@
 // 데모용 원천. mart에 있는 그 법인의 자료를 ERP에서 쓰는 표 모양으로 되돌려 보여 준다.
 // 자동 매핑 사전(presets.ts)을 거꾸로 쓰므로, 여기서 다시 수집하면 원래 자료와 같아진다.
 import type { Db, Row, SqlValue } from '../db/types.ts';
+import { OWNER_COLUMN } from '../dict/ddl.ts';
 import { SOURCE_TABLES, TABLE, hasEntity } from '../dict/tables.ts';
 import type { TableDef } from '../dict/tables.ts';
 import type { Candidate, Preset, PresetFamily } from './presets.ts';
@@ -108,9 +109,10 @@ export function openSample(mart: Db, entity: SampleEntity): SourceConnection {
     const seen = new Set<string>();
     const out = new Map<string, MemoryTable>();
     for (const t of SOURCE_TABLES) {
+      // 다른 연결로 받은 자료는 견본이 아니므로 주인 없는 행만 본다
       // 그룹이 함께 쓰는 표는 최상위 법인의 원천에만 있다
       if (!hasEntity(t) && entity.parent_code) continue;
-      const rows = mart.all(`SELECT * FROM ${t.name}${hasEntity(t) ? ' WHERE entity_code = :e' : ''} ORDER BY ${t.key.join(', ')}`, { e: entity.entity_code });
+      const rows = mart.all(`SELECT * FROM ${t.name} WHERE ${OWNER_COLUMN} IS NULL${hasEntity(t) ? ' AND entity_code = :e' : ''} ORDER BY ${t.key.join(', ')}`, { e: entity.entity_code });
       if (!rows.length) continue;
       const p = family?.presets.find((x) => x.target === t.name) ?? plainPreset(t, family?.id === 'sap' ? 'ZT_' : 'TB_');
       explode(p, rows, out, seen, mains, (name) => family?.tables[name] ?? t.label);

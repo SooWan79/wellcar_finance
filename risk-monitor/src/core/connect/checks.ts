@@ -1,9 +1,11 @@
 // 적재 점검. 바꿔 넣은 바로 뒤, 확정하기 전에 표준 표를 살펴본다. '실패'가 하나라도 있으면 되돌린다.
 import type { LoadCheck } from '../api/contract.ts';
 import type { Db } from '../db/types.ts';
+import { OWNER_COLUMN } from '../dict/ddl.ts';
 import { TABLE, hasEntity } from '../dict/tables.ts';
 import type { TableDef } from '../dict/tables.ts';
-import { int, josa, won } from '../format.ts';
+import { dec, int, josa, won } from '../format.ts';
+import { rateRange } from './fx.ts';
 
 export interface LoadStats {
   table: TableDef;
@@ -14,30 +16,53 @@ export interface LoadStats {
   /** 다른 회사 자료라서 뺀 행 */
   dropped: number;
   skipped: Map<string, number>;
-  issues: Map<string, { n: number; example: string }>;
+  issues: Map<string, { n: number; example: string; noRate?: string }>;
   duplicates: number;
   /** 읽으면서 더한 원화 금액(건너뛴 행 포함) */
   amountRead: number;
   staged: number;
   /** 원천에서 본 회사 코드 */
   companies: Set<string>;
+  /** 바꾸기 전에 이 연결이 넣어 둔 행 */
   before: { n: number };
+  /** 다른 연결이 넣어 둔 자료와 번호가 같은 행 */
+  clashes?: { name: string; n: number; example: string }[];
+  /** 크게 줄어든 것을 사람이 확인했다 */
+  allowDrop?: boolean;
+  /** 하루마다 있는 환율에서 달마다 마지막 날만 남기고 뺀 행 */
+  daily?: number;
+  /** 있을 법한 범위를 벗어난 환율 */
+  oddRates?: { month: string; currency: string; rate_krw: number }[];
+  /** 이번에 넣은 행의 주인. 주면 이 연결이 넣은 행만 살펴본다 */
+  src?: string | null;
+  /** 원화가 아닌 법인에서 환율을 곱하지 않고 그대로 넣은 원화 열 */
+  asIs?: string[];
   /** 이번에 바꿔 넣은 자료의 원화 합계 */
   amountLoaded: number;
 }
 
 /** 이 비율 넘게 버려지면 매핑이 틀린 것으로 보고 넣지 않는다 */
 const MAX_SKIP = 0.5;
+/** 이만큼 있던 자료가 이 비율 아래로 줄면 원천을 잘못 고른 것일 수 있어 멈추고 묻는다 */
+const DROP_FROM = 100;
+const DROP_TO = 0.1;
 const total = (m: Map<string, number>): number => [...m.values()].reduce((a, b) => a + b, 0);
 
 export function checkLoad(mart: Db, entity: string, s: LoadStats, today: string): LoadCheck[] {
   const t = s.table;
   const own = hasEntity(t);
-  const scope = own ? 'x.entity_code = :e' : '1 = 1';
-  const p = { e: entity, today };
+  const scope = `${own ? 'x.entity_code = :e' : '1 = 1'}${s.src === undefined ? '' : ` AND x.${OWNER_COLUMN} IS :src`}`;
+  const p = { e: entity, today, src: s.src ?? null };
   const count = (where: string): number => Number(mart.get<{ n: number }>(`SELECT count(*) AS n FROM ${t.name} x WHERE ${scope} AND ${where}`, p)?.n ?? 0);
   const out: LoadCheck[] = [];
-  const add = (name: string, status: LoadCheck['status'], detail: string) => out.push({ table: t.name, label: t.label, name, status, detail });
+  const add = (name: string, status: LoadCheck['status'], detail: string, ask?: LoadCheck['ask']) => out.push({ table: t.name, label: t.label, name, status, detail, ...(ask ? { ask } : {}) });
+
+  // 다른 연결의 자료를 덮어쓰지 않는다. 넣지 않은 자료라 나머지는 볼 것이 없다
+  if (s.clashes?.length) {
+    const c = s.clashes[0];
+    add('번호 겹침', '실패', `'${c.name}' 연결이 넣은 자료와 ${josa(keyLabel(t), '이', '가')} 같은 것이 ${int(s.clashes.reduce((n, x) => n + x.n, 0))}건 있어 덮어쓰지 않고 멈췄습니다(예: ${c.example}). 서로 다른 자료라면 열 맞추기에서 번호 앞에 붙일 글자를 정하고, 같은 자료라면 한쪽 연결에서 이 표를 받지 않게 해 주세요.`);
+    return out;
+  }
 
   // 건수
   const skipped = total(s.skipped);
@@ -50,7 +75,29 @@ export function checkLoad(mart: Db, entity: string, s: LoadStats, today: string)
   // 필수 값
   if (skipped) add('필수 값', skipped > (s.read - s.dropped) * MAX_SKIP ? '실패' : '주의', `꼭 있어야 하는 값이 비어 ${int(skipped)}건을 건너뛰었습니다(${why}).`);
   else if (s.read) add('필수 값', '통과', '꼭 있어야 하는 값이 모두 채워져 있습니다.');
-  for (const [text, x] of [...s.issues].slice(0, 5)) add(/환율/.test(text) ? '환율' : '값 읽기', '주의', `${text}. ${int(x.n)}건이며 예를 들면 '${x.example}'입니다.`);
+  // 정해진 값이 있는 열은 아래 '모르는 값'에서 값마다 몇 건인지 알린다
+  const coded = t.columns.filter((c) => c.enum).map((c) => `${c.label}의 변환표`);
+  for (const [text, x] of [...s.issues].filter(([k, y]) => !y.noRate && !coded.some((c) => k.startsWith(c))).slice(0, 5)) add('값 읽기', '주의', `${text}. ${int(x.n)}건이며 예를 들면 '${x.example}'입니다.`);
+
+  // 환율이 없으면 원화 금액이 비어 지표에서 빠진다. 절반이 넘으면 넣어도 쓸모가 없으므로 멈춘다
+  const lost = [...s.issues.values()].filter((x) => x.noRate);
+  if (lost.length) {
+    // 원화 열이 여럿인 표는 한 행을 여러 번 세므로 통화마다 가장 많은 열의 건수만 더한다
+    const by = new Map<string, number>();
+    for (const x of lost) by.set(x.noRate!, Math.max(by.get(x.noRate!) ?? 0, x.n));
+    const n = total(by);
+    const names = [...by.keys()].join(', ');
+    add('환율', n > s.staged * MAX_SKIP ? '실패' : '주의', `${names} 환율이 없어 원화 금액을 계산하지 못한 자료가 ${int(n)}건 있습니다${lost[0].example ? `(예: ${lost[0].example})` : ''}. '환율' 표를 먼저 받은 뒤 다시 수집해 주세요. 연월, 통화, 환율 세 열이 있는 엑셀을 올려도 됩니다.`);
+  }
+  if (t.name === 'fx_rates' && s.staged) {
+    if (s.daily) add('달마다 하나', '통과', `한 달에 환율이 여러 줄이라 그달의 마지막 날 값만 넣고 ${int(s.daily)}건은 뺐습니다.`);
+    const odd = s.oddRates ?? [];
+    if (odd.length) {
+      const [r] = odd;
+      const [lo, hi] = rateRange(r.currency.toUpperCase())!;
+      add('환율 단위', '실패', `${r.month} ${r.currency} 환율이 1${r.currency}에 ${dec(r.rate_krw, 4)}원으로 읽혔습니다. 보통 ${dec(lo, 2)}원에서 ${dec(hi, 2)}원 사이라 단위가 다른 것 같습니다${odd.length > 1 ? `(이런 환율 ${int(odd.length)}건)` : ''}. 열 맞추기에서 환율 단위를 확인해 주세요.`);
+    }
+  }
 
   // 회사가 섞이면 다른 회사 자료가 이 법인 것으로 들어간다
   if (s.companies.size > 1) add('회사 구분', '실패', `한 표에 회사 코드 ${[...s.companies].slice(0, 4).map((c) => `'${c}'`).join(', ')} 자료가 섞여 있습니다. 연결 설정에 이 법인의 회사 코드를 적고 매핑을 다시 만들어 주세요.`);
@@ -68,13 +115,23 @@ export function checkLoad(mart: Db, entity: string, s: LoadStats, today: string)
     if (Math.abs(gap) > Math.max(1, Math.abs(s.amountRead) * 1e-6)) add('금액 합계', '주의', `원천 합계는 ${won(s.amountRead)}인데 넣은 자료는 ${won(s.amountLoaded)}입니다. 건너뛰거나 겹친 자료를 확인해 주세요.`);
     else add('금액 합계', '통과', `원천과 넣은 자료의 합계가 ${won(s.amountLoaded)}으로 같습니다.`);
     const empty = count('x.amount_krw IS NULL');
-    if (empty) add('원화 금액', '주의', `원화 금액이 비어 있는 자료가 ${int(empty)}건 있습니다. 금액을 견주는 지표에서 빠집니다.`);
+    if (empty && !lost.length) add('원화 금액', '주의', `원화 금액이 비어 있는 자료가 ${int(empty)}건 있습니다. 금액을 견주는 지표에서 빠집니다.`);
+  }
+
+  // 원화로 바꾸지 않은 금액
+  if (s.asIs?.length) add('원화 금액', '주의', `이 법인의 통화는 원화가 아닌데 ${josa(s.asIs.join(', '), '을', '를')} 환율 없이 그대로 넣었습니다. 원천의 금액이 현지 통화라면 열 맞추기에서 '환율로 원화 계산'을 골라 주세요.`);
+  if (['amount', 'currency', 'amount_krw'].every((n) => t.columns.some((c) => c.name === n))) {
+    const foreign = count("x.currency <> 'KRW' AND x.amount <> 0");
+    const same = foreign ? count("x.currency <> 'KRW' AND x.amount <> 0 AND x.amount = x.amount_krw") : 0;
+    // 1통화가 꼭 1원인 통화는 없다. 절반이 넘으면 열을 잘못 이은 것이다
+    if (same) add('외화와 원화', same > foreign * MAX_SKIP ? '실패' : '주의', `외화 거래인데 거래 금액과 원화 금액이 똑같은 자료가 ${int(same)}건 있습니다. 환율을 곱하지 않은 금액입니다. 열 맞추기에서 원화 금액을 '환율로 원화 계산'으로 바꿔 주세요.`);
   }
 
   // 이전 수집과 비교
   if (s.mode === 'replace' && own && s.before.n) {
     const diff = (s.staged - s.before.n) / s.before.n;
-    if (Math.abs(diff) > 0.3 && Math.abs(s.staged - s.before.n) >= 10) add('이전 수집과 비교', '주의', `이전 ${int(s.before.n)}건에서 ${int(s.staged)}건으로 ${Math.round(Math.abs(diff) * 100)}% ${diff > 0 ? '늘었습니다' : '줄었습니다'}. 기간이나 조건이 바뀌지 않았는지 확인해 주세요.`);
+    if (s.before.n >= DROP_FROM && s.staged < s.before.n * DROP_TO && !s.allowDrop) add('이전 수집과 비교', '실패', `이 연결이 넣어 둔 ${int(s.before.n)}건이 ${int(s.staged)}건으로 크게 줄어 바꾸지 않고 멈췄습니다. 원천의 표와 조건이 맞는지 확인해 주세요. 줄어든 것이 맞으면 줄어든 자료로 바꿀 수 있습니다.`, 'drop');
+    else if (Math.abs(diff) > 0.3 && Math.abs(s.staged - s.before.n) >= 10) add('이전 수집과 비교', '주의', `이전 ${int(s.before.n)}건에서 ${int(s.staged)}건으로 ${Math.round(Math.abs(diff) * 100)}% ${diff > 0 ? '늘었습니다' : '줄었습니다'}. 기간이나 조건이 바뀌지 않았는지 확인해 주세요.`);
     else add('이전 수집과 비교', '통과', `이전 ${int(s.before.n)}건과 크게 다르지 않습니다.`);
   }
 
@@ -89,7 +146,7 @@ export function checkLoad(mart: Db, entity: string, s: LoadStats, today: string)
   for (const c of t.columns) {
     if (!c.enum || c.name === 'entity_code') continue;
     const odd = mart.all<{ v: string; n: number }>(`SELECT x.${c.name} AS v, count(*) AS n FROM ${t.name} x WHERE ${scope} AND x.${c.name} IS NOT NULL AND x.${c.name} NOT IN (SELECT value FROM json_each(:list)) GROUP BY 1 ORDER BY 2 DESC LIMIT 4`, { ...p, list: JSON.stringify(c.enum) });
-    if (odd.length) add('정해진 값', '주의', `${c.label}에 약속하지 않은 값이 있습니다(${odd.map((o) => `'${o.v}' ${int(o.n)}건`).join(', ')}). 변환표로 ${c.enum.slice(0, 4).join(', ')} 같은 값에 이어 주세요.`);
+    if (odd.length) add('모르는 값', '주의', `${c.label}에 모르는 값이 있습니다(${odd.map((o) => `'${o.v}' ${int(o.n)}건`).join(', ')}). 이 열을 보는 지표가 엉뚱하게 셀 수 있으니 열 맞추기에서 ${c.enum.slice(0, 4).join(', ')} 같은 값에 이어 주세요.`);
   }
 
   // 차변과 대변

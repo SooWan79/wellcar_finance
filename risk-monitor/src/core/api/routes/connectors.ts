@@ -20,11 +20,11 @@ const body = z.object({ entity_code: z.string(), name: z.string(), kind, config,
 const names = z.string().max(300);
 const filter = z.array(z.object({ column: names, values: z.array(z.string().max(300)).max(200) })).max(20).optional();
 const mapping: z.ZodType<TableMapping> = z.object({
-  target: names, source: names, mode: z.enum(['replace', 'append']), watermarkColumn: names.optional(), enabled: z.boolean(), origin: z.string().max(50).optional(), filter,
+  target: names, source: names, more: z.array(names).max(50).optional(), mode: z.enum(['replace', 'append']), watermarkColumn: names.optional(), enabled: z.boolean(), origin: z.string().max(50).optional(), filter,
   lookups: z.array(z.object({ source: names, as: names.optional(), on: z.record(names, names), sum: z.array(names).optional(), filter, required: z.boolean().optional() })).max(10).optional(),
   columns: z.record(names, z.object({
     from: z.array(names).max(10).optional(), value: z.union([z.string().max(500), z.number()]).nullish(), transform: z.enum(Object.keys(TRANSFORM_LABEL) as [TransformName, ...TransformName[]]).optional(),
-    codes: z.record(z.string().max(300), z.string().max(300)).optional(), confidence: z.number().optional(),
+    codes: z.record(z.string().max(300), z.string().max(300)).optional(), confidence: z.number().optional(), factor: z.number().positive().max(1e12).optional(), prefix: z.string().max(20).optional(),
   })),
 });
 
@@ -64,8 +64,8 @@ connectors.post('/upload', allow('connector.edit'), async (c) => {
   const b = await readBody(c, z.object({ entity_code: z.string(), name: z.string(), files: z.array(z.object({ name: z.string(), data: z.string() })) }));
   assertEntity(c, b.entity_code);
   const r = await S.uploadFiles(c.get('ctx'), b, c.get('user'));
-  audit(c, '파일 올리기', r.name, { 연결: r.id, 법인: r.entity_code, 파일: b.files.map((f) => f.name.slice(0, 200)) });
-  return show(c, r);
+  audit(c, '파일 올리기', r.row.name, { 연결: r.row.id, 법인: r.row.entity_code, 파일: b.files.map((f) => f.name.slice(0, 200)) });
+  return c.json({ ...S.viewOf(c.get('ctx'), r.row, c.get('tree')), fresh: r.fresh });
 });
 
 connectors.get('/:id', (c) => {
@@ -109,14 +109,21 @@ connectors.put('/:id/mappings', allow('connector.edit'), async (c) => {
   return c.json(S.detailOf(c.get('ctx'), r, c.get('tree')));
 });
 
+connectors.post('/:id/review', allow('connector.sync'), async (c) => {
+  const r = target(c);
+  const b = await readBody(c, z.object({ mappings: z.array(mapping).max(100) }));
+  return c.json(await S.reviewMappings(c.get('ctx'), r, b.mappings, can(c.get('user').role, 'pii')));
+});
+
 connectors.post('/:id/preview', allow('connector.sync'), async (c) => {
   const r = target(c);
   const b = await readBody(c, z.object({ mapping }));
   return c.json(await S.preview(c.get('ctx'), r, b.mapping, can(c.get('user').role, 'pii')));
 });
 
-connectors.post('/:id/sync', allow('connector.sync'), (c) => {
+connectors.post('/:id/sync', allow('connector.sync'), async (c) => {
   const r = target(c);
+  const b = await readBody(c, z.object({ allowDrop: z.boolean().optional() }));
   // 화면을 닫아도 수집은 끝까지 한다
-  return ndjson<SyncEvent>(c, async (send) => { await S.syncConnector(c.get('ctx'), r.id, { by: c.get('user'), ip: c.get('ip'), trigger: '직접 실행', send }); });
+  return ndjson<SyncEvent>(c, async (send) => { await S.syncConnector(c.get('ctx'), r.id, { by: c.get('user'), ip: c.get('ip'), trigger: '직접 실행', allowDrop: b.allowDrop, send }); });
 });

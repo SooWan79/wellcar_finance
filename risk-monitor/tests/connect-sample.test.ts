@@ -24,6 +24,7 @@ export function fill(f: Fixture, entity: string, n = 40): void {
     if (c.name === 'counterparty_code') return ['HQ01', 'KR10', 'KR30', 'VN11'][i % 4];
     if (c.name === 'side') return c.enum![Math.floor(i / 4) % 2];
     if (c.name === 'currency') return t.key.includes('currency') ? ['USD', 'EUR', 'JPY', 'VND'][i % 4] : ['KRW', 'USD', 'VND', 'EUR'][i % 4];
+    if (c.name === 'rate_krw') return [1380, 1560, 9.2, 0.056][i % 4];
     if (c.name === 'month') return `2026-${String(1 + (i % 12)).padStart(2, '0')}`;
     if (t.key.includes(c.name) && !c.ref) return c.type === 'date' ? addDays('2026-01-01', i) : c.enum ? c.enum[i % c.enum.length] : `${c.name.slice(0, 2).toUpperCase()}-${entity}-${String(i).padStart(4, '0')}`;
     if (c.ref) { const [to, col] = c.ref.split('.'); const target = SOURCE_TABLES.find((x) => x.name === to); return target && hasEntity(target) ? `${col.slice(0, 2).toUpperCase()}-${entity}-${String(t.key.includes(c.name) ? i : rnd(n)).padStart(4, '0')}` : `11${100 + rnd(9)}`; }

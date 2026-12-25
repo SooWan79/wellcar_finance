@@ -1,9 +1,10 @@
 // 데이터 연결의 저장, 시험, 매핑, 수집. 화면 경로와 예약 실행이 함께 쓴다.
-import type { ConnectorDetail, ConnectorView, EntityNode, ResultColumn, SyncEvent, SyncRun } from '../api/contract.ts';
+import type { ConnectorDetail, ConnectorView, EntityNode, FreshSheet, MapReview, ResultColumn, SyncEvent, SyncRun } from '../api/contract.ts';
 import { writeAudit } from '../api/kit.ts';
 import type { AppContext } from '../context.ts';
 import { ApiError, badRequest, conflict, notFound } from '../context.ts';
 import type { Db, SqlValue } from '../db/types.ts';
+import { OWNER_COLUMN } from '../dict/ddl.ts';
 import { SOURCE_TABLES, TABLE, formatOf, hasEntity } from '../dict/tables.ts';
 import { josa } from '../format.ts';
 import { allowedCodes, entityTree } from '../scope.ts';
@@ -11,14 +12,16 @@ import { setSetting } from '../sys/schema.ts';
 import type { User } from '../types.ts';
 import { can } from '../auth/permissions.ts';
 import { listUsers } from './users.ts';
-import { automap } from '../connect/automap.ts';
+import { automap, guessTarget } from '../connect/automap.ts';
 import { FILE_LIMIT, FILE_TYPES, extension, openFiles, readFiles } from '../connect/files.ts';
 import type { UploadedFile } from '../connect/files.ts';
 import { KIND, SECRET_BOUND, endpointOf } from '../connect/kinds.ts';
 import { joinedRows } from '../connect/reader.ts';
 import { openSample } from '../connect/sample.ts';
 import { syncAll } from '../connect/sync.ts';
-import type { Watermark } from '../connect/sync.ts';
+import type { OtherSource, Watermark } from '../connect/sync.ts';
+import { columnNeeds } from '../connect/needs.ts';
+import { toText } from '../connect/parse.ts';
 import { compileRow, rateFinder } from '../connect/transform.ts';
 import type { ConnectorConfig, ConnectorKind, SourceColumn, SourceConnection, SourceTable, TableMapping } from '../connect/types.ts';
 import { addDays } from '../time.ts';
@@ -69,10 +72,28 @@ const mappingsOf = (ctx: AppContext, id: string): TableMapping[] => {
 };
 const lastTry = (ctx: AppContext, c: ConnectorRow): string => ctx.sys.get<{ at: string | null }>('SELECT max(started_at) AS at FROM sync_runs WHERE connector_id = :id', { id: c.id })?.at ?? c.created_at;
 
+/** 이 연결이 넣어 둔 행 수. 견본 연결은 주인이 적히지 않은 행을 제 것으로 본다 */
+function rowsOf(ctx: AppContext, c: ConnectorRow, target: string): number {
+  const own = c.kind === 'sample' || !ctx.sys.get("SELECT 1 AS x FROM connectors WHERE kind = 'sample' LIMIT 1");
+  return Number(ctx.mart.get<{ n: number }>(`SELECT count(*) AS n FROM ${TABLE[target].name} x WHERE ${hasEntity(TABLE[target]) ? 'x.entity_code = :e' : '1 = 1'} AND (x.${OWNER_COLUMN} = :id${own ? ` OR x.${OWNER_COLUMN} IS NULL` : ''})`, { e: c.entity_code, id: c.id })?.n ?? 0);
+}
+
+/** 같은 법인에서 지금도 그 표를 받고 있는 다른 연결 */
+function othersOf(ctx: AppContext, c: ConnectorRow): Map<string, (OtherSource & { kind: ConnectorKind })[]> {
+  const out = new Map<string, (OtherSource & { kind: ConnectorKind })[]>();
+  for (const r of ctx.sys.all<{ id: string; name: string; kind: ConnectorKind; target: string }>(`SELECT c.id, c.name, c.kind, m.target FROM connectors c JOIN connector_mappings m ON m.connector_id = c.id
+    WHERE c.entity_code = :e AND c.id <> :id AND c.last_sync_at IS NOT NULL AND json_extract(m.mapping, '$.enabled') = 1 ORDER BY c.created_at, c.id`, { e: c.entity_code, id: c.id })) {
+    // 견본 연결끼리는 같은 가상 자료를 되돌려 읽으므로 겹쳐도 된다
+    if (c.kind === 'sample' && r.kind === 'sample') continue;
+    out.set(r.target, [...(out.get(r.target) ?? []), { id: r.kind === 'sample' ? '' : r.id, name: r.name, kind: r.kind }]);
+  }
+  return out;
+}
+
 export function viewOf(ctx: AppContext, c: ConnectorRow, tree: EntityNode[]): ConnectorView {
   const config = JSON.parse(c.config) as ConnectorConfig;
   const mappings = mappingsOf(ctx, c.id).filter((m) => m.enabled);
-  const rows = c.last_sync_at ? mappings.reduce((n, m) => n + Number(ctx.mart.get<{ n: number }>(`SELECT count(*) AS n FROM ${TABLE[m.target].name}${hasEntity(TABLE[m.target]) ? ' WHERE entity_code = :e' : ''}`, { e: c.entity_code })?.n ?? 0), 0) : 0;
+  const rows = c.last_sync_at ? mappings.reduce((n, m) => n + rowsOf(ctx, c, m.target), 0) : 0;
   // 수집하던 서버가 꺼지면 '수집중'이 그대로 남는다
   const stuck = c.status === '수집중' && !runningIn(ctx.sys).has(c.id);
   return {
@@ -145,8 +166,9 @@ export function createConnector(ctx: AppContext, input: ConnectorInput, by: User
   const config = cleanConfig(input.kind, input.config);
   const name = cleanName(input.name);
   const id = ctx.newId('CN');
-  ctx.sys.run('INSERT INTO connectors (id, entity_code, name, kind, config, secret, schedule, status, created_by, created_at) VALUES (:id, :entity, :name, :kind, :config, :secret, :schedule, :status, :by, :at)', {
-    id, entity: input.entity_code, name, kind: input.kind, config: JSON.stringify(config), secret: input.secret ? ctx.seal(input.secret) : null, schedule: checkSchedule(input.schedule), status: '미확인', by: by?.id ?? null, at: ctx.now(),
+  const test = testedIn(ctx.sys).get(testKey(input.kind, input.entity_code, config, input.secret));
+  ctx.sys.run('INSERT INTO connectors (id, entity_code, name, kind, config, secret, schedule, status, message, last_test_at, created_by, created_at) VALUES (:id, :entity, :name, :kind, :config, :secret, :schedule, :status, :message, :test, :by, :at)', {
+    id, entity: input.entity_code, name, kind: input.kind, config: JSON.stringify(config), secret: input.secret ? ctx.seal(input.secret) : null, schedule: checkSchedule(input.schedule), status: '미확인', message: test?.message ?? null, test: test?.at ?? null, by: by?.id ?? null, at: ctx.now(),
   });
   return findConnector(ctx, id);
 }
@@ -193,6 +215,16 @@ export async function withSource<T>(ctx: AppContext, c: ConnectorRow, work: (s: 
   try { return await work(s); } finally { await s.close(); }
 }
 
+/** 저장하기 전에 성공한 접속 시험. 같은 설정으로 저장하면 그 시각을 옮겨 적는다 */
+const tested = new WeakMap<Db, Map<string, { at: string; message: string }>>();
+const testedIn = (sys: Db): Map<string, { at: string; message: string }> => { let m = tested.get(sys); if (!m) { m = new Map(); tested.set(sys, m); } return m; };
+/** 비밀번호를 기억해 두지 않으려고 짧은 값으로 줄여 견준다 */
+function testKey(kind: ConnectorKind, entity: string, config: ConnectorConfig, secret: string | null | undefined): string {
+  let h = 2166136261;
+  for (const ch of secret ?? '') h = Math.imul(h ^ ch.codePointAt(0)!, 16777619) >>> 0;
+  return JSON.stringify([kind, entity, config, h]);
+}
+
 export interface TestResult { ok: boolean; version?: string; message: string; ms: number }
 
 /** 저장하지 않은 설정으로도 시험한다. saved를 주면 비어 있는 비밀번호를 저장된 것으로 채운다 */
@@ -210,6 +242,11 @@ export async function testConnection(ctx: AppContext, input: { kind: ConnectorKi
       const { version } = await s.ping();
       const n = (await s.tables()).length;
       result = { ok: true, version, message: n ? `접속했습니다. ${version}에서 표 ${n}개를 읽을 수 있습니다.` : '접속했지만 읽을 수 있는 표가 없습니다. 스키마 이름과 조회 권한을 확인해 주세요.', ms: 0 };
+      if (!saved && entity_code) {
+        const kept = testedIn(ctx.sys);
+        if (kept.size >= 50) kept.delete(kept.keys().next().value!);
+        kept.set(testKey(input.kind, entity_code, config, input.secret), { at: ctx.now(), message: result.message });
+      }
     } finally { await s.close(); }
   } catch (e) {
     if (!(e instanceof ApiError)) console.error(e);
@@ -241,7 +278,7 @@ function fromBase64(s: string): Uint8Array {
 }
 
 /** 같은 법인에 같은 이름의 파일 연결이 있으면 매핑은 그대로 두고 파일만 새것으로 바꾼다. 달마다 새 파일을 올리는 회사를 위해서다 */
-export async function uploadFiles(ctx: AppContext, input: { entity_code: string; name: string; files: { name: string; data: string }[] }, by: User | null): Promise<ConnectorRow> {
+export async function uploadFiles(ctx: AppContext, input: { entity_code: string; name: string; files: { name: string; data: string }[] }, by: User | null): Promise<{ row: ConnectorRow; fresh: FreshSheet[] }> {
   if (!input.files.length) throw badRequest('파일을 하나 이상 골라 주세요.');
   if (input.files.length > 20) throw badRequest('파일은 한 번에 20개까지 올릴 수 있습니다.');
   const files = input.files.map((f): UploadedFile => {
@@ -258,7 +295,7 @@ export async function uploadFiles(ctx: AppContext, input: { entity_code: string;
   if (!tables.length) throw badRequest('파일에서 표를 찾지 못했습니다. 첫 줄에 열 이름이 있는지 확인해 주세요.');
 
   const name = cleanName(input.name);
-  return ctx.sys.tx(() => {
+  const row = ctx.sys.tx(() => {
     const same = ctx.sys.get<ConnectorRow>("SELECT * FROM connectors WHERE entity_code = :e AND kind = 'file' AND name = :name", { e: input.entity_code, name });
     const c = same ?? createConnector(ctx, { entity_code: input.entity_code, name, kind: 'file', config: {} }, by);
     for (const f of files) {
@@ -270,7 +307,25 @@ export async function uploadFiles(ctx: AppContext, input: { entity_code: string;
     ctx.sys.run("UPDATE connectors SET config = :config, status = '정상', message = :message, last_test_at = :at WHERE id = :id", { id: c.id, config: JSON.stringify(config), message: `파일 ${files.length}개에서 표 ${tables.length}개를 읽었습니다.`, at: ctx.now() });
     return findConnector(ctx, c.id);
   });
+  return { row, fresh: await freshSheets(ctx, row, tables.map((t) => t.name)) };
 }
+
+/** 올린 시트 가운데 아직 어느 표에도 쓰이지 않는 것. 열 이름이 이미 맞춘 표와 같으면 그 표를 함께 알려 준다 */
+async function freshSheets(ctx: AppContext, c: ConnectorRow, uploaded: string[]): Promise<FreshSheet[]> {
+  const mappings = mappingsOf(ctx, c.id);
+  if (!mappings.length) return [];
+  return withSource(ctx, c, async (s) => {
+    const used = new Set(mappings.flatMap(sourcesOf));
+    const heads = new Map<string, string[]>();
+    const tables = await s.tables();
+    for (const t of tables) heads.set(t.name, (await s.columns(t.name)).map((x) => x.name).sort());
+    return tables.filter((t) => uploaded.includes(t.name) && !used.has(t.name)).map((t): FreshSheet => ({
+      table: t.name, rows: Number(t.rows ?? 0),
+      same: mappings.filter((m) => m.enabled && heads.get(m.source)?.join('\n') === heads.get(t.name)!.join('\n')).map((m) => ({ target: m.target, source: m.source })),
+    }));
+  });
+}
+const sourcesOf = (m: TableMapping): string[] => [m.source, ...(m.more ?? []), ...(m.lookups ?? []).map((l) => l.source)];
 
 // ───────────── 표와 매핑 ─────────────
 
@@ -309,9 +364,47 @@ export function saveMappings(ctx: AppContext, c: ConnectorRow, mappings: TableMa
       // 읽는 곳이나 기준 열이 바뀌면 지난 기준값은 뜻이 없다
       const was = old.get(m.target);
       const w = was && (JSON.parse(was.mapping) as TableMapping);
-      const keep = w && w.mode === m.mode && w.source === m.source && w.watermarkColumn === m.watermarkColumn && JSON.stringify(w.filter ?? []) === JSON.stringify(m.filter ?? []);
+      const keep = w && w.mode === m.mode && w.source === m.source && w.watermarkColumn === m.watermarkColumn && JSON.stringify([w.filter ?? [], w.more ?? []]) === JSON.stringify([m.filter ?? [], m.more ?? []]);
       ctx.sys.run('INSERT INTO connector_mappings (connector_id, target, mapping, watermark, updated_at) VALUES (:id, :target, :mapping, :watermark, :at)', { id: c.id, target: m.target, mapping: JSON.stringify(m), watermark: keep ? was!.watermark : null, at: ctx.now() });
     }
+  });
+}
+
+/** 코드값을 살펴볼 때 읽는 행 수. 큰 원천을 끝까지 읽지 않는다 */
+const LOOK_ROWS = 5000;
+const LOOK_VALUES = 40;
+
+/** 저장하기 전에 사람이 확인할 것: 모르는 코드값, 잇지 않은 원천 표, 함께 채우는 다른 연결, 열마다 기대는 지표 */
+export async function reviewMappings(ctx: AppContext, c: ConnectorRow, mappings: TableMapping[], pii: boolean): Promise<MapReview> {
+  const e = entityOf(ctx, c.entity_code);
+  const others = othersOf(ctx, c);
+  return withSource(ctx, c, async (s) => {
+    const used = new Set(mappings.flatMap(sourcesOf));
+    const tables = await s.tables();
+    const values: MapReview['values'] = {};
+    for (const m of mappings) {
+      const cols = TABLE[m.target]?.columns.filter((x) => x.enum && x.name !== 'entity_code' && m.columns[x.name]?.from?.length) ?? [];
+      if (!m.enabled || !cols.length) continue;
+      const need = Object.fromEntries(cols.map((x) => [x.name, m.columns[x.name]]));
+      const seen = new Map(cols.map((x) => [x.name, new Map<string, number>()]));
+      try {
+        for await (const part of joinedRows(s, { ...m, columns: need }, { batch: LOOK_ROWS, limit: LOOK_ROWS })) {
+          for (const get of part.rows) for (const x of cols) {
+            const list = m.columns[x.name].from!.map((f) => toText(get(f)) ?? '');
+            if (list.every((v) => !v)) continue;
+            const v = list.join('|').slice(0, 300);
+            const n = seen.get(x.name)!;
+            n.set(v, (n.get(v) ?? 0) + 1);
+          }
+        }
+      } catch (err) { if (!(err instanceof ApiError)) throw err; continue; } // 열이 사라진 표는 미리 보기가 까닭을 알린다
+      values[m.target] = Object.fromEntries(cols.filter((x) => pii || !x.pii).map((x) => [x.name, [...seen.get(x.name)!].sort((a, b) => b[1] - a[1]).slice(0, LOOK_VALUES).map(([value, n]) => ({ value, n }))]));
+    }
+    return {
+      values, needs: columnNeeds(), currency: e.currency,
+      unused: tables.filter((t) => !used.has(t.name)).slice(0, 500).map((t) => ({ name: t.name, label: t.label, rows: t.rows ?? null, guess: guessTarget(t) })),
+      shared: Object.fromEntries([...others].map(([target, list]) => [target, list.map((x) => x.name)])),
+    };
   });
 }
 
@@ -347,7 +440,7 @@ export function preview(ctx: AppContext, c: ConnectorRow, m: TableMapping, pii: 
 // ───────────── 수집 ─────────────
 
 /** 자료를 가져와 표준 표를 바꾸고, 그 법인의 위험을 다시 탐지한다 */
-export async function syncConnector(ctx: AppContext, id: string, o: { by?: User | null; ip?: string | null; trigger: '직접 실행' | '예약'; send?: (e: SyncEvent) => void }): Promise<SyncRun> {
+export async function syncConnector(ctx: AppContext, id: string, o: { by?: User | null; ip?: string | null; trigger: '직접 실행' | '예약'; /** 자료가 크게 줄어든 것을 사람이 확인했다 */ allowDrop?: boolean; send?: (e: SyncEvent) => void }): Promise<SyncRun> {
   const send = o.send ?? (() => {});
   const c = findConnector(ctx, id);
   const busy = runningIn(ctx.sys);
@@ -362,7 +455,7 @@ export async function syncConnector(ctx: AppContext, id: string, o: { by?: User 
     send({ t: 'stage', text: '원천에 접속하고 있습니다.', done: 0, total: mappings.length + 1 });
     try {
       const marks = new Map(ctx.sys.all<{ target: string; watermark: string }>('SELECT target, watermark FROM connector_mappings WHERE connector_id = :id AND watermark IS NOT NULL', { id }).map((r) => [r.target, JSON.parse(r.watermark) as Watermark]));
-      const out = await withSource(ctx, c, (source) => syncAll({ mart: ctx.mart, runId: run.id, entity: entityOf(ctx, c.entity_code), source, mappings, watermarks: marks, today: ctx.today(), send }));
+      const out = await withSource(ctx, c, (source) => syncAll({ mart: ctx.mart, src: c.kind === 'sample' ? null : c.id, others: othersOf(ctx, c), allowDrop: o.allowDrop, runId: run.id, entity: entityOf(ctx, c.entity_code), source, mappings, watermarks: marks, today: ctx.today(), send }));
       Object.assign(run, { status: out.status, tables: out.tables, checks: out.checks, error: out.error });
       for (const [target, w] of out.watermarks) ctx.sys.run('UPDATE connector_mappings SET watermark = :w WHERE connector_id = :id AND target = :target', { id, target, w: JSON.stringify(w) });
     } catch (e) {
@@ -384,7 +477,7 @@ export async function syncConnector(ctx: AppContext, id: string, o: { by?: User 
     ctx.sys.run('UPDATE sync_runs SET finished_at = :at, status = :status, tables = :tables, checks = :checks, error = :error WHERE id = :id', { id: run.id, at: run.finished_at, status: run.status, tables: JSON.stringify(run.tables), checks: JSON.stringify(run.checks), error: run.error });
     ctx.sys.run(`UPDATE connectors SET status = :status, message = :message${run.status === '실패' ? '' : ', last_sync_at = :at'} WHERE id = :id`, { id, at: run.finished_at, status: run.status === '완료' ? '정상' : run.status === '주의' ? '주의' : '오류', message });
     if (run.status === '실패') notifyFailure(ctx, c, message);
-    writeAudit(ctx, o.by ?? null, o.ip ?? null, '자료 수집', c.name, { 연결: id, 방법: o.trigger, 결과: run.status, 건수: run.tables.reduce((n, t) => n + t.written, 0) });
+    writeAudit(ctx, o.by ?? null, o.ip ?? null, '자료 수집', c.name, { 연결: id, 방법: o.trigger, ...(o.allowDrop ? { 확인: '줄어든 자료로 바꿈' } : {}), 결과: run.status, 건수: run.tables.reduce((n, t) => n + t.written, 0) });
     send({ t: 'done', run });
     return run;
   } finally { busy.delete(id); }

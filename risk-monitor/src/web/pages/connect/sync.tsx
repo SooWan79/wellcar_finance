@@ -9,15 +9,15 @@ import { checkText, targetOf } from './data.ts';
 
 export interface Flow { text: string; done: number; total: number; tables: SyncTable[] }
 
-export function useSync(id: string, name: string): { flow: Flow | null; error: string | null; start: () => Promise<SyncRun | null> } {
+export function useSync(id: string, name: string): { flow: Flow | null; error: string | null; start: (o?: { allowDrop?: boolean }) => Promise<SyncRun | null> } {
   const [flow, setFlow] = useState<Flow | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const start = useCallback(async () => {
+  const start = useCallback(async (o: { allowDrop?: boolean } = {}) => {
     setError(null);
     setFlow({ text: '원천에 접속하고 있습니다.', done: 0, total: 1, tables: [] });
     let run: SyncRun | null = null;
     try {
-      await api.stream<SyncEvent>(`/api/connectors/${encodeURIComponent(id)}/sync`, {}, (e) => {
+      await api.stream<SyncEvent>(`/api/connectors/${encodeURIComponent(id)}/sync`, o, (e) => {
         if (e.t === 'stage') setFlow((f) => ({ text: e.text, done: e.done, total: e.total, tables: f?.tables ?? [] }));
         if (e.t === 'table') setFlow((f) => f && ({ ...f, tables: [...f.tables, e.table] }));
         if (e.t === 'done') run = e.run;

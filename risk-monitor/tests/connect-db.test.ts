@@ -67,7 +67,7 @@ async function fillSap(a: TestApp, exec: (sql: string, params?: unknown[]) => Pr
 }
 /** 연결을 만들어 자동 매핑, 미리 보기, 수집까지 API로 한다. 끝난 자료는 처음과 같아야 한다 */
 async function roundTrip(a: TestApp, kind: string, config: ConnectorConfig): Promise<string> {
-  const dump = () => Object.fromEntries(SOURCE_TABLES.filter(hasEntity).map((t) => [t.name, a.mart.all(`SELECT * FROM ${t.name} WHERE entity_code = 'KR10' ORDER BY ${t.key.join(', ')}`).map((r) => ({ ...r }))]));
+  const dump = () => Object.fromEntries(SOURCE_TABLES.filter(hasEntity).map((t) => [t.name, a.mart.all(`SELECT * FROM ${t.name} WHERE entity_code = 'KR10' ORDER BY ${t.key.join(', ')}`).map(({ _src, ...r }) => r)]));
   const was = dump();
   const made = await a.call('admin', 'POST', '/api/connectors', { entity_code: 'KR10', name: 'ERP', kind, config, secret: PASS });
   assert.equal(made.status, 200, JSON.stringify(made.json));
@@ -84,6 +84,7 @@ async function roundTrip(a: TestApp, kind: string, config: ConnectorConfig): Pro
   const done = (await a.lines('admin', 'POST', `/api/connectors/${id}/sync`, {})).events.at(-1);
   assert.equal(done.run?.error, null, JSON.stringify(done).slice(0, 1500));
   assert.deepEqual(dump(), was);
+  assert.deepEqual(a.mart.all<{ _src: string }>("SELECT DISTINCT _src FROM payments WHERE entity_code = 'KR10'").map((r) => r._src), [id], '받은 행에 어느 연결이 넣었는지 남지 않았습니다');
   const everything = JSON.stringify([a.sys.all('SELECT * FROM audit_log'), a.sys.all('SELECT * FROM sync_runs'), made.json, t.json, done]);
   assert.ok(!everything.includes('p@ss'), '비밀번호가 새어 나왔습니다');
   return id;

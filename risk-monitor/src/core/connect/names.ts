@@ -2,7 +2,7 @@
 
 /** 뜻이 같은 말. 앞의 이름으로 통일한다 */
 const WORDS: Record<string, string[]> = {
-  vendor: ['supplier', 'partner', 'creditor', '거래처', '공급업체', '공급자', '협력사', '매입처', '업체', '벤더'],
+  vendor: ['supplier', 'vend', 'partner', 'creditor', '거래처', '공급업체', '공급자', '협력사', '매입처', '업체', '벤더'],
   customer: ['client', 'buyer', 'cust', 'debtor', '고객', '매출처', '바이어'],
   employee: ['emp', 'staff', 'personnel', 'worker', '사원', '직원', '임직원', '사번'],
   id: ['code', 'cd', 'no', 'num', 'number', 'key', 'seq', 'idx', '코드', '번호', '아이디', '순번', '사번'],
@@ -58,7 +58,7 @@ const CANON = new Map<string, string>();
 for (const [k, list] of Object.entries(WORDS)) { CANON.set(k, k); for (const w of list) if (!CANON.has(w)) CANON.set(w, k); }
 const HANGUL = [...CANON.keys()].filter((w) => /[가-힣]/.test(w)).sort((a, b) => b.length - a.length);
 /** 뜻을 바꾸지 않는 앞뒤 말 */
-const NOISE = new Set(['tb', 'tbl', 't', 'z', 'zt', 'm', 'mst', 'master', 'v', 'vw', 'f', 'the', 'of', 'is', 'info', 'list', 'data', 'hdr', 'header', 'dtl', 'detail', '정보', '목록', '내역', '여부', '기본', '관리', '현황', '대장', '마스터', '자료', '테이블']);
+const NOISE = new Set(['tb', 'tbl', 't', 'z', 'zt', 'm', 'mst', 'master', 'v', 'vw', 'f', 'the', 'of', 'is', 'info', 'list', 'data', 'hdr', 'header', 'head', '머리', '헤더', 'dtl', 'detail', '정보', '목록', '내역', '여부', '기본', '관리', '현황', '대장', '마스터', '자료', '테이블']);
 
 /** 같은 이름을 수십만 번 견주므로 한 번 계산한 값을 기억한다 */
 function memo<V>(f: (k: string) => V, max: number): (k: string) => V {

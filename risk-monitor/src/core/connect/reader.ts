@@ -66,7 +66,14 @@ export async function* joinedRows(source: SourceConnection, m: TableMapping, pla
   const where = new Map<string, [number, string]>();
   const place = (name: string): [number, string] => { let p = where.get(name); if (!p) { p = locate(m, name); where.set(name, p); } return p; };
 
-  const mains = source.read(m.source, { columns: need[0], where: mainFilters(m, plan.since), batch: plan.batch, limit: plan.limit });
+  const mains = readAll();
+  async function* readAll(): AsyncGenerator<SourceRow[]> {
+    let left = plan.limit;
+    for (const name of [m.source, ...(m.more ?? [])]) {
+      if (left === 0) return;
+      for await (const rows of source.read(name, { columns: need[0], where: mainFilters(m, plan.since), batch: plan.batch, limit: left })) { if (left != null) left -= rows.length; yield rows; }
+    }
+  }
   // 접속 하나로는 두 표를 번갈아 읽을 수 없다. 미리 보기는 주 표를 다 읽은 뒤에 붙일 표를 읽는다
   for await (const main of plan.limit ? await collect(mains) : mains) {
     let rows: (SourceRow | undefined)[][] = main.map((r) => [r]);

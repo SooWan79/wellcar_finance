@@ -1,6 +1,6 @@
 // 연결 하나. 지금 자료가 잘 들어오는지, 마지막으로 무엇이 얼마나 들어왔는지, 언제 또 받는지
 import { useEffect, useRef, useState } from 'react';
-import type { ConnectorDetail } from '../../../core/api/contract.ts';
+import type { ConnectorDetail, FreshSheet } from '../../../core/api/contract.ts';
 import { KIND } from '../../../core/connect/kinds.ts';
 import { dateTimeKo, int, josa } from '../../../core/format.ts';
 import { api } from '../../lib/api.ts';
@@ -13,12 +13,12 @@ import { TestResult, useTest } from './fields.tsx';
 import { History, RunSheet } from './run.tsx';
 import { SettingsDialog } from './settings.tsx';
 import { FlowView, useSync } from './sync.tsx';
-import { UploadBox, useUpload } from './upload.tsx';
+import { FreshDialog, UploadBox, useUpload } from './upload.tsx';
 
-function UploadDialog({ d, onClose, onDone }: { d: ConnectorDetail; onClose: () => void; onDone: () => void }) {
+function UploadDialog({ d, onClose, onDone }: { d: ConnectorDetail; onClose: () => void; onDone: (fresh: FreshSheet[]) => void }) {
   const u = useUpload({ entity_code: d.connector.entity_code, name: d.connector.name });
-  const [send, busy] = useAction(async () => { if (await u.send()) { refreshAll(); toast('파일을 올렸습니다. 수집하면 새 파일의 자료로 바뀝니다.'); onDone(); } });
-  return <Dialog open onClose={onClose} busy={busy} title="파일 올리기" sub="이름이 같은 파일은 새것으로 바뀌고, 맞춰 둔 표와 열은 그대로 씁니다." foot={<><Btn onClick={onClose} disabled={busy}>그만두기</Btn><Btn kind="primary" busy={busy} disabled={!u.files.length} onClick={() => void send()}>올리기</Btn></>}><UploadBox u={u} /></Dialog>;
+  const [send, busy] = useAction(async () => { const r = await u.send(); if (!r) return; refreshAll(); if (!r.fresh.length) toast('파일을 올렸습니다. 수집하면 새 파일의 자료로 바뀝니다.'); onDone(r.fresh); });
+  return <Dialog open onClose={onClose} busy={busy} title="파일 올리기" sub="이름이 같은 파일은 새것으로 바뀝니다. 이름이 다르면 어디에 쓸지 이어서 여쭙니다." foot={<><Btn onClick={onClose} disabled={busy}>그만두기</Btn><Btn kind="primary" busy={busy} disabled={!u.files.length} onClick={() => void send()}>올리기</Btn></>}><UploadBox u={u} /></Dialog>;
 }
 
 export function Detail({ d, reload }: { d: ConnectorDetail; reload: () => void }) {
@@ -29,6 +29,7 @@ export function Detail({ d, reload }: { d: ConnectorDetail; reload: () => void }
   const phone = usePhone();
   const { flow, error, start } = useSync(c.id, c.name);
   const [box, setBox] = useState<'set' | 'file' | null>(null);
+  const [fresh, setFresh] = useState<FreshSheet[]>([]);
   const [edit, sync] = [can('connector.edit'), can('connector.sync')];
   const kind = KIND[c.kind];
   const test = useTest(() => ({ id: c.id, kind: c.kind, config: c.config }));
@@ -43,12 +44,16 @@ export function Detail({ d, reload }: { d: ConnectorDetail; reload: () => void }
   const elsewhere = c.status === '수집중' && !flow;
   useEffect(() => { if (!elsewhere) return; const t = setInterval(reload, 2500); return () => clearInterval(t); }, [elsewhere, reload]);
 
+  const last = d.runs[0];
+  // 자료가 크게 줄어 멈춘 것은 사람이 맞다고 하면 넣을 수 있다
+  const drops = last?.status === '실패' ? last.checks.filter((x) => x.ask === 'drop') : [];
+  const shrink = async () => { if (await ask({ title: '줄어든 자료로 바꿀까요?', text: `${drops.map((x) => x.label).join(', ')} 자료가 크게 줄었습니다. 바꾸면 빠진 자료로 만든 알림은 조건이 풀린 것으로 보아 닫힙니다. 원천에서 자료를 정리한 것이 맞을 때만 바꿔 주세요.`, ok: '줄어든 자료로 바꾸기', danger: true })) { patchQuery({ run: null }); void start({ allowDrop: true }); } };
   const picked = d.runs.find((r) => r.id === q.get('run'));
   const good = d.runs.find((r) => r.tables.length > 0) ?? null;
   const shown = picked ?? good;
   const failed = c.status === '오류';
   const [remove] = useAction(async () => {
-    if (!(await ask({ title: `${quoted(c.name, '을', '를')} 지울까요?`, text: '접속 정보, 맞춘 표, 수집 이력이 지워집니다. 이미 받은 자료와 알림은 그대로 남지만 더는 새로 받지 않습니다.', ok: '연결 지우기', danger: true }))) return;
+    if (!(await ask({ title: `${quoted(c.name, '을', '를')} 지울까요?`, text: '접속 정보, 맞춘 표, 수집 이력이 지워집니다. 이미 받은 자료와 알림은 남지만 더는 새로 받지 않습니다. 같은 표를 채우는 다른 연결이 있으면, 그 연결이 다음에 수집할 때 이 연결이 넣은 자료는 지워집니다.', ok: '연결 지우기', danger: true }))) return;
     await api.del(`/api/connectors/${c.id}`);
     go('connect');
     refreshAll();
@@ -65,7 +70,7 @@ export function Detail({ d, reload }: { d: ConnectorDetail; reload: () => void }
         </>} />
       <div className="stack">
         {error && <Notice tone="bad">{error}</Notice>}
-        {!flow && failed && <Notice tone="bad" action={edit && !test.result ? <Btn size="sm" busy={test.busy} onClick={() => void retest()}>접속 시험</Btn> : undefined}><strong>{c.message}</strong> {c.last_sync_at ? `지금 화면들은 ${dateTimeKo(c.last_sync_at, session.today)}에 받은 자료로 점검합니다.` : ''} {sync ? '원천이 켜져 있는지 확인하고 다시 수집해 주세요.' : '그룹 리스크관리실에 알려 주세요.'}</Notice>}
+        {!flow && failed && <Notice tone="bad" action={drops.length && sync ? <Btn size="sm" onClick={() => void shrink()}>줄어든 자료로 바꾸기</Btn> : edit && !test.result && !last?.checks.length ? <Btn size="sm" busy={test.busy} onClick={() => void retest()}>접속 시험</Btn> : undefined}><strong>{c.message}</strong> {c.last_sync_at ? `지금 화면들은 ${dateTimeKo(c.last_sync_at, session.today)}에 받은 자료로 점검합니다.` : ''} {sync ? (last?.checks.length ? '점검 결과를 보고 고친 뒤 다시 수집해 주세요.' : '원천이 켜져 있는지 확인하고 다시 수집해 주세요.') : '그룹 리스크관리실에 알려 주세요.'}</Notice>}
         {test.result && <TestResult r={test.result} />}
         {flow && <FlowView flow={flow} mappings={d.mappings} />}
         <div className="split">
@@ -87,7 +92,8 @@ export function Detail({ d, reload }: { d: ConnectorDetail; reload: () => void }
         </div>
       </div>
       {box === 'set' && <SettingsDialog c={c} onClose={() => setBox(null)} />}
-      {box === 'file' && <UploadDialog d={d} onClose={() => setBox(null)} onDone={() => setBox(null)} />}
+      {box === 'file' && <UploadDialog d={d} onClose={() => setBox(null)} onDone={(list) => { setBox(null); setFresh(list); }} />}
+      {fresh.length > 0 && <FreshDialog d={d} fresh={fresh} onClose={() => setFresh([])} />}
     </>
   );
 }

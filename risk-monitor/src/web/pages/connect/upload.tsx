@@ -1,10 +1,12 @@
 // 파일 올리기. 요청 하나의 크기에 한도가 있어 큰 파일은 여러 번에 나눠 보낸다.
 import { useState } from 'react';
-import type { ConnectorView } from '../../../core/api/contract.ts';
+import type { ConnectorDetail, ConnectorView, FreshSheet, TableMapping } from '../../../core/api/contract.ts';
 import { dec, int } from '../../../core/format.ts';
 import { api } from '../../lib/api.ts';
-import { messageOf } from '../../lib/store.ts';
-import { Btn, FileDrop, Icon, Notice, Progress } from '../../ui/index.ts';
+import { go } from '../../lib/router.ts';
+import { messageOf, refreshAll, toast, useAction } from '../../lib/store.ts';
+import { Btn, Dialog, Field, FileDrop, Icon, Notice, Progress, Select } from '../../ui/index.ts';
+import { targetOf } from './data.ts';
 
 const MB = 1024 * 1024;
 /** 파일 하나의 한도와, base64로 부풀어도 60MB를 넘지 않는 한 번의 양 */
@@ -21,7 +23,9 @@ function batches(files: File[]): File[][] {
 }
 const sizeText = (n: number): string => (n >= MB ? `${dec(n / MB)}MB` : `${int(Math.max(1, n / 1024))}KB`);
 
-export function useUpload(target: { entity_code: string; name: string }): { files: File[]; add: (f: File[]) => void; drop: (name: string) => void; error: string | null; done: number | null; send: () => Promise<ConnectorView | null> } {
+type Uploaded = ConnectorView & { fresh: FreshSheet[] };
+
+export function useUpload(target: { entity_code: string; name: string }): { files: File[]; add: (f: File[]) => void; drop: (name: string) => void; error: string | null; done: number | null; send: () => Promise<Uploaded | null> } {
   const [files, setFiles] = useState<File[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<number | null>(null);
@@ -36,17 +40,57 @@ export function useUpload(target: { entity_code: string; name: string }): { file
     setError(null); setDone(0);
     try {
       const parts = batches(files);
-      let last: ConnectorView | null = null;
+      let last: Uploaded | null = null;
+      const fresh = new Map<string, FreshSheet>();
       for (const [i, part] of parts.entries()) {
         const body = { ...target, files: await Promise.all(part.map(async (f) => ({ name: f.name, data: await read(f) }))) };
-        last = await api.post<ConnectorView>('/api/connectors/upload', body);
+        last = await api.post<Uploaded>('/api/connectors/upload', body);
+        for (const x of last.fresh) fresh.set(x.table, x);
         setDone((i + 1) / parts.length);
       }
       setFiles([]);
-      return last;
+      return last && { ...(last as Uploaded), fresh: [...fresh.values()] };
     } catch (e) { setError(messageOf(e)); return null; } finally { setDone(null); }
   };
   return { files, add, drop: (name) => setFiles((l) => l.filter((f) => f.name !== name)), error, done, send };
+}
+
+type Use = 'swap' | 'add' | 'none';
+/** 고른 대로 매핑을 고친다. 같은 자리에 바꿀 시트가 여럿이면 첫 시트로 바꾸고 나머지는 이어 읽는다 */
+function place(mappings: TableMapping[], fresh: FreshSheet[], use: Record<string, Use>): TableMapping[] {
+  return mappings.map((m) => {
+    const of = (u: Use) => fresh.filter((f) => use[f.table] === u && f.same.some((s) => s.target === m.target)).map((f) => f.table);
+    const [swap, add] = [of('swap'), of('add')];
+    if (!swap.length && !add.length) return m;
+    const all = [...new Set([...(swap.length ? swap : [m.source, ...(m.more ?? [])]), ...add])];
+    return { ...m, source: all[0], more: all.length > 1 ? all.slice(1) : undefined };
+  });
+}
+
+/** 올린 시트가 아직 어느 표에도 쓰이지 않을 때, 어디에 쓸지 묻는다 */
+export function FreshDialog({ d, fresh, onClose }: { d: ConnectorDetail; fresh: FreshSheet[]; onClose: () => void }) {
+  const known = fresh.filter((f) => f.same.length);
+  const strange = fresh.filter((f) => !f.same.length);
+  const [use, setUse] = useState<Record<string, Use>>(() => Object.fromEntries(known.map((f) => [f.table, 'add'])));
+  const map = () => { onClose(); go('connect', { view: 'map' }, d.connector.id); };
+  const [save, busy] = useAction(async () => {
+    const next = place(d.mappings, known, use);
+    if (JSON.stringify(next) !== JSON.stringify(d.mappings)) {
+      await api.put(`/api/connectors/${d.connector.id}/mappings`, { mappings: next });
+      refreshAll();
+      toast('올린 시트를 받을 곳을 정했습니다. 수집하면 새 자료가 들어옵니다.');
+    }
+    if (strange.length) map(); else onClose();
+  });
+  return (
+    <Dialog open onClose={onClose} busy={busy} title="올린 시트를 어디에 쓸까요?" sub="파일은 올렸지만, 정하기 전에는 수집해도 이 시트를 읽지 않습니다."
+      foot={<><Btn onClick={onClose} disabled={busy}>나중에 정하기</Btn>{known.length ? <Btn kind="primary" busy={busy} onClick={() => void save()}>{strange.length ? '정하고 열 맞추기로 가기' : '이대로 정하기'}</Btn> : <Btn kind="primary" onClick={map}>열 맞추기로 가기</Btn>}</>}>
+      <ul className="cn-fresh">
+        {known.map((f) => <li key={f.table}><Field label={`${f.table} (${int(f.rows)}행)`} hint={`지금 ${f.same.map((s) => targetOf({ target: s.target } as TableMapping).label).join(', ')}에 받는 ${f.same[0].source}의 열 이름과 같습니다.`}><Select value={use[f.table]} onPick={(v) => setUse({ ...use, [f.table]: v as Use })} options={[{ value: 'add', label: '이어 붙이기. 지금 받는 자료와 함께 받습니다' }, { value: 'swap', label: '바꾸기. 앞으로는 이 시트만 받습니다' }, { value: 'none', label: '쓰지 않기' }]} /></Field></li>)}
+        {strange.map((f) => <li key={f.table}><strong className="cn-strong">{f.table} ({int(f.rows)}행)</strong><p className="hint">지금 받는 표와 열 이름이 달라 열 맞추기에서 넣을 곳을 정해야 합니다.</p></li>)}
+      </ul>
+    </Dialog>
+  );
 }
 
 export function UploadBox({ u }: { u: ReturnType<typeof useUpload> }) {

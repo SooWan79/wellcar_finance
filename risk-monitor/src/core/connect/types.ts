@@ -48,13 +48,14 @@ export interface ConnectorDrivers {
 
 export type TransformName =
   | 'none' | 'trim' | 'number' | 'int' | 'date' | 'datetime' | 'month' | 'upper'
-  | 'flag' | 'code' | 'concat' | 'fx_krw' | 'minus_sign' | 'strip_zero' | 'sap_amount';
+  | 'flag' | 'code' | 'concat' | 'fx_krw' | 'minus_sign' | 'strip_zero' | 'sap_amount' | 'fx_rate';
 
 export interface ColumnMapping {
   /**
    * 원천 열. 붙인 표의 열은 '표이름.열'로 적는다. 여러 개를 쓰는 변환:
    * concat 이어 붙이기 · datetime [날짜, 시각] · month [연도, 월] · fx_krw [금액, 통화, 날짜]
    * · sap_amount [금액, 통화, 가격단위] · code 값들을 '|'로 이어 변환표에서 찾기
+   * · fx_rate [환율, 환율단위]. 환율단위 열이 없으면 100 단위로 고시하는 통화만 100으로 나눈다
    */
   from?: string[];
   /** 모든 행에 같은 값을 넣을 때 */
@@ -62,6 +63,10 @@ export interface ColumnMapping {
   transform?: TransformName;
   /** code 변환표. 예: {"S": "정상", "X": "거래중지"}. "*"는 나머지 모두 */
   codes?: Record<string, string>;
+  /** 읽은 숫자에 곱하는 수. 천원 단위로 적힌 금액이면 1000 */
+  factor?: number;
+  /** 번호 앞에 붙이는 글자. 두 원천의 번호가 겹칠 때 쓴다 */
+  prefix?: string;
   /** 연결 가능성 0~100. 자동 매핑이 채운다 */
   confidence?: number;
 }
@@ -87,6 +92,8 @@ export interface TableMapping {
   target: string;
   /** 원천 표 이름 */
   source: string;
+  /** 열 이름이 같아 이어서 읽는 원천 표. 달마다 나뉜 파일이 그렇다 */
+  more?: string[];
   lookups?: Lookup[];
   filter?: RowFilter[];
   /** entity_code에 회사 코드 열을 이으면 값은 쓰지 않고, 여러 회사가 섞였는지만 확인한다 */

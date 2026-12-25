@@ -2,6 +2,7 @@
 // 읽다가 끊기거나 점검에서 걸리면 지금 있던 자료가 그대로 남는다.
 import type { LoadCheck, SyncEvent, SyncTable } from '../api/contract.ts';
 import type { Db, SqlValue } from '../db/types.ts';
+import { OWNER_COLUMN } from '../dict/ddl.ts';
 import { SOURCE_TABLES, TABLE, hasEntity } from '../dict/tables.ts';
 import type { TableDef } from '../dict/tables.ts';
 import { ApiError, badRequest } from '../context.ts';
@@ -9,15 +10,25 @@ import { int, josa } from '../format.ts';
 import { checkLoad, checkRefs } from './checks.ts';
 import type { LoadStats } from './checks.ts';
 import { joinedRows, mainFilters } from './reader.ts';
-import { toText } from './parse.ts';
-import { compileRow, rateFinder } from './transform.ts';
+import { likelyRate, saysWon } from './fx.ts';
+import { parseDate, toText } from './parse.ts';
+import { compileRow, rateFinder, styleOf } from './transform.ts';
 import type { ConvertEnv } from './transform.ts';
 import type { SourceConnection, TableMapping } from './types.ts';
 
 export type Watermark = string | number;
 
+/** 같은 자료를 함께 채우는 다른 연결. id가 빈 글자면 주인이 적히지 않은 행(견본 자료)의 주인이다 */
+export interface OtherSource { id: string; name: string }
+
 export interface SyncInput {
   mart: Db;
+  /** 넣는 행에 적을 주인. 견본은 비워 둔다 */
+  src?: string | null;
+  /** 표준 표마다, 지금도 그 표를 받고 있는 다른 연결 */
+  others?: Map<string, OtherSource[]>;
+  /** 자료가 크게 줄어든 것을 사람이 확인했다 */
+  allowDrop?: boolean;
   runId: string;
   entity: ConvertEnv['entity'];
   source: SourceConnection;
@@ -45,7 +56,7 @@ export async function syncAll(o: SyncInput): Promise<SyncOutput> {
   let rate = rateFinder(rateRows(o.mart, 'fx_rates'));
   const env = (stats: LoadStats): ConvertEnv => ({
     entity: o.entity, rate: (c, m) => rate(c, m),
-    issue: (text, example = '') => { const x = stats.issues.get(text); if (x) x.n += 1; else stats.issues.set(text, { n: 1, example: example.slice(0, 40) }); },
+    issue: (text, example = '', noRate) => { const x = stats.issues.get(text); if (x) x.n += 1; else stats.issues.set(text, { n: 1, example: example.slice(0, 40), ...(noRate ? { noRate } : {}) }); },
   });
   let failed: { m: TableMapping; error: string } | null = null;
   let checks: LoadCheck[] = [];
@@ -68,7 +79,8 @@ export async function syncAll(o: SyncInput): Promise<SyncOutput> {
       o.send({ t: 'stage', text: '새 자료로 바꿔 넣고 점검하고 있습니다.', done: mappings.length, total });
       try {
         o.mart.tx(() => {
-          for (const s of stages) swap(o.mart, o.entity.entity_code, s);
+          for (const s of stages) s.stats.clashes = clashesOf(o, s);
+          for (const s of stages) if (!s.stats.clashes?.length) swap(o, s);
           if (stages.some((s) => s.t.name === 'card_transactions' || s.t.name === 'cards')) fillCardHolder(o.mart, o.entity.entity_code);
           checks = stages.flatMap((s) => checkLoad(o.mart, o.entity.entity_code, s.stats, o.today));
           checks.push(...stages.filter((s) => hasEntity(s.t) && s.stats.staged).flatMap((s) => checkRefs(o.mart, o.entity.entity_code, s.t)));
@@ -106,13 +118,18 @@ async function stage(o: SyncInput, t: TableDef, m: TableMapping, envOf: (s: Load
   const since = m.mode === 'append' ? o.watermarks.get(t.name) ?? null : null;
   const amount = t.columns.findIndex((c) => c.name === 'amount_krw');
   const stats: LoadStats = {
-    table: t, mode: m.mode, expected: await o.source.count(m.source, mainFilters(m, since)), read: 0, dropped: 0, skipped: new Map(), issues: new Map(), duplicates: 0, amountRead: 0, staged: 0, amountLoaded: 0,
-    companies: new Set(), before: existing(o.mart, t, o.entity.entity_code),
+    table: t, mode: m.mode, expected: await countAll(o.source, m, since), read: 0, dropped: 0, skipped: new Map(), issues: new Map(), duplicates: 0, amountRead: 0, staged: 0, amountLoaded: 0,
+    companies: new Set(), before: existing(o, t), src: o.src ?? null, allowDrop: o.allowDrop,
+    asIs: o.entity.currency === 'KRW' ? [] : t.columns.filter((c) => { const x = m.columns[c.name]; return c.type === 'krw' && x?.from?.length && x.transform !== 'fx_krw' && !saysWon(...x.from); }).map((c) => c.label),
   };
   const convert = compileRow(t, m.columns, envOf(stats));
   const names = t.columns.map((c) => c.name);
   const must = t.columns.map((c, i) => ({ c, i })).filter(({ c }) => c.name !== 'entity_code' && (c.required || t.key.includes(c.name)));
   const company = m.columns.entity_code?.from?.[0];
+  // 하루마다 고시한 환율은 달마다 마지막 날만 남긴다
+  const day = t.name === 'fx_rates' && m.columns.month?.from?.length === 1 ? m.columns.month.from[0] : null;
+  const daily = new Map<string, { day: string; row: SqlValue[] }>();
+  const rateAt = names.indexOf('rate_krw');
   let mark: Watermark | null = since;
   let told = 0;
 
@@ -125,13 +142,24 @@ async function stage(o: SyncInput, t: TableDef, m: TableMapping, envOf: (s: Load
       const row = convert(get);
       if (amount >= 0) stats.amountRead += Number(row[amount] ?? 0);
       if (m.mode === 'append') mark = later(mark, get(m.watermarkColumn!));
+      if (t.name === 'fx_rates' && !(Number(row[rateAt]) > 0)) row[rateAt] = null;
       const empty = must.find(({ i }) => row[i] == null);
       if (empty) { stats.skipped.set(empty.c.label, (stats.skipped.get(empty.c.label) ?? 0) + 1); continue; }
+      const at = day ? parseDate(get(day), styleOf(o.entity)) : null;
+      if (at) {
+        const key = `${row[0]}|${row[1]}`;
+        const hit = daily.get(key);
+        if (hit) stats.daily = (stats.daily ?? 0) + 1;
+        if (!hit || at >= hit.day) daily.set(key, { day: at, row });
+        continue;
+      }
       rows.push(row);
     }
     o.mart.insertMany(name, names, rows);
     if (stats.read - told >= 20_000) { told = stats.read; tell(`${josa(t.label, '을', '를')} ${int(stats.read)}건 읽었습니다.`); }
   }
+  o.mart.insertMany(name, names, [...daily.values()].map((x) => x.row));
+  if (t.name === 'fx_rates') stats.oddRates = o.mart.all<{ month: string; currency: string; rate_krw: number }>(`SELECT month, currency, rate_krw FROM ${name} ORDER BY month DESC`).filter((r) => !likelyRate(r.currency.toUpperCase(), r.rate_krw));
   const keys = t.key.join(', ');
   const n = o.mart.get<{ all_: number; one: number }>(`SELECT (SELECT count(*) FROM ${name}) AS all_, (SELECT count(*) FROM (SELECT 1 FROM ${name} GROUP BY ${keys})) AS one`)!;
   stats.staged = Number(n.one);
@@ -140,10 +168,34 @@ async function stage(o: SyncInput, t: TableDef, m: TableMapping, envOf: (s: Load
   return { t, m, name, stats, mark, ms: Date.now() - from };
 }
 
-function existing(mart: Db, t: TableDef, entity: string): LoadStats['before'] {
-  const own = hasEntity(t);
-  const r = mart.get<{ n: number }>(`SELECT count(*) AS n FROM ${t.name}${own ? ' WHERE entity_code = :e' : ''}`, { e: entity });
+async function countAll(source: SourceConnection, m: TableMapping, since: Watermark | null): Promise<number | null> {
+  let sum = 0;
+  for (const name of [m.source, ...(m.more ?? [])]) {
+    const n = await source.count(name, mainFilters(m, since));
+    if (n == null) return null;
+    sum += n;
+  }
+  return sum;
+}
+
+const othersOf = (o: SyncInput, t: TableDef): string => JSON.stringify((o.others?.get(t.name) ?? []).map((x) => x.id));
+/** 지금도 그 표를 받고 있는 다른 연결이 넣은 행 */
+const THEIRS = `coalesce(x.${OWNER_COLUMN}, '') IN (SELECT value FROM json_each(:others))`;
+
+/** 이 연결이 바꿀 수 있는 행: 이 연결이 넣었거나, 주인이 없거나, 지금은 받지 않는 연결의 것 */
+function existing(o: SyncInput, t: TableDef): LoadStats['before'] {
+  const r = o.mart.get<{ n: number }>(`SELECT count(*) AS n FROM ${t.name} x WHERE ${hasEntity(t) ? 'x.entity_code = :e' : '1 = 1'} AND NOT ${THEIRS}`, { e: o.entity.entity_code, others: othersOf(o, t) });
   return { n: Number(r?.n ?? 0) };
+}
+
+/** 다른 연결의 행과 번호가 같은 자료. 그룹이 함께 쓰는 표(환율, 계정과목)는 누가 넣어도 같은 뜻이라 보지 않는다 */
+function clashesOf(o: SyncInput, s: Stage): LoadStats['clashes'] {
+  const others = o.others?.get(s.t.name) ?? [];
+  if (!others.length || !hasEntity(s.t)) return [];
+  const keys = s.t.key.filter((k) => k !== 'entity_code');
+  return o.mart.all<{ src: string; n: number; example: string }>(`SELECT coalesce(x.${OWNER_COLUMN}, '') AS src, count(*) AS n, min(${keys.map((k) => `x.${k}`).join(" || ', ' || ")}) AS example
+    FROM (SELECT DISTINCT ${keys.join(', ')} FROM temp.${s.name}) n CROSS JOIN ${s.t.name} x ON x.entity_code = :e AND ${keys.map((k) => `x.${k} = n.${k}`).join(' AND ')}
+    WHERE ${THEIRS} GROUP BY 1 ORDER BY 2 DESC`, { e: o.entity.entity_code, others: othersOf(o, s.t) }).map((r) => ({ name: others.find((x) => x.id === r.src)!.name, n: r.n, example: r.example }));
 }
 
 /** 증분 기준값. 숫자끼리는 숫자로, 아니면 글자로 견준다 */
@@ -164,9 +216,9 @@ function fillCardHolder(mart: Db, entity: string): void {
     WHERE entity_code = :e AND coalesce(emp_id, '') = '' AND EXISTS (SELECT 1 FROM cards c WHERE c.entity_code = card_transactions.entity_code AND c.card_id = card_transactions.card_id AND c.card_type IS NOT '공용' AND coalesce(c.emp_id, '') <> '')`, { e: entity });
 }
 
-function swap(mart: Db, entity: string, s: Stage): void {
+function swap(o: SyncInput, s: Stage): void {
   const cols = s.t.columns.map((c) => c.name).join(', ');
   // 법인 구분이 없는 표(환율, 계정과목)는 그룹이 함께 쓰므로 지우지 않고 더하거나 고치기만 한다
-  if (s.m.mode === 'replace' && hasEntity(s.t)) mart.run(`DELETE FROM ${s.t.name} WHERE entity_code = :e`, { e: entity });
-  mart.exec(`INSERT OR REPLACE INTO ${s.t.name} (${cols}) SELECT ${cols} FROM temp.${s.name} ORDER BY rowid`);
+  if (s.m.mode === 'replace' && hasEntity(s.t)) o.mart.run(`DELETE FROM ${s.t.name} AS x WHERE x.entity_code = :e AND NOT ${THEIRS}`, { e: o.entity.entity_code, others: othersOf(o, s.t) });
+  o.mart.run(`INSERT OR REPLACE INTO ${s.t.name} (${cols}, ${OWNER_COLUMN}) SELECT ${cols}, :src FROM temp.${s.name} ORDER BY rowid`, { src: o.src ?? null });
 }

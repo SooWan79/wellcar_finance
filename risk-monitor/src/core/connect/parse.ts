@@ -42,6 +42,8 @@ export function parseNumber(v: SourceValue | undefined): number | null | undefin
   let s = toText(v);
   if (s == null || s === '-') return null;
   s = s.replace(/[\s₩￦$€¥£₫]/g, '').replace(/^(?:KRW|USD|EUR|VND|CNY|JPY|IDR|INR)|(?:KRW|USD|EUR|VND|CNY|JPY|IDR|INR)$/i, '').replace(/원$|%$/, '');
+  // 회계 자료는 음수를 세모로 적기도 한다
+  s = s.replace(/^[△▲−]/, '-');
   let neg = false;
   const wrapped = /^\((.*)\)$/.exec(s);
   if (wrapped) { neg = true; s = wrapped[1]; }

@@ -9,6 +9,9 @@ const made = (ui) => `시험 ${ui.view}`;
 const clean = async (ui) => { for (const c of await items(ui)) if (c.name === made(ui)) await call(ui, 'DELETE', `/api/connectors/${c.id}`); };
 const VENDORS = '거래처코드,거래처명,사업자번호,은행,계좌번호\nZ001,가온테스트상사,123-45-67890,한빛은행,110-222-333333\nZ002,나루테스트,234-56-78901,여울은행,220-333-444444\n';
 
+const staff = (n, p = 'T') => `사번,성명,재직구분\n${Array.from({ length: n }, (_, i) => `${p}${i},사원${i},${i % 50 ? 1 : 9}`).join('\n')}\n`;
+const csv = (name, text) => ({ name, mimeType: 'text/csv', buffer: Buffer.from(text) });
+
 export default {
   name: '데이터 연결', user: 'admin',
   steps: [
@@ -128,6 +131,50 @@ export default {
       await ui.shot('connect-columns');
       await ui.click('dialog[open] button:has-text("다 봤습니다")');
       ui.ok(!(await ui.hash).includes('table='), '창이 닫히지 않았습니다');
+      await clean(ui);
+      await ui.goto('#connect');
+    }],
+    ['모르는 값을 잇고, 크게 줄면 묻고, 새 시트를 이어 붙인다', async (ui) => {
+      const body = (name, text) => ({ entity_code: 'IN14', name: made(ui), files: [{ name, data: Buffer.from(text).toString('base64') }] });
+      const { id } = await call(ui, 'POST', '/api/connectors/upload', body('사원.csv', staff(150, ui.view)));
+      await ui.goto(`#connect-${id}?view=map&first=1`);
+      await ui.page.waitForSelector('main .tag-amber');
+      ui.ok((await ui.text('main')).includes('재직 상태 확인') && !(await ui.text('h1')).includes('모두'), `확인할 값을 알리지 않습니다: ${await ui.text('h1')}`);
+      await ui.goto(`#connect-${id}?view=map&first=1&table=employees`);
+      await dialog(ui).locator('select[aria-label="1의 뜻"]').selectOption('재직');
+      ui.ok((await dialog(ui).innerText()).includes('3건'), '값마다 몇 건인지 보이지 않습니다');
+      await ui.shot('connect-codes');
+      await dialog(ui).locator('select[aria-label="9의 뜻"]').selectOption('퇴직');
+      ui.ok((await dialog(ui).innerText()).includes('비어 있는 열 가운데 지표가 쓰는 열'), '지표가 쓰는 빈 열을 알리지 않습니다');
+      await ui.click('dialog[open] button:has-text("다 봤습니다")');
+      ui.ok(await ui.count('main .tag-amber') === 0, '다 이었는데 확인할 것이 남아 있습니다');
+      const done = () => ui.page.waitForFunction(() => /행을 받았습니다|받지 못하고/.test(document.querySelector('main').innerText) && !document.querySelector('.cn-flow'), undefined, { timeout: 60_000 });
+      await ui.click('main button:has-text("저장하고 첫 수집")');
+      await done(); await ui.settle();
+      ui.ok((await ui.text('main')).includes('150행을 받았습니다'), '첫 수집이 끝나지 않았습니다');
+
+      await call(ui, 'POST', '/api/connectors/upload', body('사원.csv', staff(3, ui.view)));
+      await ui.click('main button:has-text("지금 수집")');
+      await ui.page.waitForSelector('main button:has-text("줄어든 자료로 바꾸기")', { timeout: 60_000 });
+      await ui.settle();
+      await ui.shot('connect-drop');
+      await ui.click('main button:has-text("줄어든 자료로 바꾸기")');
+      await ui.click('dialog[open] button:has-text("줄어든 자료로 바꾸기")');
+      await ui.page.waitForFunction(() => /1개에서 3행을 받았습니다/.test(document.querySelector('main').innerText), undefined, { timeout: 60_000 });
+      await ui.settle();
+
+      await ui.click('main button[aria-label="연결 다루기"]');
+      await ui.page.getByText('파일 올리기').first().click();
+      await dialog(ui).locator('input[type=file]').setInputFiles([csv('사원_추가.csv', staff(4, `${ui.view}b`)), csv('회의실.csv', '이름,자리\n가,10\n')]);
+      await dialog(ui).locator('button:has-text("올리기")').last().click();
+      await ui.page.waitForSelector('dialog[open] .cn-fresh');
+      const t = await dialog(ui).innerText();
+      ui.ok(t.includes('사원_추가') && t.includes('회의실'), `쓰이지 않는 시트를 알리지 않습니다: ${t}`);
+      await ui.shot('connect-fresh');
+      await ui.click('dialog[open] button:has-text("정하고 열 맞추기로 가기")');
+      await ui.page.waitForFunction(() => location.hash.includes('view=map'));
+      const { mappings } = await call(ui, 'GET', `/api/connectors/${id}`);
+      ui.ok(mappings[0].source === '사원' && mappings[0].more?.[0] === '사원_추가', `이어 붙지 않았습니다: ${JSON.stringify(mappings[0]).slice(0, 200)}`);
       await clean(ui);
       await ui.goto('#connect');
     }],

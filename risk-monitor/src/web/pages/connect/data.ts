@@ -1,10 +1,11 @@
 // 데이터 연결 화면이 함께 쓰는 말과 계산
-import type { ConnectorView, LoadCheck, TableMapping } from '../../../core/api/contract.ts';
+import type { ConnectorView, LoadCheck, MapReview, Ref, TableMapping } from '../../../core/api/contract.ts';
 import { SOURCE_TABLES, TABLE } from '../../../core/dict/tables.ts';
 import type { ColType, ColumnDef, TableDef } from '../../../core/dict/tables.ts';
 import { TRANSFORM_LABEL } from '../../../core/connect/transform.ts';
 import type { ColumnMapping, TransformName } from '../../../core/connect/types.ts';
 import { int, josa } from '../../../core/format.ts';
+import { valueOf } from '../../../core/connect/aliases.ts';
 
 export const scheduleText = (s: string | null): string => (!s ? '직접 수집할 때만' : s === '매시간' ? '매시간 정각' : s);
 
@@ -29,19 +30,40 @@ export const targetOf = (m: TableMapping): TableDef => TABLE[m.target];
 export const SURE = 80;
 export const mustHave = (t: TableDef, c: ColumnDef): boolean => c.name !== 'entity_code' && (t.key.includes(c.name) || !!c.required);
 export const filled = (x: ColumnMapping | undefined): boolean => !!x && (!!x.from?.length || (x.value != null && x.value !== '') || x.transform === 'fx_krw');
-export interface Review { missing: ColumnDef[]; weak: ColumnDef[]; done: number; total: number; low: number | null }
-export function review(m: TableMapping): Review {
+/** 원천에 있지만 아직 정해진 값에 잇지 않은 값 */
+export function unknownValues(t: TableDef, c: ColumnDef, x: ColumnMapping | undefined, values: { value: string; n: number }[] | undefined): { value: string; n: number; guess: string | null }[] {
+  if (!c.enum || !x?.from?.length || !values || x.codes?.['*'] !== undefined) return [];
+  return values.filter((v) => !c.enum!.includes(v.value) && !(x.transform === 'code' && x.codes?.[v.value])).map((v) => ({ ...v, guess: valueOf(t.name, c, v.value) }));
+}
+/** 이름만 적은 목록. 길면 뒤를 줄인다 */
+export const refText = (list: Ref[], max = 3): string => `${list.slice(0, max).map((x) => x.name).join(', ')}${list.length > max ? ` 외 ${int(list.length - max)}개` : ''}`;
+
+export interface Review { missing: ColumnDef[]; weak: ColumnDef[]; /** 비어 있어 지표가 제대로 점검하지 못하는 열 */ blind: ColumnDef[]; done: number; total: number; low: number | null }
+export function review(m: TableMapping, seen?: MapReview | null): Review {
   const t = targetOf(m);
   const cols = t.columns.filter((c) => c.name !== 'entity_code');
   const on = cols.filter((c) => filled(m.columns[c.name]));
   const marks = on.map((c) => m.columns[c.name].confidence).filter((n): n is number => n != null);
-  return { missing: cols.filter((c) => mustHave(t, c) && !filled(m.columns[c.name])), weak: on.filter((c) => (m.columns[c.name].confidence ?? 100) < SURE), done: on.length, total: cols.length, low: marks.length ? Math.min(...marks) : null };
+  const missing = cols.filter((c) => mustHave(t, c) && !filled(m.columns[c.name]));
+  const odd = (c: ColumnDef) => unknownValues(t, c, m.columns[c.name], seen?.values[m.target]?.[c.name]).length > 0;
+  return { missing, weak: on.filter((c) => (m.columns[c.name].confidence ?? 100) < SURE || odd(c)), blind: cols.filter((c) => !filled(m.columns[c.name]) && !missing.includes(c) && seen?.needs[m.target]?.[c.name]), done: on.length, total: cols.length, low: marks.length ? Math.min(...marks) : null };
 }
 export const problems = (r: Review): number => r.missing.length + r.weak.length;
 
 /** 열 하나를 받는 변환. 나머지는 여러 열을 함께 써서 자동 맞춤만 만든다 */
-export const SINGLE: TransformName[] = ['none', 'trim', 'number', 'int', 'date', 'datetime', 'month', 'upper', 'flag', 'code', 'minus_sign', 'strip_zero'];
-export const transformLabel = (t: TransformName | undefined): string => (t === 'flag' ? '예, 아니요로' : t === 'none' || !t ? '그대로 넣기' : TRANSFORM_LABEL[t]);
+const SINGLE: TransformName[] = ['none', 'trim', 'number', 'int', 'date', 'datetime', 'month', 'upper', 'flag', 'code', 'minus_sign', 'strip_zero'];
+/** 화면에서 고를 수 있는 바꾸는 방법. 환율 계산은 원화 열에서만, 100 단위는 환율 열에서만 뜻이 있다 */
+export const ways = (c: ColumnDef): TransformName[] => [...SINGLE, ...(c.type === 'krw' ? ['fx_krw' as const] : []), ...(c.name === 'rate_krw' ? ['fx_rate' as const] : [])];
+/** 두 번째 열을 함께 쓰는 방법과 그 열의 이름 */
+export const PAIR: Partial<Record<TransformName, { label: string; none: string }>> = {
+  datetime: { label: '시각이 적힌 열', none: '날짜와 시각이 한 열에 있음' },
+  fx_krw: { label: '통화가 적힌 열', none: '모두 이 법인의 통화' },
+  fx_rate: { label: '환율 단위가 적힌 열', none: '엔, 동, 루피아만 100으로 나누기' },
+};
+/** 화면에서 고칠 수 있는 짝인지. 여러 열을 엮은 것은 자동 맞춤의 결과를 그대로 둔다 */
+export const editable = (c: ColumnDef, x: ColumnMapping | undefined): boolean => !!x?.from?.length && ways(c).includes(x.transform ?? 'none') && x.from.length <= (PAIR[x.transform!] ? 2 : 1);
+export const UNITS: { value: number; label: string }[] = [{ value: 1, label: '적힌 그대로' }, { value: 1000, label: '천 단위 (1,000배)' }, { value: 1e4, label: '만 단위 (10,000배)' }, { value: 1e6, label: '백만 단위 (1,000,000배)' }, { value: 1e8, label: '억 단위 (100,000,000배)' }, { value: 0.01, label: '100으로 나누기' }];
+export const transformLabel = (t: TransformName | undefined): string => (t === 'flag' ? '예, 아니요로' : t === 'fx_krw' ? '환율로 원화 계산' : t === 'fx_rate' ? '100 단위 환율을 1 단위로' : t === 'none' || !t ? '그대로 넣기' : TRANSFORM_LABEL[t]);
 const BY_TYPE: Record<ColType, TransformName> = { text: 'trim', int: 'int', num: 'number', krw: 'number', pct: 'number', flag: 'flag', date: 'date', datetime: 'datetime', month: 'month' };
 export const defaultTransform = (c: ColumnDef): TransformName => BY_TYPE[c.type];
 

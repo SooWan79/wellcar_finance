@@ -73,7 +73,7 @@ export const TABLES: TableDef[] = [
   },
   {
     name: 'fx_rates', label: '환율', group: 'MASTER', desc: '월평균 환율. 1통화 단위당 원화', key: ['month', 'currency'], dateColumn: 'month',
-    columns: [c('month', '월', 'month', { required: true }), c('currency', '통화', 'text', { required: true }), c('rate_krw', '원화 환율', 'num')],
+    columns: [c('month', '월', 'month', { required: true }), c('currency', '통화', 'text', { required: true }), c('rate_krw', '원화 환율', 'num', { required: true })],
   },
   {
     name: 'holidays', label: '휴일', group: 'MASTER', desc: '국가별 공휴일. 주말은 따로 적지 않는다', key: ['country', 'holiday_date'], dateColumn: 'holiday_date',

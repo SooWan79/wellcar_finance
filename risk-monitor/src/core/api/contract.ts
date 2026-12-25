@@ -408,21 +408,37 @@ export interface EntityRow extends EntityNode { score: number; level: Level; ope
 // POST /api/connectors {entity_code, name, kind, config, secret?, schedule?} → ConnectorView, PUT /api/connectors/:id, DELETE
 //   schedule은 '매일 05:00'(한국 시각), '매시간', null(직접 실행만)
 // POST /api/connectors/test {id?, entity_code?, kind, config, secret?} → {ok, version?, message, ms}
-// POST /api/connectors/upload {entity_code, name, files: {name, data(base64)}[]} → ConnectorView (CSV·엑셀)
+// POST /api/connectors/upload {entity_code, name, files: {name, data(base64)}[]} → ConnectorView & {fresh: FreshSheet[]} (CSV·엑셀)
 // GET /api/connectors/:id → ConnectorDetail
 // GET /api/connectors/:id/tables → SourceTable[], GET /api/connectors/:id/columns?table= → SourceColumn[]
 // POST /api/connectors/:id/automap {tables?} → TableMapping[], PUT /api/connectors/:id/mappings {mappings} → ConnectorDetail
-//   받은 매핑의 lookups, filter, watermarkColumn, origin은 화면이 손대지 않고 그대로 돌려보낸다. 빠지면 다른 회사 자료가 섞인다
+//   받은 매핑의 filter와 origin은 화면이 손대지 않고 그대로 돌려보낸다. 빠지면 다른 회사 자료가 섞인다
+// POST /api/connectors/:id/review {mappings} → MapReview
 // POST /api/connectors/:id/preview {mapping} → {columns: ResultColumn[], rows, issues: string[]}
-// POST /api/connectors/:id/sync → NDJSON SyncEvent
+// POST /api/connectors/:id/sync {allowDrop?} → NDJSON SyncEvent
 export interface ConnectorView {
   id: string; entity_code: string; short_name: string; name: string; kind: ConnectorKind; kind_label: string; endpoint: string; config: ConnectorConfig; has_secret: boolean;
   schedule: string | null; status: '정상' | '오류' | '주의' | '미확인' | '수집중'; message: string | null; last_test_at: string | null; last_sync_at: string | null;
   mapped: number; rows: number; next_sync_at: string | null;
 }
-export interface LoadCheck { table: string; label: string; name: string; status: '통과' | '주의' | '실패'; detail: string }
+export interface LoadCheck { table: string; label: string; name: string; status: '통과' | '주의' | '실패'; detail: string; /** 사람이 확인하면 넘어갈 수 있는 실패. drop은 자료가 크게 줄어든 것이고, 수집할 때 allowDrop을 보내면 넘어간다 */ ask?: 'drop' }
 export interface SyncTable { target: string; label: string; read: number; written: number; skipped: number; ms: number; error: string | null }
 export interface SyncRun { id: string; started_at: string; finished_at: string | null; status: '완료' | '주의' | '실패' | '수집중'; tables: SyncTable[]; checks: LoadCheck[]; error: string | null }
+/** 열 맞추기를 저장하기 전에 확인할 것 */
+export interface MapReview {
+  /** 표 → 정해진 값이 있는 열 → 원천에 있는 값과 건수(앞 5,000행) */
+  values: Record<string, Record<string, { value: string; n: number }[]>>;
+  /** 표 → 열 → 그 열이 비면 제대로 점검하지 못하는 지표와 탐지기 */
+  needs: Record<string, Record<string, Ref[]>>;
+  /** 어느 표에도 잇지 않은 원천 표. guess는 이름이 비슷한 표준 표 */
+  unused: { name: string; label?: string; rows: number | null; guess: string | null }[];
+  /** 표 → 같은 표를 함께 채우는 이 법인의 다른 연결 이름 */
+  shared: Record<string, string[]>;
+  /** 법인 통화 */
+  currency: string;
+}
+/** 올렸지만 아직 어느 표에도 쓰이지 않는 시트. same은 열 이름이 같은 이미 맞춘 표 */
+export interface FreshSheet { table: string; rows: number; same: { target: string; source: string }[] }
 export interface ConnectorDetail { connector: ConnectorView; mappings: TableMapping[]; runs: SyncRun[] }
 export type SyncEvent = { t: 'stage'; text: string; done: number; total: number } | { t: 'table'; table: SyncTable } | { t: 'done'; run: SyncRun } | { t: 'error'; message: string };
 export type { ConnectorKindMeta, SourceColumn, SourceTable, TableMapping };
