@@ -162,7 +162,8 @@ async function nearest(plan: Plan, env: EngineEnv): Promise<Near | null> {
   const l = plan.limits.length === 1 ? plan.limits[0] : null;
   const grouped = l?.on === 'group' || l?.on === 'count';
   if (!l || plan.than || (l.min != null && l.max != null) || (grouped && (plan.compare || plan.share || !plan.dims.length))) return null;
-  const p: Plan = { ...plan, limits: [], top: 1, topPct: undefined, share: undefined, sort: l.min != null ? 'desc' : 'asc', notes: [], ...(grouped ? {} : { kind: 'list' as const, dims: [] }) };
+  // 때마다 모은 값은 무엇을 세었는지가 기준에 적혀 있으므로 기준을 0으로 낮추어 둔다
+  const p: Plan = { ...plan, limits: plan.lap ? [{ on: l.on, kind: l.kind, min: 0 }] : [], top: 1, topPct: undefined, share: undefined, sort: l.min != null ? 'desc' : 'asc', notes: [], ...(grouped ? {} : { kind: 'list' as const, dims: [] }) };
   try {
     const c = compile(p, compileEnv(env));
     const result = await env.query(c.sql, 1);

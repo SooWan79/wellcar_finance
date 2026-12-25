@@ -114,6 +114,9 @@ const EMP = (a: string, col = 'emp_id'): Partial<Record<DimKey, Col>> => ({
 });
 const APPROVER = (a: string, col = 'approved_by'): Partial<Record<DimKey, Col>> => ({ approver: { sql: 'w.emp_name', key: `${a}.entity_code, ${a}.${col}`, joins: ['w'] } });
 
+/** 시각까지 아는 자료. 날짜만 받은 자료는 0시 0분 0초로 들어와 있어 심야나 새벽으로 세면 안 된다 */
+const known = (col: string): string => `substr(${col}, 12) > '00:00:00'`;
+const HOUR = (col: string): string => `CASE WHEN ${known(col)} THEN substr(${col}, 12, 2) || '시' ELSE '시각 없음' END`;
 /** 날짜 열에서 연, 분기, 월, 주, 일, 요일, 시간대를 꺼내는 식 */
 export function timeDims(date: string | undefined, type: DateType): Partial<Record<DimKey, Col>> {
   if (!date) return {};
@@ -127,7 +130,7 @@ export function timeDims(date: string | undefined, type: DateType): Partial<Reco
   out.week = { sql: `date(${day}, 'weekday 0', '-6 days')` };
   out.day = { sql: day };
   out.weekday = { sql: `CASE strftime('%w', ${date}) WHEN '1' THEN '월' WHEN '2' THEN '화' WHEN '3' THEN '수' WHEN '4' THEN '목' WHEN '5' THEN '금' WHEN '6' THEN '토' ELSE '일' END`, key: `(strftime('%w', ${date}) + 6) % 7` };
-  if (type === 'datetime') out.hour = { sql: `substr(${date}, 12, 2) || '시'` };
+  if (type === 'datetime') out.hour = { sql: HOUR(date) };
   return out;
 }
 
@@ -208,7 +211,7 @@ export const BASES: Record<string, Base> = Object.fromEntries([
   define({
     table: 'journal_entries', a: 'j', noun: '전표', unit: '건', date: 'j.posting_date', dateLabel: '전기일', amount: 'j.amount_krw', sum: 'entry_amount', count: 'entry_count',
     join: { u: D.u('j', 'created_by'), d: D.d(''), w: D.w('j'), ad: { sql: 'LEFT JOIN accounts ad ON ad.account_code = j.account_debit' }, ac: { sql: 'LEFT JOIN accounts ac ON ac.account_code = j.account_credit' } },
-    dims: { ...EMP('j', 'created_by'), ...APPROVER('j'), account: { sql: 'ad.account_name', joins: ['ad'] }, source: { sql: 'j.source' }, hour: { sql: "substr(j.entry_at, 12, 2) || '시'" } },
+    dims: { ...EMP('j', 'created_by'), ...APPROVER('j'), account: { sql: 'ad.account_name', joins: ['ad'] }, source: { sql: 'j.source' }, hour: { sql: HOUR('j.entry_at') } },
     list: ['j.posting_date', 'ad.account_name AS "차변 계정"', 'ac.account_name AS "대변 계정"', 'j.amount_krw', 'j.description', 'j.source', 'u.emp_name AS 작성자', 'w.emp_name AS 승인자', 'j.je_no'], listJoins: ['u', 'w', 'ad', 'ac'],
   }),
   define({
@@ -538,7 +541,7 @@ export interface Cond {
   /** 지금 상태를 보는 조건. 기간을 말하지 않으면 날짜로 자르지 않는다 */
   now?: true;
 }
-const night = (col: string, from: number, to: number): { sql: string } => ({ sql: `(length(${col}) > 10 AND (substr(${col}, 12, 2) >= '${from}' OR substr(${col}, 12, 2) < '0${to}'))` });
+const night = (col: string, from: number, to: number): { sql: string } => ({ sql: `(${known(col)} AND (substr(${col}, 12, 2) >= '${from}' OR substr(${col}, 12, 2) < '0${to}'))` });
 const weekend = (col: string): { sql: string } => ({ sql: `strftime('%w', ${col}) IN ('0', '6')` });
 const holiday = (col: string, only = false): { sql: string; joins: string[] } => {
   const h = `EXISTS (SELECT 1 FROM holidays hd WHERE hd.country = e.country AND hd.holiday_date = substr(${col}, 1, 10))`;
@@ -559,7 +562,7 @@ export const CONDS: Cond[] = [
   // 시각을 말한 물음. {h}에는 질문에 나온 시각 범위가 들어간다
   { key: 'clock', words: [], label: '{h}에', on: timed((_, col) => ({ sql: `{h:${col}}` })) },
   { key: 'workday', words: ['평일(에|의)?', '주중(에|의)?'], label: '평일에', on: timed((_, col) => ({ sql: `strftime('%w', ${col}) BETWEEN '1' AND '5'` })) },
-  { key: 'dawn', words: ['새벽( ?시간)?(에|의)?'], label: '새벽에', on: timed((_, col) => ({ sql: `(length(${col}) > 10 AND substr(${col}, 12, 2) < '06')` })) },
+  { key: 'dawn', words: ['새벽( ?시간)?(에|의)?'], label: '새벽에', on: timed((_, col) => ({ sql: `(${known(col)} AND substr(${col}, 12, 2) < '06')` })) },
   { key: 'weekend', words: ['주말(에|의)?', '토요일이나 일요일에?', '토 ?일요일에?'], label: '주말에', on: timed((_, col) => weekend(col)) },
   { key: 'holiday', words: ['휴일(에|의)?', '쉬는 날에?', '주말이나 (공)?휴일에?', '주말과 (공)?휴일에?'], label: '주말이나 공휴일에', on: timed((_, col) => holiday(col)) },
   { key: 'public_holiday', words: ['공휴일에?', '명절에?'], label: '공휴일에', on: timed((_, col) => holiday(col, true)) },
@@ -674,6 +677,7 @@ export const VALUES: ValueWord[] = [
   { words: ['위험( ?등급| ?단계)?(인|의)?', '심각한'], dim: 'severity', value: 4, on: { risk_alerts: { sql: 'a.severity' } }, implies: 'risk_alerts' },
   { words: ['경고( ?등급| ?단계)?(인|의)?'], dim: 'severity', value: 3, on: { risk_alerts: { sql: 'a.severity' } }, implies: 'risk_alerts' },
   { words: ['주의( ?등급| ?단계)?(인|의)?'], dim: 'severity', value: 2, on: { risk_alerts: { sql: 'a.severity' } }, implies: 'risk_alerts' },
+  { words: ['참고 ?(등급|단계)(인|의)?'], dim: 'severity', value: 1, on: { risk_alerts: { sql: 'a.severity' } }, implies: 'risk_alerts' },
   ...val('severity', { safety_incidents: { sql: 'si.severity' } }, ['아차사고', '경상', ['휴업재해', ['휴업 ?재해']], ['중대재해', ['중대 ?재해', '사망 ?사고']]], 'safety_incidents'),
   ...val('cause', { safety_incidents: { sql: 'si.cause' } }, ['추락', '끼임', '충돌', '화학물질', '전기', '넘어짐', '화재'], 'safety_incidents'),
   ...val('verdict', { risk_alerts: { sql: 'a.verdict' } }, [['오탐', ['오탐(으로 (닫은|끝난|종결한))?']], ['정탐', ['정탐(으로 (닫은|끝난|종결한))?']], ['예외승인', ['예외 ?승인(된|한)?']], ['조건해소', ['조건 ?해소(된)?']]], 'risk_alerts'),

@@ -131,6 +131,54 @@ test('정해지지 않은 말은 까닭을 말하고 답하지 않는다', async
   ] as const) { const { turn } = await ask(q); refused(turn); assert.match(turn.answer, why, q); }
   for (const q of ['거래처별 알림 건수', '제재 대상 거래처', '휴폐업한 거래처', '입고 불량률이 높은 거래처']) assert.ok((await ask(q)).turn.data, q);
 });
+test("'전체'나 '금액 상관없이'라고 하면 지표의 최소 금액 없이 모두 센다", async () => {
+  const count = (min: number): number => one(`SELECT count(*) FROM ap_invoices WHERE coalesce(trim(po_no), '') = '' AND amount_krw >= ${min}`);
+  for (const q of ['발주 없는 송장 전체 건수', '발주번호 없는 송장 건수', '금액 상관없이 발주 없는 송장 건수', '모든 발주 없는 송장 건수']) {
+    const { turn } = await ask(q);
+    assert.deepEqual(turn.data!.result.rows, [[count(0)]], q);
+    assert.match(turn.answer, /금액과 상관없이 모두 보았습니다/, q);
+  }
+  const { turn } = await ask('발주 없이 들어온 송장 몇 건이야');
+  assert.deepEqual(turn.data!.result.rows, [[count(5e6)]]);
+  assert.match(turn.answer, /'금액 상관없이'를 붙여 주세요/);
+});
+test('보던 표를 금액이나 월별로 바꿔 달라는 말은 자료를 고치라는 말이 아니다', async () => {
+  const [, money, months] = await chain('수기 전표 건수 법인별', '금액으로 바꿔줘', '월별로 바꿔줘');
+  const by = sql(`SELECT e.short_name, sum(j.amount_krw) FROM journal_entries j JOIN entities e USING (entity_code) WHERE j.source = '수기' AND j.posting_date ${Y} GROUP BY 1 ORDER BY 2 DESC`);
+  assert.deepEqual(rowsOf(money, '법인', '전표 금액'), by);
+  assert.equal(months.data!.result.rows.length, 12, months.answer);
+  refused((await ask('이 전표 금액 바꿔줘')).turn);
+});
+test('점심시간과 빼라는 말, 도시 이름을 조건으로 읽는다', async () => {
+  const USED = "approval_status <> '취소' AND amount_krw > 0";
+  await counts('점심시간 카드 사용 건수', `SELECT count(*) FROM card_transactions WHERE ${USED} AND substr(used_at, 12, 2) = '12' AND date(used_at) ${Y}`);
+  const abroad = 'country <> (SELECT e.country FROM entities e WHERE e.entity_code = card_transactions.entity_code)';
+  await says('해외에서 쓴 것 빼고 카드 사용액', card(Y, `NOT (${abroad})`), /해외 사용 제외/);
+  await says('해외 빼고 카드 사용액', card(Y, `NOT (${abroad})`));
+  await says('심야에 쓴 것 빼고 카드 사용액', card(Y, "NOT (substr(used_at, 12) > '00:00:00' AND (substr(used_at, 12, 2) >= '23' OR substr(used_at, 12, 2) < '05'))"), /심야 제외/);
+  await counts('부산 출장 건수', `SELECT count(*) FROM business_trips WHERE city = '부산' AND start_date ${Y}`);
+  await says('서울에서 쓴 카드', card(Y, "city = '서울'"), /서울 카드 사용액/);
+});
+test("'몇 배'는 두 값을 나누어 말하고, 비중은 무엇으로 셈했는지 밝힌다", async () => {
+  const of = (code: string): number => one(`SELECT sum(amount_krw) FROM ar_invoices WHERE entity_code = '${code}' AND revenue_date ${Y}`);
+  const times = (a: number, b: number): RegExp => new RegExp(`${String(Math.round((a / b) * 100) / 100).replace('.', '\\.')}배입니다`);
+  for (const q of ['전자 매출이 케미칼 매출의 몇 배야', '전자 매출이 케미칼 매출의 2배야?']) assert.match((await ask(q)).turn.answer, times(of('KR10'), of('KR20')), q);
+  assert.match((await ask('매출이 매입의 몇 배야')).turn.answer, times(sales(Y), one(`SELECT sum(amount_krw) FROM ap_invoices WHERE posting_date ${Y}`)));
+  const { turn } = await ask('법인별 수의계약 비율');
+  assert.match(turn.answer, /발주 건수가 아니라 금액으로 셈한 비중입니다/);
+  const both = (await ask('수의계약과 경쟁입찰 건수')).turn;
+  for (const way of ['수의계약', '경쟁입찰']) assert.ok(both.answer.includes(`${one(`SELECT count(*) FROM purchase_orders WHERE contract_method = '${way}' AND status <> '취소' AND po_date ${Y}`).toLocaleString('ko-KR')}건`), both.answer);
+});
+test('통신비처럼 계정 이름인 비용은 전표로 보고, 카드라고 하면 카드로 본다', async () => {
+  await says('통신비 얼마 썼어', one(`SELECT sum(j.amount_krw) FROM journal_entries j JOIN accounts a ON a.account_code = j.account_debit WHERE a.account_name = '통신비' AND j.posting_date ${Y}`), /전표에 적힌 금액으로 보았습니다/);
+  await says('통신비 카드 사용액', card(Y, "purpose = '통신비'"));
+});
+test("'경고 이상 알림'은 그 등급부터 위쪽을 모두 센다", async () => {
+  const alerts = (grades: string): string => `SELECT count(*) FROM risk_alerts WHERE severity IN (${grades}) AND event_date ${Y}`;
+  for (const [q, grades] of [['경고 이상 알림 건수', '3, 4'], ['경고 등급 이상 알림 몇 건이야', '3, 4'], ['주의 이상 등급 알림 건수', '2, 3, 4'], ['주의 이하 알림 건수', '1, 2'], ['위험 등급이나 주의 등급 알림 건수', '2, 4'], ['참고 등급 알림 건수', '1']]) await counts(q, alerts(grades));
+  const { turn } = await ask('지금 열려 있는 경고 이상 알림');
+  assert.ok(turn.answer.includes(`경고 등급 이상 알림은 모두 ${one("SELECT count(*) FROM risk_alerts WHERE severity >= 3 AND status <> '종결'")}건`), turn.answer);
+});
 test('다시 쓴 질문을 물어도 같은 답이 나온다', () => {
   again(['추석 연휴 카드 사용액', '추석 연휴 카드 사용액 전년 대비', '작년 추석 카드 사용액', '11월 둘째 주 카드 사용액', '지난달 마지막 주 지급액', '8월, 9월, 10월 매출', '2천5백만 원 이상 지급 건수', '기일 90일 지난 채권', '30일 넘게 안 갚은 송장', '휴면 거래처', '최근 6개월 거래가 없는 거래처', '유효한 계약 금액',
     '어느 법인이 가장 위험해?', '오래 방치된 알림', '법인별 회수율', '부서별 영수증 첨부율', '누적 매출', '해외만 카드 사용액', '국내만 카드 사용액', '원화가 아닌 지급', '거래 없는 고객 수', '미수금많은고객사5곳', '이번 달 매출 작년과 비교']);

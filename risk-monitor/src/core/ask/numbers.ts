@@ -51,6 +51,7 @@ const COUNTED = new RegExp(`${START}((?:[일이삼사오육칠팔구]?[백십])+
 const NATIVE: Record<string, number> = { 한: 1, 두: 2, 세: 3, 네: 4, 다섯: 5, 여섯: 6, 일곱: 7, 여덟: 8, 아홉: 9, 열: 10, 열한: 11, 열두: 12 };
 /** 한글로 적은 수를 숫자로 바꾼다: '천만 원 이상', '육십 일 넘게', '삼 개월', '밤 열 시 이후' */
 export const arabic = (s: string): string => s
+  .replace(/(?<![가-힣])((?:하루|한 ?달|한 ?주|일주일|한 ?분기|한 ?해|같은 ?날|\d+ ?(?:개월|년|일|주))(?:에|동안|만에|안에)? (?:[가-힣]{1,8} ){0,2}?)(한|두|세|네|다섯|여섯|일곱|여덟|아홉|열) ?(번|차례|건)(?![가-힣]*에(?: |$))/g, (_, a: string, n: string, u: string) => `${a}${NATIVE[n]}${u}`)
   .replace(AMOUNT, (m) => `${spelled(mixed(m))}${m.endsWith(' ') ? ' ' : ''}`)
   .replace(new RegExp(`${START}(만|억)(?= ?(?:원|넘|이상|초과))`, 'g'), '1$1')
   .replace(COUNTED, (_, n: string, u: string) => `${mixed(n)}${u}`)
@@ -63,7 +64,9 @@ const UNDER = '(?:이|가|을|를|보다|도)? ?(이하|미만|안 ?(?:되는|�
 const strictOver = (w: string): boolean => !/이상|부터/.test(w);
 const strictUnder = (w: string): boolean => !/이하|까지|안 ?넘/.test(w);
 
-function range(t: Reading, value: string, parse: (s: string) => number): { r: Range; at: number } | null {
+/** at은 숫자 바로 뒤의 자리, from은 숫자가 시작하는 자리 */
+type Found = { r: Range; at: number; from?: number } | null;
+function range(t: Reading, value: string, parse: (s: string) => number): Found {
   // 앞쪽 값에 단위가 없으면 뒤쪽 단위를 따른다: 300~500만 원
   let m = t.take(new RegExp(`(\\d+(?:\\.\\d+)?|${value}) ?(?:~|-|에서|부터) ?(${value})(?: ?(?:사이|까지|대|이하))?(?:의|인)?`));
   if (m) {
@@ -71,25 +74,25 @@ function range(t: Reading, value: string, parse: (s: string) => number): { r: Ra
     const bare = /^\d+(\.\d+)?$/.test(m[1]);
     const u = /(조|천억|백억|십억|억|천만|백만|십만|만|천)[ 원]*$/.exec(m[2])?.[1];
     const a = bare && u ? Number(m[1]) * UNIT[u] : parse(m[1]);
-    if (a <= b) return { r: { min: a, max: b }, at: m.index + m[0].length };
+    if (a <= b) return { r: { min: a, max: b }, at: m.index + m[0].length, from: m.index };
   }
   m = t.take(new RegExp(`(${value})${OVER}(?:의|인|이고|이면서|이며|에서)? ?(${value})${UNDER}(?:의|인)?`));
-  if (m) return { r: { min: parse(m[1]), minStrict: strictOver(m[2]), max: parse(m[3]), maxStrict: strictUnder(m[4]) }, at: m.index + m[0].length };
+  if (m) return { r: { min: parse(m[1]), minStrict: strictOver(m[2]), max: parse(m[3]), maxStrict: strictUnder(m[4]) }, at: m.index + m[0].length, from: m.index };
   m = t.take(new RegExp(`(${value})${OVER}(?:의|인|으로|을|이)?`));
-  if (m) return { r: { min: parse(m[1]), minStrict: strictOver(m[2]) }, at: m.index + m[0].length };
+  if (m) return { r: { min: parse(m[1]), minStrict: strictOver(m[2]) }, at: m.index + m[0].length, from: m.index };
   m = t.take(new RegExp(`(${value})${UNDER}(?:의|인|으로|을|이)?`));
-  if (m) return { r: { max: parse(m[1]), maxStrict: strictUnder(m[2]) }, at: m.index + m[0].length };
+  if (m) return { r: { max: parse(m[1]), maxStrict: strictUnder(m[2]) }, at: m.index + m[0].length, from: m.index };
   return null;
 }
 
-/** at은 숫자 바로 뒤의 자리. 뒤에 오는 이름으로 건별 기준인지 묶은 값의 기준인지 가른다 */
-export const readMoney = (t: Reading): { r: Range; at: number } | null => {
+/** 뒤에 오는 이름으로 건별 기준인지 묶은 값의 기준인지 가른다 */
+export const readMoney = (t: Reading): Found => {
   const hit = range(t, MONEY, money);
   if (hit) return hit;
   const m = t.take(/(\d+)? ?(조|천억|백억|십억|억|천만|백만) ?(?:원)? ?대(?:의)?(?= |$)/);
   if (!m) return null;
   const a = Number(m[1] ?? 1) * UNIT[m[2]];
-  return { r: { min: a, max: a + UNIT[m[2]], maxStrict: true }, at: m.index + m[0].length };
+  return { r: { min: a, max: a + UNIT[m[2]], maxStrict: true }, at: m.index + m[0].length, from: m.index };
 };
 const PCT = '\\d+(?:\\.\\d+)? ?(?:%|퍼센트|프로|percent)';
 export const readPct = (t: Reading): { r: Range; at: number } | null => range(t, PCT, (s) => Number(/[\d.]+/.exec(s)?.[0] ?? 0));

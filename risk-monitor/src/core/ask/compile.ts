@@ -153,7 +153,7 @@ export const EXCEPT: Record<string, string> = {
 /** 빼고 본 것들의 이름. 답과 다시 쓴 질문에 적는다 */
 export const exceptOf = (p: Plan): string[] => [
   ...p.names.filter((n) => n.not).map((n) => (n.names.length === 1 ? n.names[0] : n.say)), ...p.conds.filter((c) => c.not).map((c) => (c.span ? condSay(c, EXCEPT[c.key]) : EXCEPT[c.key])),
-  ...p.values.filter((v) => v.not).map((v) => (v.dim === 'severity' && typeof v.value === 'number' ? `${v.say.split(' ')[0]} 등급` : v.say)),
+  ...p.values.filter((v) => v.not).map((v) => (v.dim === 'severity' && typeof v.value === 'number' ? `${v.say.split(' ')[0].replace(/등급$/, '')} 등급` : /(?:쓴|한|된|은|간|온)$/.test(v.say) ? `${v.say} 것` : v.say)),
 ];
 /** 고른 것(또는 뺀 것)만 남기는 식. 뺄 때 값이 비어 있는 행이 함께 사라지지 않게 한다 */
 const pick = (sql: string, vs: (string | number)[], not?: boolean): string => (not ? (vs.length === 1 ? `${sql} IS NOT ${lit(vs[0])}` : `coalesce(${sql}, '') NOT IN (${vs.map(lit).join(', ')})`) : vs.length === 1 ? `${sql} = ${lit(vs[0])}` : `${sql} IN (${vs.map(lit).join(', ')})`);
@@ -198,7 +198,7 @@ class Query {
       const at = `substr(${col}, 12, 2)`;
       const h = (x: number): string => `'${String(x).padStart(2, '0')}'`;
       const span = [from > 0 ? `${at} >= ${h(from)}` : '', to < 24 ? `${at} < ${h(to)}` : ''].filter(Boolean);
-      return `(length(${col}) > 10 AND ${from > to ? `(${span.join(' OR ')})` : span.join(' AND ')})`;
+      return `(substr(${col}, 12) > '00:00:00' AND ${from > to ? `(${span.join(' OR ')})` : span.join(' AND ')})`;
     });
   }
   dim(d: DimKey): Col {
@@ -331,6 +331,8 @@ export function compile(asked: Plan, env: CompileEnv): Compiled {
     const due = p.conds.some((c) => c.key.startsWith('overdue')) || m?.key === 'overdue_ar' || m?.key === 'late_inspection';
     const dueCol = { ap_invoices: 'i.due_date', ar_invoices: 'r.due_date', safety_inspections: 'sp.planned_date', risk_alerts: 'a.due_date', contracts: 'ct.end_date', purchase_orders: 'o.delivery_due' }[base.table];
     if (due && dueCol) extra(`CAST(julianday(${lit(env.today)}) - julianday(${dueCol}) AS INTEGER)`, '지난 날수', 'days');
+    // 모은 값에 건 기준을 목록에서 빠뜨리면 조건을 흘려들은 답이 된다
+    if (p.limits.some((l) => l.on === 'group' || l.on === 'count')) throw new PlanError("금액이나 횟수의 기준을 무엇마다 모은 값에 걸지 알지 못했습니다. '거래처별', '직원별'처럼 나눌 기준을 함께 적어 주세요.");
     const limit = Math.min(p.top ?? LIST_LIMIT, 1000);
     const money = m?.row ?? base.amount;
     const date = base.date ? `${base.date} DESC` : null;
@@ -370,7 +372,7 @@ export function compile(asked: Plan, env: CompileEnv): Compiled {
   };
   /** 값이 많은 기준을 날짜와 함께 볼 때는 큰 것 몇 개만 남긴다 */
   const narrow = (m: Measure, period: Period | null, x: Query): void => {
-    if (!time.length || others.length !== 1 || ['entity', 'country', 'etype', 'severity', 'process', 'source', 'weekday'].includes(others[0])) return;
+    if (p.lap || !time.length || others.length !== 1 || ['entity', 'country', 'etype', 'severity', 'process', 'source', 'weekday'].includes(others[0])) return;
     const y = block(m, period);
     const key = y.x.dim(others[0]);
     const k = key.key ?? key.sql;
@@ -417,7 +419,7 @@ export function compile(asked: Plan, env: CompileEnv): Compiled {
       for (const m of ms) select.push(`${m.sql} AS ${put({ name: m.label, key: m.key, format: m.format, role: 'main', label: m.label })}`);
       if (p.share && additive(main) && others.length) select.push(`100.0 * ${main.sql} / SUM(${main.sql}) OVER (${time.length ? `PARTITION BY ${x.dim(time[0]).sql}` : ''}) AS ${put({ name: '비중', key: main.key, format: 'pct', role: 'share', label: '비중' })}`);
       if (ms.length === 1 && main.parts) for (const [label, sql, format] of main.parts) select.push(`${sql} AS ${put({ name: label, key: main.key, format, role: 'part', label })}`);
-      else if (ms.length === 1 && !p.share && others.length && !time.length && canCount(main, x.base)) select.push(`COUNT(*) AS ${put({ name: '건수', key: main.key, format: 'int', role: 'part', label: '건수' })}`);
+      else if (ms.length === 1 && !p.share && others.length && (!time.length || p.lap) && canCount(main, x.base)) select.push(`COUNT(*) AS ${put({ name: '건수', key: main.key, format: 'int', role: 'part', label: '건수' })}`);
     }
     if (p.gap && ms.length === 2) select.push(`${ms[0].sql} - ${ms[1].sql} AS ${put({ name: '차이', key: main.key, format: main.format, role: 'part', label: '차이' })}`);
     const hav = having.map((l) => limitSql(l.on === 'count' ? 'COUNT(*)' : main.sql, l));
@@ -431,7 +433,9 @@ export function compile(asked: Plan, env: CompileEnv): Compiled {
       orderBy = rank(main.label);
     } else if (dims.length) {
       const natural = p.dims.filter((d) => isTime(d) || (ORDERED.includes(d) && !p.sort && !p.top)).map((d) => x.dim(d).key ?? x.dim(d).sql);
-      orderBy = [...(!bestTimes && (time.length || !p.sort) ? natural : []), rank(ofCond ? '비중' : main.label)].join(', ');
+      // 때마다 모아 기준을 넘은 것을 고를 때는 많이 넘은 것부터 본다
+      const often = p.lap && having.some((l) => l.on === 'count') && !having.some((l) => l.on === 'group') && cols.some((k) => k.name === '건수');
+      orderBy = p.lap ? [...(often ? [rank('건수')] : []), rank(main.label)].join(', ') : [...(!bestTimes && (time.length || !p.sort) ? natural : []), rank(ofCond ? '비중' : main.label)].join(', ');
     }
   } else {
     // 표나 기간이 다른 값은 따로 구해 같은 기준끼리 붙인다
@@ -481,7 +485,7 @@ export function compile(asked: Plan, env: CompileEnv): Compiled {
     }
   }
   // 기준이 되는 줄은 고른 수에 넣지 않는다
-  const limit = time.length && !bestTimes ? 500 : p.top ? p.top + (p.than?.dim ? 1 : 0) : (p.sort && !p.limits.length && !p.than && others.some((d) => (DIMS[d].local && !FEW.has(d)) || d === 'merchant' || d === 'account') ? 10 : 100);
+  const limit = p.lap ? p.top ?? 1000 : time.length && !bestTimes ? 500 : p.top ? p.top + (p.than?.dim ? 1 : 0) : (p.sort && !p.limits.length && !p.than && others.some((d) => (DIMS[d].local && !FEW.has(d)) || d === 'merchant' || d === 'account') ? 10 : 100);
   const sql = head(`${body}${dims.length ? `\nORDER BY ${orderBy}\nLIMIT ${limit}` : ''}`);
 
   // 자르기 전의 합계. 더할 수 없는 비율도 같은 식으로 전체 값을 구한다
@@ -505,6 +509,7 @@ export function chartFor(p: Plan, c: Compiled, r: ResultSet): ChartSpec {
   const first = mains[0];
   if (!p.dims.length) return { type: 'number', y: c.measures.slice(0, 4).map((m) => m.name), format: first.format };
   const y = mains.filter((m) => m.format === first.format).slice(0, 4).map((m) => m.name);
+  if (p.lap) return { type: 'table' };
   const time = c.dims.find((d) => isTime(d.key));
   const other = c.dims.filter((d) => !isTime(d.key) && !(d.key === 'entity' && !p.dims.includes('entity')));
   const uniq = (name: string): number => new Set(r.rows.map((x) => x[r.columns.indexOf(name)])).size;

@@ -6,7 +6,7 @@ import type { Range } from './numbers.ts';
 
 export interface CondUse { key: string; n?: number; /** '이상'이라고 하면 그 날수도 넣는다 */ ge?: true; /** 시작과 끝 시각. 끝은 넣지 않는다 */ h?: [number, number]; /** 대상이 생긴 때. 처음을 말하지 않았으면 from이 비어 있다 */ span?: Period; /** '심야 빼고'처럼 이 조건에 드는 것을 뺀다 */ not?: true; /** 물은 말 그대로. 이 조건을 걸 수 없다고 알릴 때 쓴다 */ say?: string }
 export interface ValueUse { dim: DimKey; value: string | number; /** 문장에 쓸 말 */ say: string; /** 이 값을 뺀 나머지를 본다 */ not?: true }
-export interface NameUse { dim: 'vendor' | 'customer' | 'emp' | 'merchant' | 'item' | 'dept' | 'project' | 'site' | 'warehouse' | 'indicator' | 'account'; names: string[]; /** 물은 말 그대로 */ say: string; /** 이 이름을 뺀 나머지를 본다 */ not?: true }
+export interface NameUse { dim: 'vendor' | 'customer' | 'emp' | 'merchant' | 'item' | 'dept' | 'project' | 'site' | 'warehouse' | 'indicator' | 'account' | 'city'; names: string[]; /** 물은 말 그대로 */ say: string; /** 이 이름을 뺀 나머지를 본다 */ not?: true }
 export interface Limit extends Range { /** 무엇을 견주는지. row 건별 금액, value 측정값의 건별 값, group 묶은 값, count 묶음의 건수 */ on: 'row' | 'value' | 'group' | 'count'; kind: 'krw' | 'pct' | 'hours' | 'int' | 'num' }
 
 export type PerUnit = 'day' | 'week' | 'month' | 'quarter' | 'year';
@@ -43,6 +43,8 @@ export interface Plan {
   sort?: 'desc' | 'asc' | 'recent' | 'oldest' | 'delta_up' | 'delta_down';
   /** '증가율이 가장 높은'처럼 늘고 준 금액이 아니라 비율로 줄을 세운다 */
   rate?: true;
+  /** '몇 배'를 물었다. 견준 답에 배수를 함께 적는다 */
+  times?: true;
   /** true면 조건이 있을 때 전체 가운데 그 조건의 몫을, 'each'면 묶음마다의 몫을 본다 */
   share?: boolean | 'each';
   /** 앞 기간, 작년 같은 기간과 견주거나 '3월과 5월'처럼 말한 두 기간끼리(with) 견준다 */
@@ -55,6 +57,8 @@ export interface Plan {
   gap?: true;
   /** '월평균'처럼 기간으로 나눈 평균. 온전히 끝난 단위만 세므로 실제로 본 기간이 물은 기간보다 짧을 수 있다 */
   per?: { unit: PerUnit; n: number; period: Period };
+  /** '한 달에 200만 원 넘게 쓴 직원'처럼 때마다 모은 값에 기준을 건다. dims의 첫 칸이 이 단위다 */
+  lap?: PerUnit;
   rule?: { id: string; params: Record<string, number> };
   /** 값보다 먼저 알려야 할 말(견줄 자료가 모자란 때처럼 그냥 읽으면 잘못 알게 되는 것) */
   lead?: string;

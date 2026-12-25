@@ -22,8 +22,11 @@ const SOURCES: { dim: Kind; sql: string; sig: string }[] = [
   { dim: 'project', sql: 'SELECT DISTINCT entity_code AS e, project_name AS n FROM project_monthly', sig: 'SELECT count(*) || max(rowid) AS s FROM project_monthly' },
   { dim: 'site', sql: 'SELECT DISTINCT entity_code AS e, site AS n FROM safety_inspections UNION SELECT DISTINCT entity_code, site FROM safety_incidents', sig: 'SELECT count(*) || max(rowid) AS s FROM safety_inspections' },
   { dim: 'warehouse', sql: 'SELECT DISTINCT entity_code AS e, warehouse AS n FROM inventory_balances WHERE month = (SELECT max(month) FROM inventory_balances)', sig: 'SELECT max(rowid) AS s FROM inventory_balances' },
+  { dim: 'city', sql: "SELECT DISTINCT entity_code AS e, city AS n FROM business_trips UNION SELECT DISTINCT entity_code, city FROM card_transactions WHERE city <> '온라인'", sig: 'SELECT (SELECT max(rowid) FROM business_trips) || (SELECT max(rowid) FROM card_transactions) AS s' },
   { dim: 'indicator', sql: "SELECT DISTINCT entity_code AS e, indicator_name AS n FROM risk_alerts", sig: 'SELECT count(*) || max(rowid) AS s FROM risk_alerts' },
 ];
+/** 이름의 첫머리로 보지 않을 흔한 말. '하루 카드 사용액'을 가맹점 '하루끝다방'으로 읽지 않는다 */
+const COMMON = /^(?:하루|이틀|사흘|나흘|보름|일주일|주간|월간|연간|일간|주중|시간|오전|오후|아침|점심|저녁|새벽|봄철?|여름|가을|겨울|처음|마지막|당일|전날|평소|보통|최소|최대|대부분|일부|절반|나머지|바로|큰|작은|이웃|문서|바다|하늘|구름|노을)$/;
 const MIN: Partial<Record<Kind, number>> = { merchant: 3, emp: 3, indicator: 4 };
 
 /** 표마다 한 번만 읽고 자료가 바뀌면 다시 읽는다 */
@@ -52,7 +55,7 @@ export class Names {
   private list(dim: Kind): Known[] { return known(this.db, dim).filter((k) => this.codes.has(k.entity) && !this.entityNames.has(k.key)); }
 
   /** 질문에 온전한 이름이 들어 있으면 찾아 지운다. 긴 이름부터 */
-  take(t: Reading, alerts: boolean): { say: string; at: number; dims: { dim: Kind; names: string[] }[] }[] {
+  take(t: Reading, alerts: boolean, cards: boolean): { say: string; at: number; dims: { dim: Kind; names: string[] }[] }[] {
     const out: { say: string; at: number; dims: { dim: Kind; names: string[] }[] }[] = [];
     for (let round = 0; round < 6; round += 1) {
       const at: number[] = [];
@@ -63,6 +66,8 @@ export class Names {
       for (const { dim } of SOURCES) {
         // 지표 이름은 업무 용어와 겹쳐('수의계약 비중') 알림을 물을 때만 이름으로 본다
         if (dim === 'indicator' && !alerts) continue;
+        // 도시는 카드와 출장에만 적혀 있다. '울산 사고 건수'의 울산은 사업장 이름의 일부다
+        if (dim === 'city' && !cards) continue;
         for (const k of this.list(dim)) {
           if (k.key.length < (MIN[dim] ?? 2) || (/^[a-z0-9]+$/.test(k.key) && k.key.length < 4)) continue;
           const i = flat.indexOf(k.key);
@@ -87,14 +92,14 @@ export class Names {
   /** 그 이름이 있는 법인의 수. 둘 이상이면 이름만으로 하나를 가리키지 못한다 */
   homes(dim: Kind, name: string): number { return new Set(this.list(dim).filter((k) => k.name === name).map((k) => k.entity)).size; }
 
-  /** 이름의 일부만 말했을 때. 너무 흔한 말이면 이름으로 보지 않는다. 두 글자는 '결산'이 '바른결산업용품'에 걸리지 않도록 이름의 첫머리만 본다 */
-  partial(word: string): { say: string; dims: { dim: Kind; names: string[] }[] } | null {
+  /** cards는 카드나 출장을 묻는지. 아니면 '광고 클릭 수'의 클릭을 가맹점 '클릭장터'로 읽지 않는다. 이름의 일부만 말했을 때. 너무 흔한 말이면 이름으로 보지 않는다. 두 글자는 '결산'이 '바른결산업용품'에 걸리지 않도록 이름의 첫머리만 본다 */
+  partial(word: string, cards: boolean): { say: string; dims: { dim: Kind; names: string[] }[] } | null {
     for (const w of stems(word)) {
       const key = nameKey(w);
-      if (key.length < 2 || (/^[a-z0-9]+$/.test(key) && key.length < 3)) continue;
+      if (key.length < 2 || COMMON.test(key) || (/^[a-z0-9]+$/.test(key) && key.length < 3)) continue;
       const dims: { dim: Kind; names: string[] }[] = [];
       for (const { dim } of SOURCES) {
-        if (dim === 'indicator') continue;
+        if (dim === 'indicator' || dim === 'city' || (dim === 'merchant' && !cards && key.length < 3)) continue;
         const names = [...new Set(this.list(dim).filter((k) => (dim === 'emp' && !/[a-z]/.test(key) ? k.key === key : key.length < 3 ? k.key.startsWith(key) : k.key.includes(key))).map((k) => k.name))];
         if (names.length && names.length <= 30) dims.push({ dim, names });
       }

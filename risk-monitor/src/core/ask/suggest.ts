@@ -11,7 +11,7 @@ const GROUPS: { group: string; items: Sample[] }[] = [
   { group: '재고와 생산', items: [s('inventory_balances', '창고별 재고 금액'), s('production_orders', '월별 불량률 추이'), s('inventory_adjustments', '폐기 금액이 큰 품목')] },
   { group: '인사와 계정', items: [s('payroll', '연장근로가 많은 부서'), s('user_accounts', '퇴직했는데 계정이 살아 있는 사람'), s('access_logs', '로그인 실패가 많은 계정')] },
   { group: '안전', items: [s('safety_incidents', '사고 건수를 법인별로', true), s('safety_incidents', '원인별 사고 건수'), s('safety_inspections', '기한이 지난 안전 점검')] },
-  { group: '위험 알림', items: [s('risk_alerts', '지금 열려 있는 위험 알림은 몇 건이야?'), s('risk_scores', '가장 위험한 법인은?', true), s('risk_alerts', '프로세스별 알림 건수'), s('risk_alerts', '담당자별로 처리 중인 알림')] },
+  { group: '리스크 알림', items: [s('risk_alerts', '지금 열려 있는 위험 등급 알림은 몇 건이야?'), s('risk_scores', '가장 위험한 법인은?', true), s('risk_alerts', '프로세스별 알림 건수'), s('risk_alerts', '담당자별로 처리 중인 알림')] },
 ];
 
 /** 처음 화면에는 없지만, 그 자료를 묻다가 막혔을 때 권할 질문 */
