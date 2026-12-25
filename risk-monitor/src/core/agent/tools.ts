@@ -49,6 +49,7 @@ export const SQL_RULES = `SQL은 SQLite 문법의 SELECT(또는 WITH … SELECT)
 법인마다 따로 매긴 번호(거래처, 사번, 계정, 송장번호 등)로 표를 이을 때는 반드시 entity_code도 함께 맞춘다.
 날짜는 'YYYY-MM-DD', 월은 'YYYY-MM' 글자다. 두 날짜의 차이는 days_between(a, b)로 구한다. 날짜 열에 함수를 씌우지 말고 범위로 거른다.
 금액은 이름이 _krw로 끝나는 원화 열을 쓴다.
+risk_alerts의 amount_krw는 그대로 더하지 않는다. ref_type이 'kri'인 행(매출이나 부채 총액)은 빼고, 여러 알림이 같은 거래를 가리키므로 entity_code, ref_type, ref_id마다 가장 큰 값 하나만 더한다. ref_type이 'bank_transactions'이고 그 출금에 payment_id가 있으면 그 지급과 같은 거래다.
 열에는 한국어 별명을 붙인다. 예: sum(amount_krw) AS 지급금액
 이름에 '계좌', '전화', '이메일'이 들어가는 열은 가려진 값으로 나온다.`;
 

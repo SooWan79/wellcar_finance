@@ -4,12 +4,12 @@ import { badRequest, notFound } from '../context.ts';
 import type { EntityNode, PoolChange, PoolImportResult, PoolImportRow, PoolIndicator, PoolItem, PoolSummary, PoolView, Recommendation, Ref } from '../api/contract.ts';
 import type { Level, LibraryRisk, Severity, User, ValueFormat } from '../types.ts';
 import { ENTITY_TYPE_LABEL, LEVEL_LABEL, SEVERITY_LABEL } from '../types.ts';
-import { guardSql } from '../ask/sqlguard.ts';
 import { can } from '../auth/permissions.ts';
 import { DETECTORS, INDICATORS } from '../detect/catalog.ts';
 import { DetectConfig } from '../detect/config.ts';
 import type { CustomIndicator } from '../detect/config.ts';
-import { TABLE, hasEntity } from '../dict/tables.ts';
+import { ownRows, readyIn, sqlTables } from '../detect/ready.ts';
+import { TABLE } from '../dict/tables.ts';
 import { josa } from '../format.ts';
 import { INDUSTRY_NAME, LIB_PROCESSES, PROCESS_NAME } from '../library/axes.ts';
 import { riskMap } from '../library/index.ts';
@@ -35,9 +35,7 @@ const BASE_META: Meta[] = [
   ...DETECTORS.map((x): Meta => ({ id: x.id, name: x.name, kind: 'AI', unit: '건', format: 'int', tables: x.tables })),
 ];
 function customMeta(c: CustomIndicator): Meta {
-  let tables: string[] = [];
-  try { tables = guardSql(c.sql, { codes: [], pii: false }).tables.filter((t) => TABLE[t]?.group !== 'RESULT'); } catch { /* 표를 알 수 없으면 자료 점검만 건너뛴다 */ }
-  return { id: c.id, name: c.name, kind: 'RULE', unit: '건', format: 'int', tables };
+  return { id: c.id, name: c.name, kind: 'RULE', unit: '건', format: 'int', tables: sqlTables(c.sql) };
 }
 
 /** 한 지표가 이 법인에서 지금 어떤지 */
@@ -51,21 +49,6 @@ interface Snapshot {
   rows: Map<string, PoolRow[]>;
   signal(id: string, entity: string): Signal;
   ready(table: string, entity: string): boolean;
-}
-
-/** 이 표에서 한 법인의 행을 고르는 조건. e는 entities */
-const ownRows = (table: string): string => (hasEntity(TABLE[table]) ? 't.entity_code = e.entity_code' : table === 'holidays' ? 't.country = e.country' : '1 = 1');
-
-/** 그 법인의 자료가 들어와 있는 표인지 */
-function readyIn(ctx: AppContext, tables: Iterable<string>, codes: string[]): (table: string, entity: string) => boolean {
-  const filled = new Set<string>();
-  for (const t of tables) {
-    for (const r of ctx.mart.all<{ c: string }>(`SELECT e.entity_code AS c FROM entities e WHERE e.entity_code IN (SELECT value FROM json_each(:codes)) AND EXISTS (SELECT 1 FROM ${t} t WHERE ${ownRows(t)})`, { codes: JSON.stringify(codes) })) filled.add(`${t}|${r.c}`);
-  }
-  // 사고가 없었던 법인의 사고 표처럼, 수집을 마쳤는데 해당하는 행이 없을 수도 있다
-  for (const r of ctx.sys.all<{ target: string; c: string }>(`SELECT m.target, c.entity_code AS c FROM connector_mappings m JOIN connectors c ON c.id = m.connector_id
-    WHERE c.last_sync_at IS NOT NULL AND m.updated_at <= c.last_sync_at AND json_extract(m.mapping, '$.enabled') = 1`)) filled.add(`${r.target}|${r.c}`);
-  return (table, entity) => filled.has(`${table}|${entity}`);
 }
 
 function snapshot(ctx: AppContext, tree: EntityNode[], codes: string[]): Snapshot {

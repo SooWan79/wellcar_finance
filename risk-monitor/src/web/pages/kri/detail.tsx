@@ -36,8 +36,11 @@ function Custom({ d }: { d: IndicatorDetail }) {
 }
 
 function headline(running: IndicatorEntityRow[]): string {
-  const over = running.filter((r) => r.level > 0).length;
-  return over ? `법인 ${running.length}곳 가운데 ${over}곳이 기준을 벗어났습니다` : `법인 ${running.length}곳이 모두 기준 안에 있습니다`;
+  // 자료가 없는 법인을 '기준 안'으로 세지 않는다
+  const known = running.filter((r) => r.month != null);
+  const [over, blind] = [known.filter((r) => r.level > 0).length, running.length - known.length];
+  if (!known.length) return running.every((r) => r.missing.length) ? '아직 이 지표를 잴 자료가 들어온 법인이 없습니다' : '아직 계산한 값이 없습니다';
+  return over ? `법인 ${known.length}곳 가운데 ${over}곳이 기준을 벗어났습니다` : `${blind ? '자료가 있는 ' : ''}법인 ${known.length}곳이 모두 기준 안에 있습니다`;
 }
 
 function Body({ d }: { d: IndicatorDetail }) {
@@ -75,7 +78,7 @@ function Body({ d }: { d: IndicatorDetail }) {
     <div className="stack">
       <div className="kr-head">
         <PageHead back={{ href: backToList(), label: '지표 목록' }}
-          title={<span className="kr-title">{meta.name}{running.length > 0 && <LevelTag value={d.card.level} />}{meta.custom && <Tag tone="blue">직접 만듦</Tag>}</span>}
+          title={<span className="kr-title">{meta.name}{running.length > 0 && (d.card.value == null ? <Tag>자료 없음</Tag> : <LevelTag value={d.card.level} />)}{meta.custom && <Tag tone="blue">직접 만듦</Tag>}</span>}
           sub={<>{findsText(meta.kind, d.logic ?? meta.logic)}{!meta.custom && meta.why && <span className="kr-why">{meta.why}</span>}</>}
           actions={d.canEdit && start && <Btn kind="primary" icon="sliders" onClick={() => setEdit(start)}>기준 바꾸기</Btn>} />
         {saved && (

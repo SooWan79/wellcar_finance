@@ -64,8 +64,8 @@ export class World {
     return (this.rows.get(table) ?? []).filter((r) => !this.#dropped.has(r) && (entity == null || r.entity_code === entity));
   }
   /** 비율형 지표나 월 흐름의 정답 */
-  plantKri(entity: string, scenario: string, indicator: string, name: string, label: string, aiOnly = false): void {
-    this.truth.push({ entity, scenario, indicator, type: 'kri', id: () => `${name}:${this.last}`, label, aiOnly });
+  plantKri(entity: string, scenario: string, indicator: string, name: string, label: string, aiOnly = false, month = this.last): void {
+    this.truth.push({ entity, scenario, indicator, type: 'kri', id: () => `${name}:${month}`, label, aiOnly });
   }
   /** 심은 건의 정답을 남긴다. 번호는 마지막에 정해지므로 행을 기억해 둔다 */
   plant(scenario: string, indicator: string, table: string, row: Rec, label: string, aiOnly = false): void {

@@ -11,6 +11,9 @@ export const NEXT: Record<AlertStatus, AlertStatus[]> = {
   종결: ['확인중'],
 };
 
+/** 소명을 요청하면서 기한을 정하지 않았을 때 주는 날수 */
+export const ANSWER_DAYS = 7;
+
 /** alert_events.kind. 상태변경의 meta에는 {from, to, verdict?}를 남긴다 */
 export type EventKind = '탐지' | '상태변경' | '의견' | '배정' | '소명' | '첨부' | '분석';
 export interface StatusMeta { from: AlertStatus; to: AlertStatus; verdict?: string }

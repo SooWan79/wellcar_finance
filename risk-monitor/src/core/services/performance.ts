@@ -2,12 +2,15 @@
 import type { AppContext } from '../context.ts';
 import type { EntityNode, Performance, PerformanceRow } from '../api/contract.ts';
 import { DETECTOR, DETECTORS, INDICATOR, INDICATORS } from '../detect/catalog.ts';
+import { isState } from '../detect/refs.ts';
 import { addDays } from '../time.ts';
 import { int } from '../format.ts';
 
 const DAYS = 90;
 const ORDER = new Map([...INDICATORS, ...DETECTORS].map((x, i) => [x.id, i]));
 const IN_SCOPE = 'IN (SELECT value FROM json_each(:codes))';
+/** 지금도 이어지는 상태를 보는 지표. 날짜가 오래됐어도 아직 끝나지 않은 일이다 */
+const STATES = JSON.stringify([...ORDER.keys()].filter(isState));
 /** 직접 넣어 본 새 거래(demo/live.ts)는 정답 목록에 없으므로 어느 쪽으로도 세지 않는다 */
 const NOT_LIVE = "a.ref_id NOT LIKE '%-LIVE-%'";
 /** 다시 계산했을 때 조건에 맞지 않아 닫힌 알림은 찾은 것으로 보지 않는다 */
@@ -40,9 +43,9 @@ function againstTruth(ctx: AppContext, p: Binds, names: Map<string, string>): Me
     FROM _truth t WHERE t.scenario_id <> 'H00' AND t.entity_code ${IN_SCOPE} ORDER BY t.entity_code, t.indicator_id, t.ref_id`, p);
   const extra = ctx.mart.all<{ indicator_id: string; name: string; n: number; related: number }>(`
     SELECT a.indicator_id, max(a.indicator_name) AS name, count(*) AS n, sum(EXISTS (SELECT 1 FROM _truth t WHERE t.entity_code = a.entity_code AND t.ref_type = a.ref_type AND t.ref_id = a.ref_id)) AS related
-    FROM risk_alerts a WHERE ${CAUGHT} AND ${NOT_LIVE} AND a.entity_code ${IN_SCOPE}
+    FROM risk_alerts a WHERE ${CAUGHT} AND ${NOT_LIVE} AND a.entity_code ${IN_SCOPE} AND (a.event_date >= :from OR a.indicator_id IN (SELECT value FROM json_each(:states)))
       AND NOT EXISTS (SELECT 1 FROM _truth t WHERE t.entity_code = a.entity_code AND t.indicator_id = a.indicator_id AND t.ref_type = a.ref_type AND t.ref_id = a.ref_id)
-    GROUP BY a.indicator_id`, p);
+    GROUP BY a.indicator_id`, { ...p, states: STATES });
   const table = new Table();
   for (const t of truth) { const r = table.at(t.indicator_id); r.planted += 1; r.found += t.found; }
   for (const e of extra) { const r = table.at(e.indicator_id, e.name); r.extra = e.n; r.related = e.related; }

@@ -119,7 +119,7 @@ function check(rows: Amount[], kind: 'vendors' | 'employees', whole: number[]): 
     { label: `첫 자리가 ${digits}인 비율`, value: 100 * share, format: 'pct', flag: true },
     { label: '자연스러운 비율', value: 100 * normal, format: 'pct' },
     { label: '평균절대편차', value: gap.toFixed(3), flag: true },
-    { label: '금액 범위', value: wonRange(rows.map((r) => r.krw)) },
+    { label: '금액의 가운데 80%', value: wonRange(rows.map((r) => r.krw)) },
     { label: '마지막 거래일', value: last.at, format: 'date' },
   ];
   return {

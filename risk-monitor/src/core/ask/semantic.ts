@@ -2,6 +2,7 @@
 // 내장 해석기는 이 사전을 조립해 SQL을 만들고, 언어 모델에게는 정의를 알려 준다.
 // 낱말(words)은 정규식 조각이다. 빈칸은 있어도 되고 없어도 된다.
 import type { ValueFormat } from '../types.ts';
+import { dealSql } from '../detect/deal.ts';
 import { PROCESSES } from '../library/axes.ts';
 
 export type DimKey =
@@ -397,7 +398,7 @@ const M: MeasureIn[] = [
   ['interco_count', '내부거래 건수', 'intercompany_balances', 'COUNT(*)', 'int', [], '내부거래 잔액 자료의 수입니다.', { latest: true }],
   // 탐지 결과
   ['alert_count', '알림 건수', 'risk_alerts', 'COUNT(*)', 'int', ['(위험 |리스크 )?알림 ?(건수|수|개수)', '이상 ?거래 ?(건수|수)'], '지표와 AI, 증빙 대사가 찾은 확인이 필요한 건의 수입니다.', { loose: ['리스크 알림', '알림', '이상 ?거래', '이상 ?징후', '예외 건', '적발 건', '위반 건', '리스크 건'] }],
-  ['alert_amount', '알림 관련 금액', 'risk_alerts', 'SUM(abs(a.amount_krw))', 'krw', ['알림 ?(관련 )?금액', '이상 ?거래 ?금액', '리스크 금액'], '알림에 걸린 거래 금액의 합계입니다. 같은 거래를 여러 지표가 잡았으면 한 번만 더하고, 비율형 지표의 금액은 뺍니다.', { where: "a.ref_type <> 'kri'", once: { by: 'a.entity_code, a.ref_type, a.ref_id', row: 'MAX(abs(a.amount_krw))' } }],
+  ['alert_amount', '알림 관련 금액', 'risk_alerts', 'SUM(abs(a.amount_krw))', 'krw', ['(알림|이상 ?거래|이상 ?징후)(의|에 (걸린|걸려 있는|해당하는)|과 관련된)? ?(관련 ?|총 ?)?금액', '리스크 ?(관련 ?)?금액'], '알림에 걸린 거래 금액의 합계입니다. 같은 거래를 여러 지표가 잡았으면 한 번만 더하고, 그 지급이 나간 은행 출금도 같은 거래로 봅니다. 비율형 지표의 금액은 뺍니다.', { where: "a.ref_type <> 'kri'", once: { by: `a.entity_code, ${dealSql('a')}`, row: 'MAX(abs(a.amount_krw))' } }],
   ['risk_score', '위험도', 'risk_scores', 'MAX(rs.score)', 'num', ['위험도 ?(점수)?', '리스크 ?(점수|수준|스코어)', '위험 점수', '위험한', '위험이'], '처리하지 않은 알림의 심각도와 최근성으로 매긴 0점부터 100점까지의 점수입니다. 45점부터 경고, 70점부터 위험입니다.', { latest: true, ratio: true, unit: '점', perEntity: true, loose: ['리스크'] }],
   ['false_ratio', '오탐 비율', 'risk_alerts', "100.0 * SUM(CASE WHEN a.verdict = '오탐' THEN 1 ELSE 0 END) / COUNT(*)", 'pct', ['오탐 ?(률|율|비율|비중)'], '사람이 끝낸 알림 가운데 문제가 아닌 것으로 닫은 비율입니다.', { where: "a.status = '종결' AND a.verdict <> '조건해소'", ratio: true, parts: [['오탐 건수', "SUM(CASE WHEN a.verdict = '오탐' THEN 1 ELSE 0 END)", 'int'], ['끝낸 알림', 'COUNT(*)', 'int']], date: { sql: 'a.closed_at', type: 'datetime', label: '알림을 끝낸 날' } }],
   ['handle_days', '평균 처리 일수', 'risk_alerts', 'AVG(julianday(a.closed_at) - julianday(a.detected_at))', 'num', ['(평균 |알림 )?처리 ?(일수|기간|시간)', '(종결|처리)까지 (걸린|걸리는) ?(날|일수|기간|시간)?'], '알림이 생긴 때부터 끝낼 때까지 걸린 날수의 평균입니다.', { where: "a.status = '종결' AND a.verdict <> '조건해소'", ratio: true, unit: '일', parts: [['끝낸 알림', 'COUNT(*)', 'int']], date: { sql: 'a.closed_at', type: 'datetime', label: '알림을 끝낸 날' } }],

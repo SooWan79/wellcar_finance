@@ -67,7 +67,7 @@ const EXCEPTION: Record<string, string> = {
   'INV-01': `SELECT entity_code e, item_code ref, max(last_movement_date) d FROM inventory_balances WHERE month = :last GROUP BY 1, 2 HAVING sum(value_krw) >= 10000000 AND date(max(last_movement_date), '+180 days') < :today`,
   'INV-02': `SELECT entity_code e, adj_id ref, adj_date d FROM inventory_adjustments WHERE abs(value_krw) >= 30000000`,
   'INV-03': `SELECT DISTINCT entity_code e, item_code ref, :last_day d FROM inventory_balances WHERE month = :last AND qty < 0`,
-  'TRY-01': out(`b.amount_krw >= 1000000 AND b.counterparty_account IS NOT NULL AND NOT EXISTS (${own('vendors', 'bank_account')}) AND NOT EXISTS (${own('employees', 'bank_account')}) AND NOT EXISTS (${own('payments', 'payee_account')})
+  'TRY-01': out(`b.amount_krw >= 1000000 AND b.counterparty_account IS NOT NULL AND NOT EXISTS (${own('vendors', 'bank_account')}) AND NOT EXISTS (${own('employees', 'bank_account')}) AND NOT EXISTS (${own('vendor_changes', 'old_value')})
     AND b.counterparty_account NOT IN (SELECT DISTINCT account_no FROM bank_transactions)`),
   'TRY-02': out(`b.amount_krw >= 10000000 AND (${off('b.entity_code', day('b.txn_at'))} OR ${hour('b.txn_at')} >= 22 OR ${hour('b.txn_at')} < 6)`),
   'TRY-03': out('b.amount_krw >= 10000000 AND b.initiated_by = b.approved_by'),
@@ -130,6 +130,7 @@ const METRIC: Record<string, string> = {
   'ITG-06': `SELECT entity_code e, 100.0 * sum(privilege = '특권') / count(*) v FROM user_accounts WHERE status = '활성' AND substr(created_date, 1, 7) <= :m GROUP BY 1`,
   'EHS-03': `SELECT m.entity_code e, 100.0 * (SELECT count(*) FROM safety_incidents s WHERE s.entity_code = m.entity_code AND s.severity IN ('휴업재해', '중대재해') AND substr(s.occurred_at, 1, 7) BETWEEN strftime('%Y-%m', :m || '-01', '-11 months') AND :m) / count(*) v
     FROM employees m WHERE substr(m.hire_date, 1, 7) <= :m AND substr(coalesce(m.resign_date, '9'), 1, 7) > :m GROUP BY 1`,
+  // 끝나지 않은 결산은 주의 기준(8일)을 넘은 뒤에만 값으로 삼는다
   'SUB-02': `SELECT entity_code e, julianday(coalesce(closed_date, :today)) - julianday(date(month || '-01', '+1 month', '-1 day')) v FROM monthly_financials WHERE month = :m`,
   'SUB-04': `SELECT f.entity_code e, abs(100.0 * f.operating_profit_krw / f.revenue_krw - (SELECT avg(100.0 * g.operating_profit_krw / g.revenue_krw) FROM monthly_financials g WHERE g.entity_code = f.entity_code AND g.month < :m AND g.month >= strftime('%Y-%m', :m || '-01', '-6 months'))) v
     FROM monthly_financials f WHERE f.month = :m`,
@@ -245,13 +246,11 @@ test('이름과 연락처가 모두 지어낸 것이다', () => each((m, today) 
 test('시나리오마다 정해진 건수를 심는다', () => each((m, today) => {
   const count = new Map<string, number>();
   for (const t of m.truth) if (t.scenario_id !== 'H00') { const k = `${t.scenario_id} ${t.entity_code} ${t.indicator_id}`; count.set(k, (count.get(k) ?? 0) + 1); }
-  // 월초에는 지난달 결산이 아직 이르다고 볼 때라 '늦어진 결산'이 걸리지 않는다
-  const early = diffDays(monthEnd(m.last), today) < 8;
   // 지난달에 난 휴업재해는 그 법인의 재해율도 함께 올린다
   if (count.has('S21 KR20 EHS-03')) count.delete('S21 KR20 EHS-03');
   for (const s of SCENARIOS) for (const p of s.plants) {
     const k = `${s.id} ${p.entity} ${p.indicator}`;
-    assert.equal(count.get(k) ?? 0, early && p.indicator === 'SUB-02' ? 0 : p.count, `${today} ${k}`);
+    assert.equal(count.get(k) ?? 0, p.count, `${today} ${k}`);
     count.delete(k);
   }
   assert.deepEqual([...count.keys()], [], `${today} 목록에 없는 정답`);
@@ -288,9 +287,11 @@ test('비율형 지표는 이야기에 나온 법인만 기준을 넘는다', ()
     const meta = INDICATORS.find((i) => i.id === id) as (typeof INDICATORS)[number];
     const over = (v: number): boolean => (meta.direction === 'low' ? v <= meta.thresholds.warn : v >= meta.thresholds.warn);
     const story = [...new Set(m.truth.filter((t) => t.indicator_id === id).map((t) => t.entity_code))].sort();
+    // 월초의 끝나지 않은 결산은 아직 값이 아니라서 그 앞 달이 마지막이다
+    const last = id === 'SUB-02' && diffDays(monthEnd(m.last), today) < 8 ? addMonths(m.last, -1) : m.last;
     const named = new Set(SCENARIOS.flatMap((s) => s.plants).filter((p) => p.indicator === id).map((p) => p.entity));
     for (let back = 0; back < 8; back += 1) {
-      const rows = m.db.all<{ e: string; v: number | null }>(sql, { m: addMonths(m.last, -back), today }).filter((r) => r.v != null && over(r.v)).map((r) => r.e).sort();
+      const rows = m.db.all<{ e: string; v: number | null }>(sql, { m: addMonths(last, -back), today }).filter((r) => r.v != null && over(r.v)).map((r) => r.e).sort();
       if (back === 0) assert.deepEqual(rows, story, `${today} ${id}`);
       else assert.deepEqual(rows.filter((e) => !named.has(e) && !story.includes(e)), [], `${today} ${id} ${back}달 전`);
     }

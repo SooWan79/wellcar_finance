@@ -5,6 +5,7 @@ import type { AlertStatus, ProcessCode, Severity } from '../types.ts';
 import { ALERT_STATUSES } from '../types.ts';
 import { DETECTORS, INDICATOR, INDICATORS } from '../detect/catalog.ts';
 import { DetectConfig, levelOf } from '../detect/config.ts';
+import { dealSql } from '../detect/deal.ts';
 import { entityScore, riskScore, scoreLevel } from '../detect/engine.ts';
 import { isState } from '../detect/refs.ts';
 import { addDays, addMonths, diffDays, monthEnd, monthOf, monthsBetween, weekStart } from '../time.ts';
@@ -72,21 +73,16 @@ function heatRows(ctx: AppContext, nodes: EntityNode[], codes: string, on: Monit
   });
 }
 
-/** 같은 거래는 하나로 본다. 은행 출금은 그 출금이 갚은 지급과 같은 돈이다 */
+/** 같은 거래는 하나로 본다 */
 function distinctDeals(ctx: AppContext, items: AlertItem[], skip: AlertItem | null): AlertItem[] {
-  const bank = [...items, ...(skip ? [skip] : [])].filter((a) => a.ref_type === 'bank_transactions');
-  const paid = new Map(bank.length ? ctx.mart.all<{ k: string; p: string }>(`SELECT entity_code || '|' || txn_id AS k, payment_id AS p FROM bank_transactions
-    WHERE payment_id IS NOT NULL AND (entity_code, txn_id) IN (SELECT value ->> 0, value ->> 1 FROM json_each(:refs))`, { refs: JSON.stringify(bank.map((a) => [a.entity_code, a.ref_id])) }).map((r) => [r.k, r.p]) : []);
-  const deal = (a: AlertItem): string => {
-    const p = a.ref_type === 'bank_transactions' ? paid.get(`${a.entity_code}|${a.ref_id}`) : undefined;
-    return p ? `${a.entity_code}|payments|${p}` : `${a.entity_code}|${a.ref_type}|${a.ref_id}`;
-  };
-  const used = new Set(skip ? [deal(skip)] : []);
-  return items.filter((a) => { const k = deal(a); if (used.has(k)) return false; used.add(k); return true; });
+  const ids = [...items, ...(skip ? [skip] : [])].map((a) => a.alert_id);
+  const deal = new Map(ctx.mart.all<{ id: string; k: string }>(`SELECT a.alert_id AS id, a.entity_code || '|' || ${dealSql('a')} AS k FROM risk_alerts a WHERE a.alert_id IN (SELECT value FROM json_each(:ids))`, { ids: JSON.stringify(ids) }).map((r) => [r.id, r.k]));
+  const used = new Set(skip ? [deal.get(skip.alert_id)] : []);
+  return items.filter((a) => { const k = deal.get(a.alert_id); if (used.has(k)) return false; used.add(k); return true; });
 }
 
 /** 비율 지표 가운데 기준을 넘은 것. 단계가 높은 것부터, 같으면 기준에서 멀리 벗어난 것부터 */
-function breaches(ctx: AppContext, nodes: EntityNode[], codes: string, cfg: DetectConfig): Pick<Dashboard, 'breaches' | 'breachCount'> {
+function breaches(ctx: AppContext, nodes: EntityNode[], codes: string, cfg: DetectConfig): Pick<Dashboard, 'breaches' | 'breachCount' | 'metricCount'> {
   const today = ctx.today();
   const last = addMonths(monthOf(today), monthEnd(today) >= today ? -1 : 0);
   const months = monthsBetween(addMonths(last, 1 - MONTHS), last);
@@ -100,12 +96,14 @@ function breaches(ctx: AppContext, nodes: EntityNode[], codes: string, cfg: Dete
     series.set(k, (series.get(k) ?? new Map()).set(r.month, r.value));
   }
   const out: (MetricBreach & { over: number })[] = [];
+  const measured = new Set<string>();
   for (const e of nodes) for (const id of metrics) {
     const values = series.get(`${e.entity_code}|${id}`);
     if (!values || e.status !== '운영' || !cfg.active(id, e.entity_code)) continue;
-    // 결산이 늦으면 지난달 값이 아직 없다. 석 달 안에서 가장 최근 값을 쓴다
-    const month = months.slice(-3).reverse().find((m) => values.has(m));
+    // 결산이 늦으면 지난달 값이 아직 없다. 그때는 그 앞 달 값을 쓴다(지표 화면, 탐지와 같다)
+    const month = months.slice(-2).reverse().find((m) => values.has(m));
     if (!month) continue;
+    measured.add(id);
     const m = INDICATOR[id];
     const t = cfg.get(id, e.entity_code).thresholds;
     const value = values.get(month) as number;
@@ -117,7 +115,7 @@ function breaches(ctx: AppContext, nodes: EntityNode[], codes: string, cfg: Dete
       spark: months.map((x) => ({ month: x, value: values.get(x) ?? null })), over: Math.abs(value - limit) / Math.max(Math.abs(limit), 1),
     });
   }
-  return { breaches: out.sort((a, b) => b.level - a.level || b.over - a.over).slice(0, 8).map(({ over: _, ...b }) => b), breachCount: new Set(out.map((b) => b.indicator_id)).size };
+  return { breaches: out.sort((a, b) => b.level - a.level || b.over - a.over).slice(0, 8).map(({ over: _, ...b }) => b), breachCount: new Set(out.map((b) => b.indicator_id)).size, metricCount: measured.size };
 }
 
 /** 연결별 상태. 예약해 둔 연결이 하루 넘게 새 자료를 받지 못했으면 '정상'이어도 '주의'로 보인다 */

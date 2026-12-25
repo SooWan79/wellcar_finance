@@ -11,7 +11,7 @@ import { seedConfig } from './seed/config.ts';
 import { seedConnectors } from './seed/connectors.ts';
 import { seedDocs } from './seed/docs.ts';
 import type { SeedEnv } from './seed/env.ts';
-import { seedHistory } from './seed/history.ts';
+import { seedHistory, seedRuns } from './seed/history.ts';
 import { seedReports } from './seed/reports.ts';
 import { OWNERS, seedSettings, seedUsers } from './seed/users.ts';
 
@@ -48,7 +48,7 @@ export async function bootDemo(o: BootOptions): Promise<void> {
     ['처리 이력', () => seedHistory(o)],
     ['위험도', () => mart.tx(() => refreshScores(mart, today, mart.all<{ c: string }>('SELECT entity_code AS c FROM entities').map((r) => r.c)))],
     ['데이터 연결', () => seedConnectors(o)],
-    ['증빙과 대시보드', async () => { await seedDocs(o); await seedAsk(o); await seedReports(o); await seedBoards(o); }],
+    ['증빙과 대시보드', async () => { await seedDocs(o); await seedAsk(o); await seedReports(o); await seedBoards(o); seedRuns(o); }],
   ];
   for (const [i, [label, run]] of rest.entries()) {
     report(92, 100)({ done: i, total: rest.length, label });

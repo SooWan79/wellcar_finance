@@ -89,22 +89,47 @@ test('INV-05 불량률은 불량을 전체 생산으로 나눈다', () => {
 const bt = (txn_id: string, o: Record<string, string | number | null> = {}) =>
   ({ txn_id, txn_at: '2026-12-08 10:00:00', direction: '출금', amount_krw: 20_000_000, account_no: '999-01', bank_name: '한길은행', counterparty_name: '가람테크', counterparty_account: '301-1234-5678-01', initiated_by: 'E1', approved_by: 'E2', ...o });
 
-test('TRY-01 거래처, 임직원, 연결된 지급 어디에도 없는 계좌로 나간 돈', () => {
+test('TRY-01 거래처와 임직원 계좌 어디에도 없는 계좌로 나간 돈', () => {
   const f = setup();
   f.add('payments', { payment_id: 'PAY1', vendor_id: 'V1', paid_at: '2026-12-08 10:00:00', payee_account: '888 000 111' }, { payment_id: 'PAY2', vendor_id: 'V1', paid_at: '2026-12-08 10:00:00', payee_account: '301-1234-5678-01' }, { payment_id: 'PAY3', vendor_id: 'V2', paid_at: '2026-12-08 10:00:00', payee_account: null });
   f.add('bank_transactions', bt('OK'), bt('SPACED', { counterparty_account: ' 301 1234 567801 ' }), bt('EMP', { counterparty_account: '110222333444' }), bt('STRANGE', { counterparty_account: '555-1' }),
-    bt('OLDACC', { counterparty_account: '888-000-111', payment_id: 'PAY1' }), bt('DIFF', { counterparty_account: '888-000-111', payment_id: 'PAY2' }), bt('NOPAYACC', { counterparty_account: '555-1', payment_id: 'PAY3' }),
+    bt('ONPAY', { counterparty_account: '888-000-111', payment_id: 'PAY1' }), bt('DIFF', { counterparty_account: '888-000-111', payment_id: 'PAY2' }), bt('NOPAYACC', { counterparty_account: '555-1', payment_id: 'PAY3' }),
     bt('BLANK', { counterparty_account: null }), bt('EMPTY', { counterparty_account: '' }), bt('DASH', { counterparty_account: '-' }), bt('IN', { direction: '입금', counterparty_account: '555-1' }), bt('OWN', { counterparty_account: '99902' }), bt('OWN2', { account_no: '999-02' }),
     bt('SMALL', { counterparty_account: '555-1', amount_krw: 999_999 }), bt('MIN', { counterparty_account: '555-1', amount_krw: 1_000_000, counterparty_name: null, initiated_by: null, approved_by: null }),
     bt('OTHER', { counterparty_account: '777-777' })); // 다른 법인에만 등록된 계좌
   const got = run(f, 'TRY-01');
-  assert.deepEqual(got.map((x) => x.row.ref_id).sort(), ['DIFF', 'MIN', 'NOPAYACC', 'OTHER', 'STRANGE']);
+  assert.deepEqual(got.map((x) => x.row.ref_id).sort(), ['DIFF', 'MIN', 'NOPAYACC', 'ONPAY', 'OTHER', 'STRANGE']);
   const hit = (id: string) => got.find((x) => x.row.ref_id === id)?.hit;
   assert.match(hit('STRANGE')?.summary ?? '', /연결된 ERP 지급도 없습니다/);
   assert.match(hit('DIFF')?.summary ?? '', /지급에 적힌 계좌와도 다릅니다/);
+  assert.match(hit('ONPAY')?.summary ?? '', /등록하지 않은 계좌를 지급에 바로 적어 보냈습니다/);
+  assert.deepEqual(['ONPAY', 'DIFF'].map((id) => hit(id)?.facts.find((x) => x.label === '지급에 적힌 계좌')?.flag), [false, true]);
   assert.ok(!JSON.stringify(hit('DIFF')).includes('301-1234-5678-01')); // 계좌번호는 가려서 보인다
   assert.ok(refs(f, 'TRY-01', { min_krw: 999_999 }).includes('SMALL'));
   assert.deepEqual(refs(f, 'TRY-01', {}, ['KR30']), []);
+});
+
+test('TRY-01 거래처의 예전 계좌는 걸지 않는다', () => {
+  const pay = (payment_id: string, paid_at: string) => ({ payment_id, vendor_id: 'V1', paid_at: `${paid_at} 10:00:00`, payee_account: '888-000-111' });
+  const wire = (txn_id: string, payment_id: string) => bt(txn_id, { counterparty_account: '888-000-111', payment_id });
+  const change = (o: Record<string, string>) => ({ change_id: `C-${Object.values(o).join()}`, vendor_id: 'V1', changed_at: '2026-12-10 09:00:00', field: '계좌번호', old_value: '1', new_value: '2', ...o });
+  // 변경 기록에 예전 계좌로 남아 있으면 그 전에 나간 지급은 정상이다
+  const logged = setup();
+  logged.add('payments', pay('A', '2026-12-08'));
+  logged.add('bank_transactions', wire('OLD', 'A'));
+  assert.deepEqual(refs(logged, 'TRY-01'), ['OLD']);
+  logged.add('vendor_changes', change({ old_value: '888 000 111' }));
+  assert.deepEqual(refs(logged, 'TRY-01'), []);
+  // 변경 기록을 연결하지 않은 법인에서는 석 달 넘게 써 온 계좌를 예전 계좌로 본다
+  const silent = setup();
+  silent.add('payments', pay('A', '2026-12-08'), pay('B', '2026-09-10'));
+  silent.add('bank_transactions', wire('NEW', 'A'));
+  assert.deepEqual(refs(silent, 'TRY-01'), ['NEW']);
+  silent.add('payments', pay('C', '2026-09-08'));
+  assert.deepEqual(refs(silent, 'TRY-01'), []);
+  // 기록이 있는데 그 계좌가 없으면 오래 써 왔더라도 등록된 적이 없는 계좌다
+  silent.add('vendor_changes', change({}));
+  assert.deepEqual(refs(silent, 'TRY-01'), ['NEW']);
 });
 
 test('TRY-01 ERP 지급에 계좌가 없으면 그렇게 적는다', () => {

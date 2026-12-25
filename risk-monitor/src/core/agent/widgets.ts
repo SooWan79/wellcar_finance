@@ -1,6 +1,7 @@
 // 준비된 대시보드 위젯. 모델이 없을 때 목표에 맞는 주제를 골라 이 가운데서 대시보드를 짠다.
 // SQL의 :today는 볼 때마다 그날로 바뀐다. 저장한 대시보드가 날이 지나도 '최근 90일'을 그대로 보여 주게 하기 위해서다.
 import type { Widget } from '../api/contract.ts';
+import { dealSql } from '../detect/deal.ts';
 import type { ChartSpec, ValueFormat } from '../types.ts';
 import { METRIC_SQL, PROCESS_SQL, SEVERITY_SQL, VALUE_SQL } from './say.ts';
 
@@ -32,7 +33,10 @@ export const TOPICS: Topic[] = [
     id: 'overview', name: '그룹 위험 현황', words: ['경영진', '전체', '현황', '종합', '위험도', '그룹', '리스크', '요약', '한눈'],
     widgets: [
       w('끝나지 않은 위험 알림', 's', one('건수', 'int'), "SELECT count(*) AS 건수 FROM risk_alerts WHERE status <> '종결' AND severity = 4"),
-      w('위험 알림에 걸린 금액', 's', one('금액', 'krw'), "SELECT coalesce(sum(amount_krw), 0) AS 금액 FROM risk_alerts WHERE status <> '종결' AND severity = 4", '끝나지 않은 위험 단계 알림의 관련 금액입니다.'),
+      w('위험 알림에 걸린 금액', 's', one('금액', 'krw'), `SELECT coalesce(sum(m), 0) AS 금액 FROM (
+  SELECT max(abs(a.amount_krw)) AS m FROM risk_alerts a WHERE a.status <> '종결' AND a.severity = 4 AND a.ref_type <> 'kri'
+  GROUP BY a.entity_code, ${dealSql('a')}
+)`, '끝나지 않은 위험 단계 알림의 관련 금액입니다. 같은 거래는 한 번만 더하고 비율형 지표의 금액은 뺍니다.'),
       w('법인과 업무별 위험도', 'l', chart('heat', '업무', '위험도', 'int', '법인'), `SELECT e.short_name AS 법인, ${PROCESS_SQL('s.process')} AS 업무, round(s.score, 0) AS 위험도
 FROM risk_scores s ${NAME} s.entity_code
 WHERE s.score_date = (SELECT max(score_date) FROM risk_scores WHERE score_date <= :today) AND s.process <> 'ALL'

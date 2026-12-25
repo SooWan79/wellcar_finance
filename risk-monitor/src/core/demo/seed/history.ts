@@ -1,7 +1,7 @@
 // 석 달 동안 사람들이 알림을 처리해 온 이력. 이미 지난 알림은 대부분 끝나 있고, 최근 것은 진행 중이어야 실제 화면처럼 보인다.
 import type { AlertStatus, ProcessCode, Severity, Verdict } from '../../types.ts';
 import type { AlertItem } from '../../api/contract.ts';
-import { STATUS_TEXT } from '../../services/flow.ts';
+import { ANSWER_DAYS, STATUS_TEXT } from '../../services/flow.ts';
 import { pickHeadline } from '../../services/headline.ts';
 import { isState } from '../../detect/refs.ts';
 import { won } from '../../format.ts';
@@ -86,6 +86,7 @@ export function seedHistory(o: SeedEnv): void {
       let at = a.detected_at;
       let status: AlertStatus = '신규';
       let verdict: Verdict | null = null;
+      let due: string | null = null;
       const log = (kind: string, note: string, meta: unknown = null) => events.push([a.alert_id, a.entity_code, at, names.get(who) ?? who, kind, note, meta ? JSON.stringify(meta) : null]);
       for (const s of steps) {
         const next = later(rng, at, story ? [0, 1] : s.gap);
@@ -96,9 +97,10 @@ export function seedHistory(o: SeedEnv): void {
         if (at > recent) audits.push([at, who, names.get(who) ?? who, '알림 처리', a.alert_id, JSON.stringify({ 상태: s.to, ...(s.verdict ? { 결과: s.verdict } : {}) }), '10.20.4.31']);
         status = s.to;
         verdict = s.verdict ?? null;
+        if (s.to === '소명요청') due = addDays(at, ANSWER_DAYS);
       }
       if (status === '신규') continue;
-      mart.run('UPDATE risk_alerts SET status = :status, verdict = :verdict, closed_at = :closed, updated_at = :at WHERE alert_id = :id', { id: a.alert_id, status, verdict, closed: status === '종결' ? at : null, at });
+      mart.run('UPDATE risk_alerts SET status = :status, verdict = :verdict, closed_at = :closed, updated_at = :at, due_date = coalesce(:due, due_date) WHERE alert_id = :id', { id: a.alert_id, status, verdict, closed: status === '종결' ? at : null, at, due });
       const pattern = (JSON.parse(a.evidence) as { pattern?: string }).pattern;
       if (a.source === 'AI' && pattern && (verdict === '정탐' || verdict === '오탐')) feedback.push([a.indicator_id, a.entity_code, pattern, verdict, a.alert_id, at, who]);
     }
@@ -122,7 +124,6 @@ export function seedHistory(o: SeedEnv): void {
   }
   audits.sort((x, y) => String(x[0]).localeCompare(String(y[0])));
   sys.insertMany('audit_log', ['at', 'user_id', 'user_name', 'action', 'target', 'detail', 'ip'], audits);
-  seedRuns(o);
   seedNotices(o);
 }
 
@@ -153,8 +154,8 @@ function path(a: A, rng: Rng, to: AlertStatus): Step[] {
   return all.slice(0, all.findIndex((s) => s.to === to) + 1);
 }
 
-/** 매일 아침 탐지를 돌려 온 기록. 건수는 알림이 생기고 끝난 날에서 센다 */
-function seedRuns({ mart, sys, today, now }: SeedEnv): void {
+/** 매일 아침 탐지를 돌려 온 기록. 건수는 알림이 생기고 끝난 날에서 센다. 증빙에서 만든 알림까지 있어야 하므로 맨 뒤에 부른다 */
+export function seedRuns({ mart, sys, today, now }: SeedEnv): void {
   const last = sys.get<{ id: string; stats: string }>('SELECT id, stats FROM detect_runs ORDER BY started_at DESC, rowid DESC LIMIT 1');
   if (!last) return;
   const s = JSON.parse(last.stats) as Record<string, number>;

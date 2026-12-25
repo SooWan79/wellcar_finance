@@ -21,7 +21,7 @@ function compare(d: CardSummary, today: string): string | null {
   if (!d.prevAmount) return null;
   const now = d.month === today.slice(0, 7);
   const gap = ((d.amount - d.prevAmount) / d.prevAmount) * 100;
-  const base = now ? '지난달 같은 날까지' : '그 앞 달';
+  const base = now ? '지난달 같은 때' : '그 앞 달';
   return Math.abs(gap) < 1 ? `${base}와 비슷합니다` : `${base}보다 ${pct(Math.abs(gap), 0)} ${gap > 0 ? '많습니다' : '적습니다'}`;
 }
 

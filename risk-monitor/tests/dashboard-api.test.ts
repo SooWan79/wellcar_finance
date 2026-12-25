@@ -1,11 +1,14 @@
 // 상황판. 숫자는 이 파일에서 따로 쓴 SQL과 계산으로 대조한다.
 import assert from 'node:assert/strict';
 import { after, before, describe, test } from 'node:test';
-import type { AlertItem, Dashboard } from '../src/core/api/contract.ts';
+import { TOPICS } from '../src/core/agent/widgets.ts';
+import type { AlertItem, AlertList, Dashboard } from '../src/core/api/contract.ts';
+import { guardSql } from '../src/core/ask/sqlguard.ts';
 import { DETECTORS, INDICATORS } from '../src/core/detect/catalog.ts';
 import { alertItems } from '../src/core/services/alert-items.ts';
 import { HEADLINE_IDS, sentenceOf, subOf } from '../src/core/services/headline.ts';
 import { testApp } from './helpers/app.ts';
+import { dealAmount } from './helpers/deals.ts';
 import { demoApp } from './helpers/demo.ts';
 import type { DemoApp } from './helpers/demo.ts';
 
@@ -33,9 +36,7 @@ describe('데모 자료의 상황판', () => {
       for (const s of d.severity) {
         const r = a.mart.get<{ n: number; fresh: number }>(`SELECT count(*) AS n, count(CASE WHEN date(detected_at) > date('${TODAY}', '-7 days') THEN 1 END) AS fresh FROM risk_alerts WHERE ${w} AND status <> '종결' AND severity = ${s.severity}`);
         assert.deepEqual([s.open, s.fresh], [r?.n, r?.fresh]);
-        const seen = new Map<string, number>();
-        for (const x of a.mart.all<{ k: string; v: number }>(`SELECT entity_code || ref_type || ref_id AS k, abs(coalesce(amount_krw, 0)) AS v FROM risk_alerts WHERE ${w} AND status <> '종결' AND severity = ${s.severity} AND ref_type <> 'kri'`)) seen.set(x.k, Math.max(seen.get(x.k) ?? 0, x.v));
-        assert.ok(Math.abs(s.amount - [...seen.values()].reduce((x, y) => x + y, 0)) < 1);
+        assert.ok(Math.abs(s.amount - dealAmount(a.mart, `${w} AND status <> '종결' AND severity = ${s.severity}`)) < 1);
       }
       assert.deepEqual(d.flow.map((f) => f.status), ['신규', '확인중', '소명요청', '소명완료', '조치중', '종결']);
       for (const f of d.flow) assert.equal(f.count, a.mart.get<{ n: number }>(`SELECT count(*) AS n FROM risk_alerts WHERE ${w} AND status = :s`, { s: f.status })?.n);
@@ -56,6 +57,25 @@ describe('데모 자료의 상황판', () => {
       else assert.ok(Math.abs((d.avgCloseDays ?? -1) - took.reduce((x, y) => x + y, 0) / took.length) <= 0.051);
     });
   }
+
+  test('위험 알림에 걸린 금액은 상황판, 알림 목록, 질문의 답, 준비된 위젯이 모두 같다', async () => {
+    const widget = TOPICS.flatMap((t) => t.widgets).find((w) => w.title === '위험 알림에 걸린 금액');
+    assert.ok(widget);
+    for (const [user, scope] of [['admin', 'ALL'], ['admin', 'VN11'], ['kr10', 'ALL'], ['vn11', 'ALL']] as const) {
+      const d = await get(user, scope);
+      const codes = codesOf(d);
+      const truth = dealAmount(a.mart, `entity_code IN (${inList(codes)}) AND status <> '종결' AND severity = 4`);
+      assert.ok(truth > 0);
+      const list = (await a.call<AlertList>(user, 'GET', `/api/alerts?scope=${scope}&status=open&severity=4`)).json;
+      const { sql } = guardSql(widget.sql, { codes, pii: false });
+      const { turn } = (await a.lines(user, 'POST', '/api/ask', { question: '열려 있는 위험 등급 알림에 걸린 금액은 얼마야?', scope })).events.at(-1);
+      const said = Number(turn.data?.result.rows[0]?.[0]);
+      assert.deepEqual([d.severity.find((s) => s.severity === 4)?.amount, list.amount, a.mart.get<{ 금액: number }>(sql)?.금액, said].map((v) => Math.round(Number(v))), Array(4).fill(Math.round(truth)));
+    }
+    // 바뀐 계좌로 나간 송금은 지급에서 둘, 은행 출금에서 하나가 잡혔다. 한 번만 더해야 한다
+    const same = a.mart.get<{ n: number }>("SELECT count(*) AS n FROM risk_alerts x JOIN bank_transactions b ON b.entity_code = x.entity_code AND b.txn_id = x.ref_id JOIN risk_alerts y ON y.entity_code = x.entity_code AND y.ref_type = 'payments' AND y.ref_id = b.payment_id WHERE x.ref_type = 'bank_transactions' AND x.status <> '종결' AND y.status <> '종결'");
+    assert.ok((same?.n ?? 0) > 0);
+  });
 
   test('위험도는 탐지 엔진이 적어 둔 오늘과 이레 전 점수와 같다', async () => {
     const d = await get('admin');

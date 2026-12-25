@@ -99,8 +99,8 @@ export const INDICATORS: IndicatorMeta[] = [
   me('INV-04', '재고 회전일수', '월말 재고금액 ÷ 최근 3개월 매출원가 × 90일', '회전이 느려지면 팔리지 않는 재고가 쌓이고 있다는 뜻입니다.', [75, 90, 120], { unit: '일', format: 'days', tables: ['inventory_balances', 'monthly_financials'] }),
   me('INV-05', '생산 불량률', '그달 불량 수량 ÷ 전체 생산 수량', '불량률이 오르면 원가와 고객 클레임이 함께 늘어납니다.', [3, 5, 8], { unit: '%', format: 'pct', tables: ['production_orders'] }),
   // ───────────── 자금 ─────────────
-  ex('TRY-01', '등록되지 않은 계좌로 송금', 4, '거래처나 임직원 계좌로 등록되지 않은 곳에 나간 {min_krw} 이상 출금', 'ERP를 거치지 않은 송금은 횡령과 송금 사기의 마지막 단계입니다.',
-    { params: [krw('min_krw', '최소 금액', 1_000_000)], tables: ['bank_transactions', 'vendors', 'employees'] }),
+  ex('TRY-01', '등록되지 않은 계좌로 송금', 4, '거래처나 임직원 계좌로 등록되지 않은 곳에 나간 {min_krw} 이상 출금', '누구의 것인지 확인하지 않은 계좌로 나간 돈은 횡령이나 송금 사기의 마지막 단계일 수 있습니다.',
+    { params: [krw('min_krw', '최소 금액', 1_000_000)], tables: ['bank_transactions', 'vendors', 'vendor_changes', 'employees', 'payments'] }),
   ex('TRY-02', '휴일이나 심야의 이체', 3, '주말, 공휴일, {night_from}시~{night_to}시에 나간 {min_krw} 이상 이체', '확인할 사람이 없는 시간을 노린 송금일 수 있습니다.',
     { params: [...night(22, 6), krw('min_krw', '최소 금액', 10_000_000)], tables: ['bank_transactions', 'holidays', 'entities'] }),
   ex('TRY-03', '혼자 처리한 이체', 3, '등록한 사람이 직접 승인한 {min_krw} 이상 이체', '이체 등록과 승인은 반드시 다른 사람이 해야 합니다.',

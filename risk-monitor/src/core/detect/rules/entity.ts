@@ -50,7 +50,8 @@ WHERE p.diff_krw >= :min_krw
   },
   {
     // 아직 끝내지 않은 결산은 오늘까지 지난 날로 센다. 마감일을 한 번도 적지 않은 법인은 자료가 없는 것으로 보고 뺀다.
-    id: 'SUB-02', kind: 'metric',
+    // 월초의 '3일째'는 빨리 끝냈다는 뜻이 아니므로 주의 기준을 넘은 뒤에만 값으로 삼는다.
+    id: 'SUB-02', kind: 'metric', pending: (r) => !r.closed_date,
     sql: `
 SELECT f.entity_code, m.month, days_between(m.month_end, coalesce(f.closed_date, :today)) AS value, m.month_end, f.closed_date
 FROM monthly_financials f

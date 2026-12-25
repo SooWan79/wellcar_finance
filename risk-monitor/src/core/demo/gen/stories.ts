@@ -684,8 +684,9 @@ export function plantStories(st: Stage): void {
 export function plantMetrics(w: World): void {
   const kri = (id: string, entity: string, label: string, scenario = 'S36') => w.plantKri(entity, scenario, id, id, label);
   kri('INV-05', 'VN11', '두 달 사이에 두 배로 오른 불량률'); kri('R2R-08', 'KR30', '도급금액에 다가선 공사 예정원가'); kri('R2R-09', 'KR30', '늘어난 미청구공사'); kri('P2P-15', 'KR30', '늘어난 수의계약'); kri('TRY-04', 'ID61', '두 달 치에 못 미치는 현금');
-  // 마감이 늦는 법인도 월초에는 아직 늦었다고 말할 수 없다
-  for (const code of ['ID61', 'CN12']) if (diffDays(monthEnd(w.last), w.today) >= 8) kri('SUB-02', code, '늦어진 결산');
+  // 월초에는 지난달 결산이 늦었다고 아직 말할 수 없어, 그 앞 달에 늦게 끝낸 결산이 마지막 값이다
+  const closed = diffDays(monthEnd(w.last), w.today) >= 8 ? w.last : addMonths(w.last, -1);
+  for (const code of ['ID61', 'CN12']) w.plantKri(code, 'S36', 'SUB-02', 'SUB-02', '늦어진 결산', false, closed);
   kri('TRY-05', 'VN11', '낮아진 환헤지 비율'); kri('TRY-05', 'US13', '낮아진 환헤지 비율'); kri('TRY-06', 'KR30', '높은 부채비율'); kri('O2C-07', 'US13', '길어진 채권 회수일수'); kri('INV-04', 'CN12', '길어진 재고 회전일수'); kri('HRM-04', 'ID61', '한 달에 두 명 퇴사');
   kri('ITG-06', 'KR40', '늘어난 특권 계정'); kri('O2C-06', 'KR60', '그룹 물량에 기댄 매출'); kri('EHS-03', 'KR30', '휴업재해 두 건으로 오른 재해율', 'S38'); kri('SUB-04', 'US13', '반품과 할인으로 떨어진 영업이익률', 'S38');
   // 케미칼의 사고가 지난달에 났으면 그달 재해율도 함께 기준을 넘는다

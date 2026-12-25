@@ -4,11 +4,14 @@ import { offHours } from './finance.ts';
 import type { Rule, RuleRow } from './types.ts';
 
 const payee = (r: RuleRow): string => r.counterparty_name ?? '이름이 적히지 않은 상대';
+const digits = (v: unknown): string => String(v ?? '').replace(/\D/g, '');
+const sameAccount = (r: RuleRow): boolean => digits(r.payee_account) === digits(r.counterparty_account);
 
 export const RULES: Rule[] = [
   {
     // 상대 계좌가 비어 있는 출금(은행 간 자금 이동, 급여, 세금)과 우리 법인의 다른 계좌로 옮긴 돈은 걸지 않는다.
-    // 연결된 지급에 적힌 계좌와 같으면 ERP를 거친 송금이다. 계좌를 바꾼 거래처의 예전 지급이 여기에 해당한다.
+    // 거래처 변경 기록에 남은 예전 계좌도 등록됐던 계좌로 본다. 지급에 적힌 계좌라고 해서 빼지는 않는다. 등록하지 않은 계좌를 지급에 바로 적어 보낸 돈이 바로 찾으려는 것이다.
+    // 변경 기록을 아직 연결하지 않은 법인은 예전 계좌를 알 수 없으므로, 같은 거래처에 석 달 넘게 써 온 계좌를 예전 계좌로 본다.
     id: 'TRY-01', kind: 'exception',
     sql: `
 WITH known AS (
@@ -17,6 +20,10 @@ WITH known AS (
   SELECT e.entity_code, digits(e.bank_account) FROM employees e WHERE {scope:e}
   UNION
   SELECT o.entity_code, digits(o.account_no) FROM (SELECT DISTINCT entity_code, account_no FROM bank_transactions) o WHERE {scope:o}
+  UNION
+  SELECT c.entity_code, digits(c.old_value) FROM vendor_changes c WHERE {scope:c} AND c.field = '계좌번호'
+  UNION
+  SELECT c.entity_code, digits(c.new_value) FROM vendor_changes c WHERE {scope:c} AND c.field = '계좌번호'
 )
 SELECT b.entity_code, 'bank_transactions' AS ref_type, b.txn_id AS ref_id, substr(b.txn_at, 1, 10) AS event_date,
        b.txn_id, b.txn_at, b.amount_krw, b.bank_name, b.counterparty_name, b.counterparty_account, b.memo, b.payment_id, p.payee_account,
@@ -27,15 +34,17 @@ LEFT JOIN employees i ON i.entity_code = b.entity_code AND i.emp_id = b.initiate
 LEFT JOIN employees a ON a.entity_code = b.entity_code AND a.emp_id = b.approved_by
 WHERE {scope:b} AND b.direction = '출금' AND b.txn_at IS NOT NULL AND b.amount_krw >= :min_krw
   AND digits(b.counterparty_account) <> ''
-  AND digits(b.counterparty_account) IS NOT digits(p.payee_account)
-  AND NOT EXISTS (SELECT 1 FROM known k WHERE k.entity_code = b.entity_code AND k.account = digits(b.counterparty_account))`,
+  AND NOT EXISTS (SELECT 1 FROM known k WHERE k.entity_code = b.entity_code AND k.account = digits(b.counterparty_account))
+  AND (EXISTS (SELECT 1 FROM vendor_changes c WHERE c.entity_code = b.entity_code AND c.field = '계좌번호')
+    OR NOT EXISTS (SELECT 1 FROM payments q WHERE q.entity_code = p.entity_code AND q.vendor_id = p.vendor_id
+      AND digits(q.payee_account) = digits(b.counterparty_account) AND q.paid_at < date(b.txn_at, '-90 days')))`,
     hit: (r, p) => ({
       title: `등록 안 된 ${r.counterparty_name ? `${r.counterparty_name} ` : ''}계좌로 ${won(r.amount_krw)}`,
-      summary: `${dateTimeKo(r.txn_at)}에 ${josa(payee(r), '으로', '로')} ${won(r.amount_krw)}이 나갔는데, 받은 계좌가 거래처나 임직원 계좌로 등록돼 있지 않습니다. ${!r.payment_id ? '연결된 ERP 지급도 없습니다.' : r.payee_account ? '연결된 지급에 적힌 계좌와도 다릅니다.' : '연결된 지급에는 받는 계좌가 적혀 있지 않습니다.'}`,
+      summary: `${dateTimeKo(r.txn_at)}에 ${josa(payee(r), '으로', '로')} ${won(r.amount_krw)}이 나갔는데, 받은 계좌가 거래처나 임직원 계좌로 등록돼 있지 않습니다. ${!r.payment_id ? '연결된 ERP 지급도 없습니다.' : !r.payee_account ? '연결된 지급에는 받는 계좌가 적혀 있지 않습니다.' : sameAccount(r) ? '등록하지 않은 계좌를 지급에 바로 적어 보냈습니다.' : '연결된 지급에 적힌 계좌와도 다릅니다.'}`,
       party: r.counterparty_name, amount: r.amount_krw,
       facts: [
         { label: '거래 일시', value: r.txn_at, format: 'datetime' }, { label: '받은 사람', value: r.counterparty_name }, { label: '받은 계좌', value: maskAccount(r.counterparty_account), flag: true }, { label: '출금액', value: r.amount_krw, format: 'krw' }, { label: '기준 금액', value: Number(p.min_krw), format: 'krw' },
-        { label: '연결된 지급', value: r.payment_id ?? '없음', flag: !r.payment_id }, ...(r.payment_id ? [{ label: '지급에 적힌 계좌', value: maskAccount(r.payee_account), flag: true }] : []),
+        { label: '연결된 지급', value: r.payment_id ?? '없음', flag: !r.payment_id }, ...(r.payment_id ? [{ label: '지급에 적힌 계좌', value: maskAccount(r.payee_account), flag: !sameAccount(r) }] : []),
         { label: '이체 등록자', value: r.initiator }, { label: '이체 승인자', value: r.approver }, { label: '메모', value: r.memo },
       ],
     }),

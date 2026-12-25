@@ -119,11 +119,14 @@ export function cardSummary(ctx: AppContext, nodes: EntityNode[], month: string)
   const total = all<{ n: number; amount: number | null; people: number; un: number | null; un_amount: number | null }>(`count(*) AS n, sum(t.amount_krw) AS amount, count(DISTINCT t.entity_code || '|' || t.emp_id) AS people,
     sum(${UNSETTLED}) AS un, sum(CASE WHEN ${UNSETTLED} THEN t.amount_krw END) AS un_amount`)[0];
 
-  // 이번 달은 지난달 같은 날짜까지, 지난 달은 그 앞 달 전체와 견준다
+  // 이번 달은 들어온 자료의 끝과 같은 날 같은 시각까지, 지난 달은 그 앞 달 전체와 견준다.
+  // 날짜만 맞추면 아직 끝나지 않은 오늘 하루 때문에 지난달이 늘 더 많아 보인다
   const prev = addMonths(month, -1);
-  const last = month === monthOf(today) && `${prev}${today.slice(7)}` < monthEnd(prev) ? `${prev}${today.slice(7)}` : monthEnd(prev);
-  const before = prev >= months[MONTHS - 1] ? year : usedCards(ctx, codes, monthStart(prev), addDays(last, 1));
-  const prevAmount = mart.get<{ s: number | null }>(`SELECT sum(t.amount_krw) AS s FROM card_transactions t WHERE ${before.sql}`, { ...before.params, from: monthStart(prev), until: addDays(last, 1) })?.s ?? null;
+  const newest = month === monthOf(today) ? mart.get<{ at: string | null }>('SELECT max(used_at) AS at FROM card_transactions WHERE used_at >= :from AND used_at < :until', at)?.at : null;
+  const same = `${prev}${newest?.slice(7) ?? ''}`;
+  const until = !newest || same.slice(0, 10) > monthEnd(prev) ? monthStart(month) : same.length > 10 ? `${same} ` : addDays(same, 1);
+  const before = prev >= months[MONTHS - 1] ? year : usedCards(ctx, codes, monthStart(prev), monthStart(month));
+  const prevAmount = month === monthOf(today) && !newest ? null : mart.get<{ s: number | null }>(`SELECT sum(t.amount_krw) AS s FROM card_transactions t WHERE ${before.sql}`, { ...before.params, from: monthStart(prev), until })?.s ?? null;
 
   const flags = flagsIn(ctx, year);
   const start = alertsFrom(ctx);

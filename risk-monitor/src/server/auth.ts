@@ -27,9 +27,12 @@ class Limiter {
   constructor(clock: () => number) { this.clock = clock; }
   private recent(key: string): number[] { return (this.hits.get(key) ?? []).filter((t) => t > this.clock() - WINDOW_MS); }
   blocked(key: string, max: number): boolean { return this.recent(key).length >= max; }
-  fail(key: string): void {
-    if (this.hits.size > 10_000) this.hits.clear();
-    this.hits.set(key, [...this.recent(key), this.clock()]);
+  /** 맞는지 확인하기 전에 먼저 한 번 센다. 그래야 한꺼번에 보낸 요청도 한도를 넘지 못한다. 맞았으면 돌려준 함수를 불러 물린다 */
+  take(...keys: string[]): () => void {
+    const at = this.clock();
+    if (this.hits.size > 10_000) for (const k of [...this.hits.keys()]) if (!this.recent(k).length) this.hits.delete(k);
+    for (const k of keys) this.hits.set(k, [...this.recent(k), at]);
+    return () => { for (const k of keys) { const xs = this.recent(k); const i = xs.indexOf(at); if (i >= 0) this.hits.set(k, xs.toSpliced(i, 1)); } };
   }
   reset(key: string): void { this.hits.delete(key); }
 }
@@ -79,15 +82,16 @@ export function serverAuth(ctx: AppContext, opts: { trustProxy: boolean; setupCo
         const from = ip(c);
         const keys: [string, number][] = [[`a:${from}|${login.toLowerCase()}`, 5], [`i:${from}`, 30], [`l:${login.toLowerCase()}`, 25]];
         if (keys.some(([k, max]) => limiter.blocked(k, max))) throw new ApiError(429, '로그인에 여러 번 실패했습니다. 10분 뒤에 다시 시도해 주세요.', 'too_many');
+        const undo = limiter.take(...keys.map(([k]) => k));
         const row = sys.get<{ id: string; name: string; pass_hash: string | null }>('SELECT id, name, pass_hash FROM users WHERE lower(login) = lower(:login) AND active = 1', { login });
         // 없는 아이디도 같은 시간이 걸리게 해 아이디가 있는지 알 수 없게 한다
         dummy ??= ctx.hashPassword(newToken());
         const ok = await ctx.verifyPassword(password, row?.pass_hash ?? await dummy);
         if (!row?.pass_hash || !ok) {
-          for (const [k] of keys) limiter.fail(k);
           writeAudit(ctx, null, from, '로그인 실패', login.slice(0, 100));
           throw new ApiError(401, '아이디나 비밀번호가 맞지 않습니다.', 'login');
         }
+        undo();
         limiter.reset(keys[0][0]);
         start(c, row.id);
         sys.run('UPDATE users SET last_login_at = :at WHERE id = :id', { at: ctx.now(), id: row.id });
@@ -122,7 +126,7 @@ export function serverAuth(ctx: AppContext, opts: { trustProxy: boolean; setupCo
         const want = opts.setupCode();
         if (!want || Number(sys.get<{ n: number }>('SELECT count(*) AS n FROM users')?.n)) throw new ApiError(409, '이미 설정을 마쳤습니다. 로그인해 주세요.', 'conflict');
         if (limiter.blocked(`s:${from}`, 5)) throw new ApiError(429, '여러 번 틀렸습니다. 10분 뒤에 다시 시도해 주세요.', 'too_many');
-        if (sha256(b.code.toUpperCase()) !== sha256(want)) { limiter.fail(`s:${from}`); throw badRequest('설정 코드가 맞지 않습니다. 서버를 켠 화면에 나온 코드를 확인해 주세요.'); }
+        if (sha256(b.code.toUpperCase()) !== sha256(want)) { limiter.take(`s:${from}`); throw badRequest('설정 코드가 맞지 않습니다. 서버를 켠 화면에 나온 코드를 확인해 주세요.'); }
         const bad = weakPassword(b.password, b.login);
         if (bad) throw badRequest(bad);
         const id = ctx.newId('user');
@@ -144,8 +148,10 @@ export function serverAuth(ctx: AppContext, opts: { trustProxy: boolean; setupCo
         const { current, next } = await readBody(c, PasswordBody);
         const key = `p:${user.id}`;
         if (limiter.blocked(key, 5)) throw new ApiError(429, '여러 번 틀렸습니다. 10분 뒤에 다시 시도해 주세요.', 'too_many');
+        const undo = limiter.take(key);
         const row = sys.get<{ pass_hash: string }>('SELECT pass_hash FROM users WHERE id = :id', { id: user.id });
-        if (!row || !await ctx.verifyPassword(current, row.pass_hash)) { limiter.fail(key); throw badRequest('지금 비밀번호가 맞지 않습니다.'); }
+        if (!row || !await ctx.verifyPassword(current, row.pass_hash)) throw badRequest('지금 비밀번호가 맞지 않습니다.');
+        undo();
         const bad = weakPassword(next, user.login);
         if (bad) throw badRequest(bad);
         sys.run('UPDATE users SET pass_hash = :h WHERE id = :id', { h: await ctx.hashPassword(next), id: user.id });

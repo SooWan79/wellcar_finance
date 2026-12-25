@@ -19,10 +19,15 @@ const open = (c: IndicatorCard): void => { last.raw = currentRoute().raw || 'kri
 
 const LEVELS: Level[] = [3, 2, 1, 0];
 const monthNo = (m: string | null): string => (m ? `${+m.slice(5)}월` : '');
+/** 켰지만 바탕 자료가 없거나 아직 점검하지 않아 값이 없는 지표. '정상'으로 세지 않는다 */
+const blank = (c: IndicatorCard): boolean => c.enabled > 0 && c.value == null;
 
 function Head({ all, picked }: { all: IndicatorCard[]; picked: string }) {
   const { scope, scopeLabel } = useSession();
-  const on = all.filter((c) => c.enabled > 0);
+  const { can } = useSession();
+  const on = all.filter((c) => c.enabled > 0 && !blank(c));
+  const none = all.filter(blank);
+  const waiting = none.filter((c) => c.ready > 0).length;
   const over = on.filter((c) => c.level > 0);
   const top = [...over].sort(worstFirst)[0];
   const high = on.filter((c) => c.level === 3).length;
@@ -31,14 +36,17 @@ function Head({ all, picked }: { all: IndicatorCard[]; picked: string }) {
   return (
     <section className="sheet kr-lead">
       <div>
-        <h1>{!over.length ? `${where}지표 ${int(on.length)}개가 모두 기준 안에 있습니다`
+        <h1>{!on.length ? `${where}아직 값이 나온 지표가 없습니다`
+          : !over.length ? `${where}지표 ${int(on.length)}개가 모두 기준 안에 있습니다`
           : high ? <>{where}기준을 벗어난 지표 {int(over.length)}개 가운데 <Circle>{int(high)}개</Circle>가 위험 단계입니다</>
           : <>{where}기준을 벗어난 지표가 <Circle>{int(over.length)}개</Circle>입니다</>}</h1>
         {top?.worst && <p>가장 심한 것은 {top.total > 1 && `${top.worst.short_name}의 `}<a href={href('kri', {}, top.id)}>{top.name}</a>입니다. {top.kind === 'exception' ? `이번 달에 ${kriText(top, top.worst.value)} 나왔습니다.` : `${monthNo(top.month)} 값이 ${kriText(top, top.worst.value)}입니다.`}</p>}
+        {none.length > 0 && <p>{waiting === none.length ? `지표 ${int(waiting)}개는 자료는 있지만 아직 점검하지 않았습니다. 다음 점검이 끝나면 값이 나옵니다.` : `지표 ${int(none.length - waiting)}개는 바탕 자료가 들어오지 않아 재지 못했습니다.`}{waiting < none.length && can('connector.sync') && <> <a href={href('connect')}>데이터 연결에서 자료 받기</a></>}</p>}
       </div>
       <div className="kr-levels">
         <div className="kr-bar" aria-hidden="true">{LEVELS.filter((l) => count(l)).map((l) => <i key={l} className={`kr-l${l}`} style={{ flexGrow: count(l) }} />)}</div>
-        <ul>{LEVELS.map((l) => <li key={l}><button type="button" aria-pressed={picked === String(l)} onClick={() => patchQuery({ level: picked === String(l) ? null : l })}><i className={`kr-l${l}`} />{LEVEL_LABEL[l]}<b>{int(count(l))}</b></button></li>)}</ul>
+        <ul>{LEVELS.map((l) => <li key={l}><button type="button" aria-pressed={picked === String(l)} onClick={() => patchQuery({ level: picked === String(l) ? null : l })}><i className={`kr-l${l}`} />{LEVEL_LABEL[l]}<b>{int(count(l))}</b></button></li>)}
+          {none.length > 0 && <li><button type="button" aria-pressed={picked === 'none'} onClick={() => patchQuery({ level: picked === 'none' ? null : 'none' })}><i className="kr-none" />자료 없음<b>{int(none.length)}</b></button></li>}</ul>
       </div>
     </section>
   );
@@ -48,11 +56,11 @@ function columns(one: boolean): Col<IndicatorCard>[] {
   const off = (c: IndicatorCard): boolean => c.enabled === 0;
   return [
     { key: 'name', label: '지표', phone: 'title', wrap: true, render: (c) => <span className="kr-name"><strong>{c.name}</strong>{c.custom && <Tag tone="blue">직접 만듦</Tag>}</span> },
-    { key: 'level', label: '단계', phone: 'side', width: 74, render: (c) => (off(c) ? <span className="muted">안 돎</span> : <LevelTag value={c.level} />) },
+    { key: 'level', label: '단계', phone: 'side', width: 74, render: (c) => (off(c) ? <span className="muted">안 돎</span> : blank(c) ? <span className="muted">자료 없음</span> : <LevelTag value={c.level} />) },
     ...(one ? [] : [{ key: 'worst', label: '가장 심한 법인', width: 176, render: (c: IndicatorCard) => (c.worst && c.level > 0 ? <span>{c.worst.short_name}{c.kind === 'exception' && c.worst.value !== c.value && <span className="muted"> {kriText(c, c.worst.value)}</span>}</span> : <span className="muted">없음</span>) }]),
     { key: 'value', label: '최근 값', align: 'right', width: 92, render: (c) => (off(c) ? '-' : <strong className={c.value ? undefined : 'kr-zero'}>{kriText(c, c.value)}</strong>) },
     { key: 'prev', label: '앞달 값', phone: 'hide', align: 'right', width: 84, render: (c) => <span className="muted">{off(c) ? '-' : kriText(c, c.prev)}</span> },
-    { key: 'spark', label: '최근 13개월', phone: 'hide', width: 128, render: (c) => (off(c) ? null : <Spark values={c.spark.map((s) => (kriText(c, s.value) === '자본잠식' ? null : s.value))} level={c.level} width={106} label={`${c.name} 13개월 추이`} />) },
+    { key: 'spark', label: '최근 13개월', phone: 'hide', width: 128, render: (c) => (off(c) || blank(c) ? null : <Spark values={c.spark.map((s) => (kriText(c, s.value) === '자본잠식' ? null : s.value))} level={c.level} width={106} label={`${c.name} 13개월 추이`} />) },
     { key: 'open', label: '열린 알림', align: 'right', width: 78, render: (c) => (c.open ? `${int(c.open)}건` : <span className="muted">없음</span>) },
     ...(one ? [] : [{ key: 'on', label: '켠 법인', phone: 'hide' as const, align: 'right' as const, width: 86, render: (c: IndicatorCard) => <span className="muted">{c.total}곳 중 {c.enabled}</span> }]),
   ];
@@ -72,7 +80,7 @@ function Rows({ all }: { all: IndicatorCard[] }) {
   const one = all[0]?.total === 1;
   const found = useMemo(() => all.filter((c) =>
     (!word || `${c.name} ${c.id}`.toLowerCase().includes(word)) && (!process || c.process === process) && (!kind || c.kind === kind) && (!get('custom') || c.custom)
-    && (!level || (c.enabled > 0 && (level === 'over' ? c.level > 0 : String(c.level) === level)))), [all, word, process, kind, level, q]);
+    && (!level || (level === 'none' ? blank(c) : c.enabled > 0 && !blank(c) && (level === 'over' ? c.level > 0 : String(c.level) === level)))), [all, word, process, kind, level, q]);
   const idle = found.filter((c) => c.enabled === 0).length;
   // 찾는 말이 있으면 돌지 않는 지표도 바로 보인다
   const shown = get('off') || word ? found : found.filter((c) => c.enabled > 0);

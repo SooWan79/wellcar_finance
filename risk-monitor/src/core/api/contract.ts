@@ -71,6 +71,8 @@ export interface Dashboard {
   flow: { status: AlertStatus; count: number }[];
   /** 기준을 벗어난 비율 지표. 법인마다 한 건씩 심한 것부터 8건만 오고, 벗어난 지표가 모두 몇 개인지는 breachCount에 있다 */
   breaches: MetricBreach[]; breachCount: number;
+  /** 값이 있는 비율 지표 수. 0이면 아직 잴 수 있는 것이 없다 */
+  metricCount: number;
   sources: SourceHealth[];
   /** 종결까지 걸린 평균 일수(최근 90일) */
   avgCloseDays: number | null;
@@ -140,7 +142,9 @@ export interface IndicatorCard {
   id: string; name: string; process: ProcessCode; kind: 'exception' | 'metric'; unit: string; format: ValueFormat; direction: 'high' | 'low'; custom: boolean;
   /** 범위 안에서 이 지표를 켠 법인 수 / 볼 수 있는 법인 수 */
   enabled: number; total: number;
-  /** 예외형은 이번 달 건수 합, 비율형은 가장 나쁜 법인의 최근 값 */
+  /** 켠 법인 가운데 바탕 자료가 들어와 있는 법인 수. 0이면 값이 없고 '정상'이라고 말하지 않는다 */
+  ready: number;
+  /** 예외형은 이번 달 건수 합, 비율형은 가장 나쁜 법인의 최근 값. month는 그 값의 달 */
   value: number | null; prev: number | null; month: string | null; level: Level;
   open: number; amount: number;
   spark: SparkPoint[];
@@ -152,7 +156,10 @@ export interface IndicatorEntityRow {
   inPool: boolean;
   overridden: boolean;
   params: Record<string, number | string[]>; thresholds: Thresholds; severity: Severity;
-  values: SparkPoint[]; level: Level; open: number;
+  /** level과 month는 값이 있는 마지막 달의 것. 비율형은 지난달 자료가 아직 없으면 그 앞 달을 본다 */
+  values: SparkPoint[]; level: Level; month: string | null; open: number;
+  /** 아직 받지 않은 바탕 자료의 이름 */
+  missing: string[];
   /** 직접 바꾸지 않았을 때 물려받는 값(그룹 공통이나 상위 법인) */
   inherited?: IndicatorSetting;
   /** 법인 상태. '운영'이 아니면 탐지하지 않는다 */

@@ -137,6 +137,13 @@ test('로그인: 설정 코드, 쿠키, 실패 제한, 비밀번호 변경 뒤 �
   const second = (await call('POST', '/api/login', { login: 'BOSS', password: 'long enough 1' }, '', '10.0.0.9'));
   assert.equal(second.status, 200);
   const c2 = second.cookie.split(';')[0];
+  // 답을 기다리지 않고 한꺼번에 보내도 한 창에 다섯 번까지만 확인해 준다
+  const many = async (n: number, one: (i: number) => Promise<{ status: number }>) => (await Promise.all(Array.from({ length: n }, (_, i) => one(i)))).map((r) => r.status);
+  const guesses = await many(30, (i) => call('POST', '/api/login', { login: 'boss', password: `guess ${i}` }, '', '10.0.0.77'));
+  assert.deepEqual([guesses.filter((x) => x === 401).length, guesses.filter((x) => x === 429).length], [5, 25]);
+  assert.deepEqual(await many(4, () => call('POST', '/api/login', { login: 'boss', password: 'long enough 1' }, '', '10.0.0.78')), [200, 200, 200, 200], '맞는 비밀번호로 여러 번 눌러도 막히지 않는다');
+  assert.equal((await many(12, (i) => call('PUT', '/api/me/password', { current: `guess ${i}`, next: 'brand new pass' }, c2))).filter((x) => x === 400).length, 5);
+  now += 11 * 60_000;
   assert.equal((await call('PUT', '/api/me/password', { current: 'nope', next: 'brand new pass' }, c2)).status, 400);
   assert.equal((await call('PUT', '/api/me/password', { current: 'long enough 1', next: 'brand new pass' }, c2)).status, 200);
   assert.equal((await call('GET', '/api/session', undefined, first)).json.user, null, '다른 기기는 끊긴다');

@@ -86,8 +86,10 @@ describe('데모 자료의 법인카드', () => {
     });
   }
 
-  test('이번 달은 지난달 같은 날짜까지, 지난 달은 그 앞 달 전체와 견준다', async () => {
-    near((await get<CardSummary>('admin', 'summary')).prevAmount, sum(used.filter((r) => r.used_at >= '2026-11-01' && r.used_at < '2026-11-25')));
+  test('이번 달은 지난달 같은 날 같은 시각까지, 지난 달은 그 앞 달 전체와 견준다', async () => {
+    const newest = a.mart.get<{ at: string }>("SELECT max(used_at) AS at FROM card_transactions WHERE used_at < '2026-12-25'")!.at;
+    assert.match(newest, /^2026-12-24 /);
+    near((await get<CardSummary>('admin', 'summary')).prevAmount, sum(used.filter((r) => r.used_at >= '2026-11-01' && r.used_at <= newest.replace('2026-12', '2026-11'))));
     near((await get<CardSummary>('admin', 'summary?month=2026-10')).prevAmount, sum(used.filter((r) => r.used_at.startsWith('2026-09'))));
     near((await get<CardSummary>('admin', 'summary?month=2025-12')).prevAmount, sum(used.filter((r) => r.used_at.startsWith('2025-11'))));
   });

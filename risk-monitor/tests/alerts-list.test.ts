@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { after, before, describe, test } from 'node:test';
 import type { AlertList } from '../src/core/api/contract.ts';
 import { testApp } from './helpers/app.ts';
+import { dealAmount } from './helpers/deals.ts';
 import { demoApp } from './helpers/demo.ts';
 import { TODAY } from './helpers/fixture.ts';
 import type { DemoApp } from './helpers/demo.ts';
@@ -55,10 +56,7 @@ describe('데모 자료의 알림 목록', () => {
       assert.equal(r.late, n(`${w} AND ${late}`));
       assert.deepEqual(Object.fromEntries(r.facets.assignee.map((p) => [String(p.id), p.count])), Object.fromEntries(a.mart.all<{ k: string | null; n: number }>(`SELECT assignee_id AS k, count(*) AS n FROM risk_alerts WHERE ${Object.values(rest).join(' AND ') || '1'} GROUP BY 1`).map((x) => [String(x.k), x.n])));
       assert.deepEqual(r.facets.assignee.reduce((s, p) => s + p.late, 0), n(`${Object.values(rest).join(' AND ') || '1'} AND ${late}`));
-      // 같은 거래를 여러 지표가 잡았으면 한 번만, 비율형 지표의 금액은 넣지 않는다
-      const seen = new Map<string, number>();
-      for (const x of a.mart.all<{ k: string; v: number }>(`SELECT entity_code || '/' || ref_type || '/' || ref_id AS k, abs(coalesce(amount_krw, 0)) AS v FROM risk_alerts WHERE ${w} AND ref_type <> 'kri'`)) seen.set(x.k, Math.max(x.v, seen.get(x.k) ?? 0));
-      assert.ok(Math.abs(r.amount - [...seen.values()].reduce((x, y) => x + y, 0)) < 1);
+      assert.ok(Math.abs(r.amount - dealAmount(a.mart, w)) < 1);
     });
   }
 

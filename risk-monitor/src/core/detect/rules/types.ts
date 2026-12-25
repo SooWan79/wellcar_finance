@@ -44,12 +44,14 @@ export interface ExceptionRule {
  * 법인·월 단위 비율이나 일수를 재는 규칙.
  * - 결과에 entity_code, month, value 열이 있다. 자료가 없는 달은 행을 내지 않는다.
  * - 임시 표 run_months(month, month_start, month_end, from3)에 최근 완결된 13개월이 있다. from3은 두 달 앞 1일(3개월 이동 구간의 시작).
- * - hit(row, p, level)이 알림 문장을 만든다. 마지막으로 끝난 달이 주의 이상일 때만 부른다.
+ * - hit(row, p, level)이 알림 문장을 만든다. 값이 있는 마지막 달이 주의 이상일 때만 부른다. 지난달 값이 아직 없으면 그 앞 달까지 본다.
  */
 export interface MetricRule {
   id: string;
   kind: 'metric';
   sql: string;
+  /** 아직 끝나지 않아 '정상'이라고 말할 수 없는 행. 주의 기준을 넘기 전까지는 자료가 없는 달로 둔다 */
+  pending?(row: RuleRow): boolean;
   hit(row: RuleRow, p: ParamValues, level: Level): RuleHit;
 }
 

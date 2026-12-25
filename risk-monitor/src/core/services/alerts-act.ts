@@ -10,15 +10,13 @@ import { TABLE, hasEntity } from '../dict/tables.ts';
 import { dateKo, josa } from '../format.ts';
 import { addDays } from '../time.ts';
 import { checkDate, findAlert, readEvidence } from './alerts.ts';
-import { NEXT, STATUS_TEXT } from './flow.ts';
+import { ANSWER_DAYS, NEXT, STATUS_TEXT } from './flow.ts';
 import type { StatusMeta } from './flow.ts';
 import { addEvent, createAlert } from './new-alert.ts';
 import { notifyUsers, usersFor } from './notify.ts';
 import type { NewNotice } from './notify.ts';
 import { findUser } from './users.ts';
 
-/** 소명을 요청하면서 기한을 정하지 않았을 때 주는 날수 */
-const ANSWER_DAYS = 7;
 /** 한 번에 처리할 수 있는 건수 */
 export const BULK_MAX = 200;
 

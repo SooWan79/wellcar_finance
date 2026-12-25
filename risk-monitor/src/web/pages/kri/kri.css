@@ -3,8 +3,9 @@
 .kr-lead h1 { font-size: 25px; max-width: 26em; } .kr-lead p { margin-top: 7px; font-size: 15px; color: var(--ink2); }
 .kr-levels { display: grid; gap: 8px; }
 .kr-bar { display: flex; gap: 2px; height: 12px; } .kr-bar i { min-width: 4px; } .kr-bar i:first-child { border-radius: 4px 0 0 4px; } .kr-bar i:last-child { border-radius: 0 4px 4px 0; } .kr-bar i:only-child { border-radius: 4px; }
-.kr-l0 { background: var(--line2); } .kr-l1 { background: var(--l1); } .kr-l2 { background: var(--l2); } .kr-l3 { background: var(--l3); }
-.kr-levels ul { display: flex; justify-content: space-between; gap: 4px; margin: 0 -8px; }
+.kr-l0 { background: var(--line2); } .kr-l1 { background: var(--l1); } .kr-l2 { background: var(--l2); } .kr-l3 { background: var(--l3); } .kr-none { border: 1.5px dashed var(--ink3); }
+.kr-older { display: block; color: var(--ink3); font-weight: 400; }
+.kr-levels ul { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px; margin: 0 -8px; }
 .kr-levels button { display: flex; align-items: center; gap: 6px; min-height: 32px; padding: 3px 8px; border: 0; border-radius: 7px; background: none; color: var(--ink2); white-space: nowrap; } .kr-levels button:hover { background: var(--hover); } .kr-levels button[aria-pressed='true'] { background: var(--blue-wash); color: var(--blue); font-weight: 600; }
 .kr-levels button i { width: 9px; height: 9px; border-radius: 3px; } .kr-levels button b { color: var(--ink); font-variant-numeric: tabular-nums; } .kr-levels button[aria-pressed='true'] b { color: inherit; }
 

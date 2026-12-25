@@ -3,12 +3,13 @@ import type { Db, Row, SqlValue } from '../db/types.ts';
 import type { DetectOptions } from '../context.ts';
 import type { RunSummary } from '../api/contract.ts';
 import type { AlertSource, Entity, Evidence, Level, ProcessCode, Severity, ValueFormat } from '../types.ts';
-import { DETECTORS, INDICATOR } from './catalog.ts';
+import { DETECTOR, DETECTORS, INDICATOR } from './catalog.ts';
+import { readyIn, sqlTables } from './ready.ts';
 import { DetectConfig, levelOf } from './config.ts';
 import { ALL_RULES } from './rules/index.ts';
 import { DETECTOR_IMPLS } from './ai/index.ts';
 import type { AiFinding } from './ai/types.ts';
-import type { ParamValues, Rule, RuleHit, RuleRow } from './rules/types.ts';
+import type { MetricRule, ParamValues, Rule, RuleHit, RuleRow } from './rules/types.ts';
 import { entityTree } from '../scope.ts';
 import { addDays, addMonths, monthEnd, monthOf, monthStart, monthsBetween } from '../time.ts';
 import { getSetting } from '../sys/schema.ts';
@@ -59,12 +60,29 @@ export const displaySql = (sql: string): string => sql.replace(/\{scope:(\w+)\}/
 
 const sqlParams = (p: ParamValues): Record<string, SqlValue> => Object.fromEntries(Object.entries(p).map(([k, v]) => [k, Array.isArray(v) ? JSON.stringify(v) : v]));
 
+/** 어제까지 끝난 마지막 달. 자료는 전날까지 들어온다 */
+export const endedMonth = (today: string): string => (monthEnd(monthOf(today)) >= today ? addMonths(monthOf(today), -1) : monthOf(today));
+
+/**
+ * 비율형 지표가 낸 행에 값과 단계를 붙인다. latest는 알림을 낼 행으로, 법인마다 값이 있는 마지막 달이다.
+ * 지난달 자료가 아직 없을 때 앞 달의 문제가 풀린 것처럼 알림이 닫히지 않게 한 달 앞까지 본다.
+ */
+export function metricValues<T extends { row: RuleRow }>(rule: MetricRule, rows: T[], levelAt: (entity: string, value: number) => Level, ended: string): (T & { value: number; level: Level; latest: boolean })[] {
+  const out = rows.flatMap((r) => {
+    const value = Number(r.row.value);
+    if (r.row.value == null || !Number.isFinite(value)) return [];
+    const level = levelAt(r.row.entity_code, value);
+    return level === 0 && rule.pending?.(r.row) ? [] : [{ ...r, value, level }];
+  });
+  const last = new Map<string, string>();
+  for (const { row } of out) if (row.month >= addMonths(ended, -1) && row.month > (last.get(row.entity_code) ?? '')) last.set(row.entity_code, row.month);
+  return out.map((r) => ({ ...r, latest: r.row.month === last.get(r.row.entity_code) }));
+}
+
 /** 규칙이 쓰는 임시 표를 준비한다 */
 export function prepareTemp(db: Db, today: string): void {
   db.exec('CREATE TEMP TABLE IF NOT EXISTS run_scope (entity_code TEXT PRIMARY KEY); CREATE TEMP TABLE IF NOT EXISTS run_months (month TEXT PRIMARY KEY, month_start TEXT, month_end TEXT, from3 TEXT); DELETE FROM run_months;');
-  // 어제까지 끝난 달만 쓴다(자료는 전날까지 들어온다)
-  let last = monthOf(today);
-  if (monthEnd(last) >= today) last = addMonths(last, -1);
+  const last = endedMonth(today);
   for (const m of monthsBetween(addMonths(last, 1 - MONTHS), last)) {
     db.run('INSERT INTO run_months VALUES (:m, :s, :e, :f)', { m, s: monthStart(m), e: monthEnd(m), f: monthStart(addMonths(m, -2)) });
   }
@@ -153,6 +171,18 @@ export async function runDetection(env: EngineEnv, opts: DetectOptions): Promise
 
   prepareTemp(mart, today);
 
+  // 바탕 자료가 들어오지 않은 법인의 0건은 '정상'이 아니다. 찾은 것이 없으면 값을 남기지 않아 화면이 '자료 없음'으로 보이게 한다
+  const needs = new Map([...rules.map((r) => [r.id, INDICATOR[r.id].tables] as const), ...ais.map((d) => [d.id, DETECTOR[d.id]?.tables ?? []] as const), ...customs.map((c) => [c.id, sqlTables(c.sql)] as const)]);
+  const ready = readyIn({ mart, sys }, [...needs.values()].flat(), codes);
+  const keepMonths = (id: string, entity: string, monthly: Map<string, { n: number; amount: number }>): void => {
+    if (needs.get(id)!.some((t) => !ready(t, entity)) && !histMonths.some((m) => monthly.has(`${entity}|${m}`))) return;
+    const { thresholds } = cfg.get(id, entity);
+    for (const month of histMonths) {
+      const m = monthly.get(`${entity}|${month}`) ?? { n: 0, amount: 0 };
+      kri.push([entity, id, month, m.n, m.amount, levelOf(m.n, thresholds, 'high')]);
+    }
+  };
+
   // ── Rule 지표 ──
   const runOne = (id: string, name: string, process: ProcessCode, rule: Rule | null, customSql: string | null) => {
     const on = codes.filter((c) => cfg.active(id, c));
@@ -169,14 +199,9 @@ export async function runDetection(env: EngineEnv, opts: DetectOptions): Promise
     for (const c of on) evaluated.add(`${id}|${c}`);
     const meta = INDICATOR[id];
     if (rule?.kind === 'metric') {
-      const last = mart.get<{ m: string }>('SELECT max(month) AS m FROM run_months')?.m;
-      for (const { row, params } of rows) {
-        const value = Number(row.value);
-        if (row.value == null || !Number.isFinite(value)) continue;
-        const c = cfg.get(id, row.entity_code);
-        const level = levelOf(value, c.thresholds, meta.direction);
+      for (const { row, params, value, level, latest } of metricValues(rule, rows, (e, v) => levelOf(v, cfg.get(id, e).thresholds, meta.direction), endedMonth(today))) {
         kri.push([row.entity_code, id, row.month, value, row.amount_krw ?? null, level]);
-        if (level === 0 || row.month !== last) continue;
+        if (level === 0 || !latest) continue;
         const e = byCode.get(row.entity_code) as Entity;
         const hit = rule.hit(row, params, level);
         const severity = Math.min(4, level + 1) as Severity;
@@ -205,10 +230,7 @@ export async function runDetection(env: EngineEnv, opts: DetectOptions): Promise
       const severity = bump(hit.severity ?? c.severity, e, amount);
       caught.push({ entity: e.entity_code, indicator: id, name, process, source: 'RULE', ref_type: String(row.ref_type), ref_id: String(row.ref_id), event_date: date, severity, score: 100, hit, evidence: { facts: hit.facts } });
     }
-    for (const c of on) for (const month of histMonths) {
-      const m = monthly.get(`${c}|${month}`) ?? { n: 0, amount: 0 };
-      kri.push([c, id, month, m.n, m.amount, levelOf(m.n, cfg.get(id, c).thresholds, 'high')]);
-    }
+    for (const c of on) keepMonths(id, c, monthly);
   };
   for (const r of rules) {
     const meta = INDICATOR[r.id];
@@ -255,10 +277,7 @@ export async function runDetection(env: EngineEnv, opts: DetectOptions): Promise
       }
       for (const e of on) {
         evaluated.add(`${d.id}|${e.entity_code}`);
-        for (const month of histMonths) {
-          const m = monthly.get(`${e.entity_code}|${month}`) ?? { n: 0, amount: 0 };
-          kri.push([e.entity_code, d.id, month, m.n, m.amount, levelOf(m.n, cfg.get(d.id, e.entity_code).thresholds, 'high')]);
-        }
+        keepMonths(d.id, e.entity_code, monthly);
       }
     } catch (e) { errors.push({ id: d.id, message: e instanceof Error ? e.message : String(e) }); }
   }
@@ -301,7 +320,7 @@ interface SaveOpts { today: string; now: string; alertFrom: string; codes: strin
 
 function saveAlerts(env: EngineEnv, cfg: DetectConfig, caught: Caught[], o: SaveOpts): { created: number; reopened: number; resolved: number; fresh: Caught[] } {
   const { mart, sys } = env;
-  const existing = new Map(mart.all<Row>('SELECT alert_id, dedupe_key, status, verdict, severity FROM risk_alerts').map((r) => [String(r.dedupe_key), r]));
+  const existing = new Map(mart.all<Row>('SELECT alert_id, dedupe_key, status, verdict, severity, detected_at FROM risk_alerts').map((r) => [String(r.dedupe_key), r]));
   // 리스크 담당자를 알림 담당자로 미리 넣는다
   const owner = new Map<string, string>();
   for (const r of sys.all<{ entity_code: string; owner_id: string; risk_id: string }>("SELECT entity_code, risk_id, owner_id FROM pool_items WHERE status = '적용' AND owner_id IS NOT NULL")) owner.set(`${r.entity_code}|${r.risk_id}`, r.owner_id);
@@ -327,7 +346,10 @@ function saveAlerts(env: EngineEnv, cfg: DetectConfig, caught: Caught[], o: Save
     if (old) {
       if (old.status === '종결' && old.verdict !== '조건해소') continue; // 사람이 끝낸 건은 다시 열지 않는다
       const reopen = old.status === '종결';
-      mart.run(`UPDATE risk_alerts SET severity = :severity, score = :score, title = :title, summary = :summary, amount_krw = :amount, party = :party, evidence = :evidence, event_date = :event_date${reopen ? ", status = '신규', verdict = NULL, closed_at = NULL, detected_at = :now, updated_at = :now" : ''} WHERE dedupe_key = :key`, { ...base, key });
+      // 다시 연 알림은 기한도 오늘부터 새로 센다. 아직 아무도 손대지 않은 알림의 심각도가 바뀌면 기한도 그 심각도에 맞춘다. 사람이 처리하고 있는 건의 기한은 바꾸지 않는다
+      const from = reopen ? o.now : old.status === '신규' && Number(old.severity) !== c.severity ? String(old.detected_at) : null;
+      const due = from && addDays(from.slice(0, 10), DUE_DAYS[c.severity]);
+      mart.run(`UPDATE risk_alerts SET severity = :severity, score = :score, title = :title, summary = :summary, amount_krw = :amount, party = :party, evidence = :evidence, event_date = :event_date${due ? ', due_date = :due' : ''}${reopen ? ", status = '신규', verdict = NULL, closed_at = NULL, detected_at = :now, updated_at = :now" : ''} WHERE dedupe_key = :key`, { ...base, key, due });
       if (reopen) { reopened += 1; fresh.push(c); event(String(old.alert_id), c.entity, o.now, '탐지', '같은 건이 다시 조건에 걸려 알림을 다시 열었습니다.'); }
       continue;
     }

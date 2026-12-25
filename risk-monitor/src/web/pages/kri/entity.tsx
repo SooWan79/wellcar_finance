@@ -7,12 +7,17 @@ import type { IndicatorMeta } from '../../../core/types.ts';
 import { href } from '../../lib/router.ts';
 import { useSession } from '../../lib/session.tsx';
 import { useMedia } from '../../lib/store.ts';
-import { Btn, Columns, Empty, Fold, Kv, LevelTag, Lines, LinkBtn, Sheet, Spark, Table, Tag } from '../../ui/index.ts';
+import { Btn, Columns, Empty, Fold, Kv, LevelTag, Lines, LinkBtn, Notice, Sheet, Spark, Table, Tag } from '../../ui/index.ts';
 import type { Col } from '../../ui/index.ts';
 import { LIMITS, STATE_WHY, isWiped, kriText, limitText, paramText, stateOf } from './text.ts';
 
-const now = (r: IndicatorEntityRow): number | null => r.values[r.values.length - 1]?.value ?? null;
-const prev = (r: IndicatorEntityRow): number | null => r.values[r.values.length - 2]?.value ?? null;
+const lastAt = (r: IndicatorEntityRow): number => r.values.findIndex((v) => v.month === r.month);
+const now = (r: IndicatorEntityRow): number | null => r.values[lastAt(r)]?.value ?? null;
+const prev = (r: IndicatorEntityRow): number | null => r.values[(r.month ? lastAt(r) : r.values.length - 1) - 1]?.value ?? null;
+/** 지난달 자료가 아직 없어 그 앞 달 값을 보이는지 */
+const older = (r: IndicatorEntityRow): boolean => r.month != null && r.month !== r.values[r.values.length - 1].month;
+const monthNo = (m: string): string => `${+m.slice(5)}월`;
+const quoted = (names: string[]): string => names.map((n) => `'${n}'`).join(', ');
 /** 도는 법인을 앞에, 그 안에서는 나쁜 순서로 */
 export function orderRows(rows: IndicatorEntityRow[], m: IndicatorMeta): IndicatorEntityRow[] {
   const sign = m.direction === 'high' ? 1 : -1;
@@ -39,7 +44,7 @@ export function Entities({ d, title, rows, picked, onPick, onEdit }: { d: Indica
   const cols: Col<IndicatorEntityRow>[] = [
     { key: 'name', label: '법인', phone: 'title', render: (r) => <span className="kr-ent"><strong>{r.short_name}</strong>{r.overridden && <Tag title="그룹 공통과 다른 기준을 씁니다">기준 따로</Tag>}</span> },
     { key: 'level', label: '단계', phone: 'side', render: (r) => (now(r) == null ? <span className="muted">자료 없음</span> : <LevelTag value={r.level} />) },
-    { key: 'value', label: meta.kind === 'metric' ? '지난달' : '이번 달', align: 'right', render: (r) => <strong className={now(r) || meta.kind === 'metric' ? undefined : 'kr-zero'}>{kriText(meta, now(r))}</strong> },
+    { key: 'value', label: meta.kind === 'metric' ? '지난달' : '이번 달', align: 'right', render: (r) => <><strong className={now(r) || meta.kind === 'metric' ? undefined : 'kr-zero'}>{kriText(meta, now(r))}</strong>{older(r) && <small className="kr-older">{monthNo(r.month!)} 값</small>}</> },
     { key: 'prev', label: meta.kind === 'metric' ? '그 앞달' : '지난달', align: 'right', render: (r) => <span className="muted">{kriText(meta, prev(r))}</span> },
     { key: 'spark', label: '최근 13개월', phone: 'hide', render: (r) => <Spark values={r.values.map((v) => (isWiped(meta.id, v.value) ? null : v.value))} level={r.level} limit={meta.kind === 'metric' ? r.thresholds.warn : null} width={96} label={`${r.short_name} 13개월 추이`} /> },
     { key: 'open', label: '열린 알림', align: 'right', render: (r) => (r.open ? <a href={href('alerts', { status: 'open', indicator: meta.id, entity: r.entity_code })}>{int(r.open)}건</a> : <span className="muted">없음</span>) },
@@ -59,7 +64,7 @@ export function Entities({ d, title, rows, picked, onPick, onEdit }: { d: Indica
 function chartTitle(d: IndicatorDetail, r: IndicatorEntityRow): string {
   const [v, m] = [now(r), d.meta];
   const who = r.short_name;
-  if (v == null) return `${who}에는 아직 계산한 값이 없습니다`;
+  if (v == null) return r.missing.length ? `${who}에는 이 지표를 잴 자료가 없습니다` : `${who}에는 아직 계산한 값이 없습니다`;
   if (isWiped(m.id, v)) return `${josa(who, '은', '는')} 자본잠식 상태입니다`;
   if (m.kind === 'exception') return v ? `${who}에서 이번 달 ${kriText(m, v)}이 나왔습니다` : `${who}에서는 이번 달에 나온 건이 없습니다`;
   return r.level ? `${josa(who, '은', '는')} ${josa(kriText(m, v), '으로', '로')} ${LEVEL_LABEL[r.level]} 단계입니다` : `${josa(who, '은', '는')} ${josa(kriText(m, v), '으로', '로')} 기준 안에 있습니다`;
@@ -86,7 +91,9 @@ export function One({ d, row: r, onEdit }: { d: IndicatorDetail; row: IndicatorE
   const has = r.values.some((v) => v.value != null);
   return (
     <Sheet className="kr-one" title={chartTitle(d, r)} sub={meta.kind === 'exception' ? `한 달 건수입니다. 이번 달은 ${+session.today.slice(8)}일까지 셌습니다.` : `한 달 값입니다. ${meta.format === 'num' ? `단위는 ${meta.unit}입니다. ` : ''}점선이 단계 기준입니다.`}>
-      {has ? (meta.kind === 'exception' ? <Columns {...chart} partial /> : <Lines {...chart} />) : <p className="none">다음 점검이 끝나면 값이 채워집니다.</p>}
+      {has ? (meta.kind === 'exception' ? <Columns {...chart} partial /> : <Lines {...chart} />) : r.missing.length ? null : <p className="none">다음 점검이 끝나면 값이 채워집니다.</p>}
+      {older(r) && <p className="hint">{monthNo(r.values[r.values.length - 1].month)} 자료가 아직 없어 {monthNo(r.month!)} 값을 지금 값으로 봅니다.</p>}
+      {r.missing.length > 0 && <Notice tone="warn" action={can('connector.sync') ? <LinkBtn size="sm" href={href('connect', { entity: r.entity_code })}>데이터 연결로 가기</LinkBtn> : undefined}>{josa(`${quoted(r.missing)} 자료`, '이', '가')} 아직 들어오지 않았습니다. {has ? '이 자료가 있어야 찾을 수 있는 건은 빠져 있습니다.' : '자료를 받고 점검하면 값이 나옵니다.'}</Notice>}
       {wiped && <p className="hint">자본잠식인 달은 비율을 낼 수 없어 선에서 뺐습니다.</p>}
       <div className="kr-now">
         <div className="kr-now-head"><h3>지금 쓰는 기준</h3>{r.overridden ? <Tag tone="blue">이 법인만 따로 둠</Tag> : <span className="muted small">물려받은 기준</span>}<span className="push">{own}</span></div>

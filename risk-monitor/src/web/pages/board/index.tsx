@@ -63,7 +63,7 @@ const MOST = 8;
 function Breaches({ d }: { d: Dashboard }) {
   const list = d.breaches;
   return (
-    <Sheet title={list.length ? `비율 지표 ${int(d.breachCount)}개가 기준을 벗어났습니다` : '비율 지표는 모두 기준 안에 있습니다'} sub={list.length ? `한 달치 값을 법인마다 정한 기준과 견줍니다. 점선이 기준입니다.${list.length === MOST ? ` 크게 벗어난 ${MOST}건만 보였습니다.` : ''}` : undefined} actions={<a href={href('kri', { kind: 'metric' })}>비율 지표 모두 보기</a>}>
+    <Sheet title={list.length ? `비율 지표 ${int(d.breachCount)}개가 기준을 벗어났습니다` : d.metricCount ? `비율 지표 ${int(d.metricCount)}개가 모두 기준 안에 있습니다` : '아직 값이 나온 비율 지표가 없습니다'} sub={list.length ? `한 달치 값을 법인마다 정한 기준과 견줍니다. 점선이 기준입니다.${list.length === MOST ? ` 크게 벗어난 ${MOST}건만 보였습니다.` : ''}` : undefined} actions={<a href={href('kri', { kind: 'metric' })}>비율 지표 모두 보기</a>}>
       {list.length > 0 && (
         <Table label="기준을 벗어난 비율 지표" rows={list} rowKey={(r) => `${r.indicator_id}${r.entity_code}`} onRow={(r) => go('kri', {}, r.indicator_id)} cols={[
           { key: 'name', label: '지표', phone: 'title', wrap: true, render: (r) => <span className="bd-two"><strong>{r.name}</strong><small>{r.short_name}</small></span> },

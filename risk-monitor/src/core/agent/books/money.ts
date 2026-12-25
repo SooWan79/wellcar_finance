@@ -37,7 +37,7 @@ WHERE c.field = '계좌번호'${p ? ` AND ${q.within('c.changed_at', p)}` : ` AN
     const vendors = new Set(list.rows.map((x) => `${x.entity_code}|${x.vendor_id}`)).size;
 
     const paid: Look<Paid> = list.rows.length ? await q.look<Paid>({
-      title: `계좌를 바꾼 거래처 ${vendors}곳에서 그 뒤 60일 안에 새 계좌로 나간 지급을 찾습니다`, why: '거래처를 사칭한 요청은 계좌를 바꾸게 한 뒤 며칠 안에 큰돈을 보내게 하는 일이 많습니다.', as: '계좌를 바꾼 뒤 새 계좌로 나간 지급', exact: true,
+      title: `계좌를 바꾼 거래처 ${vendors}곳에서 그 뒤 60일 안에 새 계좌로 나간 지급을 찾습니다`, why: '거래처를 사칭한 요청은 계좌를 바꾸게 한 뒤 며칠 안에 큰돈을 보내게 하는 일이 많습니다.', as: '계좌를 바꾼 뒤 60일 안에 새 계좌로 나간 지급', exact: true,
       keys: ['entity_code', 'vendor_id', 'invoice_id', 'changed_by'], hints: { payment_id: { label: '지급번호' }, 지난날수: { label: '변경 뒤 지난 날', format: 'days' }, 같은사람: { label: '변경자와 작성자가 같은가' }, 급한고액: { label: `${RISK_DAYS}일 안에 나간 ${won(RISK_KRW)} 이상인가` } },
       sql: `SELECT p.entity_code, p.vendor_id, p.invoice_id, c.changed_by, p.payment_id, e.short_name AS 법인, v.vendor_name AS 거래처, c.changed_at AS 변경일시, p.paid_at AS 지급일시, days_between(c.changed_at, p.paid_at) AS 지난날수, p.amount_krw AS 지급금액, ${emp('c.changed_by')} AS 변경자, ${emp('p.created_by')} AS 지급작성자, ${YES('c.changed_by = p.created_by')} AS 같은사람, ${YES(`days_between(c.changed_at, p.paid_at) <= ${RISK_DAYS} AND p.amount_krw >= ${RISK_KRW}`)} AS 급한고액
 FROM vendor_changes c JOIN payments p ON p.entity_code = c.entity_code AND p.vendor_id = c.vendor_id AND p.paid_at > c.changed_at AND p.paid_at < date(c.changed_at, '+61 days') AND digits(p.payee_account) = digits(c.new_value)
@@ -51,6 +51,7 @@ WHERE c.field = '계좌번호'${widened ? '' : ` AND ${q.within('c.changed_at')}
     }) : { id: '', ids: [], rows: [], ok: true, truncated: false };
     const near = paid.rows.filter((x) => x.지난날수 <= RISK_DAYS && x.지급금액 >= RISK_KRW).sort((a, b) => Number(b.같은사람 === '예') - Number(a.같은사람 === '예') || b.지급금액 - a.지급금액);
     const top = near[0];
+    const paidText = paid.rows.length ? `바꾼 뒤 60일 안에 새 계좌로 나간 지급은 ${paid.rows.length}건입니다` : '아직 새 계좌로 나간 지급은 없습니다';
 
     interface Step extends Row { 일시: string; 일: string; 번호: string; 담당자: string | null; 금액: number | null }
     let path: Look<Step> | null = null;
@@ -119,7 +120,7 @@ FROM entities e WHERE e.status = '운영' ORDER BY 두권한계정 DESC, 혼자�
       const rest = near.slice(1);
       if (rest.length) findings.push(finding(`바꾼 지 ${RISK_DAYS}일 안에 나간 고액 지급이 ${rest.length}건 더 있습니다`, `${names(rest.map((x) => x.거래처))}에 모두 ${josa(won(sum(rest, (x) => x.지급금액)), '이', '가')} 나갔습니다. ${rest.some((x) => x.같은사람 === '예') ? '계좌를 바꾼 사람이 지급도 작성한 건이 섞여 있습니다.' : '계좌를 바꾼 사람과 지급을 작성한 사람은 모두 다릅니다.'} 거래처 확인서가 있는지 함께 보면 됩니다.`, 2, sum(rest, (x) => x.지급금액), paid.ids, q.alertIds({ refs: rest.map((x) => ({ table: 'payments', entity: x.entity_code, id: String(x.payment_id) })) })));
     } else if (list.rows.length) {
-      findings.push(finding('바뀐 계좌로 급하게 나간 큰돈은 없습니다', `거래처 ${vendors}곳이 계좌를 바꿨고 새 계좌로 나간 지급은 ${paid.rows.length}건입니다. 바꾼 지 ${RISK_DAYS}일 안에 ${won(RISK_KRW)} 이상 나간 건은 없었습니다.`, 1, null, [...list.ids, ...paid.ids]));
+      findings.push(finding('바뀐 계좌로 급하게 나간 큰돈은 없습니다', `거래처 ${vendors}곳이 계좌를 바꿨고, ${paidText}. 바꾼 지 ${RISK_DAYS}일 안에 ${won(RISK_KRW)} 이상 나간 건은 없었습니다.`, 1, null, [...list.ids, ...paid.ids]));
     }
     if (bare.length) {
       const b = maxBy(bare, (x) => x.지급금액)!;
@@ -136,7 +137,7 @@ FROM entities e WHERE e.status = '운영' ORDER BY 두권한계정 DESC, 혼자�
       title: '바뀐 계좌로 나간 지급 추적',
       headline: top ? `${top.법인}에서 계좌를 바꾼 지 ${top.지난날수}일 만에 ${top.거래처}로 ${josa(won(top.지급금액), '이', '가')} 나갔고, 거래처에 직접 확인해야 합니다.` : bare.length ? `계좌를 바꾼 거래처에서는 눈에 띄는 지급이 없지만, 변경 기록 없이 다른 계좌로 나간 지급이 ${bare.length}건 있습니다.` : '바뀐 계좌로 급하게 나간 지급은 찾지 못했습니다.',
       summary: [
-        list.rows.length ? `${widened ? '자료가 있는 전체 기간에' : `${q.period.label} 동안`} 계좌를 바꾼 거래처는 ${vendors}곳이고, 새 계좌로 나간 지급은 ${paid.rows.length}건입니다.` : '계좌를 바꾼 거래처가 없습니다.',
+        list.rows.length ? `${widened ? '자료가 있는 전체 기간에' : `${q.period.label} 동안`} 계좌를 바꾼 거래처는 ${vendors}곳이고, ${paidText}.` : '계좌를 바꾼 거래처가 없습니다.',
         ...(top ? [`이 가운데 변경한 지 ${RISK_DAYS}일 안에 나간 고액 지급은 ${near.length}건, ${won(sum(near, (x) => x.지급금액))}입니다.`, `${top.거래처} 건은 ${top.같은사람 === '예' ? '계좌를 바꾼 사람이 지급까지 작성해' : '변경과 지급 사이가 짧아'} 가장 먼저 확인할 필요가 있습니다.`] : ['변경 직후에 큰돈이 나간 건은 없었습니다.']),
         bare.length ? `변경 기록 없이 등록된 계좌와 다른 곳으로 나간 지급도 ${bare.length}건 있습니다.` : '변경 기록 없이 다른 계좌로 나간 지급은 없었습니다.',
         weak.length ? `${names(weak.map((x) => x.법인))}에는 계좌 변경을 혼자 끝낼 수 있는 빈틈이 있습니다.` : '계좌 변경은 모두 다른 사람이 승인했습니다.',

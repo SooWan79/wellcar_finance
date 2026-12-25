@@ -171,7 +171,7 @@ test('SUB-01 금액은 기준 이상, 비율은 기준 초과', () => {
   assert.deepEqual(refs(f, 'SUB-01', { min_krw: 9_999_999 }), ['2026-06|KR10|채권', '2026-07|KR10|채권', '2026-09|KR10|채권']);
 });
 
-test('SUB-02 결산 소요일. 끝나지 않은 결산은 오늘까지 센다', () => {
+test('SUB-02 결산 소요일. 끝나지 않은 결산은 오늘까지 세되 값으로 삼을지는 엔진이 정한다', () => {
   const f = setup();
   f.add('monthly_financials', { month: '2026-10', closed_date: '2026-11-12' }, { month: '2026-11', closed_date: null }, { month: '2026-12', closed_date: null }, { entity_code: 'KR30', month: '2026-11', closed_date: null });
   const got = run(f, 'SUB-02');

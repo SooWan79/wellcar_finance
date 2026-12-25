@@ -3,6 +3,7 @@ import type { AppContext } from '../context.ts';
 import type { AlertItem } from '../api/contract.ts';
 import type { Params } from '../db/types.ts';
 import { DETECTORS, INDICATORS } from '../detect/catalog.ts';
+import { dealSql } from '../detect/deal.ts';
 import { isState } from '../detect/refs.ts';
 import { TABLE } from '../dict/tables.ts';
 import { userNames } from './users.ts';
@@ -63,10 +64,10 @@ export function alertItems(ctx: Pick<AppContext, 'mart' | 'sys' | 'today'>, q: A
 }
 
 /**
- * 건수와 관련 금액. 여러 지표가 잡은 같은 거래는 금액을 한 번만 더하고,
+ * 건수와 관련 금액. 여러 지표가 잡은 같은 거래와 그 지급이 나간 은행 출금은 금액을 한 번만 더하고,
  * 비율형 지표(ref_type 'kri')의 금액은 매출이나 부채 총액이라 더하지 않는다.
  */
 export function alertTotals(ctx: AppContext, q: Pick<AlertQuery, 'codes' | 'where' | 'params'>): { total: number; amount: number } {
-  const r = ctx.mart.get<{ n: number; s: number | null }>(`SELECT sum(n) AS n, sum(m) AS s FROM (SELECT count(*) AS n, CASE WHEN a.ref_type = 'kri' THEN 0 ELSE max(abs(a.amount_krw)) END AS m ${FROM} WHERE ${scoped(q)} GROUP BY a.entity_code, a.ref_type, a.ref_id)`, { ...q.params, codes: JSON.stringify(q.codes), today: ctx.today() });
+  const r = ctx.mart.get<{ n: number; s: number | null }>(`SELECT sum(n) AS n, sum(m) AS s FROM (SELECT count(*) AS n, CASE WHEN a.ref_type = 'kri' THEN 0 ELSE max(abs(a.amount_krw)) END AS m ${FROM} WHERE ${scoped(q)} GROUP BY a.entity_code, ${dealSql('a')})`, { ...q.params, codes: JSON.stringify(q.codes), today: ctx.today() });
   return { total: Number(r?.n ?? 0), amount: Number(r?.s ?? 0) };
 }

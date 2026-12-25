@@ -5,6 +5,7 @@ import { testApp } from './helpers/app.ts';
 import { demoApp } from './helpers/demo.ts';
 import type { DemoApp } from './helpers/demo.ts';
 import type { Performance } from '../src/core/api/contract.ts';
+import { isState } from '../src/core/detect/refs.ts';
 
 const sum = (p: Performance, f: 'planted' | 'found' | 'extra' | 'related'): number => p.rows.reduce((s, r) => s + (r[f] ?? 0), 0);
 
@@ -17,14 +18,14 @@ describe('가상 자료의 성능', () => {
   /** 서비스와 다른 방법으로 센다: 두 표를 통째로 읽어 집합으로 견준다 */
   const expected = (codes: string[] | null) => {
     const ok = (e: string): boolean => !codes || codes.includes(e);
-    type T = { entity_code: string; indicator_id: string; ref_type: string; ref_id: string; scenario_id: string; ai_only: number };
+    type T = { event_date: string; entity_code: string; indicator_id: string; ref_type: string; ref_id: string; scenario_id: string; ai_only: number };
     const all = a.mart.all<T>('SELECT * FROM _truth').filter((t) => ok(t.entity_code));
     const alerts = a.mart.all<T & { source: string; verdict: string | null }>('SELECT * FROM risk_alerts').filter((x) => ok(x.entity_code) && ['RULE', 'AI'].includes(x.source) && x.verdict !== '조건해소' && !x.ref_id.includes('-LIVE-'));
     const key = (t: T): string => [t.indicator_id, t.entity_code, t.ref_type, t.ref_id].join('|');
     const [truth, caught] = [new Set(all.map(key)), new Set(alerts.map(key))];
     const planted = all.filter((t) => t.scenario_id !== 'H00');
     return {
-      planted: planted.length, found: planted.filter((t) => caught.has(key(t))).length, extra: alerts.filter((x) => !truth.has(key(x))).length,
+      planted: planted.length, found: planted.filter((t) => caught.has(key(t))).length, extra: alerts.filter((x) => !truth.has(key(x)) && (x.event_date >= '2026-09-25' || isState(x.indicator_id))).length,
       ai: planted.filter((t) => t.ai_only).length, aiFound: planted.filter((t) => t.ai_only && caught.has(key(t))).length,
     };
   };

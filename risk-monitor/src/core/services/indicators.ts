@@ -10,9 +10,11 @@ import { allowedCodes, descendants } from '../scope.ts';
 import { DETECTORS, INDICATOR, INDICATORS } from '../detect/catalog.ts';
 import { DetectConfig, defaults, fillLogic, levelOf, paramText } from '../detect/config.ts';
 import type { CustomIndicator } from '../detect/config.ts';
-import { displaySql, prepareTemp, refreshScores, runRule } from '../detect/engine.ts';
+import { displaySql, endedMonth, metricValues, prepareTemp, refreshScores, runRule } from '../detect/engine.ts';
 import { RULE } from '../detect/rules/index.ts';
 import type { ParamValues, RuleRow } from '../detect/rules/types.ts';
+import { readyIn, sqlTables } from '../detect/ready.ts';
+import type { Ready } from '../detect/ready.ts';
 import { isState } from '../detect/refs.ts';
 import { kriText } from '../detect/kri.ts';
 import { allRisks, risksByIndicator } from '../library/index.ts';
@@ -51,8 +53,7 @@ function visibleCustoms(ctx: AppContext, tree: EntityNode[], user: User): Custom
 }
 
 function customMeta(c: CustomRow): IndicatorMeta {
-  let tables: string[] = [];
-  try { tables = guardSql(c.sql, { codes: [], pii: false }).tables; } catch { /* 예전 규칙으로 저장한 문장이면 표를 비워 둔다 */ }
+  const tables = sqlTables(c.sql);
   return { id: c.id, name: c.name, process: c.process as ProcessCode, kind: 'exception', severity: c.severity, logic: c.logic ?? '', why: c.why ?? '', params: [], thresholds: NO_LIMIT, direction: 'high', unit: '건', format: 'int', tables, custom: true };
 }
 
@@ -80,6 +81,10 @@ function readKri(ctx: AppContext, codes: string[], id?: string): Kri {
   return new Map(rows.map((r) => [r.k, r]));
 }
 
+/** 비율형은 지난달 자료가 아직 없으면 그 앞 달 값을 지금 값으로 본다. 알림을 만드는 엔진과 같다 */
+const recentOf = (kind: IndicatorMeta['kind'], months: string[]): string[] => months.slice(kind === 'metric' ? -2 : -1).reverse();
+const missingOf = (meta: IndicatorMeta, ready: Ready, entity: string): string[] => meta.tables.filter((t) => TABLE[t] && !ready(t, entity)).map((t) => TABLE[t].label);
+
 type Open = Map<string, { n: number; amount: number }>;
 function readOpen(ctx: AppContext, codes: string[], id?: string): Open {
   // 비율형의 금액은 매출이나 부채 총액이라 더하지 않는다
@@ -88,16 +93,16 @@ function readOpen(ctx: AppContext, codes: string[], id?: string): Open {
   return new Map(rows.map((r) => [r.k, r]));
 }
 
-function toCard(meta: IndicatorMeta, nodes: EntityNode[], cfg: DetectConfig, kri: Kri, open: Open, today: string): IndicatorCard {
+function toCard(meta: IndicatorMeta, nodes: EntityNode[], cfg: DetectConfig, kri: Kri, open: Open, ready: Ready, today: string): IndicatorCard {
   const months = monthsOf(meta.kind, today);
-  const last = months[MONTHS - 1];
   const live = nodes.filter((e) => e.status === '운영');
   const on = live.filter((e) => cfg.active(meta.id, e.entity_code));
   const at = (e: EntityNode, m: string) => kri.get(`${meta.id}|${e.entity_code}|${m}`);
   const sum = nodes.reduce((s, e) => { const o = open.get(`${meta.id}|${e.entity_code}`); return { n: s.n + (o?.n ?? 0), amount: s.amount + (o?.amount ?? 0) }; }, { n: 0, amount: 0 });
 
   const sign = meta.direction === 'high' ? 1 : -1;
-  const ranked = on.flatMap((e) => { const v = at(e, last); return v ? [{ e, value: v.value, level: v.level }] : []; }).sort((a, b) => b.level - a.level || sign * (b.value - a.value));
+  const recent = recentOf(meta.kind, months);
+  const ranked = on.flatMap((e) => { const month = recent.find((m) => at(e, m)); return month ? [{ e, month, ...at(e, month)! }] : []; }).sort((a, b) => b.level - a.level || sign * (b.value - a.value));
   const top = ranked[0];
   const worst = top && (meta.kind === 'metric' || top.value > 0) ? { entity_code: top.e.entity_code, short_name: top.e.short_name, value: top.value, level: top.level } : null;
   // 비율은 더할 수 없으므로 가장 나쁜 법인 한 곳의 흐름을 보인다
@@ -106,10 +111,11 @@ function toCard(meta: IndicatorMeta, nodes: EntityNode[], cfg: DetectConfig, kri
     const vs = shown.flatMap((e) => at(e, month) ?? []);
     return { month, value: vs.length ? vs.reduce((s, v) => s + v.value, 0) : null, level: vs.reduce<Level>((l, v) => (v.level > l ? v.level : l), 0) };
   });
-  const now = spark[MONTHS - 1];
+  const now = meta.kind === 'metric' && top ? { month: top.month, value: top.value, level: top.level } : spark[MONTHS - 1];
   return {
     id: meta.id, name: meta.name, process: meta.process, kind: meta.kind, unit: meta.unit, format: meta.format, direction: meta.direction, custom: meta.custom ?? false,
-    enabled: on.length, total: live.length, value: now.value, prev: spark[MONTHS - 2].value, month: now.value == null ? null : last, level: now.level,
+    enabled: on.length, total: live.length, ready: on.filter((e) => !missingOf(meta, ready, e.entity_code).length || recent.some((m) => at(e, m))).length,
+    value: now.value, prev: spark[months.indexOf(now.month) - 1].value, month: now.value == null ? null : now.month, level: now.level,
     open: sum.n, amount: sum.amount, spark, worst,
   };
 }
@@ -118,7 +124,9 @@ export function listIndicators(ctx: AppContext, tree: EntityNode[], user: User, 
   const nodes = tree.filter((e) => codes.includes(e.entity_code));
   const cfg = new DetectConfig(ctx.sys, tree);
   const [kri, open] = [readKri(ctx, codes), readOpen(ctx, codes)];
-  return [...INDICATORS, ...visibleCustoms(ctx, tree, user).map(customMeta)].map((m) => toCard(m, nodes, cfg, kri, open, ctx.today()));
+  const metas = [...INDICATORS, ...visibleCustoms(ctx, tree, user).map(customMeta)];
+  const ready = readyIn(ctx, metas.flatMap((m) => m.tables), codes);
+  return metas.map((m) => toCard(m, nodes, cfg, kri, open, ready, ctx.today()));
 }
 
 export function indicatorDetail(ctx: AppContext, tree: EntityNode[], user: User, id: string, codes: string[]): IndicatorDetail {
@@ -130,15 +138,17 @@ export function indicatorDetail(ctx: AppContext, tree: EntityNode[], user: User,
   const names = userNames(ctx.sys);
   const saved = new Map(ctx.sys.all<{ entity_code: string; updated_by: string | null; updated_at: string | null }>('SELECT entity_code, updated_by, updated_at FROM indicator_config WHERE indicator_id = :id', { id }).map((r) => [r.entity_code, r]));
   const months = monthsOf(meta.kind, today);
+  const ready = readyIn(ctx, meta.tables, codes);
 
   const entities = nodes.map((e): IndicatorEntityRow => {
     const c = cfg.get(id, e.entity_code);
     const on = e.status === '운영' && cfg.active(id, e.entity_code);
     const values = months.map((month): SparkPoint => { const v = on ? kri.get(`${id}|${e.entity_code}|${month}`) : undefined; return { month, value: v?.value ?? null, level: v?.level ?? 0 }; });
     const by = saved.get(e.entity_code);
+    const now = recentOf(meta.kind, months).map((m) => values[months.indexOf(m)]).find((v) => v.value != null);
     return {
       entity_code: e.entity_code, short_name: e.short_name, enabled: c.enabled, inPool: cfg.inPool(id, e.entity_code), overridden: c.overridden, params: c.params, thresholds: c.thresholds, severity: c.severity,
-      values, level: values[MONTHS - 1].level, open: open.get(`${id}|${e.entity_code}`)?.n ?? 0,
+      values, level: now?.level ?? 0, month: now?.month ?? null, missing: missingOf(meta, ready, e.entity_code), open: open.get(`${id}|${e.entity_code}`)?.n ?? 0,
       inherited: inheritedSetting(cfg, tree, targetOf(meta), e.entity_code), status: e.status, changed_by: by?.updated_by ? names.get(by.updated_by) ?? null : null, changed_at: by?.updated_at ?? null,
     };
   });
@@ -149,7 +159,7 @@ export function indicatorDetail(ctx: AppContext, tree: EntityNode[], user: User,
     meta, sql: custom ? custom.sql : rule ? displaySql(rule.sql) : '', entities, canEdit,
     recent: alertItems(ctx, { codes, where: 'a.indicator_id = :indicator', params: { indicator: id }, order: 'recent', limit: 10 }),
     risks: (risksByIndicator(allRisks(ctx.sys)).get(id) ?? []).map((r) => ({ id: r.id, name: r.name })),
-    card: toCard(meta, nodes, cfg, kri, open, today),
+    card: toCard(meta, nodes, cfg, kri, open, ready, today),
     logic: fillLogic(meta.logic, meta.params, common.params), common: { ...common, canEdit: canEdit && seesAll(tree, user) },
     ...(custom ? { custom: { question: custom.question, created_by: custom.created_by ? names.get(custom.created_by) ?? null : null, created_at: custom.created_at, entities: seesAll(tree, user) ? custom.entities : custom.entities.filter((e) => e === '*' || allowedCodes(tree, user).includes(e)), canDelete: canEdit && (user.role === 'admin' || custom.created_by === user.id) } } : {}),
   };
@@ -288,25 +298,24 @@ function hitsOf(ctx: AppContext, meta: IndicatorMeta, cfg: DetectConfig, codes: 
   const oldest = monthStart(addMonths(monthOf(today), 1 - MONTHS));
   const state = isState(meta.id);
   const rule = RULE.get(meta.id);
-  const last = addMonths(monthOf(today), -1);
   const groups = new Map<string, string[]>();
   for (const c of codes) if (cfg.active(meta.id, c)) { const k = json(cfg.get(meta.id, c).params); groups.set(k, [...(groups.get(k) ?? []), c]); }
   const out = new Map<string, Hit>();
   for (const [k, list] of groups) {
     const params = JSON.parse(k) as ParamValues;
-    for (const row of rowsOf(list, params)) {
-      if (!list.includes(row.entity_code)) continue;
-      if (meta.kind === 'metric') {
-        if (row.month !== last || row.value == null || !Number.isFinite(Number(row.value))) continue;
-        const value = Number(row.value);
-        out.set(row.entity_code, { entity_code: row.entity_code, event_date: monthEnd(last), title: '', amount: null, value, level: levelOf(value, cfg.get(meta.id, row.entity_code).thresholds, meta.direction) });
-        continue;
+    const found = rowsOf(list, params).filter((row) => list.includes(row.entity_code));
+    if (rule?.kind === 'metric') {
+      for (const { row, value, level, latest } of metricValues(rule, found.map((row) => ({ row })), (e, v) => levelOf(v, cfg.get(meta.id, e).thresholds, meta.direction), endedMonth(today))) {
+        if (latest) out.set(row.entity_code, { entity_code: row.entity_code, event_date: monthEnd(row.month), title: '', amount: null, value, level });
       }
+      continue;
+    }
+    for (const row of found) {
       const date = String(row.event_date ?? '').slice(0, 10);
       if (date > today || (!state && (date < from || date < oldest))) continue;
       const key = `${row.entity_code}|${row.ref_type}|${row.ref_id}`;
       if (out.has(key)) continue;
-      const hit = rule ? rule.hit(row, params, 0) : { title: row.__party ? `${meta.name}: ${row.__party}` : meta.name, amount: row.__amount as number | null };
+      const hit = rule ? rule.hit(row, params) : { title: row.__party ? `${meta.name}: ${row.__party}` : meta.name, amount: row.__amount as number | null };
       out.set(key, { entity_code: row.entity_code, event_date: date, title: hit.title, amount: hit.amount ?? null, value: 1, level: 0 });
     }
   }
