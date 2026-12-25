@@ -14,8 +14,8 @@ const LEADER = { id: 'lead', login: '', name: LEAD.name, dept: '', role: 'consul
 const copy = (v) => structuredClone(v); // 화면과 창구가 같은 객체를 나눠 쓰지 않게 합니다
 
 export class DemoHost {
-  constructor({ shelf, claude, engine = null, save = async () => {} }) {
-    Object.assign(this, { demo: true, shelf, claude, engine, user: LEADER, desks: new Map(), save });
+  constructor({ shelf, claude, engine = null }) {
+    Object.assign(this, { demo: true, shelf, claude, engine, user: LEADER, desks: new Map() });
     if (!engine) this.cypher = null; // 엔진 없이 만든 데모에서는 직접 질의 화면을 감춥니다
     this.cypherNote = engine ? '이 브라우저에서 그래프DB(Ladybug)를 직접 돌립니다. 처음 한 번 엔진 27MB를 내려받습니다.' : '서버 앱에서는 이 질의를 그래프DB에 바로 실행하고 고쳐 쓸 수 있습니다. 이 데모에는 그래프DB 엔진을 넣지 않았습니다.';
   }

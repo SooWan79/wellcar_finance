@@ -19,8 +19,8 @@ addEventListener('hashchange', enter); // 화면보다 먼저 듣도록 여기�
 async function save(name, blob) {
   const downloads = await globalThis.claude?.use?.('downloads').catch(() => null);
   if (!downloads) throw Object.assign(new Error('이 화면에서는 파일을 받을 수 없습니다. claude.ai에 로그인해서 열면 받을 수 있습니다.'), { code: 'off' });
-  try { await downloads.save({ filename: name.replace(/\.cypher$/, '.cypher.txt'), data: blob }); } catch (e) {
-    if (e?.code === 'declined' || e?.code === 'cancelled') return;
+  try { await downloads.save({ filename: name.replace(/\.cypher$/, '.cypher.txt'), data: blob }); return true; } catch (e) {
+    if (e?.code === 'declined' || e?.code === 'cancelled') return false;
     throw Object.assign(new Error('파일을 저장하지 못했습니다. 다시 시도하세요.'), { code: 'save' });
   }
 }
@@ -63,12 +63,13 @@ function Tour(app) {
 // ── 시작 ──
 async function start(was = {}) {
   const claude = new ViewerClaude(), engine = ENGINE && new Engine({ base: new URL('../lbug/', import.meta.url).href, bytes: ENGINE.bytes });
-  const host = await new DemoHost({ shelf: await openShelf(), claude, engine, save }).ready();
+  const host = await new DemoHost({ shelf: await openShelf(), claude, engine }).ready();
   Object.assign(host, { Who, Tour });
   if (was.user) host.be(was.user);
   if (was.hash) history.replaceState(null, '', was.hash); else enter();
   if (!location.hash) history.replaceState(null, '', HOME);
   const app = new App({ host, root: document.getElementById('app') });
+  host.save = async (name, blob) => { if (await save(name, blob)) app.toast('파일을 저장했습니다.'); }; // 저장 창 없이 바로 저장되기도 합니다
   for (const [key, text] of Object.entries(was.says || {})) app.memory.set(key, { text });
   document.getElementById('wait').hidden = true;
   await app.start();

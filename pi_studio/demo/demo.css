@@ -8,7 +8,7 @@
 .who-one small { color: var(--ink2); }
 .who-one.on { box-shadow: inset 3px 0 0 var(--ink); }
 .who .menu-list > .split { border-top: 1px solid var(--rule); margin-top: 6px; padding-top: 12px; }
-claude-share, claude-comment { --claude-color: var(--ink); --claude-background: transparent; --claude-radius: 4px; --claude-height: 34px; --claude-font-family: 'IBM Plex Sans KR', sans-serif; }
+claude-share, claude-comment { margin-left: -6px; --claude-color: var(--ink); --claude-background: transparent; --claude-radius: 4px; --claude-height: 34px; --claude-font-family: 'IBM Plex Sans KR', sans-serif; } /* 보이지 않을 때 자리를 차지하지 않게 간격만큼 당깁니다 */
 
 .tour { position: relative; margin: 0 0 26px; padding: 16px 52px 18px 20px; background: var(--paper); border: 1px solid var(--ink); border-radius: 4px; }
 .tour > p { margin: 0 0 12px; }

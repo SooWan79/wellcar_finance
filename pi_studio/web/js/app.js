@@ -33,7 +33,7 @@ export class App {
     this.memory = new Map(); // 화면마다 기억할 것(펼친 가지, 고른 단계 등)
     this.phone = matchMedia('(max-width: 760px)');
     this.phone.addEventListener('change', () => this.draw());
-    addEventListener('hashchange', () => { this.editing = null; this.sync(); });
+    addEventListener('hashchange', () => { this.editing = null; this.menu = ''; this.sync(); });
     addEventListener('keydown', (e) => this.key(e));
     addEventListener('pointerdown', (e) => { if (this.menu && !e.target.closest?.('.menu')) { this.menu = ''; this.draw(); } });
   }

@@ -148,6 +148,7 @@ try {
     await v.click('엑셀 받기');
     const book = await saved(p, 1);
     must(/정의서.*\.xlsx$/.test(book.name) && unzip(book.bytes).has('xl/workbook.xml'), '엑셀');
+    await v.toast('파일을 저장했습니다');
     await v.click('PPT 받기');
     const deck = await saved(p, 2);
     must(/\.pptx$/.test(deck.name) && unzip(deck.bytes).has('ppt/presentation.xml'), 'PPT');
