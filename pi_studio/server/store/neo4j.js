@@ -1,7 +1,7 @@
 // Neo4j 저장소(선택). 여러 프로젝트가 한 DB에 들어가므로 모든 노드에 pid를 붙여 나눕니다.
 import { NODES } from '../../core/schema.js';
-import { statementFor, squash, nodeQuery, edgeQueries, readOnlyProblem, CHANGE_PROPS } from './cypher.js';
-import { changeRecord, readChange } from './ladybug.js';
+import { statementFor, squash, nodeQuery, edgeQueries, readOnlyProblem, CHANGE_PROPS } from '../../core/cypher.js';
+import { changeRecord, readChange } from '../../core/lbug.js';
 
 export async function neo4jBackend({ url, user, password, database }) {
   let neo4j;

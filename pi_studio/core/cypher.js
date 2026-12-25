@@ -1,6 +1,6 @@
 // 변경 묶음 하나하나를 Cypher 문장으로 바꿉니다. Ladybug와 Neo4j가 함께 씁니다.
 // scope가 있으면(Neo4j처럼 한 DB에 여러 프로젝트를 넣을 때) 모든 노드에 pid를 붙여 프로젝트를 나눕니다.
-import { NODES, EDGES, defaults, edgeDefaults } from '../../core/schema.js';
+import { NODES, EDGES, defaults, edgeDefaults } from './schema.js';
 
 const setList = (alias, props) => Object.keys(props).map((k) => `${alias}.${k} = $${k}`).join(', ');
 const mapList = (props) => Object.keys(props).map((k) => `${k}: $${k}`).join(', ');
@@ -81,6 +81,7 @@ export function plain(value, depth = 0) {
   if (value == null) return null;
   if (typeof value === 'bigint') return Number(value);
   if (typeof value !== 'object') return value;
+  if (value instanceof Number) return Number(value); // 브라우저용 엔진은 숫자를 객체로 감싸 줍니다
   if (depth > 6) return '…';
   if (Array.isArray(value)) return value.slice(0, 200).map((v) => plain(v, depth + 1));
   if (value instanceof Date) return value.toISOString();

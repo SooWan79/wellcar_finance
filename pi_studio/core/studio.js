@@ -220,7 +220,7 @@ export class Studio {
       const count = (r) => { total.unit += r.made.unit; total.data += r.made.data; total.issue += r.made.issue; total.skipped += r.skipped; };
       if (unit.level > 3) {
         if (!isLeaf(this.g, unitId)) deny('이미 나뉜 업무입니다. 하위 업무를 고르거나 직접 고쳐 주세요.');
-        on({ type: 'stage', text: `‘${unit.name}’을 스텝까지 나누는 중` });
+        on({ type: 'stage', text: say(`‘${unit.name}’을(를) 스텝까지 나누는 중`) });
         count(await this.expand(who, l3, unitId, { on, signal }));
         return total;
       }
@@ -234,13 +234,15 @@ export class Studio {
       count(first);
       if (!kidsOf(this.g, l3).length) deny('AI의 답에서 업무를 읽지 못했습니다. 다시 시도해 주세요.', 'ai');
       const parts = kidsOf(this.g, l3).filter((u) => u.kind === 'work').map((u) => u.id);
-      let done = 0;
+      let done = 0, stop = '';
       on({ type: 'parts', total: parts.length, done });
       await pool(parts, this.parallel, async (p) => {
         const name = this.g.node(p)?.name;
         if (!name) return;
+        if (stop) { total.failed.push({ id: p, name, why: stop }); return; }
         try { count(await this.expand(who, l3, p, { on, signal })); } catch (e) {
           if (e.name === 'AbortError') throw e;
+          if (e.final) stop = e.message; // 한도나 권한처럼 다시 불러도 같은 문제면 나머지는 부르지 않습니다
           total.failed.push({ id: p, name, why: e.message }); // 한 부분이 실패해도 나머지는 계속합니다
         }
         on({ type: 'parts', total: parts.length, done: ++done, name });
@@ -290,7 +292,7 @@ export class Studio {
       r.ops.push(...tx.ops);
       return { ops: r.ops, label: label(r.made), result: { made: r.made, skipped: r.skipped.length + reader.bad, cut: res.stop === 'length' } };
     });
-    if (out.result.cut) on({ type: 'note', text: 'AI의 답이 길어 중간에 끊겼습니다. 읽은 데까지 반영했습니다.' });
+    if (out.result.cut) on({ type: 'note', text: 'AI의 답이 중간에 끊겼습니다. 읽은 데까지 반영했습니다.' });
     on({ type: 'commit', seq: out.seq });
     return out.result;
   }

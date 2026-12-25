@@ -13,6 +13,7 @@ import { coverageRate, readCoverage } from '../../core/interview.js';
 export function Home(app) {
   const g = app.g, meta = g.node('project') || {}, goal = GOALS[meta.goal], todo = todoOf(g, app.me), list = processesOf(g);
   return h('main', { class: 'page home' },
+    app.host.Tour?.(app),
     h('div', { class: 'page-head' }, h('div', null, h('h1', null, meta.name || app.p.info.name), h('p', { class: 'lead' }, [meta.client, goal && `${goal.name}: ${goal.line}`].filter(Boolean).join('. ')), meta.scope && h('p', { class: 'dim' }, meta.scope)),
       app.lead && !app.locked && h('div', { class: 'acts' }, Btn({ icon: 'pen', onclick: () => editProject(app) }, '프로젝트 정보'), Btn({ kind: list.length ? 'line' : 'main', icon: 'plus', onclick: () => newInterview(app) }, '업무와 인터뷰 추가'))),
     list.length ? [

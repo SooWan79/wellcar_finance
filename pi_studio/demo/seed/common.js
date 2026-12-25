@@ -6,6 +6,7 @@ import { parseOutline } from '../../core/outline.js';
 import { slotsFor, noteOf, answersOf } from '../../core/interview.js';
 import { RULES, check } from '../../core/validate.js';
 import { findByName } from '../../core/views.js';
+import { signOf } from '../../core/words.js';
 
 export const LEAD = { name: '이컨설턴트', role: 'consultant' };
 const AI = { name: 'AI', role: 'consultant' };
@@ -39,7 +40,7 @@ export class Seeder {
   interview({ path, person, dept, by, answers, heard = {} }) {
     const goal = this.g.node('project').goal, known = new Map(slotsFor(goal).map((s) => [s.id, s]));
     const { id, unit } = this.do(LEAD, 'interview.add', { path, person, dept });
-    const iv = { id, unit, by: { name: by, role: 'sme' }, answers: [] }, coverage = {};
+    const iv = { id, unit, by: { name: signOf({ name: by, dept, role: 'sme' }), role: 'sme' }, answers: [] }, coverage = {}; // 초대받은 현업의 기록과 같은 이름 꼴
     for (const [slot, question, body, more = {}] of answers) {
       this.answer(iv, { slot, question, body, why: known.get(slot)?.why, used: true });
       coverage[slot] = { s: more.state || 'full', note: more.note || noteOf(body) };

@@ -1,5 +1,5 @@
 // 지금 할 일. 역할에 따라 다음에 손댈 것을 업무마다 모아 줍니다.
-import { kidIds, codeOf, progressOf, underIds, dataUnder, statusOf, commentsOf } from './views.js';
+import { kidIds, codeOf, progressOf, levelCounts, underIds, dataUnder, statusOf, commentsOf } from './views.js';
 import { openFindings, blockersOf } from './validate.js';
 import { freshAnswers } from './studio.js';
 import { answersOf, pendingOf, readCoverage, readyToSplit, coverageRate } from './interview.js';
@@ -11,6 +11,12 @@ export const interviewsOf = (g, l3) => g.from(l3, 'ABOUT').filter((n) => n.t ===
 // 현업 본인의 업무인지: 이름이나 부서가 인터뷰에 적힌 분과 같으면 그 업무를 앞에 세웁니다.
 export const isMine = (g, l3, who) => who.role === 'sme' && interviewsOf(g, l3).some((v) => (v.person && v.person === who.name) || (v.dept && v.dept === who.dept));
 export const mineFirst = (g, list, who) => (who.role === 'sme' ? [...list].sort((a, b) => isMine(g, b.id, who) - isMine(g, a.id, who)) : list);
+
+// 프로젝트 목록에 보일 요약
+export function summaryOf(g) {
+  const found = openFindings(g), count = (level) => found.filter((f) => f.level === level).length;
+  return { goal: g.node('project')?.goal || '', ...progressOf(g), levels: levelCounts(g), errors: count('error'), warns: count('warn') };
+}
 
 // { kind, unit, text, act, to: [화면, 대상, 조건], weight }
 export function todoOf(g, who) {

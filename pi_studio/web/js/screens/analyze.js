@@ -30,7 +30,7 @@ export function Analyze(app, _id, q) {
   const view = { ahead: () => Reach(app, of, 'ahead'), back: () => Reach(app, of, 'back'), path: () => Way(app, of, by), around: () => Around(app, of), links: () => Links(app), shared: () => Shared(app), hand: () => Hand(app), loop: () => Loop(app), manual: () => Manual(app), issue: () => IssueList(app), system: () => Systems(app), cypher: () => Console(app) }[kind.id];
   return h('main', { class: 'analyze' }, h('aside', { class: 'side-nav' }, nav), h('section', { class: 'analyze-main' }, h('h1', null, kind.name), h('p', { class: 'lead' }, kind.line),
     kind.pick && h('div', { class: 'filters' }, Picker(app, 'of', kind.pick === 2 ? '시작' : kind.any ? '업무, 데이터, 부서, 시스템' : '업무나 데이터', of, (n) => app.jump(to({ of: n, by: q.by })), kind.any), kind.pick === 2 && Picker(app, 'by', '도착', by, (n) => app.jump(to({ of: q.of, by: n })))),
-    kind.pick && !(of && (kind.pick === 1 || by)) ? Starters(app, kind, to) : view(), kind.id !== 'cypher' && lead && Same(app, kind.id, of, by)));
+    kind.pick && !(of && (kind.pick === 1 || by)) ? Starters(app, kind, to) : view(), kind.id !== 'cypher' && (lead || (app.lead && !app.host.cypher)) && Same(app, kind.id, of, by)));
 }
 
 // 무엇부터 볼지 모를 때 고를 만한 것. 업무 사이를 오가거나 여러 부서가 쓰는 데이터를 앞에 둡니다.
@@ -113,16 +113,17 @@ const Systems = (app) => Table(['시스템', '쓰는 업무', '부서', '원본�
 function Same(app, kind, of, by) {
   const dialect = app.store?.name === 'neo4j' ? 'neo4j' : 'ladybug', make = { ahead: () => of && CYPHER.ahead(app.g, of.id, dialect), back: () => of && CYPHER.back(app.g, of.id, dialect), path: () => of && by && CYPHER.path(app.g, [of.id, by.id], dialect), links: CYPHER.links, shared: CYPHER.shared, manual: CYPHER.manual, issue: CYPHER.issues, system: CYPHER.systems }[kind], text = (of && of.t !== 'Data' && of.t !== 'Unit') ? '' : make?.();
   if (!text) return null;
-  return h('details', { class: 'same' }, h('summary', null, '같은 뜻의 Cypher 질의'), h('pre', null, text), Btn({ onclick: () => { app.keep('cypher', () => ({ text: '' })).text = text; app.jump(app.link('graph', '', { kind: 'cypher' })); } }, '질의 창에서 실행하기'));
+  return h('details', { class: 'same' }, h('summary', null, '같은 뜻의 Cypher 질의'), h('pre', null, text),
+    app.host.cypher ? Btn({ onclick: () => { app.keep('cypher', () => ({ text: '' })).text = text; app.jump(app.link('graph', '', { kind: 'cypher' })); } }, '질의 창에서 실행하기') : h('p', { class: 'dim' }, app.host.cypherNote));
 }
 
 function Console(app) {
   const s = app.keep('cypher', () => ({ text: '' }));
   s.text ||= EXAMPLES[0].text;
-  const run = async () => { if (s.busy) return; s.busy = true; s.error = ''; app.draw(); try { s.out = await app.host.cypher(app.p.id, s.text); } catch (e) { s.error = e.message; s.out = null; } s.busy = false; app.draw(); };
+  const run = async () => { if (s.busy) return; s.busy = true; s.error = s.step = ''; app.draw(); try { s.out = await app.host.cypher(app.p.id, s.text, (t) => { s.step = t; app.draw(); }); } catch (e) { s.error = e.message; s.out = null; } s.busy = false; app.draw(); };
   const show = (v) => (v == null ? '' : Array.isArray(v) ? v.map(show).join(', ') : typeof v === 'object' ? v.name || JSON.stringify(v) : String(v));
   return h('div', { class: 'console' }, h('div', { class: 'hints' }, h('span', { class: 'dim' }, '예시'), EXAMPLES.map((x) => h('button', { key: x.name, type: 'button', class: 'hint', onclick: () => { s.text = x.text; run(); } }, x.name))),
     h('textarea', { class: 'field mono', rows: 8, spellcheck: 'false', 'aria-label': 'Cypher 질의', value: s.text, oninput: (e) => { s.text = e.target.value; }, onkeydown: (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); run(); } } }),
-    h('div', { class: 'next-end' }, Btn({ kind: 'main', onclick: run, disabled: s.busy }, '실행'), h('small', { class: 'dim' }, app.host.cypherNote || `${app.store?.label || '그래프DB'}에서 바로 실행합니다.`)), s.busy && Busy('실행하는 중'), s.error && h('p', { class: 'form-error', role: 'alert' }, s.error),
+    h('div', { class: 'next-end' }, Btn({ kind: 'main', onclick: run, disabled: s.busy }, '실행'), h('small', { class: 'dim' }, app.host.cypherNote || `${app.store?.label || '그래프DB'}에서 바로 실행합니다.`)), s.busy && Busy(s.step || '실행하는 중'), s.error && h('p', { class: 'form-error', role: 'alert' }, s.error),
     s.out && !s.busy && (s.out.rows.length ? h('div', null, h('p', { class: 'found' }, `${num(s.out.rows.length)}줄${s.out.more ? ' (너무 많아 앞부분만)' : ''}`), Table(s.out.columns, s.out.rows.slice(0, 500).map((r) => (Array.isArray(r) ? r : s.out.columns.map((c) => r[c])).map(show)), '')) : Empty({ title: '결과가 없습니다.' })));
 }

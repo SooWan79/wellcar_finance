@@ -7,6 +7,8 @@ import * as plan from './plan.js';
 import * as risk from './risk.js';
 import * as esg from './esg.js';
 
+export { LEAD };
+
 const effortLines = (rows) => rows.map(([k, effort, n]) => ({ t: 'set', k, effort, ev: [n] }));
 
 function build() {

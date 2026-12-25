@@ -1,0 +1,24 @@
+/* 데모에만 있는 것: 사람 바꾸기 메뉴, 둘러보기 안내 */
+#wait { margin: 0; padding: 40vh 20px 0; text-align: center; color: var(--ink2); }
+#wait[hidden] { display: none; }
+
+.who .menu-open { border-color: var(--line); }
+.who .menu-list { min-width: 268px; }
+.who-one { flex-direction: column; align-items: flex-start !important; gap: 0 !important; }
+.who-one small { color: var(--ink2); }
+.who-one.on { box-shadow: inset 3px 0 0 var(--ink); }
+.who .menu-list > .split { border-top: 1px solid var(--rule); margin-top: 6px; padding-top: 12px; }
+claude-share, claude-comment { --claude-color: var(--ink); --claude-background: transparent; --claude-radius: 4px; --claude-height: 34px; --claude-font-family: 'IBM Plex Sans KR', sans-serif; }
+
+.tour { position: relative; margin: 0 0 26px; padding: 16px 52px 18px 20px; background: var(--paper); border: 1px solid var(--ink); border-radius: 4px; }
+.tour > p { margin: 0 0 12px; }
+.tour ul { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px 26px; margin: 0; padding: 0; list-style: none; }
+.tour li { display: grid; align-content: start; gap: 2px; }
+.tour li small { color: var(--ink2); font-size: 13px; }
+.tour .linky { justify-self: start; font-size: 15px; font-weight: 600; text-align: left; }
+.tour > .btn { position: absolute; right: 10px; top: 10px; }
+
+@media (max-width: 760px) {
+  .tour { padding: 14px 16px 16px; } .tour > p { margin-right: 34px; } .tour ul { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  .who .menu-open { padding: 4px 8px; } claude-comment { display: none; }
+}

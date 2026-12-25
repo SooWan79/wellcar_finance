@@ -1,6 +1,6 @@
 // 시험용 메모리 저장소. 그래프DB 없이 같은 약속(load·apply·changes)을 지킵니다.
 import { Graph } from '../../core/graph.js';
-import { changeRecord, readChange } from './ladybug.js';
+import { changeRecord, readChange } from '../../core/lbug.js';
 
 export function memoryBackend() {
   const projects = new Map();

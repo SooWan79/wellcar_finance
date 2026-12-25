@@ -8,8 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { GraphError } from '../core/graph.js';
 import { Studio } from '../core/studio.js';
 import { Desk, isLong, isQuick } from '../core/desk.js';
-import { progressOf, levelCounts } from '../core/views.js';
-import { openFindings } from '../core/validate.js';
+import { summaryOf } from '../core/todo.js';
 import { unpack } from '../core/port.js';
 import { signOf } from '../core/words.js';
 import { System } from './system.js';
@@ -82,8 +81,7 @@ export async function createApp({ dataDir, env = {}, backend, ai: givenAi, log =
     if (d) {
       const g = d.studio.g, meta = g.node('project');
       Object.assign(p, { name: meta?.name || p.name, client: meta?.client ?? p.client });
-      const found = openFindings(g);
-      p.summary = { goal: meta?.goal || '', ...progressOf(g), levels: levelCounts(g), errors: found.filter((f) => f.level === 'error').length, warns: found.filter((f) => f.level === 'warn').length, seq: d.studio.seq, at: new Date().toISOString() };
+      p.summary = { ...summaryOf(g), seq: d.studio.seq, at: new Date().toISOString() };
     }
     sys.save();
   }

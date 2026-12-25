@@ -5,7 +5,8 @@ export const DEFAULT_MODEL = 'claude-opus-5-6';
 const QUIET = 300000; // 이만큼 아무 소식이 없으면 끊긴 것으로 봅니다
 const TRIES = 2;      // 답이 오다가 끊기면 한 번 더
 
-export class AiError extends Error { constructor(message, cause) { super(message, { cause }); this.name = 'AiError'; this.code = 'ai'; } }
+// final: 키나 잔액처럼, 다시 불러도 같은 까닭으로 실패할 문제
+export class AiError extends Error { constructor(message, cause) { super(message, { cause }); this.name = 'AiError'; this.code = 'ai'; this.final = [401, 402, 403, 404].includes(cause?.status) || cause instanceof Anthropic.CredentialsError || /credit balance|retention/i.test(cause?.message || ''); } }
 
 // 화면에 보일 말로 바꿉니다. 자세한 원인은 서버 기록에만 남깁니다.
 export function explain(e, model) {

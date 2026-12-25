@@ -8,13 +8,21 @@ import path from 'node:path';
 import { Graph, Tx } from '../core/graph.js';
 import { memoryBackend } from '../server/store/memory.js';
 import { ladybugBackend } from '../server/store/ladybug.js';
-import { readOnlyProblem, squash } from '../server/store/cypher.js';
+import { readOnlyProblem, squash } from '../core/cypher.js';
+import { LogStore, memoryShelf } from '../demo/shelf.js';
+import { Engine } from '../demo/engine.js';
 import { testNeo4j } from './helper.js';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pi-store-'));
 after(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
-const backends = [['메모리', async () => memoryBackend()], ['Ladybug', async () => ladybugBackend(tmp)]];
+// 데모의 저장소. 직접 질의는 이력을 그래프DB에 다시 넣어 실행합니다(브라우저용 대신 서버용 엔진으로 시험).
+const demoBackend = async () => {
+  const shelf = memoryShelf(), engine = new Engine({ load: async () => { const m = await import('@ladybugdb/core'); return m.default ?? m; } });
+  return { open: (pid) => LogStore.open(shelf, pid, engine), remove: async (pid) => { engine.forget(pid); await shelf.drop(pid); }, close: async () => { await engine.now?.project.close(); } };
+};
+
+const backends = [['메모리', async () => memoryBackend()], ['데모', demoBackend], ['Ladybug', async () => ladybugBackend(tmp)]];
 if (process.env.PI_TEST_NEO4J_URL) backends.push(['Neo4j', testNeo4j]);
 
 const shape = (g) => {
@@ -72,7 +80,7 @@ for (const [name, make] of backends) {
 
   if (name === '메모리') continue;
 
-  test(`${name}: 묶음 중간에 실패하면 아무것도 남지 않는다`, async () => {
+  if (name !== '데모') test(`${name}: 묶음 중간에 실패하면 아무것도 남지 않는다`, async () => {
     const backend = await make();
     await backend.remove('p2');
     const store = await backend.open('p2');

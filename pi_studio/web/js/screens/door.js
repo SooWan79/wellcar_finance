@@ -59,7 +59,7 @@ export function Projects(app) {
   };
   return h('main', { class: 'page' },
     h('div', { class: 'page-head' }, h('h1', null, '프로젝트'), app.lead && h('div', { class: 'acts' }, Btn({ icon: 'load', onclick: load_ }, '파일 불러오기'), list.length ? Btn({ onclick: demo, disabled: !!s.wait }, '예시 만들기') : null, Btn({ kind: 'main', icon: 'plus', onclick: add }, '새 프로젝트'))),
-    app.lead && app.ai && !app.ai.ok && AiNote(app),
+    app.lead && app.ai && !app.ai.ok && app.ai.state !== 'wait' && AiNote(app),
     s.error && Note({ kind: 'bad' }, s.error),
     s.wait && Busy(s.wait),
     !s.list && !s.error ? Busy('불러오는 중') : !list.length && !s.wait ? Empty({ title: app.lead ? '아직 프로젝트가 없습니다.' : '초대받은 프로젝트가 없습니다.' }, app.lead && h('p', null, '새 프로젝트를 만들거나, 가상의 제조회사 업무 3건이 든 예시를 먼저 둘러보세요.'), app.lead && Btn({ kind: 'main', onclick: demo }, '예시 만들기'))
@@ -74,7 +74,7 @@ export const projectFields = (v = {}) => [
   { id: 'scope', label: '범위와 배경', type: 'area', rows: 3, value: v.scope, hint: 'AI가 질문을 고를 때 참고합니다. 비워 두어도 됩니다.' },
 ];
 
-const AiNote = (app) => Note({}, h('p', null, app.ai.text), h('p', { class: 'dim' }, 'AI가 없어도 준비된 질문으로 인터뷰하고, 텍스트로 업무를 넣고, 검토와 산출물 받기를 할 수 있습니다. 연결 방법은 README의 ‘AI 연결’에 있습니다.'),
+const AiNote = (app) => Note({}, h('p', null, app.ai.text), h('p', { class: 'dim' }, app.ai.help || 'AI가 없어도 준비된 질문으로 인터뷰하고, 텍스트로 업무를 넣고, 검토와 산출물 받기를 할 수 있습니다. 연결 방법은 README의 ‘AI 연결’에 있습니다.'),
   app.ai.state !== 'off' && Btn({ onclick: async () => { const r = await app.try(() => app.host.aiCheck()); if (r) { app.ai = r.ai; app.toast(r.ai.text, { bad: !r.ai.ok }); } } }, '다시 확인'));
 
 function ProjectRow(app, p, load) {

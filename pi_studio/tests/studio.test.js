@@ -231,6 +231,16 @@ test('한 부분이 실패하거나 답이 끊겨도 나머지는 남는다', as
   await assert.rejects(s.split(LEAD, findByName(g, 'Unit', '계획 취합').id), /이미 나뉜/);
 });
 
+test('다시 불러도 같은 오류(한도, 권한)면 남은 부분은 부르지 않고 까닭만 남긴다', async () => {
+  const ai = fakeAi((req) => (partOf(req) ? Object.assign(new Error('사용 한도를 다 썼습니다.'), { final: true }) : SKELETON));
+  const { s, iv, l3 } = await open(ai);
+  s.parallel = 1;
+  await heard(s, iv, ['내용 하나', '내용 둘']);
+  await assert.rejects(s.split(LEAD, l3), /사용 한도/); // 한 부분도 못 나눴으면 실패로 알린다
+  assert.equal(ai.seen.length, 2, '골격 한 번과 첫 부분 한 번만 부른다');
+  assert.ok(kidsOf(s.g, l3).length >= 2, '골격은 남아 이어서 나눌 수 있다');
+});
+
 test('AI가 거절하거나 아무것도 못 만들면 그래프는 그대로다', async () => {
   for (const reply of [{ text: '', stop: 'refusal' }, '무슨 말인지 모르겠습니다.']) {
     const { s, g, iv, l3 } = await open(fakeAi(() => reply));

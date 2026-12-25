@@ -115,7 +115,7 @@ async function editInterview(app, v) {
 const split = (app, u, restart) => app.run(`work:${u.id}`, 'split', { unit: u.id, restart }).then((r) => {
   if (!r) return;
   const x = r.result;
-  app.toast(`L4~L7 ${x.unit}개와 데이터 ${x.data}개를 만들었습니다.${x.failed?.length ? ` ${x.failed.map((f) => `‘${f.name}’`).join(', ')}은 나누지 못했습니다.` : ''}`, { act: '흐름도 보기', run: () => app.go('map', u.id) });
+  app.toast(`L4~L7 ${x.unit}개와 데이터 ${x.data}개를 만들었습니다.${x.failed?.length ? ` ${x.failed.map((f) => `‘${f.name}’`).join(', ')}은(는) 나누지 못했습니다. ${x.failed[0].why}` : ''}`, { act: '흐름도 보기', run: () => app.go('map', u.id) });
 });
 const SplitButton = (app, u, kind = 'main') => Btn({ kind, icon: 'split', disabled: !app.ai?.ok || !!app.p.runs.get(`work:${u.id}`), title: app.ai?.ok ? undefined : 'AI가 연결되어 있어야 합니다', onclick: () => split(app, u, false) }, 'AI로 L7까지 나누기');
 
