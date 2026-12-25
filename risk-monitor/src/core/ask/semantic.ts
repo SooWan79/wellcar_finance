@@ -612,6 +612,11 @@ export const CONDS: Cond[] = [
   { key: 'ends', words: [], label: '끝나는', on: { contracts: { sql: "ct.status <> '해지'" } } },
   { key: 'ended', now: true, words: ['(이미 ?)?(끝난|종료된|만료된|만기 ?된|만료)(?= ?계약)'], label: '이미 끝난', implies: 'contracts', on: { contracts: { sql: "ct.status <> '해지' AND ct.end_date < {today}" } } },
   // '올해 신규 거래처'처럼 등록한 기간을 말했을 때. 날짜는 기간으로 거르므로 따로 걸 조건이 없다
+  // '올해 등록한 거래처의 매입액'처럼 언제 생긴 대상인지로 좁힌다. {span:열}에는 질문에 나온 때가 들어간다
+  { key: 'vendor_made', dim: 'vendor', words: [], label: '{when} 등록한 거래처의', implies: 'vendors', on: { ...onVendor('{span:v.created_date}'), risk_alerts: { sql: 'EXISTS (SELECT 1 FROM vendors q WHERE q.entity_code = a.entity_code AND q.vendor_name = a.party AND {span:q.created_date})' } } },
+  { key: 'customer_made', dim: 'customer', words: [], label: '{when} 등록한 고객의', implies: 'customers', on: { ...onCustomer('{span:c.created_date}'), risk_alerts: { sql: 'EXISTS (SELECT 1 FROM customers q WHERE q.entity_code = a.entity_code AND q.customer_name = a.party AND {span:q.created_date})' } } },
+  { key: 'contract_made', words: [], label: '{when} 체결한 계약의', implies: 'contracts', on: { contracts: { sql: '{span:ct.signed_date}' }, purchase_orders: { sql: 'EXISTS (SELECT 1 FROM contracts q WHERE q.entity_code = o.entity_code AND q.contract_no = o.contract_no AND {span:q.signed_date})' } } },
+  { key: 'emp_made', dim: 'emp', words: [], label: '{when} 입사한 직원의', implies: 'employees', on: onEmp('{span:u.hire_date}') },
   { key: 'fresh', words: [], label: '새로 등록한', on: { vendors: { sql: '' }, customers: { sql: '' } } },
   { key: 'expiring', n: 90, now: true, words: ['(곧 )?만료(가|를)? ?(되는|될|임박한|예정인?|앞둔|다가온|다가오는)', '(곧 )?(끝나는|끝날|종료되는|종료될|종료 ?예정인?)( ?예정인?)?', '갱신해야 하는'], label: '{n}일 안에 끝나는', implies: 'contracts', on: { contracts: { sql: "ct.status = '유효' AND ct.end_date BETWEEN {today} AND date({today}, '+{n} days')" } } },
   { key: 'auto_renew', words: ['자동 ?(갱신|연장)(되는|된|인|하는)?'], label: '자동으로 갱신되는', implies: 'contracts', on: { contracts: { sql: 'ct.auto_renew = 1' } } },

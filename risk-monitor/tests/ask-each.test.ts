@@ -2,37 +2,14 @@
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { demoApp } from './helpers/demo.ts';
-import { engineEnv } from '../src/core/services/ask.ts';
-import { allowedCodes, entityTree } from '../src/core/scope.ts';
-import { parse } from '../src/core/ask/parse.ts';
-import { compile } from '../src/core/ask/compile.ts';
-import { renderQuestion } from '../src/core/ask/answer.ts';
+import { asking } from './helpers/ask.ts';
 import { won } from '../src/core/format.ts';
 import type { AskTurn } from '../src/core/api/contract.ts';
-import type { User } from '../src/core/types.ts';
 
 const app = await demoApp();
 after(() => app.close());
+const { ask, chain, sql, rowsOf, refused, again } = asking(app);
 
-async function ask(question: string, threadId: string | null = null): Promise<{ turn: AskTurn; id: string }> {
-  const r = await app.lines('admin', 'POST', '/api/ask', { question, threadId });
-  assert.equal(r.status, 200, question);
-  const e = r.events.at(-1);
-  assert.equal(e.t, 'done', `${question}: ${JSON.stringify(e)}`);
-  return { turn: e.turn, id: e.threadId };
-}
-/** 이어서 묻고 답을 모두 준다 */
-async function chain(...questions: string[]): Promise<AskTurn[]> {
-  const out = [await ask(questions[0])];
-  for (const q of questions.slice(1)) out.push(await ask(q, out[out.length - 1].id));
-  return out.map((x) => x.turn);
-}
-const sql = (text: string): unknown[][] => app.mart.raw(text, {}, 5000).rows;
-const rowsOf = (t: AskTurn, ...names: string[]): unknown[][] => {
-  assert.ok(t.data, `${t.question}: ${t.answer}`);
-  const at = names.map((n) => { const i = t.data!.result.columns.indexOf(n); assert.ok(i >= 0, `${t.question}: ${n} 열이 없습니다(${t.data!.result.columns.join(', ')})`); return i; });
-  return t.data.result.rows.map((r) => at.map((i) => r[i]));
-};
 const close = (a: unknown, b: unknown, why: string): void => assert.ok(typeof a === 'number' && typeof b === 'number' && Math.abs(a - b) <= Math.max(1e-6, Math.abs(b) * 1e-9), `${why}: ${a} 대신 ${b}`);
 /** 나눈 값과 나누기 전의 두 값이 직접 쓴 SQL과 같은지 */
 async function each(question: string, label: string, text: string, said?: RegExp): Promise<AskTurn> {
@@ -138,26 +115,17 @@ test('나눌 수 없는 값이면 까닭과 대신 물을 말을 알려 준다',
     ['법인당 알림 관련 금액', /같은 거래를 한 번만 세느라/, '법인별 알림 관련 금액'],
   ] as [string, RegExp, string][]) {
     const { turn } = await ask(q);
-    assert.equal(turn.data ?? null, null, `${q}: ${turn.answer}`);
+    refused(turn);
     assert.match(turn.answer, why, q);
     assert.ok(turn.answer.includes(`'${next}'`), `${q}: ${turn.answer}`);
     assert.ok((await ask(next)).turn.data, `권한 말 '${next}'에 답하지 못했습니다`);
   }
-  for (const q of ['시간당 매출', '한 사람당 카드 사용액이 500만 원 넘어?', '개당 재고 금액']) assert.equal((await ask(q)).turn.data ?? null, null, q);
+  for (const q of ['시간당 매출', '한 사람당 카드 사용액이 500만 원 넘어?', '개당 재고 금액']) refused((await ask(q)).turn);
 });
 test('답에 쓴 금액은 표의 값과 같고, 다시 쓴 질문은 같은 SQL이 된다', async () => {
   const { turn } = await ask('법인당 매출');
   assert.ok(turn.answer.includes(won(turn.data!.result.rows[0][0] as number)), turn.answer);
-  const tree = entityTree(app.mart);
-  const user = app.sys.get<User & Record<string, never>>("SELECT * FROM users WHERE role = 'admin' LIMIT 1", {}) as User;
-  const env = engineEnv({ mart: app.mart, sys: app.sys, today: '2026-12-24' }, tree, user, allowedCodes(tree, user), 'ALL', () => Promise.reject(new Error('쓰지 않음')));
-  const names = new Map(tree.map((e) => [e.entity_code, e.short_name]));
-  const plan = (q: string) => { const r = parse(q, env); assert.equal(r.type, 'plan', q); return (r as Extract<typeof r, { type: 'plan' }>).plan; };
-  for (const q of ['법인당 평균 매출', '고객당 평균 매출', '거래처당 평균 매입액', '부서당 평균 카드 사용액', '한 사람당 카드 사용액', '한 사람당 평균 연장근로 시간', '1인당 접대비', '1인당 급여', '평균 급여', '법인당 월평균 매출', '부서별 1인당 카드 사용액', '직원당 접대비',
+  again(['법인당 평균 매출', '고객당 평균 매출', '거래처당 평균 매입액', '부서당 평균 카드 사용액', '한 사람당 카드 사용액', '한 사람당 평균 연장근로 시간', '1인당 접대비', '1인당 급여', '평균 급여', '법인당 월평균 매출', '부서별 1인당 카드 사용액', '직원당 접대비',
     '거래처당 송장 건수', '승인자당 전표 건수', '작성자당 전표 건수', '요청자당 발주액', '담당자당 알림 건수', '거래처당 알림 건수', '법인당 직원 수', '고객당 미수금', '월별 법인당 매출', '팀당 카드 사용액 상위 5개 법인', '영업팀 직원당 주말 카드 사용액', '거래처당 미지급 송장 건수',
-    '한 사람당 카드 사용액이 500만 원 넘는 부서', '고객당 매출과 미수금', '영업사원당 수주액', '한 사람당 출장 건수']) {
-    const p = plan(q);
-    const again = renderQuestion(p, { names });
-    assert.equal(compile(plan(again), env).sql, compile(p, env).sql, `${q} → ${again}`);
-  }
+    '한 사람당 카드 사용액이 500만 원 넘는 부서', '고객당 매출과 미수금', '영업사원당 수주액', '한 사람당 출장 건수']);
 });

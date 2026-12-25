@@ -13,6 +13,7 @@ import type { Period } from './period.ts';
 import { lit, ruleBase, ruleSql } from './rules.ts';
 import { readSide } from './versus.ts';
 import { oneSay } from './each.ts';
+import { madeLabel } from './made.ts';
 
 export interface CompileEnv {
   today: string;
@@ -128,7 +129,7 @@ export const DUE: Record<string, { sql: string; label: string }> = { contracts: 
 
 /** 물은 말에 따라 달리 재는 날짜 */
 const OTHER_DAY: Record<NonNullable<Plan['by']>, { base: string; sql: string; label: string }> = {
-  found: { base: 'risk_alerts', sql: 'a.detected_at', label: '알림을 찾은 날' }, closed: { base: 'risk_alerts', sql: 'a.closed_at', label: '알림을 끝낸 날' }, entered: { base: 'journal_entries', sql: 'j.entry_at', label: '전표를 입력한 날' },
+  signed: { base: 'contracts', sql: 'ct.signed_date', label: '체결한 날' }, found: { base: 'risk_alerts', sql: 'a.detected_at', label: '알림을 찾은 날' }, closed: { base: 'risk_alerts', sql: 'a.closed_at', label: '알림을 끝낸 날' }, entered: { base: 'journal_entries', sql: 'j.entry_at', label: '전표를 입력한 날' },
 };
 const hourSay = (h: number): string => (h % 24 === 0 ? '밤 12시' : h === 12 ? '낮 12시' : h < 6 ? `새벽 ${h}시` : h < 12 ? `오전 ${h}시` : h < 18 ? `오후 ${h - 12}시` : `밤 ${h - 12}시`);
 /** 조건을 부르는 말에 질문에 나온 날수와 시각을 넣는다 */
@@ -136,7 +137,7 @@ export function condSay(c: CondUse, label = COND[c.key].label): string {
   const n = c.n ?? COND[c.key].n;
   // 0일을 넘긴 것은 하루라도 늦은 것이다
   const text = n === 0 ? label.replace(/ ?\{n\}일( 넘게)?/, '') : c.ge ? label.replace(/\{n\}일 (?:넘게|넘겨)/, `${n}일 이상`) : label;
-  return text.replace('{n}', String(n ?? '')).replace('{h}', c.h && c.h[1] - c.h[0] === 12 && c.h[0] % 12 === 0 ? (c.h[0] ? '오후' : '오전') : c.h ? `${hourSay(c.h[0])}부터 ${hourSay(c.h[1])} 사이` : '');
+  return (c.span ? madeLabel(text, c.span) : text).replace('{n}', String(n ?? '')).replace('{h}', c.h && c.h[1] - c.h[0] === 12 && c.h[0] % 12 === 0 ? (c.h[0] ? '오후' : '오전') : c.h ? `${hourSay(c.h[0])}부터 ${hourSay(c.h[1])} 사이` : '');
 }
 /** '가장 오래된'을 어느 날짜로 잴지. 받을 돈과 줄 돈은 기한부터, 나머지는 자료의 날짜부터 잰다 */
 export const AGE: Record<string, string> = { ar_invoices: 'r.due_date', ap_invoices: 'i.due_date', user_accounts: 'ua.last_login_date', employees: 'u.hire_date' };
@@ -144,12 +145,12 @@ export const AGE: Record<string, string> = { ar_invoices: 'r.due_date', ap_invoi
 /** 뒤집어 물을 수 있는 조건과, 뺀 것을 부르는 말. 뜻이 분명하지 않은 것(곧 끝나는, 오래 쓰지 않은)은 뒤집지 않는다 */
 export const EXCEPT: Record<string, string> = {
   workday: '평일', no_contract: '계약번호가 없는 건', auto_renew: '자동 갱신 계약', night: '심야', dawn: '새벽', weekend: '주말', holiday: '휴일', public_holiday: '공휴일', abroad: '해외 사용', no_receipt: '영수증이 없는 건', foreign: '외화 거래', related: '특수관계자', subcontract: '하도급 거래처', manual: '수기 전표', reversal: '역분개 전표', resigned: '퇴직자',
-  new_vendor: '신규 거래처', new_customer: '신규 고객', closed_vendor: '휴폐업한 거래처', overdue: '연체된 건', ai_found: 'AI가 찾은 건', rule_found: 'Rule 지표가 찾은 건', self_approved: '작성자와 승인자가 같은 건', open_alert: '미해결 건', closed_alert: '종결된 건', working: '처리 중인 건',
+  vendor_made: '{when} 등록한 거래처', customer_made: '{when} 등록한 고객', emp_made: '{when} 입사한 직원', new_vendor: '신규 거래처', new_customer: '신규 고객', closed_vendor: '휴폐업한 거래처', overdue: '연체된 건', ai_found: 'AI가 찾은 건', rule_found: 'Rule 지표가 찾은 건', self_approved: '작성자와 승인자가 같은 건', open_alert: '미해결 건', closed_alert: '종결된 건', working: '처리 중인 건',
   advance: '가지급금 전표', disposed: '처분한 자산', has_defect: '불합격 건', no_approval: '승인 없는 건', no_memo: '적요가 없는 건', unsettled: '미정산 건', no_invoice: '송장 없는 건',
 };
 /** 빼고 본 것들의 이름. 답과 다시 쓴 질문에 적는다 */
 export const exceptOf = (p: Plan): string[] => [
-  ...p.names.filter((n) => n.not).map((n) => (n.names.length === 1 ? n.names[0] : n.say)), ...p.conds.filter((c) => c.not).map((c) => EXCEPT[c.key]),
+  ...p.names.filter((n) => n.not).map((n) => (n.names.length === 1 ? n.names[0] : n.say)), ...p.conds.filter((c) => c.not).map((c) => (c.span ? condSay(c, EXCEPT[c.key]) : EXCEPT[c.key])),
   ...p.values.filter((v) => v.not).map((v) => (v.dim === 'severity' && typeof v.value === 'number' ? `${v.say.split(' ')[0]} 등급` : v.say)),
 ];
 /** 고른 것(또는 뺀 것)만 남기는 식. 뺄 때 값이 비어 있는 행이 함께 사라지지 않게 한다 */
@@ -163,7 +164,7 @@ export function baseOf(p: Pick<Plan, 'base' | 'rule' | 'due' | 'by'>, m?: Measur
   const id = p.base.startsWith('rule:') ? p.base.slice(5) : null;
   const usual = id ? ruleBase(id, m?.rule?.amount) : BASES[p.base];
   const b = m?.whole ? { ...usual, where: undefined } : usual;
-  const d = p.due && DUE[p.base] ? { ...DUE[p.base], type: 'date' as const } : p.by && OTHER_DAY[p.by].base === p.base ? { ...OTHER_DAY[p.by], type: 'datetime' as const } : m?.date;
+  const d = p.due && DUE[p.base] ? { ...DUE[p.base], type: 'date' as const } : p.by && OTHER_DAY[p.by].base === p.base ? { ...OTHER_DAY[p.by], type: p.by === 'signed' ? 'date' as const : 'datetime' as const } : m?.date;
   return d ? { ...b, date: d.sql, dateType: d.type, dateLabel: d.label, dims: { ...b.dims, ...timeDims(d.sql, d.type) } } : b;
 }
 /** 지표의 기준값으로 돌릴 때 법인마다 다른 기준을 지킨다 */
@@ -187,7 +188,10 @@ class Query {
   }
   fill(sql: string, c?: CondUse): string {
     const n = c && (c.n ?? COND[c.key].n);
-    return (c?.ge ? sql.replace(/([<>]) (?=date\(\{today\}, '-\{n\}|\{n\})/g, '$1= ') : sql).replace(/\{today\}/g, lit(this.env.today)).replace(/\{n\}/g, String(n ?? '')).replace(/\{h:([\w.]+)\}/g, (_, col: string) => {
+    return (c?.ge ? sql.replace(/([<>]) (?=date\(\{today\}, '-\{n\}|\{n\})/g, '$1= ') : sql).replace(/\{today\}/g, lit(this.env.today)).replace(/\{n\}/g, String(n ?? '')).replace(/\{span:([\w.]+)\}/g, (_, col: string) => {
+      const { from, to } = c?.span ?? { from: '', to: this.env.today };
+      return from === to ? `${col} = ${lit(to)}` : from ? `${col} BETWEEN ${lit(from)} AND ${lit(to)}` : `${col} <= ${lit(to)}`;
+    }).replace(/\{h:([\w.]+)\}/g, (_, col: string) => {
       const [from, to] = c?.h ?? [0, 24];
       const at = `substr(${col}, 12, 2)`;
       const h = (x: number): string => `'${String(x).padStart(2, '0')}'`;

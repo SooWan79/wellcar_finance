@@ -16,6 +16,8 @@ import type { Limit, Plan } from './plan.ts';
 import { isPartial, periodText } from './period.ts';
 import { BEFORE } from './versus.ts';
 import { oneSay } from './each.ts';
+import { madeSay } from './made.ts';
+import type { MadeKey } from './made.ts';
 
 export interface AnswerEnv {
   today: string;
@@ -71,6 +73,7 @@ const measureUnit = (m: Measure, p: Plan): string => m.unit ?? (m.key.endsWith('
 // ───── 질문을 다시 쓰기 ─────
 /** 해석기가 그대로 알아듣는 조건 이름 */
 const COND_SAY: Record<string, string> = {
+  vendor_made: '{when} 등록한 거래처의', customer_made: '{when} 등록한 고객의', contract_made: '{when} 체결한 계약의', emp_made: '{when} 입사한 직원의',
   clock: '{h}', dup_invoice: '송장번호가 중복된', injury: '산재', workday: '평일', unsettled_n: '{n}일 넘은 미정산', no_contract: '계약번호가 없는', paid_late: '지급 기일보다 {n}일 넘게 늦게 지급한', paid_early: '지급 기일보다 {n}일 넘게 먼저 지급한', collected_late: '회수 기일보다 {n}일 넘게 늦게 수금한', auto_renew: '자동 갱신', late_report: '{n}일 넘게 늦게 보고한', hired: '입사한', parental_now: '육아휴직 중인', on_leave: '휴가 중인',
   night: '심야', dawn: '새벽', weekend: '주말', holiday: '휴일', public_holiday: '공휴일', abroad: '해외에서', no_receipt: '영수증이 없는', unsettled: '미정산', no_approval: '승인 없는', overdue: '기한이 지난', overdue_n: '기한이 {n}일 넘게 지난',
   new_vendor: '신규 거래처', new_customer: '신규 고객', closed_vendor: '휴폐업한 거래처', related: '특수관계자', subcontract: '하도급', manual: '수기', reversal: '역분개', resigned: '퇴직자', open_alert: '미해결', working: '처리 중인', closed_alert: '종결된',
@@ -96,13 +99,15 @@ export function renderQuestion(p: Plan, env: Pick<AnswerEnv, 'names'>): string {
   const base = baseOf(p, m);
   const out: string[] = [];
   if (p.period && !p.assumed) out.push(p.compare === 'with' && p.against ? and(p.against.say, p.period.say) : p.period.say);
-  if (p.by) out.push({ found: '새로 찾은', closed: '종결한', entered: '입력한' }[p.by]);
+  if (p.by) out.push({ found: '새로 찾은', closed: '종결한', entered: '입력한', signed: '체결한' }[p.by]);
   if (p.etype) out.push(p.etype === 'KR' ? '국내 법인' : p.etype === 'OVERSEAS' ? '해외 법인' : '');
   if (p.entities.length && !/^only:entity=/.test(p.measures[0] ?? '')) out.push(p.entities.map((c) => env.names.get(c) ?? c).join(', '));
   if (p.without?.length) out.push(`${p.without.map((c) => env.names.get(c) ?? c).join(', ')} 빼고`);
   for (const x of exceptOf(p)) out.push(`${x} 빼고`);
   for (const n of p.names) if (!n.not) out.push(n.dim === 'account' && p.base === 'journal_entries' ? `${n.names[0]} 계정` : n.names.length === 1 ? n.names[0] : n.say);
-  for (const c of p.conds) if (!c.not && !(p.by === 'closed' && c.key === 'closed_alert')) out.push(condSay(c, COND_SAY[c.key]).replace(' 사이', '까지'));
+  // '올해 등록한 거래처의 올해 매입액'은 '올해 신규 거래처의 매입액'이라고 쓴다
+  const both = (c: Plan['conds'][number]): boolean => !!c.span && !!p.period && !p.assumed && c.span.from === p.period.from && c.span.to === p.period.to;
+  for (const c of p.conds) if (!c.not && !(p.by === 'closed' && c.key === 'closed_alert')) out.push(both(c) && /^(?:vendor|customer)_made$/.test(c.key) ? (c.key === 'vendor_made' ? '신규 거래처의' : '신규 고객의') : condSay(c, COND_SAY[c.key]).replace(' 사이', '까지'));
   for (const v of p.values) if (!v.not) out.push(v.dim === 'severity' && typeof v.value === 'number' ? `${v.say.split(' ')[0]} 등급` : v.say);
   const { days, min_krw } = p.rule?.params ?? {};
   const told = rule ? [days != null ? `${days}일 ${rule.logic.includes('{days}일 안') ? '안에' : '넘은'}` : '', min_krw != null ? `${won(Number(min_krw))} 이상` : ''].filter(Boolean).join(' ') : '';
@@ -142,7 +147,7 @@ export function renderQuestion(p: Plan, env: Pick<AnswerEnv, 'names'>): string {
 /** '계좌를 바꾼', '계좌 변경'에서 바꾸었다는 말 */
 const CHANGED = '(?: 변경|(?:를|을|가) (?:바꾼|바뀐|변경한|변경된|교체한|교체된|고친)(?: 적이? ?있는)?)?';
 /** '계좌 변경 법인별 거래처 정보 변경 건수'를 '법인별 거래처 계좌 변경 건수'로 */
-const tidy = (out: string[]): string => out.filter(Boolean).join(' ').replace(new RegExp(`(계좌)(?:번호)?${CHANGED} ((?:\\S+별 )*)거래처 정보 변경`), '$2거래처 $1 변경');
+const tidy = (out: string[]): string => out.filter(Boolean).join(' ').replace(new RegExp(`(계좌)(?:번호)?${CHANGED} ((?:\\S+별 )*)거래처 정보 변경`), '$2거래처 $1 변경').replace(/(거래처|고객|직원)의 \1(?=별| 수)/, '$1');
 
 // ───── 답 문장 ─────
 /** 측정값이 이미 어떤 건만 보는 것이면 그 이름으로 부른다 */
@@ -170,7 +175,7 @@ function conditions(p: Plan, m: Measure | undefined, today: string): string {
   for (const l of p.limits) if (l.on === 'row' || l.on === 'value') out.push(`${l.on === 'value' && m ? `${subject(rowLabel(m))} ` : ''}${limitOf(l)}`);
   return out.join(' ');
 }
-const joined = (cond: string, noun: string): string => (cond ? `${cond} ${noun}`.replace(new RegExp(`(?:거래처의 )?(계좌(?:번호)?|주소|대표자)${CHANGED} 거래처 정보 변경`), '거래처 $1 변경').replace(/거래처의 거래처/, '거래처').replace(/고객의 고객/, '고객').replace(/(거래처|고객) \1(?= |$)/, '$1').replace(/권한(?:을|이)?(?: ?(?:가진|있는|보유한))? 권한 부여/, '권한 부여').replace(/등급 고객의, /g, '등급, ').replace(/정산하지 않은 정산하지 않은/, '정산하지 않은').replace(/권한(?:을|이)?(?: ?(?:가진|있는|보유한))? 권한을 가진/, '권한을 가진').replace(/특수관계자와의 (거래처|고객)$/, '특수관계자인 $1').replace(/퇴직자의 직원/, '퇴직한 직원') : noun);
+const joined = (cond: string, noun: string): string => (cond ? `${cond} ${noun}`.replace(new RegExp(`(?:거래처의 )?(계좌(?:번호)?|주소|대표자)${CHANGED} 거래처 정보 변경`), '거래처 $1 변경').replace(/거래처의 거래처/, '거래처').replace(/고객의 고객/, '고객').replace(/직원의 직원/, '직원').replace(/(거래처|고객) \1(?= |$)/, '$1').replace(/권한(?:을|이)?(?: ?(?:가진|있는|보유한))? 권한 부여/, '권한 부여').replace(/등급 고객의, /g, '등급, ').replace(/정산하지 않은 정산하지 않은/, '정산하지 않은').replace(/권한(?:을|이)?(?: ?(?:가진|있는|보유한))? 권한을 가진/, '권한을 가진').replace(/특수관계자와의 (거래처|고객)$/, '특수관계자인 $1').replace(/퇴직자의 직원/, '퇴직한 직원') : noun);
 
 /** 어디를 보았는지. 뺀 것이 있으면 숫자를 읽기 전에 알 수 있게 여기 붙인다 */
 const where = (p: Plan, env: AnswerEnv): string => {
@@ -609,6 +614,7 @@ export function writeAnswer(asked: Plan, c: Compiled, r: ResultSet, cols: Result
     }
     // 나눈 수에 들지 않은 것을 밝힌다. 카드를 쓰지 않은 직원까지 넣은 평균으로 읽으면 값이 작게 보인다
     for (const d of ones) { const x = ms.find((y) => oneOf(y.key) === d) as Measure; const n = measureOf(plainKey(x.key), x.base); tail.push(`${subject(/(?:^|:)count:/.test(x.key) || n.sql === 'COUNT(*)' ? nounOf(x, baseOf(p, x).noun) : n.label)} 없는 ${topic(oneSay(d, x.base))} 세지 않았습니다.`); }
+    for (const c of p.conds) if (c.span) tail.push(madeSay(c.key as MadeKey, c.span, c.not));
     if (ms.some((x) => x.key === 'overtime_avg')) tail.push('한 사람이 한 달에 한 시간의 평균입니다.');
     const each = p.dims.find(isTime);
     if (p.period && each && ms.some((x) => standing(x, p))) tail.push(`${topic(ms.filter((x) => standing(x, p)).map((x) => x.label).join(', '))} ${each === 'day' ? '그날' : `${EVERY[each]}마다 마지막 날에`} 있던 수입니다.`);

@@ -4,7 +4,7 @@ import { earlier } from './period.ts';
 import type { Period } from './period.ts';
 import type { Range } from './numbers.ts';
 
-export interface CondUse { key: string; n?: number; /** '이상'이라고 하면 그 날수도 넣는다 */ ge?: true; /** 시작과 끝 시각. 끝은 넣지 않는다 */ h?: [number, number]; /** '심야 빼고'처럼 이 조건에 드는 것을 뺀다 */ not?: true; /** 물은 말 그대로. 이 조건을 걸 수 없다고 알릴 때 쓴다 */ say?: string }
+export interface CondUse { key: string; n?: number; /** '이상'이라고 하면 그 날수도 넣는다 */ ge?: true; /** 시작과 끝 시각. 끝은 넣지 않는다 */ h?: [number, number]; /** 대상이 생긴 때. 처음을 말하지 않았으면 from이 비어 있다 */ span?: Period; /** '심야 빼고'처럼 이 조건에 드는 것을 뺀다 */ not?: true; /** 물은 말 그대로. 이 조건을 걸 수 없다고 알릴 때 쓴다 */ say?: string }
 export interface ValueUse { dim: DimKey; value: string | number; /** 문장에 쓸 말 */ say: string; /** 이 값을 뺀 나머지를 본다 */ not?: true }
 export interface NameUse { dim: 'vendor' | 'customer' | 'emp' | 'merchant' | 'item' | 'dept' | 'project' | 'site' | 'warehouse' | 'indicator' | 'account'; names: string[]; /** 물은 말 그대로 */ say: string; /** 이 이름을 뺀 나머지를 본다 */ not?: true }
 export interface Limit extends Range { /** 무엇을 견주는지. row 건별 금액, value 측정값의 건별 값, group 묶은 값, count 묶음의 건수 */ on: 'row' | 'value' | 'group' | 'count'; kind: 'krw' | 'pct' | 'hours' | 'int' | 'num' }
@@ -23,7 +23,7 @@ export interface Plan {
   /** 기간을 거래한 날이 아니라 만기나 기한으로 재는지(다음 주에 지급할 송장, 올해 끝나는 계약) */
   due?: 'next' | 'past';
   /** 기간을 자료의 기본 날짜가 아닌 다른 날로 재는지. found 알림을 찾은 날, closed 알림을 끝낸 날, entered 전표를 입력한 날 */
-  by?: 'found' | 'closed' | 'entered';
+  by?: 'found' | 'closed' | 'entered' | 'signed';
   /** 비워 두면 볼 수 있는 모든 법인 */
   entities: string[];
   /** '전자 빼고'처럼 뺄 법인 */
