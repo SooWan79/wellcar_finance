@@ -312,6 +312,10 @@ const HEARD: [question: string, text: string, said: RegExp][] = [
   ['오전에 나간 지급 건수', "SELECT count(*) FROM payments WHERE substr(paid_at, 12, 2) < '12' AND length(paid_at) > 10 AND paid_at >= '2026-01-01'", /오전에/],
   ['12월 들어 발주한 금액 합계', "SELECT sum(amount_krw) FROM purchase_orders WHERE po_date >= '2026-12-01'", /2026년 12월/],
   ['지난 반기 전자 매출', "SELECT sum(amount_krw) FROM ar_invoices WHERE entity_code = 'KR10' AND revenue_date BETWEEN '2026-01-01' AND '2026-06-30'", /상반기/],
+  // 큰 한 건을 한 사람. 사람마다 더한 값이 아니다
+  ['이번 달 가장 큰 지급 누가 했어', "SELECT count(*) FROM payments WHERE paid_at >= '2026-12-01'", /금액이 가장 큰 것은 .+이 건의 작성자는 .+, 승인자는 .+입니다/],
+  ['전자에서 가장 큰 이체 누가 보냈어', "SELECT count(*) FROM bank_transactions WHERE entity_code = 'KR10' AND direction = '출금' AND txn_at >= '2026-01-01'", /이 건의 이체 등록자는 .+, 이체 승인자는 .+입니다/],
+  ['가장 큰 재고 조정 누가 했어', "SELECT count(*) FROM inventory_adjustments WHERE adj_date >= '2026-01-01'", /이 건의 작성자는 .+입니다/],
   // 비용, 카드, 통제, 재무
   ['접대비 계정 전표 금액 올해', "SELECT sum(amount_krw) FROM journal_entries WHERE account_debit IN (SELECT account_code FROM accounts WHERE account_name = '접대비') AND posting_date >= '2026-01-01'", /접대비 계정/],
   ['광고비 이번 분기 얼마 썼어', "SELECT sum(amount_krw) FROM journal_entries WHERE account_debit IN (SELECT account_code FROM accounts WHERE account_name = '광고선전비') AND posting_date >= '2026-10-01'", /광고선전비 계정/],
@@ -331,6 +335,17 @@ for (const [q, text, said] of HEARD) test(`알아듣는다: ${q}`, async () => {
   else assert.ok(rows.length === want || turn.answer.includes(`${Number(want).toLocaleString('en-US')}건`), `${rows.length} ${want}\n${turn.sql}`);
   assert.match(turn.answer, said);
   assert.doesNotMatch(turn.answer, /→|·|—|!|undefined|null|NaN|\{|\[/, turn.answer);
+});
+
+test('금액이 큰 알림을 물으면 비율 지표의 총액이 아니라 거래가 앞에 온다', async () => {
+  const best = sql("SELECT title, amount_krw FROM risk_alerts WHERE ref_type <> 'kri' AND event_date >= '2026-01-01' ORDER BY amount_krw DESC LIMIT 10");
+  const { turn } = await ask('금액 큰 이상거래 10개');
+  assert.deepEqual(column(turn, 'amount_krw').flat(), best.map((r) => r[1]));
+  assert.ok(turn.answer.includes(`금액이 가장 큰 것은 '${best[0][0]}'`), turn.answer);
+  assert.match(turn.answer, /비율 지표는 금액이 매출이나 부채의 총액이라 뒤에 두었습니다/);
+  const who = (await ask('가장 큰 이상거래 누가 담당해')).turn;
+  assert.equal(column(who, '담당자').flat()[0], app.sys.get<{ n: string }>('SELECT name AS n FROM users WHERE id = :id', { id: one(`SELECT assignee_id FROM risk_alerts WHERE title = '${String(best[0][0]).replaceAll("'", "''")}'`) as string })?.n);
+  assert.match(who.answer, /이 건의 담당자는 .+입니다/);
 });
 
 test('카드의 국가별은 쓴 나라이고, 법인의 나라로 나눈 답은 그렇다고 적는다', async () => {

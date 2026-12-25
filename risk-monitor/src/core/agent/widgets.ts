@@ -2,6 +2,7 @@
 // SQL의 :today는 볼 때마다 그날로 바뀐다. 저장한 대시보드가 날이 지나도 '최근 90일'을 그대로 보여 주게 하기 위해서다.
 import type { Widget } from '../api/contract.ts';
 import { dealSql } from '../detect/deal.ts';
+import { PRIORITY } from '../services/alert-items.ts';
 import type { ChartSpec, ValueFormat } from '../types.ts';
 import { METRIC_SQL, PROCESS_SQL, SEVERITY_SQL, VALUE_SQL } from './say.ts';
 
@@ -47,8 +48,11 @@ WHERE s.process = 'ALL' AND s.score_date = (SELECT max(score_date) FROM risk_sco
 ORDER BY s.score DESC`),
       w('달마다 새로 나온 알림', 'm', chart('line', '월', '알림수', 'int', '심각도'), `SELECT substr(event_date, 1, 7) AS 월, ${SEVERITY_SQL('severity')} AS 심각도, count(*) AS 알림수
 FROM risk_alerts WHERE ${YEAR('event_date')} AND severity >= 2 GROUP BY 월, severity ORDER BY 월, severity DESC`, '거래가 있었던 날을 기준으로 셉니다. 이번 달은 오늘까지의 값입니다.'),
-      w('먼저 볼 알림', 'l', TABLE, `SELECT a.alert_id AS 알림번호, e.short_name AS 법인, a.title AS 제목, a.amount_krw AS 관련금액, a.event_date AS 발생일, a.due_date AS 처리기한
-FROM risk_alerts a ${NAME} a.entity_code WHERE ${BIG_OPEN} ORDER BY a.severity DESC, coalesce(a.amount_krw, 0) DESC, a.event_date DESC LIMIT 12`),
+      w('먼저 볼 알림', 'l', TABLE, `SELECT 알림번호, 법인, 제목, 관련금액, 발생일, 처리기한 FROM (
+  SELECT a.alert_id AS 알림번호, e.short_name AS 법인, a.title AS 제목, a.amount_krw AS 관련금액, a.event_date AS 발생일, a.due_date AS 처리기한,
+    a.entity_code AS 법인코드, ${dealSql('a')} AS 거래, ${PRIORITY} AS 순서
+  FROM risk_alerts a ${NAME} a.entity_code WHERE ${BIG_OPEN}
+) GROUP BY 법인코드, 거래 ORDER BY max(순서) DESC, 발생일 DESC, 알림번호 LIMIT 12`, "알림 화면의 '먼저 확인할 순서'와 같은 순서입니다. 같은 거래를 여러 지표가 찾았으면 하나만 보입니다."),
     ],
   },
   {

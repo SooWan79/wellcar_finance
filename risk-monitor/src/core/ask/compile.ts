@@ -260,6 +260,8 @@ export function compile(asked: Plan, env: CompileEnv): Compiled {
     if (wide && !p.entities.some((_, __, a) => a.length === 1)) cols.splice(base.date && cols[0].includes(base.date.split('.')[1]) ? 1 : 0, 0, 'e.short_name AS 법인');
     const extra = (sql: string, label: string, format: ValueFormat): void => { cols.splice(Math.max(2, cols.length - 1), 0, `${sql} AS ${q(label)}`); hints[label] = { format }; };
     if (m?.row && !cols.includes(m.row)) extra(/[*/]/.test(m.row) ? `round(${m.row})` : m.row, m.key === 'overdue_ar' ? '못 받은 금액' : m.label, m.format);
+    // 알림을 누가 맡았는지 물었으면 담당자도 보여 준다. 이름은 다른 자료에 있어 평소에는 싣지 않는다
+    if (p.who && base.dims.assignee) cols.splice(Math.max(2, cols.length - 1), 0, `${x.shown('assignee')} AS 담당자`);
     // 통화를 가려 물었으면 그 통화로 얼마였는지도 보여 준다
     const cur = p.values.some((v) => v.dim === 'currency') || p.conds.some((c) => c.key === 'foreign') ? CURRENCY.find(([t]) => t === base.table)?.[1] : undefined;
     if (cur && base.table !== 'fx_exposures') cols.splice(Math.max(2, cols.length - 1), 0, `${cur}.currency`, `${cur}.amount`);
@@ -272,7 +274,8 @@ export function compile(asked: Plan, env: CompileEnv): Compiled {
     const money = m?.row ?? base.amount;
     const date = base.date ? `${base.date} DESC` : null;
     const age = AGE[base.table] ?? base.date;
-    const order = p.sort === 'oldest' && age ? age : p.sort === 'recent' || !money ? (base.order && p.sort !== 'recent' && !m?.date ? base.order : date) : p.sort === 'desc' ? `${money} DESC` : p.sort === 'asc' ? `${money}` : base.order ?? date;
+    // 비율 지표의 금액은 매출이나 부채 총액이라 거래 금액과 견주면 늘 맨 앞에 온다
+    const order = p.sort === 'oldest' && age ? age : p.sort === 'recent' || !money ? (base.order && p.sort !== 'recent' && !m?.date ? base.order : date) : p.sort === 'desc' ? `${base.table === 'risk_alerts' ? "a.ref_type = 'kri', " : ''}${money} DESC` : p.sort === 'asc' ? `${money}` : base.order ?? date;
     const sql = head(`SELECT ${cols.join(', ')}\n${x.from()}${x.cond()}\nORDER BY ${order ?? cols[0].split(' AS ')[0]}\nLIMIT ${limit}`);
     const t = new Query(base, env);
     filters(p, t, m, p.period, { list: true });

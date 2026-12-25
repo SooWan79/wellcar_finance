@@ -154,12 +154,13 @@ SELECT 주, sum(n) AS 새알림, sum(c) AS 종결 FROM w GROUP BY 주 ORDER BY �
     });
 
     const findings = [];
+    const kin = new Set(tied?.rows.filter((r) => r.관계 === '같은 상대').map((r) => r.알림번호));
     if (lead) {
-      const kin = tied?.rows.filter((r) => r.관계 === '같은 상대').length ?? 0;
-      findings.push(finding(`${lead.법인}: ${lead.제목}`, `${lead.설명}${kin > 1 ? ` 같은 상대에서 나온 알림이 모두 ${kin}건이라 함께 살펴보는 편이 좋습니다.` : ''}`, lead.severity, lead.관련금액, [...(top ? hot.ids : oldest?.ids ?? []), ...(tied?.ids ?? [])], [...new Set([lead.알림번호, ...(tied?.rows.filter((r) => r.관계 === '같은 상대').map((r) => String(r.알림번호)) ?? [])])]));
+      findings.push(finding(`${lead.법인}: ${lead.제목}`, `${lead.설명}${kin.size > 1 ? ` 같은 상대에서 나온 알림이 모두 ${kin.size}건이라 함께 살펴보는 편이 좋습니다.` : ''}`, lead.severity, lead.관련금액, [...(top ? hot.ids : oldest?.ids ?? []), ...(tied?.ids ?? [])], [...new Set([lead.알림번호, ...[...kin].map(String)])]));
       q.act(lead.entity_code, lead.process, lead.severity >= 4 ? 1 : 3, `${lead.알림번호}번 건: ${firstAction(lead.indicator_id, lead.process)}`);
     }
-    const second = hot.rows.find((r) => r.entity_code !== lead?.entity_code || r.process !== lead?.process);
+    // 앞의 건과 다른 이야기를 꼽는다. 같은 송금을 자금 지표도 잡았다고 두 번 적으면 다른 건이 가려진다
+    const second = hot.rows.find((r) => (r.entity_code !== lead?.entity_code || r.process !== lead?.process) && !kin.has(r.알림번호));
     if (second && second.severity >= 3) {
       findings.push(finding(`${second.법인}: ${second.제목}`, second.설명, second.severity, second.관련금액, hot.ids, [second.알림번호]));
       q.act(second.entity_code, second.process, second.severity >= 4 ? 1 : 3, `${second.알림번호}번 건: ${firstAction(second.indicator_id, second.process)}`);
@@ -235,8 +236,9 @@ SELECT process, indicator_name AS 지표, sum(n) AS 열린알림, count(DISTINCT
     const findings = [];
     if (top && cell) {
       const kin = tied?.rows.filter((r) => r.관계 === '같은 상대') ?? [];
+      const next = hot.rows.find((r) => r !== top && !kin.some((k) => k.알림번호 === r.알림번호));
       findings.push(finding(`${top.법인}: ${top.제목}`, `${top.설명}${kin.length > 1 ? ` 같은 상대에서 알림이 ${kin.length}건 나왔습니다.` : ''}`, top.severity, top.관련금액, [...hot.ids, ...(tied?.ids ?? [])], [...new Set([top.알림번호, ...kin.map((r) => String(r.알림번호))])]));
-      findings.push(finding(`${cell.법인}의 ${cell.업무} 위험도가 ${int(cell.위험도)}점입니다`, `끝나지 않은 알림이 ${int(cell.미해결건수)}건 있습니다. ${hot.rows.length > 1 ? `'${hot.rows[1].제목}'도 함께 봐야 합니다. ` : ''}위험도는 열린 알림이 얼마나 무겁고 최근에 생겼는지를 합쳐 매긴 점수이며, 지금은 ${LEVEL_LABEL[scoreLevel(cell.위험도)]} 단계입니다.`, cell.위험도 >= 70 ? 4 : cell.위험도 >= 45 ? 3 : 2, null, [...map.ids, ...hot.ids], hot.rows.slice(0, 6).map((r) => r.알림번호)));
+      findings.push(finding(`${cell.법인}의 ${cell.업무} 위험도가 ${int(cell.위험도)}점입니다`, `끝나지 않은 알림이 ${int(cell.미해결건수)}건 있습니다. ${next ? `${quote(next.제목, '도', '도')} 함께 봐야 합니다. ` : ''}위험도는 열린 알림이 얼마나 무겁고 최근에 생겼는지를 합쳐 매긴 점수이며, 지금은 ${LEVEL_LABEL[scoreLevel(cell.위험도)]} 단계입니다.`, cell.위험도 >= 70 ? 4 : cell.위험도 >= 45 ? 3 : 2, null, [...map.ids, ...hot.ids], hot.rows.slice(0, 6).map((r) => r.알림번호)));
       q.act(top.entity_code, top.process, top.severity >= 4 ? 1 : 3, `${top.알림번호}번 건: ${firstAction(top.indicator_id, top.process)}`);
     }
     const wide = spread.rows.find((r) => r.법인수 > 1);

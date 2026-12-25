@@ -184,7 +184,7 @@ export function readPeriod(t: Reading, today: string, ahead = false): Period | n
   if (t.take(/(?:이번|당|금) ?분기(?!별)/)) return quarter(y, q, today, '이번 분기');
   if (t.take(/재작년/)) return year(y - 2, today);
   if (t.take(/작년|지난 ?해|(?<![가-힣])전년(?! ?(?:대비|동기|도 ?대비))/)) return year(y - 1, today, '작년');
-  if (t.take(/올해|금년|올 ?한 ?해|연초 ?부터|이번 ?해|당해/)) return year(y, today, '올해');
+  if (t.take(/올해|금년|올 ?한 ?해|연초 ?부터|이번 ?해|(?<![가-힣])당해(?: ?연도)?/)) return year(y, today, '올해');
   m = t.take(/(20\d{2}) ?년도?/);
   if (m) return year(+m[1], today);
   if (t.take(/(?<![가-힣])(?<!(?:가장|제일) ?)(?:최근|요즘|요새|근래)(?:에|의)?(?=[ \u0001]|$)/)) return recentDays(30, today, '최근 한 달');

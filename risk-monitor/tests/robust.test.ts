@@ -63,6 +63,7 @@ test('새 거래를 넣고 점검해도 상관없는 AI 알림은 닫히지 않�
   for (const ev of LIVE_EVENTS) {
     const a = await demoApp();
     // 담당자가 아직 보지 않은 알림을 늘려 두고 본다
+    a.mart.run("UPDATE risk_alerts SET status = '신규' WHERE source = 'AI' AND status <> '종결'");
     const was = new Map(alerts(a, NEW_AI).map((x) => [x.alert_id, x]));
     assert.ok(was.size > 5, '신규 AI 알림이 있어야 보는 뜻이 있다');
     const live = applyLive(a.mart, ev.id, { today: a.ctx.today(), now: a.ctx.now() });

@@ -210,6 +210,11 @@ export function writeAnswer(asked: Plan, c: Compiled, r: ResultSet, cols: Result
       const title = grade >= 0 ? cols.findIndex((x) => x.name === 'title' || x.label === '알림 제목') : -1;
       if (day && title >= 0) out.push(`가장 ${p.newest ? '최근' : '오래된'} 것은 ${day}의 ${String(first[title])}이며, 지금은 '${String(first[cols.findIndex((x) => x.label === '처리 상태')] ?? '')}' 상태입니다.`);
       else if (day) out.push(`가장 ${p.newest ? '최근 것은' : `오래된 것은 ${cols[age].label.replace(/\(원\)$/, '')}이`} ${day}${p.newest ? '의' : '인'} ${who >= 0 && first[who] ? `${String(first[who])} 건` : '한 건'}${money >= 0 && first[money] != null ? `으로 ${amountSay(first[money])}` : '입니다'}.`);
+    } else if (grade >= 0 && money >= 0 && p.sort === 'desc' && r.rows[0][money] != null) {
+      // 비율 지표의 금액은 뒤로 보냈으므로 첫 줄이 거래 가운데 가장 큰 것이다
+      const cell = (label: string): string => String(r.rows[0][cols.findIndex((x) => x.name === label || x.label === label)] ?? '');
+      out.push(...by(r.rows[0], `금액이 가장 큰 것은 '${cell('title')}'이고 관련 금액은 ${amountSay(r.rows[0][money])}. 지금은 '${cell('처리 상태')}' 상태입니다.`));
+      if (r.rows.length > 1) out.push('달마다 재는 비율 지표는 금액이 매출이나 부채의 총액이라 뒤에 두었습니다.');
     } else if (r.rows.length > 1 && pick >= 0 && !r.truncated && grade < 0) {
       const low = p.sort === 'asc';
       const value = (x: unknown[]): number => (size && pick === money ? Math.abs(Number(x[pick] ?? 0)) : Number(x[pick] ?? 0));
@@ -221,8 +226,8 @@ export function writeAnswer(asked: Plan, c: Compiled, r: ResultSet, cols: Result
       const lead = [date >= 0 && best[date] ? `${cols[date].format === 'month' ? monthKo(String(best[date])) : dateKo(String(best[date]).slice(0, 10), env.today)}${dueCol && cols[date].name === dueCol ? (base.table === 'contracts' ? (String(best[date]) < env.today ? '에 끝난' : '에 끝나는') : '이 기한인') : ''}` : '', who >= 0 && best[who] ? `${String(best[who])} 건` : '한 건'].filter(Boolean).join(' ');
       // 고객 목록의 금액은 거래가 아니라 한도이고, 음수뿐인 목록에서는 가장 큰 것을 말할 뜻이 없다
       const place = base.unit !== '건' && who >= 0;
-      if (value(best) > 0 && (n <= r.rows.length || p.sort === 'desc' || low)) out.push(place ? `${subject(cols[pick].label.replace(/\(원\)$/, ''))} 가장 ${low ? '작은' : '큰'} ${topic(base.unit === '곳' ? '곳' : base.noun)} ${josa(String(best[who] ?? ''), '으로', '로')} ${pick === money ? amountSay(best[pick]) : `${say(best[pick], cols[pick].format)}입니다`}.` : `${pick === money ? subject(moneyName) : `${subject(cols[pick].label)}`} 가장 ${low ? '작은' : '큰'} 것은 ${lead}으로 ${pick === money ? amountSay(best[pick]) : `${say(best[pick], cols[pick].format)}입니다`}.`);
-    }
+      if (value(best) > 0 && (n <= r.rows.length || p.sort === 'desc' || low)) out.push(...by(best, place ? `${subject(cols[pick].label.replace(/\(원\)$/, ''))} 가장 ${low ? '작은' : '큰'} ${topic(base.unit === '곳' ? '곳' : base.noun)} ${josa(String(best[who] ?? ''), '으로', '로')} ${pick === money ? amountSay(best[pick]) : `${say(best[pick], cols[pick].format)}입니다`}.` : `${pick === money ? subject(moneyName) : `${subject(cols[pick].label)}`} 가장 ${low ? '작은' : '큰'} 것은 ${lead}으로 ${pick === money ? amountSay(best[pick]) : `${say(best[pick], cols[pick].format)}입니다`}.`));
+    } else if (r.rows.length === 1 && p.who) out.push(...by(r.rows[0]));
     if (n > r.rows.length) out.push(`표에는 ${p.sort === 'oldest' ? '오래된 것부터' : !(m?.row ?? base.amount) && p.sort !== 'recent' ? (base.order ? '차례대로' : '최근 것부터') : p.sort === 'desc' ? '큰 것부터' : p.sort === 'asc' ? '작은 것부터' : '최근 것부터'} ${josa(`${int(r.rows.length)}${base.unit}`, '을', '를')} 보여 드립니다.${!p.top && r.rows.length >= LIST_LIMIT ? ' 기간이나 법인을 좁히면 나머지도 볼 수 있습니다.' : ''}`);
     return finish(out);
   }
@@ -369,6 +374,16 @@ export function writeAnswer(asked: Plan, c: Compiled, r: ResultSet, cols: Result
     if (p.limits.length) return ['기준이 되는 값을 바꾸거나 기간을 넓혀 다시 물어봐 주세요.'];
     if (p.period) return ['기간을 넓혀 다시 물어봐 주세요.'];
     return p.entities.length && env.names.size > p.entities.length ? ['다른 법인까지 넓혀 다시 물어봐 주세요.'] : [];
+  }
+  /** 그 건을 누가 했는지 물었으면 거기 적힌 사람을 덧붙인다 */
+  function by(row: unknown[], first?: string): string[] {
+    const isPerson = (n: string): boolean => n === 'emp_name' || (n === '담당자' && !!base.dims.assignee) || base.list.some((l) => l.includes('emp_name AS') && l.split(' AS ')[1].replace(/"/g, '') === n);
+    const called = (x: ResultColumn): string => (x.name === 'emp_name' ? (base.table === 'card_transactions' ? '카드를 쓴 사람' : '직원') : x.label);
+    const people = p.who ? cols.flatMap((x, i) => (isPerson(x.name) ? [{ label: called(x), name: row[i] ? String(row[i]) : '' }] : [])) : [];
+    // 카드처럼 한 사람뿐이고 앞 문장에서 이미 불렀으면 되풀이하지 않는다
+    if (!people.length || (first && people.length === 1 && people[0].name && first.includes(people[0].name))) return first ? [first] : [];
+    const said = people.map((x, i) => `${topic(x.label)} ${x.name ? `${x.name}${i === people.length - 1 ? '입니다' : ''}` : `적혀 있지 ${i === people.length - 1 ? '않습니다' : '않고'}`}`).join(', ');
+    return [...(first ? [first] : []), `이 건의 ${said}.`];
   }
   function whoAt(not: number): number {
     return WHO.map((w) => cols.findIndex((x, i) => i !== not && (x.name === w || x.label === w) && x.format === 'text')).find((i) => i >= 0) ?? -1;

@@ -36,7 +36,7 @@ function Password({ user }: { user: UserRow }) {
     try {
       await api.post(`/api/users/${user.id}/password`, { password: pw });
       setPw(''); setOpen(false); refreshAll();
-      toast(`${user.name}님의 비밀번호를 정했습니다. 쓰던 기기에서는 다시 로그인해야 합니다.`);
+      toast(`${user.name} 님의 비밀번호를 정했습니다. 쓰던 기기에서는 다시 로그인해야 합니다.`);
     } catch (e) { setFail(messageOf(e)); }
   });
   if (!open) return <div className="ad-line"><span>비밀번호<small>{user.has_password === false ? '아직 정하지 않았습니다.' : '정해 두었습니다. 다시 볼 수는 없습니다.'}</small></span><Btn size="sm" onClick={() => setOpen(true)}>{user.has_password === false ? '비밀번호 정하기' : '새로 정하기'}</Btn></div>;
@@ -69,7 +69,7 @@ export function UserDialog({ user, onClose }: { user: UserRow | null; onClose: (
       if (user) await api.put(`/api/users/${user.id}`, { ...body, active: d.active });
       else await api.post('/api/users', { ...body, login: d.login.trim(), password: d.password });
       refreshAll();
-      toast(user ? `${d.name.trim()}님의 정보를 고쳤습니다.` : `${josa(`${d.name.trim()}님`, '을', '를')} 추가했습니다. 아이디와 비밀번호를 알려 주세요.`);
+      toast(user ? `${d.name.trim()} 님의 정보를 고쳤습니다.` : `${josa(`${d.name.trim()} 님`, '을', '를')} 추가했습니다. 아이디와 비밀번호를 알려 주세요.`);
       onClose();
     } catch (e) { setFail(messageOf(e)); } finally { setBusy(false); }
   };

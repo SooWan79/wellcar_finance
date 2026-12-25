@@ -35,6 +35,8 @@ export interface Plan {
   top?: number;
   /** '가장 최근 지급'처럼 맨 끝의 한 건을 물었다. 그 건을 답에서 먼저 말한다 */
   newest?: true;
+  /** '가장 큰 지급 누가 했어'처럼 큰 한 건을 한 사람을 물었다. 그 건에 적힌 사람을 답에서 말한다 */
+  who?: true;
   sort?: 'desc' | 'asc' | 'recent' | 'oldest' | 'delta_up' | 'delta_down';
   /** true면 조건이 있을 때 전체 가운데 그 조건의 몫을, 'each'면 묶음마다의 몫을 본다 */
   share?: boolean | 'each';

@@ -281,6 +281,8 @@ const MASTER: Partial<Record<DimKey, string>> = { vendor: 'vendors', customer: '
 const UNIT_DIMS: Record<string, DimKey[]> = { 곳: ['vendor', 'customer', 'merchant', 'site', 'warehouse', 'project', 'entity'], 명: ['emp', 'assignee', 'approver'], 사람: ['emp', 'assignee', 'approver'], 개: ['item', 'indicator', 'category'], 군데: ['vendor', 'customer', 'merchant', 'site', 'entity'] };
 const GROUP_NOUN = /^[\s\u0001]*(?:인 |의 |되는 |하는 )?(?:법인|회사|거래처|협력사|업체|고객|직원|사람|부서|팀|가맹점|품목|제품|곳|계정|지표|계열사|업종|창고|담당자|승인자|라인|사업장|공장|요일|시간대|달|월)(?![가-힣]*(?: ?계좌))/;
 const WORST = '(?:가장|제일|최고로?|젤|매우|특히|유독)';
+/** 거래 한 건을 가리키는 '가장 큰 지급'. '지급 가장 많이 한 사람'은 사람마다 더한 값을 묻는 말이라 여기에 들지 않는다 */
+const BIGGEST = /(?:가장|제일|젤) ?(?:큰|비싼) ?(?:금액의? ?)?(?:법인 ?)?(?:카드 ?)?(?:지급|발주|구매|송금|이체|출금|결제|사용(?!자)|(?:수기 ?)?전표|(?:재고 ?)?조정|계약|주문|수주|식사|(?:이상 ?)?거래(?!처)|알림|건(?![가-힣]*설)|카드(?![가-힣]))/;
 const BIG = '(?:높은|많은|큰|비싼|긴|많이|크게|높게|높았|많았|컸|높아|많아|커|위험한|심한|잦은|자주|최다|최대|최고|오래)';
 const SMALL = '(?:낮은|적은|작은|짧은|적게|낮게|낮았|적었|작았|낮아|적어|최저|최소|(?<!비)싼)';
 
@@ -450,7 +452,7 @@ export function parse(question: string, env: ParseEnv, prev: Plan | null = null)
   // ───── 누가 했는지 ─────
   const asksWho = /누가|누구/.test(t.s);
   const approves = asksWho && t.take(/(?:승인|결재)(?:했|한|하|해)[가-힣]*/) !== null;
-  if (asksWho && !approves) t.take(/(?:요청|신청|작성|입력|등록|기안|발주|처리|변경|조정|이체|지급|사용|결제|다운로드)(?:했|한|하|해)[가-힣]*/);
+  if (asksWho && !approves) t.take(/(?:(?:요청|신청|작성|입력|등록|기안|발주|처리|변경|조정|이체|지급|사용|결제|다운로드|담당)(?:했|한|하|해)|맡(?:고|은|아|았|는)|보냈|보낸|올렸|올린)[가-힣]*/);
 
   // ───── 이름의 일부와 빼라는 말 ─────
   const parts = leftovers(t.s).flatMap((x) => { const p = x.w.length < 2 || isVerb(x.w) || DENIAL.test(x.w) ? null : names.partial(x.w); if (p) t.eat(x.at, x.end); return p ? [{ ...p, at: x.at, end: x.end }] : []; });
@@ -710,8 +712,10 @@ export function parse(question: string, env: ParseEnv, prev: Plan | null = null)
     // '로그인을 실패한 계정'처럼 기준의 이름으로 끝나면 그 이름별로 묻는 것이다
     const last = headNoun.some((h) => new RegExp(`${h.text.trim()}(?:들)?(?:은|는|이|가)?(?: ?(?:보여|알려|뽑아|찾아|누구|어디|뭐|조회)[가-힣 ]*)?$`).test(text));
     const rankedBy = ranked || top !== null || asks !== null || delta !== undefined || (last && measures.length > 0);
+    const one = asksWho && !by.length && (top === null || top.unit === '건') && BIGGEST.test(text) && (!!base.dims.assignee || base.list.some((x) => x.includes('emp_name'))) || undefined;
+    p.who = one;
     const groupLimit = [[cash, cashAhead], [pct, pctAhead], [hours, hoursAhead], [times, timesAhead]].some(([r, ahead]) => r && GROUP_NOUN.test(ahead as string));
-    if (!p.dims.some((d) => !isTime(d)) && (rankedBy || groupLimit) && !(list0 && !groupLimit)) {
+    if (!one && !p.dims.some((d) => !isTime(d)) && (rankedBy || groupLimit) && !(list0 && !groupLimit)) {
       const bare = headNoun.map((h) => h.key.split(',') as DimKey[]).filter((ks) => base.dims[pickDim(ks, base)]);
       const named2 = [...bare].reverse().find((ks) => !(ks.includes('entity') && bare.length > 1));
       const unit = top?.unit && UNIT_DIMS[top.unit] ? top.unit : unitNoun ? (unitNoun === '데' || unitNoun === '업체' ? '곳' : unitNoun) : asks;

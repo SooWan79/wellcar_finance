@@ -96,7 +96,7 @@ test('무엇끼리 견줄지 말하지 않으면 법인끼리 견준다', async 
 });
 
 test('묶을 기준 없이 큰 것을 물으면 한 건씩 큰 것부터 보여 준다', async () => {
-  const big = raw(`SELECT amount_krw FROM risk_alerts WHERE event_date BETWEEN ${YEAR} ORDER BY amount_krw DESC LIMIT 10`).map((r) => r[0]);
+  const big = raw(`SELECT amount_krw FROM risk_alerts WHERE event_date BETWEEN ${YEAR} AND ref_type <> 'kri' ORDER BY amount_krw DESC LIMIT 10`).map((r) => r[0]);
   assert.deepEqual(column((await ask('금액 큰 이상거래 10개')).turn, 'amount_krw'), big);
   const receipts = column((await ask('영수증 안붙인 카드 금액 큰순')).turn, 'amount_krw') as number[];
   assert.ok(receipts.length > 100 && receipts.every((v, i) => !i || v <= receipts[i - 1]));

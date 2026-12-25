@@ -9,7 +9,7 @@ import { RunButton } from '../../views/run.tsx';
 const SIZE = 15;
 /** 무엇이 점검을 시작했는지 */
 const WHY: Record<string, string> = { 예약: '정해진 시각에 자동으로', '직접 실행': '담당자가 직접', '데이터 수집': '새 자료를 받은 뒤', 데모: '가상 거래를 넣은 뒤', '설정 변경': '기준을 바꾼 뒤' };
-const whyText = (r: RunSummary): string => (r.by_name && r.trigger === '직접 실행' ? `${r.by_name}님이 직접` : r.by_name && r.trigger === '데이터 수집' ? `${r.by_name}님이 새 자료를 받은 뒤` : WHY[r.trigger] ?? r.trigger);
+const whyText = (r: RunSummary): string => (r.by_name && r.trigger === '직접 실행' ? `${r.by_name} 님이 직접` : r.by_name && r.trigger === '데이터 수집' ? `${r.by_name} 님이 새 자료를 받은 뒤` : WHY[r.trigger] ?? r.trigger);
 const count = (n: number) => (n ? <strong>{int(n)}건</strong> : <span className="muted">없음</span>);
 
 export function Runs({ list }: { list: RunSummary[] }) {
