@@ -8,12 +8,12 @@ import { DETECTOR, DETECTORS } from '../detect/catalog.ts';
 import { DetectConfig } from '../detect/config.ts';
 import { addDays } from '../time.ts';
 import { getSetting } from '../sys/schema.ts';
-import { inheritedSetting, listIndicators, saveSetting } from './indicators.ts';
+import { inheritedSetting, listIndicators, saveSetting, seesAll } from './indicators.ts';
 import type { SettingPatch, Target } from './indicators.ts';
 
 export const targetOf = (m: DetectorMeta): Target => ({ id: m.id, kind: 'ai', params: m.params, thresholds: { warn: 1, alert: 3, critical: 6 }, severity: 2, direction: 'high', unit: '건' });
 
-function findDetector(id: string): DetectorMeta {
+export function findDetector(id: string): DetectorMeta {
   if (!Object.hasOwn(DETECTOR, id)) throw notFound('찾는 탐지기가 없습니다.');
   return DETECTOR[id];
 }
@@ -61,10 +61,13 @@ export function listDetectors(ctx: AppContext, tree: EntityNode[], user: User, c
     });
     const sum = (f: 'open' | 'confirmed' | 'dismissed'): number => entities.reduce((s, e) => s + e[f], 0);
     const run = runs.get(meta.id);
+    const common = cfg.get(meta.id, '*');
+    const canEdit = can(user.role, 'indicator.edit');
     return {
       meta, enabled: live.filter((e) => cfg.active(meta.id, e.entity_code)).length, total: live.length, params: cfg.get(meta.id, basis).params, basis,
       scored: run?.scored ?? 0, flagged: nodes.reduce((s, e) => s + (alerts.get(`${meta.id}|${e.entity_code}`)?.flagged ?? 0), 0),
-      open: sum('open'), confirmed: sum('confirmed'), dismissed: sum('dismissed'), muted: muted.get(meta.id) ?? 0, lastRunAt: run?.at ?? null, entities, canEdit: can(user.role, 'indicator.edit'),
+      open: sum('open'), confirmed: sum('confirmed'), dismissed: sum('dismissed'), muted: muted.get(meta.id) ?? 0, lastRunAt: run?.at ?? null, entities, canEdit,
+      common: { enabled: common.enabled, params: common.params, overridden: common.overridden, canEdit: canEdit && seesAll(tree, user) },
     };
   });
 }

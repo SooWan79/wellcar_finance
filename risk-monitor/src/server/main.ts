@@ -19,7 +19,7 @@ import { SEVERITY_LABEL } from '../core/types.ts';
 import type { AlertRow } from '../core/types.ts';
 import { serverAuth } from './auth.ts';
 import { backupFiles } from './backup.ts';
-import { DetectRunner, QueryRunner } from './children.ts';
+import { QueryRunner, detectRunner, previewRunner } from './children.ts';
 import { connectClaude } from './claude.ts';
 import { makeClock } from './clock.ts';
 import { loadConfig } from './config.ts';
@@ -41,7 +41,8 @@ const box = sealer(loadKey(cfg.dataDir));
 const newId = (p: string): string => `${p}-${randomUUID().slice(0, 8)}`;
 const claude = await connectClaude();
 const queries = new QueryRunner({ mart: files.mart, timeoutMs: cfg.queryTimeoutMs });
-const detects = new DetectRunner(files);
+const detects = detectRunner(files);
+const previews = previewRunner(files);
 
 /** 가상 자료로 돌 때 자료를 만든 날. 시계를 그날에 맞춘다 */
 let demoDay: string | null = null;
@@ -57,6 +58,7 @@ const ctx: AppContext = {
     if (summary.created || summary.reopened) void announce(summary.started_at);
     return summary;
   },
+  preview: (job) => previews.run({ job, frozenDay: demoDay }),
   ...box, hashPassword, verifyPassword,
   drivers: nodeDrivers({ dataDir: cfg.dataDir }),
   async webhook(payload) {
@@ -135,6 +137,7 @@ const stop = (): void => {
   stopScheduler();
   queries.close();
   detects.close();
+  previews.close();
   server.close(() => { mart.close(); sys.close(); process.exit(0); });
   setTimeout(() => process.exit(0), 3000).unref();
 };

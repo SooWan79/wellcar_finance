@@ -69,7 +69,8 @@ export interface Dashboard {
   /** 주별 새 알림(월요일 기준 최근 13주) */
   trend: { week: string; counts: Record<Severity, number>; closed: number }[];
   flow: { status: AlertStatus; count: number }[];
-  breaches: MetricBreach[];
+  /** 기준을 벗어난 비율 지표. 법인마다 한 건씩 심한 것부터 8건만 오고, 벗어난 지표가 모두 몇 개인지는 breachCount에 있다 */
+  breaches: MetricBreach[]; breachCount: number;
   sources: SourceHealth[];
   /** 종결까지 걸린 평균 일수(최근 90일) */
   avgCloseDays: number | null;
@@ -171,7 +172,8 @@ export interface IndicatorDetail {
 export interface IndicatorPreview {
   /** 지금 기준과 새 기준의 최근 90일 결과 */
   before: { count: number; amount: number }; after: { count: number; amount: number };
-  sample: { entity_code: string; short_name: string; event_date: string; title: string; amount_krw: number | null; fresh: boolean }[];
+  /** fresh는 새로 잡히는 건, gone은 더는 잡히지 않는 건 */
+  sample: { entity_code: string; short_name: string; event_date: string; title: string; amount_krw: number | null; fresh: boolean; gone?: boolean }[];
   /** 새로 잡히는 건수와 더는 잡히지 않는 건수 */
   added?: number; removed?: number;
   /** 비율형에서 단계(정상, 주의, 경고, 위험)가 바뀌는 법인 수 */
@@ -183,6 +185,7 @@ export interface IndicatorPreview {
 // ───────────── AI 탐지기와 실행 기록 ─────────────
 // GET /api/detectors?scope → DetectorCard[]
 // PUT /api/detectors/:id/config {entity_code, enabled?, params?, reset?} → DetectorCard
+// POST /api/detectors/:id/preview {entity_code: 코드|'*', enabled?, params?} → IndicatorPreview (저장하지 않고 미리 계산)
 // GET /api/detectors/performance → Performance
 // GET /api/runs → RunSummary[]
 // POST /api/runs {codes?, only?: 지표나 탐지기 번호} → NDJSON RunEvent. 이미 돌고 있으면 409
@@ -194,6 +197,8 @@ export interface DetectorCard {
   /** params가 어느 기준인지. '*'는 그룹 공통 */
   basis?: string;
   canEdit?: boolean;
+  /** 그룹 공통에 둔 값. canEdit은 모든 법인을 볼 수 있는 사람만 참이다 */
+  common?: { enabled: boolean; params: Record<string, number | string[]>; overridden: boolean; canEdit: boolean };
 }
 /** related는 extra 가운데 다른 지표의 정답과 같은 거래인 건수 */
 export interface PerformanceRow { id: string; name: string; kind: 'RULE' | 'AI'; planted: number; found: number; extra: number; related?: number }
@@ -208,7 +213,8 @@ export interface Performance {
   method?: string[];
 }
 export interface RunSummary {
-  id: string; started_at: string; finished_at: string | null; trigger: string; status: '실행중' | '완료' | '실패'; error: string | null;
+  /** by_name은 직접 실행한 사람. 예약으로 돌았으면 null */
+  id: string; started_at: string; finished_at: string | null; trigger: string; by_name: string | null; status: '실행중' | '완료' | '실패'; error: string | null;
   indicators: number; detectors: number; created: number; reopened: number; resolved: number; open: number; ms: number;
 }
 export type RunEvent =

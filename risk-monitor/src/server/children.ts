@@ -6,10 +6,10 @@ import { ApiError } from '../core/context.ts';
 import { GuardError } from '../core/ask/sqlguard.ts';
 import type { ExecuteOptions } from '../core/ask/execute.ts';
 import type { ResultSet } from '../core/types.ts';
-import type { RunEvent, RunSummary } from '../core/api/contract.ts';
-import type { DetectJob, QueryJob } from './child.ts';
+import type { IndicatorPreview, RunEvent, RunSummary } from '../core/api/contract.ts';
+import type { DetectJob, PreviewTask, QueryJob } from './child.ts';
 
-type Reply = { id: number; ok: true; result: unknown } | { id: number; ok: false; message: string } | { id: number; event: RunEvent } | { ready: true };
+type Reply = { id: number; ok: true; result: unknown } | { id: number; ok: false; message: string; status?: number; code?: string } | { id: number; event: RunEvent } | { ready: true };
 
 const launch = (args: string[], heapMb: number): ChildProcess => fork(join(import.meta.dirname, 'child.ts'), args, {
   execArgv: ['--disable-warning=ExperimentalWarning', `--max-old-space-size=${heapMb}`], serialization: 'advanced', stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
@@ -71,41 +71,61 @@ export class QueryRunner {
   close(): void { this.closed = true; for (const p of this.live) p.kill(); while (this.waiting.length) this.next(); }
 }
 
-/** 탐지 실행기. 한 번에 하나씩 차례로 돌린다 */
-export class DetectRunner {
+interface JobKind {
+  role: 'detect' | 'preview';
+  heapMb: number;
+  /** 프로세스가 도중에 죽었을 때 알릴 말 */
+  died: string;
+  /** 이보다 오래 걸리면 끊고 알린다 */
+  limit?: { ms: number; message: string };
+}
+
+/** 일감을 하나씩 차례로 맡는 프로세스. 도중에 죽으면 다음 일감에서 새로 띄운다 */
+class JobRunner<J extends { id: number }, R> {
   private child: ChildProcess | null = null;
   private chain: Promise<unknown> = Promise.resolve();
   private seq = 0;
+  private kind: JobKind;
   private files: { mart: string; sys: string };
-  constructor(files: { mart: string; sys: string }) { this.files = files; }
+  constructor(kind: JobKind, files: { mart: string; sys: string }) { this.kind = kind; this.files = files; }
 
-  run(job: Omit<DetectJob, 'id'>, onEvent?: (e: RunEvent) => void): Promise<RunSummary> {
+  run(job: Omit<J, 'id'>, onEvent?: (e: RunEvent) => void): Promise<R> {
     const next = this.chain.then(() => this.once(job, onEvent));
     this.chain = next.catch(() => {});
     return next;
   }
-  private once(job: Omit<DetectJob, 'id'>, onEvent?: (e: RunEvent) => void): Promise<RunSummary> {
+  private once(job: Omit<J, 'id'>, onEvent?: (e: RunEvent) => void): Promise<R> {
+    const { role, heapMb, died, limit } = this.kind;
     if (!this.child?.connected) {
-      const p = launch(['detect', this.files.mart, this.files.sys], 1536);
-      p.on('exit', () => { if (this.child === p) this.child = null; });
-      this.child = p;
+      const c = launch([role, this.files.mart, this.files.sys], heapMb);
+      c.on('exit', () => { if (this.child === c) this.child = null; });
+      this.child = c;
     }
     const p = this.child;
     this.seq += 1;
     const id = this.seq;
     return new Promise((ok, no) => {
-      const off = () => { p.off('message', onMessage); p.off('exit', onExit); };
-      const onExit = () => { off(); no(new ApiError(500, '탐지 작업이 도중에 멈췄습니다. 다시 실행해 주세요.', 'detect')); };
+      const timer = limit && setTimeout(() => { off(); this.child = null; p.kill('SIGKILL'); no(new ApiError(503, limit.message, role)); }, limit.ms);
+      const off = () => { clearTimeout(timer); p.off('message', onMessage); p.off('exit', onExit); };
+      const onExit = () => { off(); no(new ApiError(500, died, role)); };
       const onMessage = (m: Reply) => {
         if (!('id' in m) || m.id !== id) return;
         if ('event' in m) { onEvent?.(m.event); return; }
         off();
-        if (m.ok) ok(m.result as RunSummary); else no(new ApiError(500, m.message, 'detect'));
+        if (m.ok) ok(m.result as R); else no(new ApiError(m.status ?? 500, m.message, m.code ?? role));
       };
       p.on('message', onMessage);
       p.on('exit', onExit);
-      p.send({ id, ...job } satisfies DetectJob);
+      p.send({ id, ...job });
     });
   }
   close(): void { this.child?.kill(); this.child = null; }
 }
+
+type Files = { mart: string; sys: string };
+/** 탐지 실행기 */
+export const detectRunner = (files: Files) => new JobRunner<DetectJob, RunSummary>({ role: 'detect', heapMb: 1536, died: '탐지 작업이 도중에 멈췄습니다. 다시 실행해 주세요.' }, files);
+/** 기준을 바꾸기 전에 세어 보는 계산 */
+export const previewRunner = (files: Files, ms = 60_000) => new JobRunner<PreviewTask, IndicatorPreview>({
+  role: 'preview', heapMb: 1024, died: '미리 계산하다 멈췄습니다. 다시 시도해 주세요.', limit: { ms, message: '자료가 많아 미리 계산하지 못했습니다. 저장한 뒤 점검을 돌리면 결과를 볼 수 있습니다.' },
+}, files);

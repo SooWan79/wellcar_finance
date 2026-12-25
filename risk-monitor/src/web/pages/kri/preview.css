@@ -1,0 +1,8 @@
+/* 저장하기 전의 미리 보기(지표와 AI 탐지기의 기준 바꾸기가 함께 쓴다) */
+.kr-edit { display: grid; grid-template-columns: minmax(0, 1fr) 310px; gap: 24px; align-items: start; } .kr-side-try { position: sticky; top: 0; }
+.kr-try { border-radius: 10px; background: var(--inset); padding: 14px 16px; } .kr-try h3 { font-size: 15px; }
+.kr-ab { display: grid; gap: 6px; margin: 12px 0; } .kr-ab > div { display: grid; grid-template-columns: 62px minmax(0, 1fr) minmax(76px, auto); gap: 10px; align-items: center; } .kr-ab dt { font-size: 13px; color: var(--ink2); } .kr-ab i { display: block; height: 12px; min-width: 2px; border-radius: 0 4px 4px 0; background: var(--mute); } .kr-ab i.on { background: var(--blue); } .kr-ab dd:last-child { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; } .kr-ab small { display: block; }
+.kr-sample li { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; padding: 7px 0; border-top: 1px solid var(--line); } .kr-sample span { min-width: 0; } .kr-sample strong { display: block; font-weight: 500; font-size: 13.5px; } .kr-sample .tag { flex: none; margin-top: 2px; } .kr-sample .gone strong { font-weight: 400; color: var(--ink3); }
+@media (max-width: 760px) {
+  .kr-edit { grid-template-columns: minmax(0, 1fr); gap: 16px; } .kr-side-try { position: static; } .kr-sum { position: sticky; bottom: -20px; margin: 0 -18px -20px; padding: 10px 18px; background: var(--blue-wash); color: var(--blue); font-weight: 600; }
+}

@@ -7,6 +7,7 @@ import { DETECTORS, INDICATOR } from './catalog.ts';
 import { DetectConfig, levelOf } from './config.ts';
 import { ALL_RULES } from './rules/index.ts';
 import { DETECTOR_IMPLS } from './ai/index.ts';
+import type { AiFinding } from './ai/types.ts';
 import type { ParamValues, Rule, RuleHit, RuleRow } from './rules/types.ts';
 import { entityTree } from '../scope.ts';
 import { addDays, addMonths, monthEnd, monthOf, monthStart, monthsBetween } from '../time.ts';
@@ -81,6 +82,13 @@ export function runRule(db: Db, rule: Rule, codes: string[], params: ParamValues
 
 const lastDay = (d: unknown): string => String(d ?? '').slice(0, 10);
 
+/** 담당자가 문제가 아니라고 닫은 유형은 다음부터 20점씩 낮추고, 문제로 확인한 유형은 8점씩 올린다 */
+export function learnedScore(sys: Db): (detector: string, f: Pick<AiFinding, 'entity_code' | 'pattern' | 'score'>) => number {
+  const add = new Map<string, number>();
+  for (const r of sys.all<{ k: string; verdict: string; n: number }>("SELECT detector_id || '|' || entity_code || '|' || pattern AS k, verdict, count(*) AS n FROM detector_feedback GROUP BY 1, 2")) add.set(r.k, (add.get(r.k) ?? 0) + r.n * (r.verdict === '정탐' ? 8 : -20));
+  return (id, f) => Math.max(0, Math.min(100, Math.round(f.score) + (add.get(`${id}|${f.entity_code}|${f.pattern}`) ?? 0)));
+}
+
 /** 질문에서 만든 지표: 결과 한 줄이 알림 한 건이 된다 */
 function customRows(db: Db, sql: string, codes: string[], id: string, today: string): RuleRow[] {
   const g = guardSql(sql, { codes, pii: false });
@@ -119,7 +127,8 @@ export async function runDetection(env: EngineEnv, opts: DetectOptions): Promise
   const histFrom = monthStart(addMonths(monthOf(today), -(MONTHS - 1)));
   const histMonths = monthsBetween(histFrom, today);
 
-  sys.run("INSERT INTO detect_runs (id, started_at, trigger, scope, status) VALUES (:id, :at, :trigger, :scope, '실행중')", { id: runId, at: started, trigger: opts.trigger, scope: JSON.stringify(opts.codes ?? ['*']) });
+  const by_name = opts.by?.name ?? null;
+  sys.run("INSERT INTO detect_runs (id, started_at, trigger, scope, status, stats) VALUES (:id, :at, :trigger, :scope, '실행중', :stats)", { id: runId, at: started, trigger: opts.trigger, scope: JSON.stringify(opts.codes ?? ['*']), stats: JSON.stringify({ by_name }) });
 
   const want = (id: string) => !opts.only || opts.only.includes(id);
   const rules = ALL_RULES.filter((r) => want(r.id));
@@ -212,12 +221,7 @@ export async function runDetection(env: EngineEnv, opts: DetectOptions): Promise
   }
 
   // ── AI 탐지기 ──
-  const feedback = new Map<string, { bad: number; good: number }>();
-  for (const f of sys.all<{ k: string; verdict: string; n: number }>("SELECT detector_id || '|' || entity_code || '|' || pattern AS k, verdict, count(*) AS n FROM detector_feedback GROUP BY 1, 2")) {
-    const v = feedback.get(f.k) ?? { bad: 0, good: 0 };
-    if (f.verdict === '정탐') v.good += f.n; else v.bad += f.n;
-    feedback.set(f.k, v);
-  }
+  const scoreOf = learnedScore(sys);
   for (const d of ais) {
     const meta = DETECTORS.find((x) => x.id === d.id);
     if (!meta) continue;
@@ -238,8 +242,7 @@ export async function runDetection(env: EngineEnv, opts: DetectOptions): Promise
         if (seen.has(key)) continue;
         seen.add(key);
         const cut = Number(cfg.get(d.id, f.entity_code).params.cut ?? 80);
-        const fb = feedback.get(`${d.id}|${f.entity_code}|${f.pattern}`);
-        const score = Math.max(0, Math.min(100, Math.round(f.score) - 20 * (fb?.bad ?? 0) + 8 * (fb?.good ?? 0)));
+        const score = scoreOf(d.id, f);
         if (score < cut) { if (f.score >= cut) muted[d.id] = (muted[d.id] ?? 0) + 1; continue; }
         const mk = `${f.entity_code}|${monthOf(date)}`;
         const m = monthly.get(mk) ?? { n: 0, amount: 0 };
@@ -275,7 +278,7 @@ export async function runDetection(env: EngineEnv, opts: DetectOptions): Promise
   const open = Number(mart.get<{ n: number }>("SELECT count(*) AS n FROM risk_alerts WHERE status <> '종결'")?.n ?? 0);
   const error = errors.length ? `지표 ${errors.length}개를 계산하지 못했습니다: ${errors.slice(0, 3).map((x) => `${x.id} ${x.message}`).join(' / ')}` : null;
   const summary: RunSummary = {
-    id: runId, started_at: started, finished_at: env.now(), trigger: opts.trigger, status: '완료', error,
+    id: runId, started_at: started, finished_at: env.now(), trigger: opts.trigger, by_name, status: '완료', error,
     indicators: rules.length + customs.length, detectors: ais.length, created: out.created, reopened: out.reopened, resolved: out.resolved, open, ms: Date.now() - t0,
   };
   sys.run("UPDATE detect_runs SET finished_at = :at, status = '완료', stats = :stats, error = :error WHERE id = :id", { id: runId, at: summary.finished_at, stats: JSON.stringify({ ...summary, scored, flagged, muted, errors }), error });

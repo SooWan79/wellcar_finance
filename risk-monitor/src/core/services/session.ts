@@ -12,7 +12,7 @@ export function runSummaries(ctx: AppContext, limit = 30): RunSummary[] {
   return ctx.sys.all<{ id: string; started_at: string; finished_at: string | null; trigger: string; status: string; stats: string | null; error: string | null }>('SELECT * FROM detect_runs ORDER BY started_at DESC, rowid DESC LIMIT :limit', { limit })
     .map((r) => {
       const s = r.stats ? (JSON.parse(r.stats) as Partial<RunSummary>) : {};
-      return { id: r.id, started_at: r.started_at, finished_at: r.finished_at, trigger: r.trigger, status: r.status as RunSummary['status'], error: r.error, indicators: s.indicators ?? 0, detectors: s.detectors ?? 0, created: s.created ?? 0, reopened: s.reopened ?? 0, resolved: s.resolved ?? 0, open: s.open ?? 0, ms: s.ms ?? 0 };
+      return { id: r.id, started_at: r.started_at, finished_at: r.finished_at, trigger: r.trigger, by_name: s.by_name ?? null, status: r.status as RunSummary['status'], error: r.error, indicators: s.indicators ?? 0, detectors: s.detectors ?? 0, created: s.created ?? 0, reopened: s.reopened ?? 0, resolved: s.resolved ?? 0, open: s.open ?? 0, ms: s.ms ?? 0 };
     });
 }
 

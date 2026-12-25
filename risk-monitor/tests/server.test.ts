@@ -4,10 +4,13 @@ import { mkdtempSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createApp } from '../src/core/api/app.ts';
+import { treeOf } from '../src/core/api/kit.ts';
+import { ApiError } from '../src/core/context.ts';
+import type { PreviewJob } from '../src/core/services/preview.ts';
 import { openNodeDb } from '../src/core/db/node.ts';
 import { GuardError } from '../src/core/ask/sqlguard.ts';
 import { backupFiles } from '../src/server/backup.ts';
-import { DetectRunner, QueryRunner } from '../src/server/children.ts';
+import { QueryRunner, detectRunner, previewRunner } from '../src/server/children.ts';
 import { hashPassword, loadKey, sealer, verifyPassword } from '../src/server/crypto.ts';
 import { passwordProblem, serverAuth } from '../src/server/auth.ts';
 import { isDue } from '../src/server/scheduler.ts';
@@ -18,10 +21,11 @@ import { writeFileSync } from 'node:fs';
 const dir = mkdtempSync(join(tmpdir(), 'rm-server-'));
 after(() => rmSync(dir, { recursive: true, force: true }));
 
-/** 시험 자료를 파일로 옮겨 작업 프로세스가 열 수 있게 한다 */
+/** 시험 자료를 파일로 옮겨 작업 프로세스가 열 수 있게 한다. 앞 시험의 프로세스가 아직 닫는 중일 수 있어 폴더를 따로 쓴다 */
 function files() {
   const f = fixture();
-  const [mart, sys] = [join(dir, 'mart.db'), join(dir, 'system.db')];
+  const own = mkdtempSync(join(dir, 'db-'));
+  const [mart, sys] = [join(own, 'mart.db'), join(own, 'system.db')];
   writeFileSync(mart, f.mart.bytes());
   writeFileSync(sys, f.sys.bytes());
   openNodeDb(mart).close(); // WAL로 바꿔 둔다
@@ -45,7 +49,7 @@ test('사용자 SQL은 다른 프로세스에서 돌고, 오래 걸리면 끊긴
 });
 
 test('탐지는 작업 프로세스에서 차례로 돌고 진행 상황을 알려 준다', async () => {
-  const d = new DetectRunner(files());
+  const d = detectRunner(files());
   try {
     const events: string[] = [];
     const [a, b] = await Promise.all([d.run({ opts: { trigger: '직접 실행' }, frozenDay: '2026-12-24' }, (e) => events.push(e.t)), d.run({ opts: { trigger: '예약' }, frozenDay: '2026-12-24' })]);
@@ -54,6 +58,25 @@ test('탐지는 작업 프로세스에서 차례로 돌고 진행 상황을 알�
     assert.ok(events.includes('progress') && events.at(-1) === 'done');
     assert.equal(a.started_at.slice(0, 10), '2026-12-24');
   } finally { d.close(); }
+});
+
+test('저장하기 전의 계산은 다른 프로세스가 맡고, 오래 걸리면 끊는다', async () => {
+  const f = files();
+  const t = testApp();
+  const user: PreviewJob['user'] = { id: 'risk', login: 'risk', name: '리스크팀', role: 'risk', scope: ['*'], active: true };
+  const job: PreviewJob = { kind: 'indicator', tree: treeOf(t.ctx), user, id: 'HRM-03', entity: 'KR10', patch: { params: { hours: 30 } } };
+  const p = previewRunner(f);
+  try {
+    const r = await p.run({ job, frozenDay: '2026-12-24' });
+    assert.deepEqual([r.before.count, r.after.count, r.sample], [0, 0, []]);
+    assert.equal((await p.run({ job: { ...job, kind: 'detector', id: 'AI-PAY', patch: { params: { cut: 60 } } }, frozenDay: '2026-12-24' })).after.count, 0);
+    // 잘못된 요청은 본체와 같은 상태 코드로 돌아온다
+    await assert.rejects(p.run({ job: { ...job, id: 'NOPE-01' }, frozenDay: null }), (e: unknown) => e instanceof ApiError && e.status === 404);
+    await assert.rejects(p.run({ job: { ...job, patch: { params: { hours: -3 } } }, frozenDay: null }), (e: unknown) => e instanceof ApiError && e.status === 400);
+    assert.equal(openNodeDb(f.sys, { readOnly: true }).get<{ n: number }>('SELECT count(*) AS n FROM indicator_config')?.n, 0, '미리 계산은 아무것도 저장하지 않는다');
+  } finally { p.close(); }
+  const slow = previewRunner(f, 1);
+  try { await assert.rejects(slow.run({ job, frozenDay: null }), (e: unknown) => e instanceof ApiError && e.status === 503 && /자료가 많아/.test(e.message)); } finally { slow.close(); }
 });
 
 test('비밀값은 암호화되고 열쇠가 다르면 풀리지 않는다', async () => {

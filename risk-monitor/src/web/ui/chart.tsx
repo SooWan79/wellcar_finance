@@ -89,7 +89,11 @@ function Plot({ title, labels, series, format, height = 220, refs = [], onPick, 
   const ticks = niceTicks(Math.min(0, ...sums), Math.max(top, ...shownRefs.map((r) => r.value)) || 1, height < 170 ? 3 : 4);
   const [lo, hi] = [ticks[0], ticks[ticks.length - 1]];
   const left = Math.min(72, Math.max(24, ...ticks.map((t) => textW(axisText(t, format)) + 10)));
-  const [mt, mb, mr] = [16, 24, 10];
+  // 기준선 이름은 마지막 값과 겹치지 않게 오른쪽 바깥에 적는다. 폭이 좁으면 선 위에 적는다
+  const refText = (r: RefLine): string => `${r.label} ${axisText(r.value, format)}`;
+  const refW = shownRefs.length ? Math.max(...shownRefs.map((r) => textW(refText(r)))) + 10 : 0;
+  const outside = refW > 0 && refW <= w * 0.2;
+  const [mt, mb, mr] = [16, 24, outside ? refW : 10];
   const [iw, ih] = [Math.max(40, w - left - mr), height - mt - mb];
   const band = iw / Math.max(1, labels.length);
   const x = (i: number) => left + band * (i + 0.5);
@@ -129,10 +133,15 @@ function Plot({ title, labels, series, format, height = 220, refs = [], onPick, 
             {!line && draw(g)}
             {[...shownRefs].sort((a, b) => b.value - a.value).map((r) => {
               const at = y(r.value);
-              // 기준선 이름이 서로 겹치면 아래쪽 것은 선 아래에 적는다
+              if (outside) {
+                // 선이 가까우면 이름이 겹치지 않을 만큼 내려 적는다
+                const ty = Math.max(at + 4, lastLabel + 14);
+                lastLabel = ty;
+                return <g key={r.label} className="refline"><line x1={left} x2={w - mr} y1={at} y2={at} /><text x={w - mr + 7} y={ty}>{refText(r)}</text></g>;
+              }
               const below = at - lastLabel < 15;
               lastLabel = at;
-              return <g key={r.label} className="refline"><line x1={left} x2={w - mr} y1={at} y2={at} /><text x={w - mr} y={below ? at + 13 : at - 5} textAnchor="end">{r.label} {axisText(r.value, format)}</text></g>;
+              return <g key={r.label} className="refline"><line x1={left} x2={w - mr} y1={at} y2={at} /><text x={w - mr} y={below ? at + 13 : at - 5} textAnchor="end">{refText(r)}</text></g>;
             })}
             {line && draw(g)}
             {hover != null && line && <line className="cross" x1={x(hover)} x2={x(hover)} y1={mt} y2={mt + ih} />}

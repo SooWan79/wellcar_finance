@@ -10,6 +10,4 @@
 .fl-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: start; }
 .fl-foot { margin-right: auto; }
 .fl-switch { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-@media (max-width: 760px) { .kr-head .notice, .eg-ai-tab > .notice { flex-wrap: wrap; } .kr-head .notice > div, .eg-ai-tab > .notice > div { flex-basis: calc(100% - 40px); } .kr-head .notice > :last-child:not(:first-child), .eg-ai-tab > .notice > :last-child:not(:first-child) { margin-left: auto; } .fl-pair { grid-template-columns: minmax(0, 1fr); } .fl-words button { width: 40px; height: 40px; } .fl-words li { padding-right: 0; } .fl-limits { gap: 8px; } .fl-limits .numbox { gap: 4px; } .fl-limits .input { padding: 6px 8px; } .dlg-foot .fl-foot { flex: 0 0 auto; } }
-/* 접어 둔 내용은 자리도 차지하지 않게 한다. 접힌 버튼이 이름 없이 남지 않는다 */
-.kr-ents .fold:not([open]) > div, .kr-sql .fold:not([open]) > div, .eg-one .fold:not([open]) > div, .eg-fold .fold:not([open]) > div { display: none; }
+@media (max-width: 760px) { .fl-pair { grid-template-columns: minmax(0, 1fr); } .fl-words button { width: 40px; height: 40px; } .fl-words li { padding-right: 0; } .fl-limits { gap: 8px; } .fl-limits .numbox { gap: 4px; } .fl-limits .input { padding: 6px 8px; } .dlg-foot .fl-foot { flex: 0 0 auto; } }

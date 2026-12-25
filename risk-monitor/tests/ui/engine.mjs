@@ -39,6 +39,11 @@ export default {
       for (let i = 0; i < 3; i += 1) await ui.page.keyboard.press('ArrowLeft');
       const next = Number(await range.inputValue());
       ui.ok(next < old && num(await ui.text('dialog[open] output')) === next, '점수가 움직이지 않습니다');
+      // 저장하기 전에 새 기준의 결과가 서버가 센 것과 같게 보인다
+      const p = await ui.page.evaluate(async ([i, e, cut]) => (await fetch(`/api/detectors/${i}/preview`, { method: 'POST', headers: { 'x-requested-with': 'risk-monitor', 'content-type': 'application/json' }, body: JSON.stringify({ entity_code: e, params: { cut } }) })).json(), [id, code, next]);
+      await ui.page.waitForSelector('.kr-try h3');
+      const seen = await ui.text('.kr-ab');
+      ui.ok(seen.includes(`${p.before.count}건`) && seen.includes(`${p.after.count}건`), `미리 보기의 숫자가 서버와 다릅니다: ${seen}`);
       await ui.shot('tune');
       await ui.click('dialog[open] .btn-primary');
       ui.ok((await ui.text('.notice')).includes(`${old}점에서 ${next}점으로`), `무엇이 바뀌었는지 알리지 않습니다: ${await ui.text('.notice')}`);
@@ -94,7 +99,7 @@ export default {
       await ui.page.waitForSelector('dialog[open] >> text=점검을 마쳤습니다', { timeout: 60_000 });
       await ui.click('dialog[open] button:has-text("닫기")');
       const now = (await get(ui, '/api/runs'))[0];
-      ui.ok(now.id !== before && (await ui.text(line(ui, '.sheet-flush'))).includes('담당자가 직접'), '새 기록이 맨 위에 없습니다');
+      ui.ok(now.id !== before && (await ui.text(line(ui, '.sheet-flush'))).includes('서민영님이 직접'), '새 기록이 맨 위에 없거나 누가 돌렸는지 없습니다');
     }, 'wide'],
     ['법인 하나나 준비 중인 법인을 골라도 말이 맞다', async (ui) => {
       await ui.goto('#engine');

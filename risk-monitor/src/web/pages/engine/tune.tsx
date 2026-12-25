@@ -8,6 +8,7 @@ import { refreshAll, useAction } from '../../lib/store.ts';
 import { Btn, Dialog, Field, Switch, Tag, ask } from '../../ui/index.ts';
 import { ParamField, Target } from '../kri/fields.tsx';
 import type { Draft } from '../kri/fields.tsx';
+import { PreviewBox, say, usePreview } from '../kri/preview.tsx';
 import { changesOf, paramError, paramText, same } from '../kri/text.ts';
 
 export interface Tuned { entity: string; name: string; where: string; changes: string[]; /** 되돌렸는지 */ back?: boolean }
@@ -28,12 +29,9 @@ export function TunePanel({ d, first, onClose, onSaved }: { d: DetectorCard; fir
   const { nameOf } = useSession();
   const { meta } = d;
   const rows = d.entities ?? [];
-  const common = d.basis === '*';
   const first0 = Object.fromEntries(meta.params.map((p) => [p.key, p.default]));
-  // 그룹 공통에서 껐는지는 따로 오지 않는다. 따로 두지 않은 맨 위 법인이 모두 꺼져 있으면 껐다고 본다
-  const tops = rows.filter((r) => !r.overridden);
   const at = (code: string): At => {
-    if (code === '*') return { enabled: !tops.length || tops.some((r) => r.enabled), params: d.params, base: first0, own: !same(d.params, first0) || (tops.length > 0 && tops.every((r) => !r.enabled)) };
+    if (code === '*') return { enabled: d.common!.enabled, params: d.common!.params, base: first0, own: d.common!.overridden };
     const r = rows.find((x) => x.entity_code === code)!;
     return { enabled: r.enabled, params: r.params, base: r.inherited, own: r.overridden };
   };
@@ -46,6 +44,8 @@ export function TunePanel({ d, first, onClose, onSaved }: { d: DetectorCard; fir
   const changed = Object.fromEntries(meta.params.filter((p) => !same(params[p.key], now.params[p.key])).map((p) => [p.key, params[p.key]]));
   const dirty = enabled !== now.enabled || Object.keys(changed).length > 0;
   const bad = meta.params.some((p) => paramError(p, params[p.key]));
+  const patch = { ...(enabled !== now.enabled ? { enabled } : {}), ...(Object.keys(changed).length ? { params: changed } : {}) };
+  const t = usePreview(`/api/detectors/${meta.id}`, entity, dirty && !bad ? patch : null);
   const leave = async (): Promise<boolean> => !dirty || ask({ title: '고친 내용을 버릴까요?', text: '아직 저장하지 않았습니다.', ok: '버리기' });
   const close = async () => { if (await leave()) onClose(); };
   const move = async (code: string) => { if (await leave()) { const n = at(code); setEntity(code); setEnabled(n.enabled); setParams({ ...n.params }); } };
@@ -56,19 +56,25 @@ export function TunePanel({ d, first, onClose, onSaved }: { d: DetectorCard; fir
     refreshAll();
     onSaved({ entity, name: meta.name, where, changes, back });
   };
-  const [save, saving] = useAction(() => put({ ...(enabled !== now.enabled ? { enabled } : {}), ...(Object.keys(changed).length ? { params: changed } : {}) }, diff({ enabled, params })));
+  const [save, saving] = useAction(() => put(patch, diff({ enabled, params })));
   const [reset, resetting] = useAction(async () => {
     if (!await ask({ title: entity === '*' ? '처음 기준으로 되돌릴까요?' : '물려받은 기준으로 되돌릴까요?', text: `${where}에 따로 둔 값을 지웁니다.`, ok: '되돌리기' })) return;
     await put({ reset: true }, diff({ enabled: now.enabled, params: now.base }), true);
   });
   return (
-    <Dialog side open busy={saving || resetting} onClose={() => void close()} title="민감도 바꾸기" sub={meta.name}
+    <Dialog side size="lg" open busy={saving || resetting} onClose={() => void close()} title="민감도 바꾸기" sub={meta.name}
       foot={<>{now.own && <span className="fl-foot"><Btn kind="quiet" busy={resetting} disabled={saving} onClick={() => void reset()}>{entity === '*' ? '처음 기준으로' : '물려받은 값으로'}</Btn></span>}<Btn disabled={saving} onClick={() => void close()}>그만두기</Btn><Btn kind="primary" busy={saving} disabled={!dirty || bad || resetting} onClick={() => void save()}>민감도 저장</Btn></>}>
-      <Target value={entity} onPick={(v) => void move(v)} common={common} codes={rows.map((r) => r.entity_code)} />
+      <div className="kr-edit">
+      <div className="stack">
+      <Target value={entity} onPick={(v) => void move(v)} common={!!d.common?.canEdit} codes={rows.map((r) => r.entity_code)} />
       <div className="fl-switch"><Switch on={enabled} onToggle={setEnabled} label={enabled ? '이 탐지기를 켜 두었습니다' : '이 탐지기를 껐습니다'} />{now.own && <Tag tone="blue">{entity === '*' ? '처음 기준에서 바꿈' : '따로 둔 기준'}</Tag>}</div>
       {enabled && meta.params.map((p) => (p.key === 'cut' ? <Cut key={p.key} p={p} value={Number(params[p.key])} from={Number(now.base[p.key])} origin={origin} onChange={(v) => setParams({ ...params, [p.key]: v })} />
         : <ParamField key={`${entity}${p.key}`} p={p} value={params[p.key]} inherited={now.base[p.key]} origin={origin} onChange={(v) => setParams({ ...params, [p.key]: v })} />))}
-      <p className="muted small">탐지기는 자료마다 0점부터 100점까지 점수를 매기고, 기준 점수 이상인 건만 알림으로 만듭니다. 저장한 뒤 점검을 돌리면 결과가 바뀝니다.</p>
+      <p className="muted small">탐지기는 자료마다 0점부터 100점까지 점수를 매기고, 기준 점수 이상인 건만 알림으로 만듭니다.</p>
+      </div>
+      <div className="kr-side-try">{dirty && !bad ? <PreviewBox kind="ai" t={t} /> : <p className="kr-try hint">{bad ? '빨간 글씨로 적은 곳을 고치면 새 기준의 결과를 미리 보입니다.' : '기준을 바꾸면 최근 90일 자료로 다시 찾아 무엇이 달라지는지 여기에 보입니다.'}</p>}</div>
+      </div>
+      {dirty && !bad && t.data && <p className="only-phone kr-sum">{say('ai', t.data)}</p>}
     </Dialog>
   );
 }

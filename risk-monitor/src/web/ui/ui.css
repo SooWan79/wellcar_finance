@@ -71,6 +71,7 @@
 .notice > .icon { margin-top: 1px; color: var(--blue); }
 .notice-warn { background: var(--l1w); color: var(--l1t); } .notice-warn > .icon { color: inherit; }
 .notice-bad { background: var(--red-wash); } .notice-bad > .icon { color: var(--red); }
+@media (max-width: 760px) { .notice { flex-wrap: wrap; } .notice > div { flex-basis: calc(100% - 40px); } .notice > div ~ * { margin-left: 27px; } }
 
 /* 값 목록과 글 */
 .kv { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px 18px; }

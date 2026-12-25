@@ -86,7 +86,7 @@ function distinctDeals(ctx: AppContext, items: AlertItem[], skip: AlertItem | nu
 }
 
 /** 비율 지표 가운데 기준을 넘은 것. 단계가 높은 것부터, 같으면 기준에서 멀리 벗어난 것부터 */
-function breaches(ctx: AppContext, nodes: EntityNode[], codes: string, cfg: DetectConfig): MetricBreach[] {
+function breaches(ctx: AppContext, nodes: EntityNode[], codes: string, cfg: DetectConfig): Pick<Dashboard, 'breaches' | 'breachCount'> {
   const today = ctx.today();
   const last = addMonths(monthOf(today), monthEnd(today) >= today ? -1 : 0);
   const months = monthsBetween(addMonths(last, 1 - MONTHS), last);
@@ -117,7 +117,7 @@ function breaches(ctx: AppContext, nodes: EntityNode[], codes: string, cfg: Dete
       spark: months.map((x) => ({ month: x, value: values.get(x) ?? null })), over: Math.abs(value - limit) / Math.max(Math.abs(limit), 1),
     });
   }
-  return out.sort((a, b) => b.level - a.level || b.over - a.over).slice(0, 8).map(({ over: _, ...b }) => b);
+  return { breaches: out.sort((a, b) => b.level - a.level || b.over - a.over).slice(0, 8).map(({ over: _, ...b }) => b), breachCount: new Set(out.map((b) => b.indicator_id)).size };
 }
 
 /** 연결별 상태. 예약해 둔 연결이 하루 넘게 새 자료를 받지 못했으면 '정상'이어도 '주의'로 보인다 */
@@ -171,6 +171,6 @@ export function buildDashboard(ctx: AppContext, nodes: EntityNode[]): Dashboard 
     headline: top ? headlineFor(ctx, top) : quietHeadline(ctx, { codes: list, running: nodes.some((e) => e.status === '운영'), indicators: on.indicators.size, detectors: on.detectors.size }),
     heat: heatRows(ctx, nodes, codes, on), todo, severity, trend: [...weeks.values()],
     flow: ALERT_STATUSES.map((status) => ({ status, count: flow.get(status) ?? 0 })),
-    breaches: breaches(ctx, nodes, codes, cfg), sources: sources(ctx, nodes, codes), avgCloseDays: days == null ? null : Math.round(days * 10) / 10,
+    ...breaches(ctx, nodes, codes, cfg), sources: sources(ctx, nodes, codes), avgCloseDays: days == null ? null : Math.round(days * 10) / 10,
   };
 }

@@ -14,6 +14,7 @@ import { displaySql, prepareTemp, refreshScores, runRule } from '../detect/engin
 import { RULE } from '../detect/rules/index.ts';
 import type { ParamValues, RuleRow } from '../detect/rules/types.ts';
 import { isState } from '../detect/refs.ts';
+import { kriText } from '../detect/kri.ts';
 import { allRisks, risksByIndicator } from '../library/index.ts';
 import { TABLE, TABLES, describeColumn } from '../dict/tables.ts';
 import type { TableDef } from '../dict/tables.ts';
@@ -21,7 +22,7 @@ import { GuardError, guardSql } from '../ask/sqlguard.ts';
 import { explainSqlError } from '../ask/execute.ts';
 import { getSetting } from '../sys/schema.ts';
 import { addDays, addMonths, monthEnd, monthOf, monthStart, monthsBetween } from '../time.ts';
-import { dec, int, josa, show, won } from '../format.ts';
+import { dec, int, josa, won } from '../format.ts';
 import { alertItems } from './alert-items.ts';
 import { addEvent } from './new-alert.ts';
 import { userNames } from './users.ts';
@@ -33,7 +34,7 @@ const json = JSON.stringify;
 
 /** 모든 법인을 볼 수 있는 사람만 그룹 공통 기준을 바꾼다 */
 export const seesAll = (tree: EntityNode[], user: User): boolean => allowedCodes(tree, user).length === tree.length;
-const operating = (tree: EntityNode[], codes: string[]): string[] => tree.filter((e) => e.status === '운영' && codes.includes(e.entity_code)).map((e) => e.entity_code);
+export const operating = (tree: EntityNode[], codes: string[]): string[] => tree.filter((e) => e.status === '운영' && codes.includes(e.entity_code)).map((e) => e.entity_code);
 
 // ───────────── 직접 만든 지표 ─────────────
 
@@ -261,7 +262,7 @@ interface Hit { entity_code: string; event_date: string; title: string; amount: 
 
 const UNDO = new Error('되돌리기');
 /** 저장한 것처럼 바꿔 보고 결과만 가져온 뒤 되돌린다. 저장할 때와 같은 검사와 같은 물려받기를 거친다 */
-function trial<T>(db: Db, fn: () => T): T {
+export function trial<T>(db: Db, fn: () => T): T {
   let out: T | undefined;
   try { db.tx(() => { out = fn(); throw UNDO; }); } catch (e) { if (e !== UNDO) throw e; }
   return out as T;
@@ -338,30 +339,30 @@ export async function previewIndicator(ctx: AppContext, tree: EntityNode[], user
   }
 
   const name = new Map(tree.map((e) => [e.entity_code, e.short_name]));
-  const line = (h: Hit, title: string, fresh: boolean) => ({ entity_code: h.entity_code, short_name: name.get(h.entity_code) ?? h.entity_code, event_date: h.event_date, title, amount_krw: h.amount, fresh });
+  const line = (h: Hit, title: string, fresh: boolean, gone = false) => ({ entity_code: h.entity_code, short_name: name.get(h.entity_code) ?? h.entity_code, event_date: h.event_date, title, amount_krw: h.amount, fresh, gone });
   if (meta.kind === 'metric') return metricPreview(meta, before, after, reach, line);
 
   const total = (m: Map<string, Hit>) => ({ count: m.size, amount: [...m.values()].reduce((s, h) => s + Math.abs(h.amount ?? 0), 0) });
-  const fresh = (k: string): boolean => !before.has(k);
-  const sample = [...after].sort(([a, x], [b, y]) => Number(fresh(b)) - Number(fresh(a)) || y.event_date.localeCompare(x.event_date) || a.localeCompare(b)).slice(0, 8).map(([k, h]) => line(h, h.title, fresh(k)));
+  const latest = (m: Map<string, Hit>, keep: (k: string) => boolean): Hit[] => [...m].filter(([k]) => keep(k)).sort(([a, x], [b, y]) => y.event_date.localeCompare(x.event_date) || a.localeCompare(b)).map(([, h]) => h);
+  const [added, removed, kept] = [latest(after, (k) => !before.has(k)), latest(before, (k) => !after.has(k)), latest(after, (k) => before.has(k))];
+  const sample = [...added.map((h) => line(h, h.title, true)), ...removed.map((h) => line(h, h.title, false, true)), ...kept.map((h) => line(h, h.title, false))].slice(0, 8);
   const limitsOnly = !patch.params && patch.enabled === undefined && patch.thresholds !== undefined;
   return {
-    before: total(before), after: total(after), sample, added: [...after.keys()].filter(fresh).length, removed: [...before.keys()].filter((k) => !after.has(k)).length,
+    before: total(before), after: total(after), sample, added: added.length, removed: removed.length,
     note: !reach.length ? OFF_NOTE : limitsOnly ? '단계 기준을 바꾸면 월별 단계만 달라지고 잡히는 건수는 그대로입니다.' : '이미 처리를 끝낸 건도 함께 센 숫자입니다. 저장한 뒤 점검을 실행하면 새로 잡히는 건만 알림으로 만들어집니다.',
   };
 }
-const OFF_NOTE = '이 범위에는 지표가 켜진 법인이 없습니다. 리스크 Pool에 연결된 리스크를 담았는지, 지표를 꺼 두지 않았는지 확인해 주세요.';
+export const OFF_NOTE = '이 범위에는 지표가 켜진 법인이 없습니다. 리스크 Pool에 연결된 리스크를 담았는지, 지표를 꺼 두지 않았는지 확인해 주세요.';
 
 /** 비율형은 마지막으로 끝난 달이 주의 이상인 법인을 센다 */
 function metricPreview(meta: IndicatorMeta, before: Map<string, Hit>, after: Map<string, Hit>, reach: string[], line: (h: Hit, title: string, fresh: boolean) => IndicatorPreview['sample'][number]): IndicatorPreview {
   const level = (m: Map<string, Hit>, c: string): Level => m.get(c)?.level ?? 0;
   const count = (m: Map<string, Hit>) => ({ count: [...m.values()].filter((h) => h.level > 0).length, amount: 0 });
   const moved = reach.filter((c) => level(before, c) !== level(after, c));
-  const value = (h: Hit): string => (['pct', 'days'].includes(meta.format) ? show(h.value, meta.format) : `${dec(h.value, 2)}${meta.unit}`);
   const sample = reach.filter((c) => moved.includes(c) || level(after, c) > 0).map((c) => {
     const h = (after.get(c) ?? before.get(c)) as Hit;
     const [a, b] = [level(before, c), level(after, c)];
-    const title = a === b ? `${meta.name} ${value(h)}, ${LEVEL_LABEL[b]} 단계 그대로입니다` : `${meta.name} ${value(h)}, ${LEVEL_LABEL[a]}에서 ${josa(LEVEL_LABEL[b], '으로', '로')} 바뀝니다`;
+    const title = a === b ? `${meta.name} ${kriText(meta, h.value)}, ${LEVEL_LABEL[b]} 단계 그대로입니다` : `${meta.name} ${kriText(meta, h.value)}, ${LEVEL_LABEL[a]}에서 ${josa(LEVEL_LABEL[b], '으로', '로')} 바뀝니다`;
     return { ...line(h, title, a === 0 && b > 0), order: Math.abs(b - a) * 10 + b };
   }).sort((x, y) => Number(y.fresh) - Number(x.fresh) || y.order - x.order).slice(0, 8).map(({ order: _, ...x }) => x);
   return {

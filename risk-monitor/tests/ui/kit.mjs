@@ -75,7 +75,8 @@ export class Ui {
       const out = [];
       const over = document.documentElement.scrollWidth - document.documentElement.clientWidth;
       if (over > 1) out.push(`가로로 ${over}px 넘칩니다`);
-      const seen = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+      // 접어 둔 내용은 자리를 차지해도 보이지 않는다
+      const seen = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && e.checkVisibility({ contentVisibilityAuto: true, visibilityProperty: true }); };
       for (const b of document.querySelectorAll('button, a[href], input, select, textarea')) {
         if (!seen(b)) continue;
         const name = b.getAttribute('aria-label') || b.getAttribute('title') || b.innerText?.trim() || b.labels?.[0]?.innerText?.trim() || b.getAttribute('placeholder') || b.getAttribute('aria-labelledby');

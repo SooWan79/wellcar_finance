@@ -24,16 +24,15 @@ function Verdicts({ d }: { d: DetectorCard }) {
 
 type Row = NonNullable<DetectorCard['entities']>[number];
 function One({ d, onTune }: { d: DetectorCard; onTune: (entity: string) => void }) {
-  const { session, scope, scopeLabel, can } = useSession();
+  const { session, scope, scopeLabel, whole, can } = useSession();
   const { meta } = d;
   const all = d.entities ?? [];
   const on = all.filter((e) => stateOf(e) === '켬').sort((a, b) => b.open - a.open || b.confirmed + b.dismissed - a.confirmed - a.dismissed);
   const off = (['꺼 둠', 'Pool에 없음', '준비 중', '운영 멈춤'] as Exclude<RunState, '켬'>[]).map((s) => ({ s, list: all.filter((e) => stateOf(e) === s) })).filter((x) => x.list.length);
-  // 전체를 골라도 담당 법인만 보는 사람에게는 그룹 전체가 아니다
-  const where = scope !== 'ALL' ? scopeLabel : session.entities.some((e) => e.depth === 0) ? '그룹 전체' : '담당 법인';
+  const where = scope !== 'ALL' ? scopeLabel : whole ? '그룹 전체' : '담당 법인';
   return (
     <Sheet className="eg-one" title={meta.name} sub={d.lastRunAt ? `${dateTimeKo(d.lastRunAt, session.today)}에 그룹 전체 자료 ${int(d.scored)}건을 살펴봤습니다.` : '아직 돌린 적이 없습니다.'}
-      actions={d.canEdit && all.length > 0 && <Btn size="sm" icon="sliders" onClick={() => onTune(scope === 'ALL' && d.basis === '*' ? '*' : on[0]?.entity_code ?? all[0].entity_code)}>민감도 바꾸기</Btn>}>
+      actions={d.canEdit && all.length > 0 && <Btn size="sm" icon="sliders" onClick={() => onTune(scope === 'ALL' && d.common?.canEdit ? '*' : on[0]?.entity_code ?? all[0].entity_code)}>민감도 바꾸기</Btn>}>
       <div className="eg-say">
         <p>{meta.logic}</p>
         <p className="muted">{meta.why}</p>

@@ -18,7 +18,11 @@ export interface SessionValue {
   nameOf(code: string | null | undefined): string;
   scope: string;
   setScope(code: string): void;
-  /** '누리벨그룹 전체' 또는 법인 이름 */
+  /** 그룹의 모든 법인을 볼 수 있는 사람인지 */
+  whole: boolean;
+  /** 볼 수 있는 법인 모두를 부르는 말. '누리벨그룹 전체' 또는 '담당 법인 전체' */
+  allLabel: string;
+  /** 지금 고른 범위. allLabel 또는 법인 이름 */
   scopeLabel: string;
 }
 const Ctx = createContext<SessionValue | null>(null);
@@ -35,13 +39,15 @@ export function SessionProvider({ q, children }: { q: Query<Session> & { data: S
     const byCode = new Map(s.entities.map((e) => [e.entity_code, e]));
     // 볼 수 있는 법인이 하나뿐이면 늘 그 법인이다. 저장해 둔 법인을 더는 볼 수 없으면 전체로 돌린다
     const scope = s.entities.length === 1 ? s.entities[0].entity_code : byCode.has(wanted) ? wanted : 'ALL';
+    const whole = s.user?.role === 'admin' || !!s.user?.scope.includes('*');
+    const allLabel = whole ? `${s.groupName} 전체` : '담당 법인 전체';
     return {
       session: s, reload: q.reload, replace: q.set,
       can: (a) => can(s.user?.role, a),
       entity: (c) => (c ? byCode.get(c) : undefined),
       nameOf: (c) => (c ? byCode.get(c)?.short_name ?? c : '-'),
       scope, setScope: scopeStore.set,
-      scopeLabel: scope === 'ALL' ? `${s.groupName} 전체` : byCode.get(scope)?.entity_name ?? scope,
+      whole, allLabel, scopeLabel: scope === 'ALL' ? allLabel : byCode.get(scope)?.entity_name ?? scope,
     };
   }, [q.data, q.reload, q.set, wanted]);
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

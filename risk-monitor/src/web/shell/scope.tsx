@@ -6,7 +6,7 @@ import { usePhone } from '../lib/store.ts';
 import { Dialog, Icon, Popover, SearchBox, cx } from '../ui/index.ts';
 
 function Tree({ done }: { done: () => void }) {
-  const { session, scope, setScope } = useSession();
+  const { session, scope, setScope, allLabel } = useSession();
   const [q, setQ] = useState('');
   const list = useMemo(() => session.entities.filter((e) => !q || `${e.entity_name} ${e.entity_code} ${e.country_name}`.toLowerCase().includes(q.toLowerCase())), [session.entities, q]);
   const pick = (code: string) => { setScope(code); done(); };
@@ -15,7 +15,7 @@ function Tree({ done }: { done: () => void }) {
     <div className="scope-tree">
       {session.entities.length > 6 && <SearchBox value={q} onChange={setQ} placeholder="법인 이름이나 나라" />}
       <ul role="listbox" aria-label="법인">
-        {!q && <li><button type="button" role="option" aria-selected={scope === 'ALL'} onClick={() => pick('ALL')}><span>{session.groupName} 전체</span><small>{session.entities.length}개 법인</small></button></li>}
+        {!q && <li><button type="button" role="option" aria-selected={scope === 'ALL'} onClick={() => pick('ALL')}><span>{allLabel}</span><small>{session.entities.length}개 법인</small></button></li>}
         {list.map((e) => <li key={e.entity_code}><button type="button" role="option" aria-selected={scope === e.entity_code} style={{ paddingLeft: 12 + (q ? 0 : (e.depth - minDepth) * 16) }} onClick={() => pick(e.entity_code)}><span>{e.entity_name}</span><small>{e.children.length ? `하위 ${e.children.length}개 포함` : e.entity_type === 'OVERSEAS' ? e.country_name : ''}{e.status !== '운영' ? ` ${e.status} 중` : ''}</small></button></li>)}
         {!list.length && <li className="none">찾는 법인이 없습니다.</li>}
       </ul>

@@ -45,7 +45,7 @@ export function EditPanel({ d, first, onClose, onSaved }: { d: IndicatorDetail; 
   const severity = form.severity !== now.severity;
   const counts = Object.keys(patch).length > 0;
   const dirty = counts || severity;
-  const t = usePreview(meta.id, entity, counts && !bad ? patch : null);
+  const t = usePreview(`/api/indicators/${meta.id}`, entity, counts && !bad ? patch : null);
 
   const leave = async (): Promise<boolean> => !dirty || ask({ title: '고친 내용을 버릴까요?', text: '아직 저장하지 않았습니다.', ok: '버리기' });
   const close = async () => { if (await leave()) onClose(); };
@@ -83,9 +83,9 @@ export function EditPanel({ d, first, onClose, onSaved }: { d: IndicatorDetail; 
         )}
       </>}
       </div>
-      <div className="kr-side-try">{counts && !bad ? <PreviewBox meta={meta} t={t} /> : <p className="kr-try hint">{bad ? '빨간 글씨로 적은 곳을 고치면 새 기준의 결과를 미리 보입니다.' : severity ? '심각도는 새로 만드는 알림에 적용하며, 잡히는 건수는 그대로입니다.' : '값을 바꾸면 최근 거래로 다시 센 결과를 여기에서 미리 보입니다.'}</p>}</div>
+      <div className="kr-side-try">{counts && !bad ? <PreviewBox kind={meta.kind} t={t} /> : <p className="kr-try hint">{bad ? '빨간 글씨로 적은 곳을 고치면 새 기준의 결과를 미리 보입니다.' : severity ? '심각도는 새로 만드는 알림에 적용하며, 잡히는 건수는 그대로입니다.' : '값을 바꾸면 최근 거래로 다시 센 결과를 여기에서 미리 보입니다.'}</p>}</div>
       </div>
-      {counts && !bad && t.data && <p className="only-phone kr-sum">{say(meta, t.data)}</p>}
+      {counts && !bad && t.data && <p className="only-phone kr-sum">{say(meta.kind, t.data)}</p>}
     </Dialog>
   );
 }

@@ -5,6 +5,7 @@ import type { RunEvent } from '../contract.ts';
 import { runSummaries } from '../../services/session.ts';
 import { listDetectors, reserveRun, saveDetector } from '../../services/detectors.ts';
 import { performanceOf } from '../../services/performance.ts';
+import { preview } from '../../services/preview.ts';
 import { assertTarget, params } from './indicators.ts';
 
 export const detectors = router();
@@ -19,6 +20,12 @@ detectors.put('/detectors/:id/config', allow('indicator.edit'), async (c) => {
   const { name, changes } = saveDetector(ctx, tree, user, id, entity, patch);
   if (changes.length) audit(c, patch.reset ? '탐지기 기준 되돌리기' : '탐지기 기준 변경', `${id} ${name}`, { 법인: entity === '*' ? '그룹 공통' : entity, 변경: changes });
   return c.json(listDetectors(ctx, tree, user, scopeCodes(c), id)[0]);
+});
+
+detectors.post('/detectors/:id/preview', allow('indicator.edit'), async (c) => {
+  const { entity_code: entity, ...patch } = await readBody(c, z.object({ entity_code: z.string().min(1).max(40), enabled: z.boolean().optional(), params: params.optional() }));
+  assertTarget(c, entity);
+  return c.json(await preview(c.get('ctx'), { kind: 'detector', tree: c.get('tree'), user: c.get('user'), id: c.req.param('id'), entity, patch }));
 });
 
 detectors.get('/runs', (c) => c.json(runSummaries(c.get('ctx'))));

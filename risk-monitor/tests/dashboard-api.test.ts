@@ -94,6 +94,11 @@ describe('데모 자료의 상황판', () => {
       assert.ok(up ? b.value >= b.limit : b.value <= b.limit, `${b.indicator_id} ${b.value} ${b.limit}`);
       for (const s of b.spark) assert.equal(s.value, rows.find((r) => r.month === s.month)?.value ?? null);
     });
+    // 여덟 건만 와도 벗어난 지표가 모두 몇 개인지는 따로 알려 준다
+    const over = a.mart.all<{ id: string }>(`SELECT DISTINCT indicator_id AS id FROM kri_values k WHERE level > 0 AND month BETWEEN '2026-09' AND '2026-11'
+      AND month = (SELECT max(month) FROM kri_values x WHERE x.entity_code = k.entity_code AND x.indicator_id = k.indicator_id AND x.value IS NOT NULL AND x.month < '2026-12')`).filter((r) => INDICATORS.find((m) => m.id === r.id)?.kind === 'metric');
+    assert.equal(d.breachCount, over.length);
+    assert.ok(d.breachCount >= new Set(d.breaches.map((b) => b.indicator_id)).size);
   });
 
   test('연결은 오류와 오래된 것이 앞에 온다', async () => {

@@ -3,7 +3,8 @@ import type { Db } from './db/types.ts';
 import type { ResultSet, User } from './types.ts';
 import type { LlmProvider } from './llm/types.ts';
 import type { ConnectorDrivers } from './connect/types.ts';
-import type { RunEvent, RunSummary } from './api/contract.ts';
+import type { IndicatorPreview, RunEvent, RunSummary } from './api/contract.ts';
+import type { PreviewJob } from './services/preview.ts';
 
 export interface QueryOptions {
   /** 볼 수 있는 법인 코드. 이 밖의 법인 자료는 결과에 나올 수 없다 */
@@ -57,6 +58,8 @@ export interface AppContext {
   query(sql: string, opts: QueryOptions): Promise<ResultSet>;
   /** 탐지를 실행한다. 서버는 작업 스레드에서, 데모는 화면이 멈추지 않게 나눠서 돌린다 */
   detect(opts: DetectOptions): Promise<RunSummary>;
+  /** 기준을 바꾸기 전에 세어 보는 계산을 다른 곳에 맡긴다. 없으면 그 자리에서 돈다 */
+  preview?(job: PreviewJob): Promise<IndicatorPreview>;
   /** 비밀번호 같은 값을 암호화해 저장하고 되돌린다 */
   seal(plain: string): string;
   unseal(sealed: string): string;

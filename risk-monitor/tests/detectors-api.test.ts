@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 import { testApp } from './helpers/app.ts';
 import { demoApp } from './helpers/demo.ts';
 import type { DemoApp } from './helpers/demo.ts';
-import type { DetectorCard } from '../src/core/api/contract.ts';
+import type { DetectorCard, IndicatorPreview } from '../src/core/api/contract.ts';
+import { DETECTORS } from '../src/core/detect/catalog.ts';
 
 describe('탐지기 목록과 설정', () => {
   let a: DemoApp;
@@ -55,6 +56,18 @@ describe('탐지기 목록과 설정', () => {
     assert.deepEqual((await list('risk')).find((c) => c.meta.id === 'AI-PAY'), was);
   });
 
+  it('그룹 공통 값은 누구에게나 보이고, 모든 법인을 맡은 사람만 고칠 수 있다', async () => {
+    const pay = async (user: string) => (await list(user)).find((c) => c.meta.id === 'AI-PAY')?.common;
+    const [risk, kr10, kr30, audit] = await Promise.all(['risk', 'kr10', 'kr30', 'audit'].map(pay));
+    assert.deepEqual([risk, kr10, kr30, audit].map((c) => c?.canEdit), [true, false, false, false]);
+    assert.equal(risk?.overridden, false);
+    await a.call('risk', 'PUT', '/api/detectors/AI-PAY/config', { entity_code: '*', enabled: false, params: { cut: 90 } });
+    const now = await pay('kr30');
+    assert.deepEqual([now?.enabled, now?.params.cut, now?.overridden], [false, 90, true]);
+    await a.call('risk', 'PUT', '/api/detectors/AI-PAY/config', { entity_code: '*', reset: true });
+    assert.deepEqual(await pay('risk'), risk);
+  });
+
   it('권한 밖 법인을 고르면 막고 150ms 안에 답한다', async () => {
     assert.equal((await a.call('kr30', 'GET', '/api/detectors?scope=KR40')).status, 403);
     for (const path of ['/api/detectors', '/api/detectors/performance', '/api/runs']) {
@@ -62,6 +75,45 @@ describe('탐지기 목록과 설정', () => {
       assert.equal((await a.call('admin', 'GET', path)).status, 200);
       assert.ok(performance.now() - t < 150, path);
     }
+  });
+});
+
+describe('민감도를 바꾸기 전의 미리 보기', () => {
+  for (const [id, entity, patch] of [['AI-PAY', '*', { params: { cut: 60 } }], ['AI-JNL', 'KR10', { params: { cut: 55 } }], ['AI-CRD', '*', { params: { cut: 95 } }], ['AI-TXT', 'KR40', { enabled: false }]] as [string, string, Record<string, unknown>][]) {
+    it(`${id} ${entity} ${JSON.stringify(patch)}: 저장하고 탐지했을 때와 같다`, async () => {
+      assert.ok(DETECTORS.some((d) => d.id === id), `없는 탐지기: ${id}`);
+      const a = await demoApp();
+      const state = () => JSON.stringify([a.sys.all('SELECT * FROM indicator_config'), a.mart.get('SELECT count(*) AS n, max(updated_at) AS m FROM risk_alerts'), a.sys.get('SELECT count(*) AS n FROM audit_log'), a.sys.all('SELECT * FROM detector_feedback')]);
+      const reach = entity === '*' ? 'SELECT entity_code FROM entities' : `SELECT entity_code FROM entities WHERE entity_code = '${entity}' OR parent_code = '${entity}'`;
+      // 처리를 끝낸 알림은 기준이 바뀌어도 이력으로 남으므로, 비워 놓고 새로 탐지한 결과와 견준다
+      const detected = async () => {
+        a.mart.run(`DELETE FROM risk_alerts WHERE indicator_id = '${id}'`);
+        assert.equal((await a.lines('admin', 'POST', '/api/runs', { only: [id] })).events.at(-1).summary.status, '완료');
+        return Number(a.mart.get<{ n: number }>(`SELECT count(*) AS n FROM risk_alerts WHERE indicator_id = '${id}' AND entity_code IN (${reach})`)?.n);
+      };
+      const kept = state();
+      const p = (await a.call<IndicatorPreview>('admin', 'POST', `/api/detectors/${id}/preview`, { entity_code: entity, ...patch })).json;
+      assert.equal(state(), kept, '미리 계산이 자료를 바꿨습니다');
+      assert.equal(p.after.count, p.before.count + (p.added ?? 0) - (p.removed ?? 0));
+      assert.ok(p.sample.length <= 8 && p.sample.length > 0);
+      const rank = p.sample.map((s) => (s.fresh ? 0 : s.gone ? 1 : 2));
+      assert.deepEqual(rank, [...rank].sort(), '새로 잡히는 건, 빠지는 건, 그대로인 건 순서로 보인다');
+      const was = await detected();
+      assert.equal((await a.call('admin', 'PUT', `/api/detectors/${id}/config`, { entity_code: entity, ...patch })).status, 200);
+      assert.deepEqual([p.before.count, p.after.count], [was, await detected()]);
+      assert.notEqual(p.before.count, p.after.count, '기준을 바꿨는데 결과가 같아 시험이 되지 않습니다');
+      a.close();
+    });
+  }
+
+  it('저장할 때와 똑같이 막는다', async () => {
+    const a = testApp();
+    const send = async (user: string, id: string, b: unknown) => (await a.call(user, 'POST', `/api/detectors/${id}/preview`, b)).status;
+    assert.equal(await send('risk', 'AI-PAY', { entity_code: 'KR10', params: { cut: 101 } }), 400);
+    assert.equal(await send('risk', 'NOPE', { entity_code: 'KR10', params: { cut: 70 } }), 404);
+    assert.equal(await send('kr10', 'AI-PAY', { entity_code: 'KR10', params: { cut: 70 } }), 403);
+    assert.equal(await send('audit', 'AI-PAY', { entity_code: 'KR10', params: { cut: 70 } }), 403);
+    assert.equal(await send('risk', 'AI-PAY', { entity_code: 'KR10', params: { cut: 70 } }), 200);
   });
 });
 
@@ -73,7 +125,7 @@ describe('탐지 실행', () => {
     assert.equal(r.events.filter((e) => e.t === 'done').length, 1);
     assert.equal(r.events.at(-1)?.summary?.status, '완료');
     const runs = (await a.call('risk', 'GET', '/api/runs')).json;
-    assert.deepEqual([runs.length, runs[0].status, runs[0].trigger], [1, '완료', '직접 실행']);
+    assert.deepEqual([runs.length, runs[0].status, runs[0].trigger, runs[0].by_name], [1, '완료', '직접 실행', '리스크팀']);
     assert.match(String(a.sys.get<{ scope: string }>('SELECT scope FROM detect_runs')?.scope), /KR10/);
     assert.equal(a.sys.all("SELECT 1 FROM audit_log WHERE action = '탐지 실행'").length, 1);
   });

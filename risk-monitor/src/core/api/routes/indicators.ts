@@ -6,6 +6,7 @@ import { conflict, forbidden } from '../../context.ts';
 import type { ProcessCode, Severity } from '../../types.ts';
 import * as S from '../../services/indicators.ts';
 import { runningSince } from '../../services/detectors.ts';
+import { preview } from '../../services/preview.ts';
 
 export const indicators = router();
 
@@ -42,7 +43,7 @@ indicators.put('/:id/config', allow('indicator.edit'), async (c) => {
 indicators.post('/:id/preview', allow('indicator.edit'), async (c) => {
   const { entity_code: entity, ...patch } = await readBody(c, change);
   assertTarget(c, entity);
-  return c.json(await S.previewIndicator(c.get('ctx'), c.get('tree'), c.get('user'), idOf(c), entity, patch));
+  return c.json(await preview(c.get('ctx'), { kind: 'indicator', tree: c.get('tree'), user: c.get('user'), id: idOf(c), entity, patch }));
 });
 
 indicators.post('/', allow('indicator.edit'), async (c) => {

@@ -3,12 +3,8 @@ import type { IndicatorCard, IndicatorEntityRow, IndicatorSetting } from '../../
 import { dec, josa, won } from '../../../core/format.ts';
 import { SEVERITY_LABEL } from '../../../core/types.ts';
 import type { IndicatorMeta, IndicatorParam, Level, Thresholds } from '../../../core/types.ts';
-import { unitText } from '../../ui/index.ts';
 
-type Shape = Pick<IndicatorMeta, 'id' | 'format' | 'unit'>;
-/** 자본이 0보다 작은 법인의 부채비율. 나눌 수 없어 999로 저장된다 */
-export const isWiped = (id: string, v: number | null | undefined): boolean => id === 'TRY-06' && v != null && v >= 999;
-export const kriText = (m: Shape, v: number | null | undefined): string => (isWiped(m.id, v) ? '자본잠식' : unitText(v, m.format, m.unit));
+export { isWiped, kriText } from '../../../core/detect/kri.ts';
 
 /** 가장 먼저 볼 지표부터: 단계, 열린 알림, 관련 금액 순 */
 export const worstFirst = (a: IndicatorCard, b: IndicatorCard): number => b.level - a.level || b.open - a.open || b.amount - a.amount;

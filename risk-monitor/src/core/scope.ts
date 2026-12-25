@@ -55,7 +55,7 @@ export function resolveScope(tree: EntityNode[], user: User, scope: string | und
 }
 
 export function scopeLabel(tree: EntityNode[], user: User, scope: string | undefined | null, groupName: string): string {
-  if (!scope || scope === 'ALL') return allowedCodes(tree, user).length === tree.length ? `${groupName} 전체` : '내 담당 법인 전체';
+  if (!scope || scope === 'ALL') return allowedCodes(tree, user).length === tree.length ? `${groupName} 전체` : '담당 법인 전체';
   const e = tree.find((x) => x.entity_code === scope);
   if (!e) return scope;
   return e.children.length ? `${e.entity_name}과(와) 하위 법인` : e.entity_name;
