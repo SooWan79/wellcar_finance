@@ -25,6 +25,8 @@ export interface AnswerEnv {
 }
 export interface Total { n: number; total: number | null }
 
+/** 비율과 함께 보이는 분자와 분모를 세는 말. 사람은 명, 물건과 계정은 개, 나머지는 건 */
+const partUnit = (label: string, f: ValueFormat): string | undefined => (/수량|계정/.test(label) ? '개' : f !== 'int' ? undefined : /참석자|인원/.test(label) ? '명' : '건');
 /** 문장에 쓰는 값. 금액은 억과 만으로 줄여 읽는다 */
 export function say(v: unknown, f: ValueFormat, unit?: string): string {
   if (v == null) return '없음';
@@ -262,7 +264,7 @@ export function writeAnswer(asked: Plan, c: Compiled, r: ResultSet, cols: Result
       if (!v && f === 'int') out.push(...empty());
     }
     const more = c.measures.filter((x) => x !== main && x.role !== 'prev' && x.role !== 'delta' && !(p.compare && x.name === '증감률'));
-    if (more.length) out.push(`${more.map((x) => `${topic(x.label)} ${say(row[at(x.name)], x.format, x.role === 'part' ? (/수량/.test(x.label) ? '개' : x.format === 'int' ? '건' : undefined) : unit)}`).join(', ')}입니다.`);
+    if (more.length) out.push(`${more.map((x) => `${topic(x.label)} ${say(row[at(x.name)], x.format, x.role === 'part' ? partUnit(x.label, x.format) : unit)}`).join(', ')}입니다.`);
     return finish(out);
   }
 

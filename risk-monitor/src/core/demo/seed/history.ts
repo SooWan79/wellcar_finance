@@ -15,7 +15,7 @@ import { talkOf } from './words.ts';
 import type { Talk } from './words.ts';
 
 interface A { alert_id: string; entity_code: string; source: string; indicator_id: string; severity: Severity; ref_type: string; ref_id: string; party: string | null; detected_at: string; assignee_id: string | null; evidence: string; title: string; summary: string; deal: string }
-interface Step { gap: [number, number]; /** 오늘에서 며칠 앞에 한 일인지. 적으면 gap 대신 쓴다 */ ago?: number; to: AlertStatus; note?: string; /** 담당 부서가 보낸 답 */ reply?: string; verdict?: Verdict }
+interface Step { gap: [number, number]; /** 오늘에서 며칠 앞에 한 일인지. 적으면 gap 대신 쓴다 */ ago?: number; to: AlertStatus; note?: string; /** 담당 부서가 보낸 답 */ reply?: string; verdict?: Verdict; /** 다음 달 값까지 보고 정하기로 한 건 */ wait?: boolean }
 /** 실제로 남길 이력 한 줄 */
 interface Done { at: string; to: AlertStatus; note: string; reply?: string; verdict?: Verdict; due?: string }
 
@@ -50,12 +50,12 @@ function plan(a: A, t: Talk, rng: Rng, o: { planted: boolean; /** 심어 둔 거
   const close = (verdict: Verdict, note: string, gap: [number, number]): Step => ({ gap, to: '종결', note, verdict });
   // 아무도 열어 보지 않은 건
   if (o.age <= UNSEEN[a.severity] && rng.chance(a.severity <= 2 ? 0.09 : 0.03)) return [];
-  if (o.age <= 60 && rng.chance(0.07)) return [start, ask]; // 답이 오지 않은 건
+  if (o.age <= 20 && rng.chance(0.12)) return [start, ask]; // 답을 기다리는 건
   const [reply, act, done] = o.again ? t.bad[0] : rng.pick(t.bad);
   const fix: Step = { gap: [0, 2], to: '조치중', note: act };
   const excuse = t.ok && !o.again && (o.home || t.ok[2] !== '한국') ? [start, ask, answer(t.ok[0]), close('예외승인', t.ok[1], [0, 3])] : null;
   // 끝맺음이 없는 지표는 원장이 그대로라 끝났다고 할 수 없다
-  if (!done) return excuse && rng.chance(0.2) ? excuse : a.ref_type === 'kri' && rng.chance(0.5) ? [start] : [start, ask, answer(reply), fix];
+  if (!done) return excuse && rng.chance(0.2) ? excuse : a.ref_type === 'kri' && rng.chance(0.5) ? [{ ...start, note: '한 달 값만으로는 알기 어려워 다음 달 값까지 보고 정하겠습니다.', wait: true }] : [start, ask, answer(reply), fix];
   const kind = o.planted ? rng.weighted([['정탐', 0.86], ['예외승인', excuse && !o.ai ? 0.14 : 0]] as const) : rng.weighted([['정탐', 0.2], ['오탐', t.no ? 0.5 : 0], ['예외승인', excuse ? 0.3 : 0]] as const);
   if (kind === '오탐') return [start, close('오탐', t.no!, [0, 3])];
   if (kind === '예외승인') return excuse!;
@@ -93,6 +93,16 @@ function workHours(mart: Db): { off: (day: string) => boolean; later: Later } {
   return { off, later };
 }
 
+/** 새로 적는 기한. 소명은 답할 날, 조치는 담당자가 끝내기로 한 날이다. 끝내지 못한 조치는 날짜를 다시 잡지만, 몇 건은 기한이 지난 채로 있다 */
+function dueOf(a: A, s: Step, at: string, today: string): string | undefined {
+  if (s.to === '소명요청') return addDays(at, ANSWER_DAYS);
+  if (s.wait) return `${addDays(`${at.slice(0, 7)}-28`, 5).slice(0, 7)}-10`;
+  if (s.to !== '조치중') return undefined;
+  const rng = new Rng(4023, a.alert_id);
+  const due = addDays(at, rng.int(18, 45));
+  return due < today && rng.chance(0.75) ? addDays(today, rng.int(3, 24)) : due;
+}
+
 /** 계획을 날짜에 앉힌다. 묶음은 마지막 알림까지 나온 뒤에 끝난다 */
 function walk(a: A, steps: Step[], rng: Rng, later: Later, o: { today: string; until: string; last: string }): Done[] {
   const out: Done[] = [];
@@ -101,9 +111,7 @@ function walk(a: A, steps: Step[], rng: Rng, later: Later, o: { today: string; u
     const from = [at, s.to === '종결' ? o.last : at, s.ago ? `${addDays(o.today, -s.ago)} 08:00:00` : at].sort().at(-1)!;
     at = later(rng, from, s.gap);
     if (at > o.until) break;
-    // 소명은 답할 날을, 조치는 담당자가 끝내기로 한 날을 기한으로 새로 적는다
-    const due = s.to === '소명요청' ? addDays(at, ANSWER_DAYS) : s.to === '조치중' ? addDays(at, new Rng(4023, a.alert_id).int(18, 45)) : undefined;
-    out.push({ at, to: s.to, note: s.note ?? STATUS_TEXT[s.to], reply: s.reply, verdict: s.verdict, due });
+    out.push({ at, to: s.to, note: s.note ?? STATUS_TEXT[s.to], reply: s.reply, verdict: s.verdict, due: dueOf(a, s, at, o.today) });
   }
   return out;
 }

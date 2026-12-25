@@ -282,7 +282,7 @@ const UNIT_DIMS: Record<string, DimKey[]> = { 곳: ['vendor', 'customer', 'merch
 const GROUP_NOUN = /^[\s\u0001]*(?:인 |의 |되는 |하는 )?(?:법인|회사|거래처|협력사|업체|고객|직원|사람|부서|팀|가맹점|품목|제품|곳|계정|지표|계열사|업종|창고|담당자|승인자|라인|사업장|공장|요일|시간대|달|월)(?![가-힣]*(?: ?계좌))/;
 const WORST = '(?:가장|제일|최고로?|젤|매우|특히|유독)';
 /** 거래 한 건을 가리키는 '가장 큰 지급'. '지급 가장 많이 한 사람'은 사람마다 더한 값을 묻는 말이라 여기에 들지 않는다 */
-const BIGGEST = /(?:가장|제일|젤) ?(?:큰|비싼) ?(?:금액의? ?)?(?:법인 ?)?(?:카드 ?)?(?:지급|발주|구매|송금|이체|출금|결제|사용(?!자)|(?:수기 ?)?전표|(?:재고 ?)?조정|계약|주문|수주|식사|(?:이상 ?)?거래(?!처)|알림|건(?![가-힣]*설)|카드(?![가-힣]))/;
+const BIGGEST = /(?:가장|제일|젤) ?(?:큰|비싼) ?(?:금액의? ?)?(?:거래처 (?=지급|송금|이체|발주|결제))?(?:(?!거래처|업체|공급사|고객|부서|팀|품목|가맹점|업종|직원|사람|담당)[가-힣A-Za-z]{2,10} ){0,2}?(?:법인 ?)?(?:카드 ?)?(?:지급|발주|구매|송금|이체|출금|결제|사용(?!자)|(?:수기 ?)?전표|(?:재고 ?)?조정|계약|주문|수주|식사|(?:이상 ?)?거래(?!처)|알림|건(?![가-힣]*설)|카드(?![가-힣]))/;
 const BIG = '(?:높은|많은|큰|비싼|긴|많이|크게|높게|높았|많았|컸|높아|많아|커|위험한|심한|잦은|자주|최다|최대|최고|오래)';
 const SMALL = '(?:낮은|적은|작은|짧은|적게|낮게|낮았|적었|작았|낮아|적어|최저|최소|(?<!비)싼)';
 
@@ -488,7 +488,7 @@ export function parse(question: string, env: ParseEnv, prev: Plan | null = null)
   // 채권은 내부거래의 한쪽이기도 하지만, 수금이나 미수금과 함께 말하면 매출채권이다
   if (!/내부|계열사|관계사/.test(text)) for (const h of hits.filter((x) => x.kind === 'value' && x.key === 'direction' && x.text.trim() === '채권')) if (hits.some((x) => x !== h && ((x.kind === 'value' && x.values.some((v) => v.on.ar_invoices)) || (x.kind === 'cond' && COND[x.key].on.ar_invoices)))) hits.splice(hits.indexOf(h), 1);
   // '제일 큰 창고의 품목'처럼 순위로 고른 하나를 다시 조건으로 쓰는 말은 한 번에 풀지 못한다
-  for (const h of hits) { const m = h.kind === 'dim' && new RegExp(`${WORST} ?${BIG} ?${h.text}(?:의|에서)(?= )`).exec(text); if (m) refused.push(m[0]); }
+  for (const h of hits) { const m = h.kind === 'dim' && new RegExp(`${WORST} ?${BIG} ?${h.text}(?:의|에서|에게|에|한테|[와과]|하고)(?= )`).exec(text); if (m) refused.push(m[0]); }
 
   const strong = hits.filter((h) => h.kind === 'measure');
   const loose = hits.filter((h) => h.kind === 'loose');
@@ -820,6 +820,7 @@ export function parse(question: string, env: ParseEnv, prev: Plan | null = null)
     const put = (v: ValueUse): void => { if (!p.values.some((x) => x.dim === v.dim && x.value === v.value && x.not === v.not)) p.values.push(v); };
     for (const h of hits) if (h.kind === 'value') {
       const v = h.values.find((x) => x.on[p.base]) ?? h.values.find((x) => base.dims[x.dim]) ?? h.values[0];
+      if (v.as && p.base === v.implies) p.notes.push(`${josa(h.text.trim(), '은', '는')} ${josa(v.as, '으로', '로')} 보았습니다.`);
       put({ ...(dropped(h.at) ? { not: true as const } : {}), dim: v.dim, value: v.value, say: v.dim === 'grade' ? `${v.value}등급` : v.dim === 'role' ? `${v.value} 권한` : v.dim === 'country' ? (p.base === 'card_transactions' ? `${COUNTRIES[v.value][0]}에서 쓴` : p.base === 'business_trips' ? `${josa(COUNTRIES[v.value][0], '으로', '로')} 간` : COUNTRIES[v.value][0]) : v.dim === 'weekday' ? h.text.trim().slice(0, 3) : v.dim === 'currency' ? MONEY_NAME[String(v.value)] ?? String(v.value) : v.dim === 'reason' && v.on.vendor_changes ? `${String(v.value).replace('번호', '')} 변경` : h.text.replace(/(에서|으로|인|의)$/, '') });
     }
     // 전표를 물었으면 접대비는 카드의 사용 목적이 아니라 계정과목이다

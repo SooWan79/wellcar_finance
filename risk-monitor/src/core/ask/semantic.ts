@@ -468,7 +468,7 @@ export const DIMS: Record<DimKey, Dim> = {
   merchant: { label: '가맹점', words: ['가맹점', '가게', '상호', '사용처', '음식점 이름'], unit: '곳', desc: '카드를 쓴 가게' },
   category: { label: '업종', words: ['업종', '가맹점 ?(업종|유형|종류)'], unit: '개', desc: '카드를 쓴 가게의 업종' },
   purpose: { label: '사용 목적', words: ['사용 ?목적', '용도', '목적', '비용 ?(종류|유형)', '경비 ?(종류|유형)'], desc: '카드 정산 때 적은 비용 항목' },
-  city: { label: '도시', words: ['도시', '지역'], desc: '카드를 쓰거나 출장 간 도시' },
+  city: { label: '도시', words: ['도시', '지역', '출장지'], unit: '곳', desc: '카드를 쓰거나 출장 간 도시' },
   method: { label: '지급 방법', words: ['지급 ?(방법|수단)', '결제 ?(수단|방법)'], desc: '계좌이체, 어음, 현금, 카드' },
   contract_method: { label: '계약 방식', words: ['계약 ?(방식|방법)', '입찰 ?방식', '구매 ?방식'], desc: '경쟁입찰, 수의계약, 단가계약' },
   contract_type: { label: '계약 유형', words: ['계약 ?(유형|종류)'], desc: '단가계약, 용역, 공사도급 같은 계약의 종류' },
@@ -602,7 +602,7 @@ export const CONDS: Cond[] = [
 export const COND: Record<string, Cond> = Object.fromEntries(CONDS.map((c) => [c.key, c]));
 
 /** 정해진 값. 같은 말이 여러 표에 있으면 먼저 정해진 표에 맞는 것을 고른다 */
-export interface ValueWord { words: string[]; dim: DimKey; value: string | number; /** 비교할 열이 묶는 열과 다를 때 */ on: Record<string, { sql: string; joins?: string[] }>; implies?: string }
+export interface ValueWord { words: string[]; dim: DimKey; value: string | number; /** 비교할 열이 묶는 열과 다를 때 */ on: Record<string, { sql: string; joins?: string[] }>; implies?: string; /** 자료에 없는 일상 말을 무엇으로 읽었는지. 답에 함께 적는다 */ as?: string }
 const same = (sql: string, tables: string[], joins?: string[]): ValueWord['on'] => Object.fromEntries(tables.map((t) => [t, { sql, ...(joins ? { joins } : {}) }]));
 const val = (dim: DimKey, on: ValueWord['on'], list: (string | [string, string[]])[], implies?: string): ValueWord[] => list.map((x) => (typeof x === 'string' ? { words: [x], dim, value: x, on, implies } : { words: x[1], dim, value: x[0], on, implies }));
 const CARD = 'card_transactions';
@@ -616,10 +616,14 @@ export const MONEY_NAME: Record<string, string> = { USD: '달러', EUR: '유로'
 export const CURRENCY: [string, string][] = [['ap_invoices', 'i'], ['payments', 'p'], ['sales_orders', 's'], ['ar_invoices', 'r'], ['fx_exposures', 'fx']];
 export const VALUES: ValueWord[] = [
   ...val('category', { [CARD]: { sql: 't.merchant_category' } }, ['일반음식점', '유흥주점', '노래연습장', '골프장', '숙박', '주유', '마트', '편의점', '백화점', '상품권', '온라인쇼핑', '사무용품', '귀금속', '주차',
-    ['카페', ['카페', '커피숍', '커피(값|비)?']], ['일반음식점', ['음식점', '식당', '식사']], ['유흥주점', ['유흥 ?(업소|업종|업)?', '룸살롱', '술집', '주점']], ['노래연습장', ['노래방']], ['골프장', ['골프']], ['사우나와 마사지', ['사우나', '마사지', '안마']], ['택시와 대중교통', ['택시비?', '대중교통비?', '택시 ?대중교통']],
+    ['카페', ['카페', '커피숍', '커피(값|비)?']], ['일반음식점', ['음식점', '식당', '식사']], ['유흥주점', ['유흥 ?(업소|업종|업)?', '룸살롱', '술집', '주점']], ['노래연습장', ['노래방']], ['골프장', ['골프비?', '골프장(비|값|이용료)?']], ['사우나와 마사지', ['사우나', '마사지', '안마']], ['택시와 대중교통', ['택시비?', '대중교통비?', '택시 ?대중교통']],
     ['항공', ['항공(권|료)?', '비행기']], ['숙박', ['호텔비?', '숙박(업|비)?']], ['주유', ['주유소', '주유비', '기름값']], ['병원과 약국', ['병원', '약국', '병원 ?약국']], ['온라인쇼핑', ['온라인 ?쇼핑', '인터넷 ?쇼핑']], ['택배와 물류', ['택배']], ['귀금속', ['귀금속', '금은방']]], CARD),
   ...val('category', { [CARD]: { sql: 't.merchant_category' } }, [['주차', ['주차비', '주차 ?요금']], ['통신', ['통신 ?업종']]], CARD),
-  ...val('purpose', { [CARD]: { sql: 't.purpose' } }, ['회의비', '복리후생비', '여비교통비', '소모품비', '통신비', '차량유지비', '교육훈련비', ['접대비', ['접대비', '접대']]], CARD),
+  // 자료에는 없지만 흔히 쓰는 말. 무엇으로 읽었는지 답에 밝힌다. 회식처럼 자료에서 가려낼 수 없는 말은 넣지 않는다
+  { words: ['식사(비|대|값)', '식대', '식비', '밥값'], dim: 'category', value: '일반음식점', on: { [CARD]: { sql: 't.merchant_category' } }, implies: CARD, as: '업종이 일반음식점인 카드 사용' },
+  { words: ['술값', '유흥비'], dim: 'category', value: '유흥주점', on: { [CARD]: { sql: 't.merchant_category' } }, implies: CARD, as: '업종이 유흥주점인 카드 사용' },
+  { words: ['출장비', '출장 ?(경비|비용)', '여비', '교통비'], dim: 'purpose', value: '여비교통비', on: { [CARD]: { sql: 't.purpose' } }, implies: CARD, as: '사용 목적을 여비교통비로 적은 카드 사용' },
+  ...val('purpose', { [CARD]: { sql: 't.purpose' } }, ['회의비', '복리후생비', ['여비교통비', ['여비 ?교통비']], '소모품비', '통신비', '차량유지비', '교육훈련비', ['접대비', ['접대비', '접대']]], CARD),
   ...val('contract_method', { purchase_orders: { sql: 'o.contract_method' }, ap_invoices: { sql: 'po.contract_method', joins: ['po'] } }, [['수의계약', ['수의 ?계약(한|된|으로 (한|맺은|낸))?']], ['경쟁입찰', ['경쟁 ?입찰', '입찰']], '단가계약'], 'purchase_orders'),
   ...val('grade', { customers: { sql: 'c.credit_grade' }, ...same('c.credit_grade', ['ar_invoices', 'sales_orders', 'sales_returns', 'quality_claims'], ['c']) }, ['A', 'B', 'C', 'D', 'E'].map((x) => [x, [`((신용|고객|여신) ?)?등급(이|은)? ?${x.toLowerCase()}(인|급)?`, `((신용|고객) ?)?${x.toLowerCase()} ?등급(인|의)?`]] as [string, string[]]), 'customers'),
   // '원화'는 '원화로 보여 줘'처럼 보여 달라는 단위로도 쓰여 값으로 보지 않는다

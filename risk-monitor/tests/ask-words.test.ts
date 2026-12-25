@@ -316,6 +316,13 @@ const HEARD: [question: string, text: string, said: RegExp][] = [
   ['이번 달 가장 큰 지급 누가 했어', "SELECT count(*) FROM payments WHERE paid_at >= '2026-12-01'", /금액이 가장 큰 것은 .+이 건의 작성자는 .+, 승인자는 .+입니다/],
   ['전자에서 가장 큰 이체 누가 보냈어', "SELECT count(*) FROM bank_transactions WHERE entity_code = 'KR10' AND direction = '출금' AND txn_at >= '2026-01-01'", /이 건의 이체 등록자는 .+, 이체 승인자는 .+입니다/],
   ['가장 큰 재고 조정 누가 했어', "SELECT count(*) FROM inventory_adjustments WHERE adj_date >= '2026-01-01'", /이 건의 작성자는 .+입니다/],
+  ['가장 큰 건설 발주 누가 했어', "SELECT count(*) FROM purchase_orders WHERE entity_code = 'KR30' AND status <> '취소' AND po_date >= '2026-01-01'", /금액이 가장 큰 것은 .+이 건의 요청자는 .+, 승인자는 .+입니다/],
+  ['가장 비싼 심야 카드 결제 누가 했어', "SELECT count(*) FROM card_transactions WHERE approval_status <> '취소' AND amount_krw > 0 AND used_at >= '2026-01-01' AND (substr(used_at, 12, 2) >= '23' OR substr(used_at, 12, 2) < '05')", /금액이 가장 큰 것은 \d+월 \d+일 \S+ 건으로/],
+  ['가장 큰 거래처 지급 누가 승인했어', "SELECT count(*) FROM payments WHERE paid_at >= '2026-01-01'", /금액이 가장 큰 것은 .+이 건의 작성자는 .+, 승인자는 .+입니다/],
+  // 자료에 없는 일상 말은 무엇으로 읽었는지 함께 적는다
+  ['올해 식대 얼마 썼어', "SELECT sum(amount_krw) FROM card_transactions WHERE merchant_category = '일반음식점' AND (approval_status <> '취소' OR amount_krw < 0) AND used_at >= '2026-01-01'", /식대는 업종이 일반음식점인 카드 사용으로 보았습니다/],
+  ['올해 출장비 얼마 썼어', "SELECT sum(amount_krw) FROM card_transactions WHERE purpose = '여비교통비' AND (approval_status <> '취소' OR amount_krw < 0) AND used_at >= '2026-01-01'", /출장비는 사용 목적을 여비교통비로 적은 카드 사용으로 보았습니다/],
+  ['1인당 접대비', "SELECT 1.0 * sum(amount_krw) / sum(attendees) FROM card_transactions WHERE approval_status <> '취소' AND amount_krw > 0 AND purpose = '접대비' AND attendees > 0 AND used_at >= '2026-01-01'", /참석자 수는 [\d,]+명입니다/],
   // 비용, 카드, 통제, 재무
   ['접대비 계정 전표 금액 올해', "SELECT sum(amount_krw) FROM journal_entries WHERE account_debit IN (SELECT account_code FROM accounts WHERE account_name = '접대비') AND posting_date >= '2026-01-01'", /접대비 계정/],
   ['광고비 이번 분기 얼마 썼어', "SELECT sum(amount_krw) FROM journal_entries WHERE account_debit IN (SELECT account_code FROM accounts WHERE account_name = '광고선전비') AND posting_date >= '2026-10-01'", /광고선전비 계정/],
@@ -335,6 +342,23 @@ for (const [q, text, said] of HEARD) test(`알아듣는다: ${q}`, async () => {
   else assert.ok(rows.length === want || turn.answer.includes(`${Number(want).toLocaleString('en-US')}건`), `${rows.length} ${want}\n${turn.sql}`);
   assert.match(turn.answer, said);
   assert.doesNotMatch(turn.answer, /→|·|—|!|undefined|null|NaN|\{|\[/, turn.answer);
+});
+
+test("'많이 산, 많이 판, 자주 간'은 금액이나 횟수가 큰 순서를 묻는 말이다", async () => {
+  for (const [q, name, text, said] of [
+    ['제일 많이 거래한 업체 3곳', '매입액', "SELECT sum(amount_krw) v FROM ap_invoices WHERE status <> '취소' AND posting_date >= '2026-01-01' GROUP BY entity_code, vendor_id ORDER BY v DESC LIMIT 3", /매입액을 거래처별로 보면/],
+    ['가장 많이 팔린 제품 5개', '매출', "SELECT sum(r.amount_krw) v FROM ar_invoices r LEFT JOIN sales_orders o USING (entity_code, so_no) WHERE r.revenue_date >= '2026-01-01' GROUP BY r.entity_code, o.item_code ORDER BY v DESC LIMIT 5", /매출을 품목별로 보면/],
+    ['제일 많이 사준 고객 상위 5곳', '매출', "SELECT sum(amount_krw) v FROM ar_invoices WHERE revenue_date >= '2026-01-01' GROUP BY entity_code, customer_id ORDER BY v DESC LIMIT 5", /매출을 고객별로 보면/],
+    ['가장 자주 간 출장지 5곳', '출장 건수', "SELECT count(*) v FROM business_trips WHERE start_date >= '2026-01-01' AND start_date <= '2026-12-24' GROUP BY city ORDER BY v DESC LIMIT 5", /출장 건수를 도시별로 보면/],
+    ['가장 많이 간 식당 3곳', '카드 사용 건수', "SELECT count(*) v FROM card_transactions WHERE merchant_category = '일반음식점' AND approval_status <> '취소' AND amount_krw > 0 AND used_at >= '2026-01-01' GROUP BY merchant_name ORDER BY v DESC LIMIT 3", /식당 카드 사용 건수를 가맹점별로 보면/],
+  ] as const) {
+    const { turn } = await ask(q);
+    assert.ok(turn.data, `${q} ${turn.answer}`);
+    assert.deepEqual(column(turn, name).flat().map(round), sql(text).map((r) => round(r[0])), `${q}\n${turn.sql}`);
+    assert.match(turn.answer, said);
+  }
+  // 견줄 값이 없는 말은 다른 값으로 어림하지 않는다
+  for (const q of ['가장 큰 거래처에 지급한 사람 누구야', '회식비 많이 쓴 부서']) assert.equal((await ask(q)).turn.data ?? null, null, q);
 });
 
 test('금액이 큰 알림을 물으면 비율 지표의 총액이 아니라 거래가 앞에 온다', async () => {

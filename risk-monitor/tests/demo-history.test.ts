@@ -31,7 +31,7 @@ function group<T>(xs: T[], key: (x: T) => string): Map<string, T[]> {
   return m;
 }
 
-interface Row { alert_id: string; entity_code: string; indicator_id: string; title: string; summary: string; severity: number; status: AlertStatus; verdict: string | null; detected_at: string; closed_at: string | null; deal: string }
+interface Row { alert_id: string; entity_code: string; indicator_id: string; title: string; summary: string; severity: number; status: AlertStatus; verdict: string | null; detected_at: string; closed_at: string | null; due_date: string | null; deal: string }
 interface Step { alert_id: string; at: string; actor: string; kind: string; note: string; meta: string | null }
 
 for (const today of ['2026-12-25', '2027-04-01']) describe(`${today}에 만든 데모`, () => {
@@ -40,7 +40,7 @@ for (const today of ['2026-12-25', '2027-04-01']) describe(`${today}에 만든 �
   let steps: Map<string, Step[]>;
   before(async () => {
     a = await demoApp({ today });
-    rows = a.mart.all<Row>(`SELECT a.alert_id, a.entity_code, a.indicator_id, a.title, a.summary, a.severity, a.status, a.verdict, a.detected_at, a.closed_at, a.entity_code || '|' || ${dealSql('a')} AS deal FROM risk_alerts a WHERE a.source IN ('RULE', 'AI')`);
+    rows = a.mart.all<Row>(`SELECT a.alert_id, a.entity_code, a.indicator_id, a.title, a.summary, a.severity, a.status, a.verdict, a.detected_at, a.closed_at, a.due_date, a.entity_code || '|' || ${dealSql('a')} AS deal FROM risk_alerts a WHERE a.source IN ('RULE', 'AI')`);
     steps = group(a.mart.all<Step>("SELECT alert_id, at, actor, kind, note, meta FROM alert_events WHERE kind IN ('소명', '상태변경') ORDER BY alert_id, at, event_id"), (s) => s.alert_id);
   });
   after(() => a.close());
@@ -82,6 +82,14 @@ for (const today of ['2026-12-25', '2027-04-01']) describe(`${today}에 만든 �
     const at = (k: string): string[] => { const [e, i] = k.split('|'); return rows.filter((r) => r.entity_code === e && r.indicator_id === i && r.detected_at > addDays(today, -14)).map((r) => r.status); };
     for (const k of ['VN11|P2P-07', 'VN11|TRY-02', 'VN11|AI-PAY', 'VN11|USR-01']) assert.deepEqual([...new Set(at(k))], ['신규'], k);
     assert.deepEqual(rows.filter((r) => r.status === '신규' && r.severity === 4 && r.detected_at < addDays(today, -15)).map((r) => `${r.alert_id} ${r.title}`), []);
+  });
+
+  test('기한이 지난 알림은 열린 알림의 셋에 하나를 넘지 않고, 답을 한 달 넘게 기다리는 건은 없다', () => {
+    const open = rows.filter((r) => r.status !== '종결');
+    const late = open.filter((r) => r.due_date && r.due_date < today);
+    assert.ok(late.length > 5 && late.length < open.length / 3, `${open.length}건 가운데 ${late.length}건`);
+    const asked = open.filter((r) => r.status === '소명요청' && (steps.get(r.alert_id) ?? []).at(-1)!.at < addDays(today, -30));
+    assert.deepEqual(asked.map((r) => `${r.alert_id} ${r.title}`), []);
   });
 
   test('주간 브리핑의 앞 두 건은 서로 다른 일이다', async () => {
