@@ -84,6 +84,9 @@ export class Names {
     return out;
   }
 
+  /** 그 이름이 있는 법인의 수. 둘 이상이면 이름만으로 하나를 가리키지 못한다 */
+  homes(dim: Kind, name: string): number { return new Set(this.list(dim).filter((k) => k.name === name).map((k) => k.entity)).size; }
+
   /** 이름의 일부만 말했을 때. 너무 흔한 말이면 이름으로 보지 않는다. 두 글자는 '결산'이 '바른결산업용품'에 걸리지 않도록 이름의 첫머리만 본다 */
   partial(word: string): { say: string; dims: { dim: Kind; names: string[] }[] } | null {
     for (const w of stems(word)) {

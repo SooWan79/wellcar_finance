@@ -10,8 +10,7 @@ import { DIMS } from './semantic.ts';
 import type { DimKey, Measure } from './semantic.ts';
 import { baseOf, measuresOf } from './compile.ts';
 import type { Compiled } from './compile.ts';
-import { earlier } from './period.ts';
-import { isTime, seen } from './plan.ts';
+import { isTime, rivalOf, seen } from './plan.ts';
 import type { Plan } from './plan.ts';
 
 interface Env { mart: Db; codes: string[]; entities: EntityNode[] }
@@ -35,7 +34,7 @@ export function fillTimes(asked: Plan, c: Compiled, r: ResultSet, env: Env): { r
   const same = { result: r, note: [] };
   const time = p.dims.find(isTime);
   const ms = measuresOf(p);
-  if (p.kind === 'list' || !time || p.top || p.dims.filter(isTime).length > 1 || !r.rows.length || r.truncated || ms.some((m) => m.latest) || p.limits.some((l) => l.on === 'group' || l.on === 'count')) return same;
+  if (p.kind === 'list' || !time || p.top || p.dims.filter(isTime).length > 1 || !r.rows.length || r.truncated || ms.some((m) => m.latest) || p.than || p.limits.some((l) => l.on === 'group' || l.on === 'count')) return same;
   const ti = r.columns.indexOf(DIMS[time].label);
   const had = r.rows.map((x) => x[ti]).filter((v): v is string => typeof v === 'string' && !!v).sort();
   if (ti < 0 || !had.length) return same;
@@ -84,7 +83,7 @@ export function monthNotes(asked: Plan, env: Env): string[] {
     const col = /^\w+\.(\w+)$/.exec(base.date ?? '')?.[1];
     if (base.dateType !== 'month' || !col || base.table.startsWith('rule:')) continue;
     const label = ms.length > 1 && m ? m.label : '';
-    const range = p.period ? [monthOf((p.compare ? earlier(p.period, p.compare) : p.period).from), monthOf(p.period.to)] : ['', '9999-12'];
+    const range = p.period ? [monthOf((p.compare ? rivalOf(p) : p.period).from), monthOf(p.period.to)] : ['', '9999-12'];
     const latest = !!m?.latest && !byTime;
     const last = env.mart.get<{ d: string | null }>(`SELECT max(${col}) AS d FROM ${base.table} WHERE entity_code IN (SELECT value FROM json_each(:codes)) AND ${col} BETWEEN :a AND :b`, { codes, a: range[0], b: range[1] })?.d;
     if (!last) {

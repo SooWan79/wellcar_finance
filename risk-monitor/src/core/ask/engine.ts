@@ -161,7 +161,7 @@ async function run(asked: Plan, question: string, env: EngineEnv, on: Progress):
 async function nearest(plan: Plan, env: EngineEnv): Promise<Near | null> {
   const l = plan.limits.length === 1 ? plan.limits[0] : null;
   const grouped = l?.on === 'group' || l?.on === 'count';
-  if (!l || (l.min != null && l.max != null) || (grouped && (plan.compare || plan.share || !plan.dims.length))) return null;
+  if (!l || plan.than || (l.min != null && l.max != null) || (grouped && (plan.compare || plan.share || !plan.dims.length))) return null;
   const p: Plan = { ...plan, limits: [], top: 1, topPct: undefined, share: undefined, sort: l.min != null ? 'desc' : 'asc', notes: [], ...(grouped ? {} : { kind: 'list' as const, dims: [] }) };
   try {
     const c = compile(p, compileEnv(env));

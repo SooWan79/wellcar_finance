@@ -7,10 +7,11 @@ import { addDays, addMonths, monthEnd, monthOf, weekStart } from '../time.ts';
 import { CURRENCY, BASES, COND, DIMS, MEASURES, VALUES, timeDims } from './semantic.ts';
 import type { Base, Col, DimKey, Measure } from './semantic.ts';
 import type { CondUse, Limit, PerUnit, Plan, ValueUse } from './plan.ts';
-import { isTime, seen } from './plan.ts';
-import { earlier, periodShort } from './period.ts';
+import { isTime, rivalOf, seen } from './plan.ts';
+import { periodShort } from './period.ts';
 import type { Period } from './period.ts';
 import { lit, ruleBase, ruleSql } from './rules.ts';
+import { readSide } from './versus.ts';
 
 export interface CompileEnv {
   today: string;
@@ -49,6 +50,9 @@ const FEW = new Set<DimKey>(['warehouse', 'line', 'site']);
 /** 법인마다 마지막으로 결산한 달이 다르다 */
 const PER_ENTITY_LATEST = new Set(['monthly_financials']);
 
+export const additive = (m: Measure): boolean => /^(SUM\(|COUNT\(\*\))/.test(m.sql) && !m.ratio;
+/** SUM(…)의 안쪽 */
+const inner = (m: Measure): string => (m.sql === 'COUNT(*)' ? '1' : m.sql.slice(4, -1));
 /** 뜻 사전에 없는 측정값: 'avg:지급액'처럼 건당 평균을 낸 것, 지표로 찾은 건의 건수와 금액 */
 export function measureOf(key: string, base: string): Measure {
   if (key === 'rule_count') return { key, label: '건수', words: [], base, sql: 'COUNT(*)', format: 'int', desc: '지표의 조건에 맞는 건의 수입니다.' };
@@ -61,6 +65,14 @@ export function measureOf(key: string, base: string): Measure {
     const b = BASES[m.base];
     const by = b.dateType === 'month' && unit === 'month' ? `COUNT(DISTINCT ${b.date})` : `${n}.0`;
     return { ...m, key, label: `${PER_SAY[unit as PerUnit]} ${m.label}`, sql: `${m.sql} / ${by}`, format: m.format === 'int' ? 'num' : m.format, unit: m.format === 'int' ? m.unit ?? b.unit : m.unit, ratio: true, row: undefined, desc: `${josa(m.label, '을', '를')} 기간으로 나눈 값입니다.`, parts: [[`기간 전체 ${m.label}`, m.sql, m.format]] };
+  }
+  // 'only:leave_type=병가=병가:leave_count'는 휴가 가운데 병가만 센 값이다. 한 줄에서 둘을 견줄 때 쓴다
+  if (key.startsWith('only:')) {
+    const [, side, ...rest] = key.split(':');
+    const m = measureOf(rest.join(':'), base);
+    const s = readSide(side, m.base);
+    if (!s || !additive(m)) throw new PlanError(`${josa(m.label, '은', '는')} 한 줄에서 둘로 나누어 견줄 수 없습니다. 하나씩 나누어 물어봐 주세요.`);
+    return { ...m, key, label: `${s.say} ${m.label}`.replace(/(\S+) \1(?= |$)/, '$1'), sql: `SUM(CASE WHEN ${s.sql} THEN ${inner(m)} ELSE 0 END)`, joins: [...(m.joins ?? []), ...s.joins], row: undefined, parts: undefined, desc: `${josa(m.label, '을', '를')} ${s.say}만 본 값입니다.` };
   }
   if (key.startsWith('count:')) { const m = MEASURES[key.slice(6)]; return { ...m, key, label: '건수', sql: 'COUNT(*)', format: 'int', ratio: undefined, parts: undefined, once: undefined, desc: `${m.label}에 해당하는 건의 수입니다.` }; }
   return MEASURES[key];
@@ -247,9 +259,6 @@ function condSql(p: Plan, x: Query): string[] {
   return out;
 }
 
-const additive = (m: Measure): boolean => /^(SUM\(|COUNT\(\*\))/.test(m.sql) && !m.ratio;
-/** SUM(…)의 안쪽 */
-const inner = (m: Measure): string => (m.sql === 'COUNT(*)' ? '1' : m.sql.slice(4, -1));
 const canCount = (m: Measure, b: Base): boolean => m.sql.startsWith('SUM(') && m.format === 'krw' && b.dateType !== 'month' && !m.once && !m.rule && /SUM\([a-z0-9]+\.\w+\)/.test(m.sql);
 
 /** 비중이 전체 가운데 이 조건의 몫을 묻는 것인지, 묶음마다의 몫을 묻는 것인지 */
@@ -342,11 +351,24 @@ export function compile(asked: Plan, env: CompileEnv): Compiled {
   const bestTimes = !!p.top && !others.length;
   const having = p.limits.filter((l) => l.on === 'group' || l.on === 'count');
   const wanted = p.sort === 'asc' ? 'ASC' : 'DESC';
-  const rank = (name: string): string => `${q(name)} ${wanted}`;
+  // 둘을 견주었으면 값이 큰 순서가 아니라 차이가 큰 순서로 세운다
+  const rank = (name: string): string => `${q(p.gap ? '차이' : name)} ${wanted}`;
+  const beats = p.sort === 'asc' ? '<' : '>';
+  /** '전자보다 큰'의 전자. 그 값을 같은 조건으로 구해 견주고, 견준 값을 볼 수 있게 그 줄도 남긴다 */
+  const rival = (x: Query, m: Measure): string => {
+    const key = p.than?.dim === 'entity' ? `${x.base.a}.entity_code` : x.dim(p.than?.dim as DimKey).sql;
+    const y = new Query(x.base, env);
+    filters({ ...p, dims: [] }, y, m, p.period);
+    if (p.than?.dim !== 'entity') y.dim(p.than?.dim as DimKey);
+    y.where.push(`${key} = ${lit(p.than?.value as string)}`);
+    const value = `(\n    SELECT ${m.sql} ${y.from().replace(/\n/g, ' ')}${y.cond().replace(/\n\s*/g, ' ')}\n  )`;
+    return `(${key} = ${lit(p.than?.value as string)} OR ${m.sql} ${beats} ${additive(m) ? `coalesce(${value}, 0)` : value})`;
+  };
 
   if (sameWhere) {
     const { x, keys, shown } = block(main, p.period);
     narrow(main, p.period, x);
+    for (const m of ms) x.need(m.joins);
     const select = shown.map((s, i) => `${s} AS ${q(names[i])}`);
     if (ofCond) {
       const y = new Query(x.base, env);
@@ -363,9 +385,17 @@ export function compile(asked: Plan, env: CompileEnv): Compiled {
       if (ms.length === 1 && main.parts) for (const [label, sql, format] of main.parts) select.push(`${sql} AS ${put({ name: label, key: main.key, format, role: 'part', label })}`);
       else if (ms.length === 1 && !p.share && others.length && !time.length && canCount(main, x.base)) select.push(`COUNT(*) AS ${put({ name: '건수', key: main.key, format: 'int', role: 'part', label: '건수' })}`);
     }
+    if (p.gap && ms.length === 2) select.push(`${ms[0].sql} - ${ms[1].sql} AS ${put({ name: '차이', key: main.key, format: main.format, role: 'part', label: '차이' })}`);
     const hav = having.map((l) => limitSql(l.on === 'count' ? 'COUNT(*)' : main.sql, l));
+    if (p.than && !p.than.avg) hav.push(p.than.dim ? rival(x, main) : `${main.sql} ${beats} ${ms[1].sql}`);
     body = `SELECT ${select.join(', ')}\n${x.from()}${x.cond()}${keys.length ? `\nGROUP BY ${keys.join(', ')}` : ''}${hav.length ? `\nHAVING ${hav.join(' AND ')}` : ''}`;
-    if (dims.length) {
+    if (p.than?.avg) {
+      // 묶음마다의 값을 구한 뒤 그 값들의 평균을 옆에 붙이고, 평균을 넘는 것만 남긴다
+      const label = '평균';
+      put({ name: label, key: main.key, format: main.format, role: 'part', label });
+      body = `SELECT * FROM (\nSELECT g.*, AVG(g.${q(main.label)}) OVER () AS ${q(label)} FROM (\n${body}\n) g\n) h\nWHERE ${q(main.label)} ${beats} ${q(label)}`;
+      orderBy = rank(main.label);
+    } else if (dims.length) {
       const natural = p.dims.filter((d) => isTime(d) || (ORDERED.includes(d) && !p.sort && !p.top)).map((d) => x.dim(d).key ?? x.dim(d).sql);
       orderBy = [...(!bestTimes && (time.length || !p.sort) ? natural : []), rank(ofCond ? '비중' : main.label)].join(', ');
     }
@@ -373,7 +403,7 @@ export function compile(asked: Plan, env: CompileEnv): Compiled {
     // 표나 기간이 다른 값은 따로 구해 같은 기준끼리 붙인다
     const pieces: { m: Measure; period: Period | null; col: MeasureCol }[] = [];
     if (p.compare && p.period) {
-      const before = earlier(p.period, p.compare);
+      const before = rivalOf(p);
       const [a, b] = [periodShort(p.period), periodShort(before)];
       for (const m of ms) {
         const tag = ms.length > 1 ? `${m.label} ` : '';
@@ -403,7 +433,10 @@ export function compile(asked: Plan, env: CompileEnv): Compiled {
       select.push(`${val(0)} - ${val(1)} AS ${name}`);
       if (pct) select.push(`100.0 * (${val(0)} - ${val(1)}) / nullif(MAX(v2), 0) AS ${put({ name: '증감률', key: main.key, format: 'pct', role: 'part', label: '증감률' })}`);
     }
+    if (p.gap && ms.length === 2 && !p.compare) select.push(`${val(0)} - ${val(1)} AS ${put({ name: '차이', key: main.key, format: main.format, role: 'part', label: '차이' })}`);
     const having2 = having.map((l) => limitSql(val(0), l));
+    if (p.than?.dim || p.than?.avg) throw new PlanError(`${josa(main.label, '은', '는')} 하나를 기준으로 견주어 고를 수 없습니다. 견줄 것을 '전자, 케미칼'처럼 나란히 적어 물어봐 주세요.`);
+    if (p.than) having2.push(`${val(0)} ${beats} ${val(1)}`);
     const group = [...names.map((_, i) => `d${i + 1}`), ...dims.map((_, i) => `k${i + 1}`)];
     body = `SELECT ${select.join(', ')}\nFROM (\n${parts.join('\n  UNION ALL\n')}\n) z${n ? `\nGROUP BY ${group.join(', ')}` : ''}${having2.length ? `\nHAVING ${having2.join(' AND ')}` : ''}`;
     if (n) {
@@ -413,12 +446,13 @@ export function compile(asked: Plan, env: CompileEnv): Compiled {
       orderBy = [...(!bestTimes && (time.length || !p.sort) ? natural : []), ...(delta ? [...(by === '증감률' ? ['증감률 IS NULL'] : []), `${by} ${p.sort === 'delta_up' ? 'DESC' : 'ASC'}`] : [rank(cols[0].name)])].join(', ');
     }
   }
-  const limit = time.length && !bestTimes ? 500 : p.top ?? (p.sort && !p.limits.length && others.some((d) => (DIMS[d].local && !FEW.has(d)) || d === 'merchant' || d === 'account') ? 10 : 100);
+  // 기준이 되는 줄은 고른 수에 넣지 않는다
+  const limit = time.length && !bestTimes ? 500 : p.top ? p.top + (p.than?.dim ? 1 : 0) : (p.sort && !p.limits.length && !p.than && others.some((d) => (DIMS[d].local && !FEW.has(d)) || d === 'merchant' || d === 'account') ? 10 : 100);
   const sql = head(`${body}${dims.length ? `\nORDER BY ${orderBy}\nLIMIT ${limit}` : ''}`);
 
   // 자르기 전의 합계. 더할 수 없는 비율도 같은 식으로 전체 값을 구한다
   let totals: string | null = null;
-  if (dims.length && !main.perEntity && main.key !== 'risk_score' && !main.once && !having.length && !((main.latest || standing(main, p)) && time.length)) {
+  if (dims.length && !main.perEntity && main.key !== 'risk_score' && !main.once && !having.length && !p.than && !((main.latest || standing(main, p)) && time.length)) {
     const x = new Query(baseOf({ ...p, base: ruleId ? p.base : main.base }, main), env);
     // 상대가 적힌 알림만 세었으면 전체도 그런 알림의 수다
     for (const d of p.dims) if (x.base.dims[d]?.quiet) x.dim(d);
