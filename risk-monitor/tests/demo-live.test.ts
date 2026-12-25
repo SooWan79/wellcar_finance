@@ -8,7 +8,7 @@ import { applyLive, isApplied } from '../src/core/demo/live.ts';
 import { LIVE_EVENTS } from '../src/core/demo/scenarios.ts';
 import { SOURCE_TABLES, TABLES } from '../src/core/dict/tables.ts';
 import { REFS } from '../src/core/detect/refs.ts';
-import { addDays, addMonths } from '../src/core/time.ts';
+import { addDays } from '../src/core/time.ts';
 
 /** 지표마다 그 건(:ref)이 걸리는지. 걸리면 한 줄이 나온다 */
 const CAUGHT: Record<string, string> = {
@@ -82,10 +82,7 @@ test('없는 번호와 빈 장부는 까닭을 알려 주고, 반쯤 넣은 자�
   assert.equal(isApplied(db, 'L1'), false);
 });
 
-test('달마다 넣어 봐도 늘 걸린다', async () => {
-  for (let i = 0; i < 4; i += 1) {
-    const today = `${addMonths('2026-11', i * 3)}-${['01', '15', '27', '30'][i]}`;
-    const db = await ledger(today);
-    for (const e of LIVE_EVENTS) assert.ok(db.get(CAUGHT[e.indicator], { ref: applyLive(db, e.id, { today, now: `${today} 07:15:00` }).ref_id }), `${today} ${e.id}`);
-  }
+for (const today of ['2026-11-01', '2027-02-15', '2027-05-27', '2027-08-30']) test(`${today}에 넣어 봐도 모두 걸린다`, async () => {
+  const db = await ledger(today);
+  for (const e of LIVE_EVENTS) assert.ok(db.get(CAUGHT[e.indicator], { ref: applyLive(db, e.id, { today, now: `${today} 07:15:00` }).ref_id }), e.id);
 });

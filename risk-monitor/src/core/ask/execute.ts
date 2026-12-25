@@ -23,8 +23,10 @@ function assertCheap(db: Db, sql: string, maxCost: number): void {
   for (const [id, parent, , detail] of plan) {
     const outer = loops.get(parent) ?? 1;
     const m = /^(SCAN|SEARCH) (?:main\.)?(\w+)(.*)$/.exec(detail);
-    if (!m) { loops.set(id, detail.startsWith('CORRELATED') ? outer : 1); continue; }
-    const keys = /\(([^()]*)\)\s*$/.exec(m[3])?.[1] ?? '';
+    // 바깥 행마다 도는 하위 질의와 OR로 나뉜 찾기는 바깥의 횟수를 물려받는다
+    if (!m) { loops.set(id, /^(CORRELATED|MULTI-INDEX OR|INDEX \d)/.test(detail) ? outer : 1); continue; }
+    // 찾는 열쇠는 '(entity_code=? AND emp_id=?)' 꼴이고, 뒤에 LEFT-JOIN 같은 말이 붙기도 한다
+    const keys = /\(([^()]*\?[^()]*)\)/.exec(m[3])?.[1] ?? '';
     const full = m[1] === 'SCAN' || keys === '' || keys.split(' AND ').every((k) => k.startsWith('entity_code='));
     const cost = outer * (full ? rowsOf(m[2]) : 1);
     loops.set(parent, cost);

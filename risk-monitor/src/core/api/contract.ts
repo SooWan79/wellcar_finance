@@ -79,10 +79,10 @@ export interface Dashboard {
 // GET /api/alerts?scope&process&severity&source&status&indicator&entity&q&from&to&assignee&party&sort&page&size → AlertList
 //   status=open은 종결을 뺀 전부. severity·status·process·source는 쉼표로 여러 개. sort=priority|recent|amount
 // GET /api/alerts/:id → AlertDetail
-// POST /api/alerts/:id/status {status, verdict?, note?, due_date?} → AlertDetail
+// POST /api/alerts/:id/status {status, verdict?, note?, due_date?, from?} → AlertDetail (from은 보고 있던 상태. 그사이 바뀌었으면 409)
 // POST /api/alerts/:id/comment {note, kind?: '의견'|'소명'} → AlertDetail
-// POST /api/alerts/:id/assign {userId} → AlertDetail
-// POST /api/alerts/bulk {ids, status?, verdict?, note?, assignee_id?} → {updated, skipped}
+// POST /api/alerts/:id/assign {userId} → AlertDetail (null이면 담당자를 비운다)
+// POST /api/alerts/bulk {ids, status?, verdict?, note?, assignee_id?} → {updated, skipped} (assignee_id가 null이면 담당자를 비운다)
 // POST /api/alerts {entity_code, process, severity, title, summary, amount_krw?, party?, ref_type?, ref_id?} → AlertDetail
 // POST /api/alerts/:id/explain → NDJSON ExplainEvent
 export interface AlertItem extends Omit<AlertRow, 'evidence' | 'dedupe_key'> {
@@ -224,17 +224,17 @@ export interface CardSummary {
   month: string; months: string[];
   amount: number; prevAmount: number | null; count: number; people: number;
   /** open은 아직 닫지 않은 알림이 남은 사용 건수 */
-  flagged: { count: number; amount: number; people: number; open?: number };
+  flagged: { count: number; amount: number; people: number; open: number };
   unsettled: { count: number; amount: number };
   /** 법인별. 금액이 큰 순서 */
-  entities?: { entity_code: string; short_name: string; amount: number; count: number; people: number; flagged: number; open: number; unsettled: number }[];
+  entities: { entity_code: string; short_name: string; amount: number; count: number; people: number; flagged: number; open: number; unsettled: number }[];
   rules: { id: string; name: string; count: number; amount: number; source: AlertSource }[];
   categories: { category: string; amount: number; count: number; flagged: number }[];
   /** [요일 0~6(월~일)][시 0~23] 사용 건수와 알림 건수 */
   hours: { count: number; flagged: number }[][];
   topPeople: { entity_code: string; short_name: string; emp_id: string; emp_name: string; dept_name: string; position: string; amount: number; count: number; flagged: number; open: number }[];
   /** 알림이 있는 사용이 많은 사람. 모양은 topPeople과 같다 */
-  flaggedPeople?: CardSummary['topPeople'];
+  flaggedPeople: CardSummary['topPeople'];
   topMerchants: { merchant_name: string; category: string; amount: number; count: number; people: number; flagged: number }[];
   trend: { month: string; amount: number; flagged: number; basis?: CardBasis }[];
   /** 이 달의 flagged와 rules를 무엇으로 셌는지 */
@@ -267,8 +267,8 @@ export interface CardPerson {
 // GET /api/docs?scope&status&kind&q&page → Page<DocItem>
 // POST /api/docs {name, mime, data(base64), entity_code?, kind?, sampleId?} → NDJSON DocEvent
 // GET /api/docs/:id → DocDetail, GET /api/docs/:id/file → 원본
-// PUT /api/docs/:id/fields {fields: {key: value}, kind?} → DocDetail (고친 값으로 다시 대사)
-// POST /api/docs/:id/match {ref_type, ref_id} → DocDetail (다른 후보로 대사)
+// PUT /api/docs/:id/fields {fields: {key: value}, kind?, entity_code?} → DocDetail (고친 값으로 다시 대사)
+// POST /api/docs/:id/match {ref_type, ref_id, entity_code?} → DocDetail (다른 후보로 대사. 법인마다 같은 번호를 쓰므로 후보의 entity_code를 함께 보낸다)
 // POST /api/docs/:id/confirm {note?} → DocDetail, POST /api/docs/:id/alert {note?} → DocDetail
 // DELETE /api/docs/:id
 // GET /api/docs/samples → DocSample[] (데모 문서. 화면이 그려서 이미지로 올린다)
@@ -286,6 +286,14 @@ export interface DocDetail extends DocItem {
   candidates: DocCandidate[];
   findings: { level: Level; text: string }[];
   has_file: boolean; canAct: boolean;
+  /** 올린 사람이거나 관리자이고, 알림이 걸려 있지 않을 때 */
+  canDelete?: boolean;
+  /** 원본 파일이 없는 데모 문서. 화면이 이 내용을 대신 그린다 */
+  sample?: DocSample;
+  /** 확인을 마친 사람과 남긴 이유 */
+  confirmed?: { by: string; at: string; note: string | null };
+  /** 같은 파일을 다시 올렸을 때처럼 화면 위에 한 번 알릴 말 */
+  notice?: string;
 }
 export type DocEvent = { t: 'stage'; text: string } | { t: 'done'; doc: DocDetail } | { t: 'error'; message: string };
 /** 화면이 캔버스에 그릴 내용. 값은 지금 데모 원장에서 뽑는다 */

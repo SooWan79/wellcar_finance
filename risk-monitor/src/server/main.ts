@@ -115,10 +115,12 @@ web.use('/api/*', (c, next) => (c.req.path === '/api/connectors/upload' ? upload
 web.route('/', api);
 const root = relative(process.cwd(), cfg.webDir) || '.';
 web.use('/assets/*', serveStatic({ root, onFound: (_p, c) => { c.header('Cache-Control', 'public, max-age=31536000, immutable'); } }));
-web.use(serveStatic({ root }));
+// 새 버전을 올리면 예전 조각 파일이 사라진다. 첫 화면을 대신 주면 브라우저가 까닭을 알 수 없다
+web.get('/assets/*', (c) => c.text('없는 파일입니다.', 404));
+web.use(serveStatic({ root, onFound: (_p, c) => { c.header('Cache-Control', 'no-cache'); } }));
 web.get('*', (c) => {
   const index = join(cfg.webDir, 'index.html');
-  return existsSync(index) ? c.html(readFileSync(index, 'utf8')) : c.text('화면 파일이 없습니다. npm run build를 먼저 실행해 주세요.', 503);
+  return existsSync(index) ? c.html(readFileSync(index, 'utf8'), 200, { 'Cache-Control': 'no-cache' }) : c.text('화면 파일이 없습니다. npm run build를 먼저 실행해 주세요.', 503);
 });
 
 const stopScheduler = startScheduler(ctx, { sync: () => runDueSyncs(ctx), ...(cfg.demo ? {} : { backup: (day: string) => backupFiles([files.mart, files.sys], join(cfg.dataDir, 'backups'), day) }) });

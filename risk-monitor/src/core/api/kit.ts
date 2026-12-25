@@ -43,11 +43,19 @@ export async function readBody<T>(c: Ctx, schema: z.ZodType<T>): Promise<T> {
   let raw: unknown;
   try { raw = await c.req.json(); } catch { throw badRequest('요청 내용을 읽지 못했습니다.'); }
   const r = schema.safeParse(raw);
-  if (!r.success) {
-    const i = r.error.issues[0];
-    throw badRequest(`입력값을 확인해 주세요. ${i.path.length ? `${i.path.join('.')}: ` : ''}${i.message}`);
-  }
+  if (!r.success) throw badRequest(reason(r.error.issues[0]));
   return r.data;
+}
+/** 입력값이 맞지 않는 까닭. 규칙에 우리말 안내를 적어 뒀으면 그대로 쓰고, 없으면 여기서 만든다 */
+function reason(i: z.core.$ZodIssue): string {
+  if (/[가-힣]/.test(i.message)) return i.message;
+  const name = i.path.length ? `${i.path.join('.')} 값` : '보낸 내용';
+  const unit = (kind: string): string => (kind === 'string' ? '자' : kind === 'array' ? '개' : '');
+  if (i.code === 'too_small') return `${name}은 ${i.minimum}${unit(i.origin)} 이상이어야 합니다.`;
+  if (i.code === 'too_big') return `${name}은 ${i.maximum}${unit(i.origin)} 이하여야 합니다.`;
+  if (i.code === 'invalid_value') return `${name}은 ${i.values.join(', ')} 가운데 하나여야 합니다.`;
+  if (i.code === 'unrecognized_keys') return `쓰지 않는 항목이 들어 있습니다: ${i.keys.join(', ')}`;
+  return i.message.includes('received undefined') ? `${name}이 빠졌습니다.` : `${name}의 형식이 맞지 않습니다.`;
 }
 
 export const intQuery = (c: Ctx, key: string, def: number, min: number, max: number): number => {

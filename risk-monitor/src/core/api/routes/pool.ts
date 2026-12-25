@@ -38,7 +38,7 @@ pool.post('/:entity/copy', allow('pool.edit'), async (c) => {
 
 pool.post('/:entity/import', allow('pool.edit'), async (c) => {
   const e = target(c);
-  const long = '너무 깁니다.';
+  const long = '한 칸에 적은 글이 너무 깁니다.';
   const score = z.union([z.number(), z.string().max(2000)], '숫자로 적어 주세요.').nullish();
   // 행마다 까닭을 알려 주려고 여기서는 모양만 보고 값은 서비스가 따진다
   const row: z.ZodType<PoolImportRow> = z.object({ risk_id: z.string().max(2000, long), likelihood: score, impact: score, note: z.string().max(40_000, long).nullish(), status: z.string().max(2000, long).nullish() });

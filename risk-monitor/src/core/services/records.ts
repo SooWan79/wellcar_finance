@@ -10,7 +10,8 @@ import { TABLE, column, formatOf, hasEntity } from '../dict/tables.ts';
 import { INDICATOR } from '../detect/catalog.ts';
 import { parseRef, refKey } from '../detect/refs.ts';
 import { addMonths, monthEnd } from '../time.ts';
-import { show } from '../format.ts';
+import { maskPii } from '../db/functions.ts';
+import { pct, show } from '../format.ts';
 import { shownValue } from './pii.ts';
 
 const LIMIT = 10;
@@ -77,7 +78,7 @@ const FLAGS: Record<string, string> = {
   'O2C-01': 'credit_limit_krw', 'O2C-02': 'due_date collected_krw', 'O2C-03': 'return_date', 'O2C-04': 'discount_pct approver_id', 'O2C-05': 'ship_date revenue_date', 'O2C-08': 'created_date',
   'R2R-01': 'entry_at', 'R2R-02': 'posting_date entry_at', 'R2R-03': 'amount_krw', 'R2R-04': 'created_by approved_by', 'R2R-05': 'description', 'R2R-06': 'posting_date amount_krw cleared_date', 'R2R-07': 'disposal_price_krw book_value_krw',
   'INV-02': 'value_krw qty_diff', 'TRY-01': 'counterparty_account payment_id', 'TRY-02': 'txn_at', 'TRY-03': 'initiated_by approved_by', 'HRM-01': 'month gross_pay_krw', 'HRM-02': 'bank_account', 'HRM-03': 'overtime_hours',
-  'CRD-01': 'used_at', 'CRD-02': 'used_at', 'CRD-03': 'merchant_category', 'CRD-04': 'amount_krw', 'CRD-05': 'amount_krw', 'CRD-06': 'used_at', 'CRD-07': 'country city', 'CRD-08': 'settlement_status used_at', 'CRD-09': 'amount_krw attendees',
+  'CRD-01': 'used_at', 'CRD-02': 'used_at', 'CRD-03': 'merchant_category', 'CRD-04': 'amount_krw', 'CRD-05': 'amount_krw', 'CRD-06': 'used_at', 'CRD-07': 'country city', 'CRD-08': 'used_at', 'CRD-09': 'amount_krw attendees',
   'CRD-10': 'merchant_category amount_krw', 'CRD-11': 'used_at', 'CRD-12': 'merchant_name', 'CRD-13': 'used_at city', 'ITG-01': 'status last_login_date', 'ITG-03': 'last_login_date', 'ITG-04': 'record_count', 'ITG-05': 'action accessed_at',
   'CTR-01': 'po_date', 'CTR-02': 'po_date', 'CTR-03': 'end_date auto_renew', 'CTR-04': 'unit_price', 'CMP-02': 'vendor_name customer_name', 'CMP-03': 'contract_method', 'EHS-01': 'severity lost_days', 'EHS-02': 'planned_date done_date',
   'SUB-01': 'amount_krw', 'SUB-03': 'method amount_krw',
@@ -250,6 +251,19 @@ const PATHS: Record<string, Path> = {
     crossCheck(b, { po, inv: i, grs, pays, vendor: v });
   },
 
+  goods_receipts(b, g) {
+    const po = b.one('purchase_orders', g.po_no);
+    b.link('purchase_orders', '발주', [po]);
+    const grs = receipts(b, g.po_no);
+    b.put('goods_receipts', '같은 발주의 다른 입고', grs);
+    const invoices = invoicesOf(b, g.po_no);
+    b.link('ap_invoices', '송장', invoices);
+    const inv = invoices.length === 1 ? invoices[0] : undefined;
+    const pays = paymentsOf(b, inv?.invoice_id);
+    b.link('payments', '지급', pays);
+    crossCheck(b, { po, inv, invoices, grs, pays, vendor: vendor(b, po?.vendor_id) });
+  },
+
   purchase_orders(b, o) {
     if (b.is('P2P-03')) {
       const days = Number(b.o.params?.days ?? 7);
@@ -408,6 +422,7 @@ const PATHS: Record<string, Path> = {
     b.put('cards', '카드', [b.one('cards', t.card_id)], { flag: b.is('CRD-05') ? 'monthly_limit_krw' : b.is('CRD-11') ? 'status' : '' });
     const emp = employee(b, t.emp_id, '사용자');
     if (day(emp?.resign_date) && day(emp?.resign_date) < me.p) { b.mark('employees', emp, 'resign_date'); b.mark('card_transactions', t, 'used_at'); }
+    if (b.is('CRD-08')) b.mark('card_transactions', t, `${t.settlement_status === '정산완료' ? '' : 'settlement_status'} ${t.receipt_attached ? '' : 'receipt_attached'}`);
     if (t.emp_id) {
       b.put('leaves', '그날의 휴가', b.rows('leaves', 't.emp_id = :e AND t.start_date <= :p AND coalesce(t.end_date, t.start_date) >= :p', me, 'ORDER BY t.start_date', 3), { flag: 'leave_type start_date end_date' });
       b.put('business_trips', b.is('CRD-07') ? '앞뒤 60일의 출장' : '그날의 출장', b.is('CRD-07')
@@ -474,13 +489,14 @@ const PATHS: Record<string, Path> = {
 
 // ───────────── 비율형 지표 ─────────────
 
-const RATIO: Record<string, { label: string; num: string; den: string; monthly?: string }> = {
+/** sold를 켜면 재무제표 매출 대신 매출 전표의 합으로 나눈다. 탐지기가 반품률을 그렇게 재므로 같은 숫자가 나와야 한다 */
+const RATIO: Record<string, { label: string; num: string; den: string; monthly?: string; sold?: boolean }> = {
   sga_ratio: { label: '판매관리비율', num: 'sga_krw', den: 'revenue_krw' },
   gross_margin: { label: '매출총이익률', num: 'revenue_krw - cogs_krw', den: 'revenue_krw' },
   entertainment_ratio: { label: '매출 대비 접대비', num: '', den: 'revenue_krw', monthly: "SELECT substr(used_at, 1, 7) AS m, sum(amount_krw) AS x FROM card_transactions WHERE entity_code = :ent AND used_at >= :from AND used_at < :to AND purpose = '접대비' AND coalesce(approval_status, '승인') <> '취소' GROUP BY 1" },
   card_ratio: { label: '매출 대비 법인카드 사용', num: '', den: 'revenue_krw', monthly: "SELECT substr(used_at, 1, 7) AS m, sum(amount_krw) AS x FROM card_transactions WHERE entity_code = :ent AND used_at >= :from AND used_at < :to AND coalesce(approval_status, '승인') <> '취소' GROUP BY 1" },
   inventory_adjustment_ratio: { label: '매출원가 대비 재고 감액', num: '', den: 'cogs_krw', monthly: 'SELECT substr(adj_date, 1, 7) AS m, -sum(value_krw) AS x FROM inventory_adjustments WHERE entity_code = :ent AND adj_date >= :from AND adj_date < :to AND value_krw < 0 GROUP BY 1' },
-  return_rate: { label: '매출 대비 반품', num: '', den: 'revenue_krw', monthly: 'SELECT substr(return_date, 1, 7) AS m, sum(amount_krw) AS x FROM sales_returns WHERE entity_code = :ent AND return_date >= :from AND return_date < :to GROUP BY 1' },
+  return_rate: { label: '매출 대비 반품', num: '', den: 'amount_krw', sold: true, monthly: 'SELECT substr(return_date, 1, 7) AS m, sum(amount_krw) AS x FROM sales_returns WHERE entity_code = :ent AND return_date >= :from AND return_date < :to GROUP BY 1' },
 };
 
 /** 지표 값의 최근 13개월과, 그 숫자를 만든 원장 건 가운데 큰 것 */
@@ -514,14 +530,19 @@ function kriBlocks(b: Book): RecordBlock[] {
     const since = ratio.monthly ? addMonths(month, -5) : from;
     const parts = ratio.monthly ? new Map(b.db.all<{ m: string; x: number }>(ratio.monthly, { ent: p.ent, from: `${since}-01`, to: span.after }).map((r) => [r.m, r.x])) : null;
     const top = ratio.label.replace(/^.*대비 /, '');
-    for (const r of b.db.all<{ month: string; n: number | null; d: number | null }>(`SELECT month, ${ratio.num || 'NULL'} AS n, ${ratio.den} AS d FROM monthly_financials WHERE entity_code = :ent AND month BETWEEN :from AND :to ORDER BY month DESC`, { ...p, from: since })) {
+    const table = ratio.sold ? 'ar_invoices' : 'monthly_financials';
+    const source = ratio.sold ? `(SELECT entity_code, substr(revenue_date, 1, 7) AS month, sum(amount_krw) AS amount_krw FROM ar_invoices WHERE entity_code = :ent AND revenue_date >= :from AND revenue_date < date(:to || '-01', '+1 month') GROUP BY 2)` : table;
+    for (const r of b.db.all<{ month: string; n: number | null; d: number | null }>(`SELECT month, ${ratio.num || 'NULL'} AS n, ${ratio.den} AS d FROM ${source} WHERE entity_code = :ent AND month BETWEEN :from AND :to ORDER BY month DESC`, { ...p, from: since })) {
       const n = parts ? parts.get(r.month) ?? 0 : r.n;
       const hot = r.month === month ? { flag: true } : {};
-      out.push({ table: 'monthly_financials', label: '월별 값', ref_id: r.month, fields: [
+      const value = n != null && r.d ? (100 * n) / r.d : null;
+      // 0.05%처럼 작은 비율은 소수 첫째 자리까지만 적으면 0%로 보인다
+      const tiny = value != null && value !== 0 && Math.abs(value) < 1;
+      out.push({ table, label: '월별 값', ref_id: r.month, fields: [
         { name: 'month', label: '월', value: r.month, format: 'month', ...hot },
-        { name: 'ratio', label: ratio.label, value: n != null && r.d ? (100 * n) / r.d : null, format: 'pct', ...hot },
+        { name: 'ratio', label: ratio.label, ...(tiny ? { value: pct(value, 3), format: 'text' as const } : { value, format: 'pct' as const }), ...hot },
         { name: 'numerator', label: parts ? `${top}(원)` : id === 'sga_ratio' ? '판매관리비(원)' : '매출총이익(원)', value: n, format: 'krw' },
-        { name: ratio.den, label: column('monthly_financials', ratio.den)!.label, value: r.d, format: 'krw' },
+        { name: ratio.den, label: column(table, ratio.den)!.label, value: r.d, format: 'krw' },
       ] });
     }
   }
@@ -576,15 +597,23 @@ function namesFor(b: Book, lines: Line[]): Map<string, string> {
 /** 코드 대신 이름을 보이는 열의 이름표. '거래처코드'는 '거래처', '사용자 사번'은 '사용자'가 된다 */
 const nameLabel = (label: string): string => (label === '사번' ? '직원' : label.replace(/ ?(코드|사번)$/, ''));
 
+const LEDGER_SIDE = '원장의 ';
+/** 증빙 대사는 문서 쪽 값에만 표시를 남긴다. 짝이 되는 원장 쪽 값도 문제가 된 값으로 본다 */
+function bothSides(facts: Fact[]): Fact[] {
+  const bad = new Set(facts.filter((f) => f.flag && f.label.startsWith('문서의 ')).map((f) => f.label.replace('문서의 ', LEDGER_SIDE)));
+  return bad.size ? facts.map((f) => (bad.has(f.label) ? { ...f, flag: true } : f)) : facts;
+}
+
 /** 증거에서 표시한 값과 같은 열인지. 작은 숫자는 우연히 같을 수 있어 이름표까지 같을 때만 본다 */
-function flagged(facts: Fact[], label: string, raw: SqlValue, shown: SqlValue): boolean {
+function flagged(facts: Fact[], label: string, raw: SqlValue, shown: SqlValue, pii: boolean): boolean {
   if (raw == null || raw === '') return facts.some((f) => f.flag && f.label === label && (f.value == null || f.value === '없음'));
   return facts.some((f) => {
     if (!f.flag || f.value == null) return false;
-    if (typeof f.value === 'number') return typeof raw === 'number' && raw === f.value && (Math.abs(raw) >= 1000 || f.label === label);
+    if (typeof f.value === 'number') return typeof raw === 'number' && raw === f.value && (Math.abs(raw) >= 1000 || f.label === label || (f.label.startsWith(LEDGER_SIDE) && label.includes(f.label.slice(LEDGER_SIDE.length))));
     const v = f.value.trim();
     if (v.length < 2) return false;
-    return v === String(raw) || (typeof shown === 'string' && (shown === v || shown.startsWith(`${v}(`)));
+    // 계좌는 증거에 가려서 남긴다
+    return v === String(raw) || (pii && v === maskPii(raw)) || (typeof shown === 'string' && (shown === v || shown.startsWith(`${v}(`)));
   });
 }
 
@@ -593,7 +622,7 @@ function toBlocks(b: Book): RecordBlock[] {
   const groups = new Map<string, Line[]>();
   for (const l of b.lines) groups.set(`${l.table}|${l.label}`, [...(groups.get(`${l.table}|${l.label}`) ?? []), l]);
   const main = b.lines[0];
-  const facts = b.a.evidence.facts;
+  const facts = bothSides(b.a.evidence.facts);
   const blocks: RecordBlock[] = [];
   for (const list of groups.values()) {
     // 묶음의 모든 행이 비어 있는 열은 뺀다. 비어 있는 것이 문제인 열은 남긴다
@@ -610,7 +639,7 @@ function toBlocks(b: Book): RecordBlock[] {
         let format = formatOf(def.type);
         if (target && NAME_OF[target]) { label = nameLabel(label); if (name) value = `${name}(${raw})`; }
         if (def.type === 'flag' && raw != null) { value = raw === 1 ? '예' : '아니요'; format = 'text'; }
-        const flag = l.flags.has(c) || (l === main && flagged(facts, label, raw, value));
+        const flag = l.flags.has(c) || (l === main && flagged(facts, label, raw, value, !!def.pii));
         if (flag && (value == null || value === '')) { value = '없음'; format = 'text'; }
         return { name: c, label, value: value === '' ? null : value, format, ...(flag ? { flag: true } : {}) };
       }), ...l.extra] });

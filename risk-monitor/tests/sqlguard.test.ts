@@ -67,6 +67,13 @@ test('조인 조건이 빠진 큰 곱은 막고, 자르면 알린다', () => {
   assert.throws(() => q('select count(*) from customers a, customers b, customers c'), GuardError);
   assert.throws(() => q('select (select count(*) from customers b, customers c where b.customer_name <> a.customer_name) from customers a'), GuardError);
   assert.equal(q('select count(*) from customers a join customers b using (entity_code, customer_id)').rows[0][0], 3000);
+  // 이름을 붙이려고 같은 표를 여러 번 잇는 것은 막지 않는다
+  const named = 'select count(b.customer_name), count(c.customer_name), count(d.customer_name) from customers a'
+    + ['b', 'c', 'd'].map((x) => ` left join customers ${x} on ${x}.entity_code = a.entity_code and ${x}.customer_id = a.customer_id`).join('');
+  assert.deepEqual(q(named).rows[0], [3000, 3000, 3000]);
+  assert.equal(q('select count(*) from customers a where exists (select 1 from customers b where b.entity_code = a.entity_code and b.customer_id = a.customer_id)').rows[0][0], 3000);
+  // 조건이 빠진 바깥 조인과, OR로 나뉜 찾기 안에 숨은 큰 곱은 막는다
+  assert.throws(() => q('select count(*) from customers a left join customers b on b.customer_name <> a.customer_name left join customers c on c.customer_name <> b.customer_name'), GuardError);
   const r = runUserSql(db, 'select customer_id from customers', { codes: ['KR10'], maxRows: 10 });
   assert.equal(r.rows.length, 10);
   assert.equal(r.truncated, true);

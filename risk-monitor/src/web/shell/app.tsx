@@ -13,7 +13,7 @@ import { AskHost, Btn, Dialog, Empty, Fail, Icon, Load, Popover, Segment, Skelet
 import { LiveDialog, ResetDialog, RoleDialog } from './demo.tsx';
 import { Login, PasswordDialog, Setup } from './login.tsx';
 import { Logo } from './logo.tsx';
-import { PAGES, menuOf } from './nav.ts';
+import { LoadError, PAGES, menuOf } from './nav.ts';
 import { ScopePicker } from './scope.tsx';
 import { GlobalSearch } from './search.tsx';
 
@@ -106,7 +106,12 @@ class Guard extends Component<{ children: ReactNode; at: string }, { e: Error | 
   static getDerivedStateFromError(e: Error) { return { e }; }
   componentDidUpdate(p: { at: string }) { if (p.at !== this.props.at && this.state.e) this.setState({ e: null }); }
   componentDidCatch(e: Error) { console.error(e); }
-  render() { return this.state.e ? <Fail error={new Error('화면을 그리는 중에 문제가 생겼습니다.')} retry={() => { refreshAll(); this.setState({ e: null }); }} /> : this.props.children; }
+  render() {
+    const { e } = this.state;
+    if (!e) return this.props.children;
+    if (e instanceof LoadError) return <Fail error={e} retry={() => location.reload()} />;
+    return <Fail error={new Error('화면을 그리는 중에 문제가 생겼습니다.')} retry={() => { refreshAll(); this.setState({ e: null }); }} />;
+  }
 }
 
 function Shell() {

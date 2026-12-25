@@ -8,8 +8,8 @@ import type { RiskInput } from '../../services/library.ts';
 export const library = router();
 
 // 값의 뜻과 길이는 services/library.ts가 우리말로 따진다. 여기서는 모양과 크기만 본다
-const text = z.string({ error: '글자로 적어 주세요.' }).max(2000, '너무 깁니다.');
-const list = z.array(text, { error: '목록으로 보내 주세요.' }).max(100, '너무 많습니다.');
+const text = z.string({ error: '글자로 적어 주세요.' }).max(2000, '한 칸에 2,000자까지 적을 수 있습니다.');
+const list = z.array(text, { error: '목록으로 보내 주세요.' }).max(100, '목록에는 100개까지 넣을 수 있습니다.');
 const number = z.number({ error: '1부터 5까지의 정수로 적어 주세요.' });
 const body = z.object({
   name: text, statement: text, type: text, industries: list, chains: list, process: text, subprocess: text.default(''), causes: list, impacts: list, likelihood: number, impact: number,

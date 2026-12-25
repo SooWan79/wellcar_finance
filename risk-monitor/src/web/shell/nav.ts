@@ -5,7 +5,23 @@ import type { Action } from '../../core/auth/permissions.ts';
 import type { IconName } from '../ui/icon.tsx';
 
 export interface PageDef { name: string; icon: IconName; group: '' | 'AI 분석' | '기준과 연결'; View: LazyExoticComponent<ComponentType>; needs?: Action; /** 이 화면에 딸린 상세 주소(#alert-번호) */ detail?: string[] }
-const page = (load: () => Promise<{ default: ComponentType }>) => lazy(load);
+/** 화면 파일을 받지 못했을 때. 새로 고쳐야 풀린다 */
+export class LoadError extends Error {}
+const AT = 'rm-reloaded';
+/** 새 버전이 올라가면 예전 화면 파일은 사라진다. 서버가 살아 있으면 한 번만 새로 고치고, 아니면 알린다 */
+async function lost(e: unknown): Promise<never> {
+  console.error(e);
+  try {
+    const up = await fetch('/', { method: 'HEAD', cache: 'no-store' });
+    if (up.ok && Date.now() - Number(sessionStorage.getItem(AT) ?? 0) > 60_000) {
+      sessionStorage.setItem(AT, String(Date.now()));
+      location.reload();
+      await new Promise(() => {});
+    }
+  } catch { /* 서버에 닿지 않는다 */ }
+  throw new LoadError('화면 파일을 받지 못했습니다. 연결을 확인하고 다시 읽어 주세요.');
+}
+const page = (load: () => Promise<{ default: ComponentType }>) => lazy(() => load().catch(lost));
 
 export const PAGES: Record<string, PageDef> = {
   board: { name: '상황판', icon: 'board', group: '', View: page(() => import('../pages/board/index.tsx')) },
