@@ -23,6 +23,7 @@ import { syncAll } from '../connect/sync.ts';
 import type { OtherSource, Watermark } from '../connect/sync.ts';
 import { columnNeeds } from '../connect/needs.ts';
 import { toText } from '../connect/parse.ts';
+import { canHold, isPaired } from '../connect/lines.ts';
 import { compileRow, rateFinder } from '../connect/transform.ts';
 import type { ConnectorConfig, ConnectorKind, SourceColumn, SourceConnection, SourceTable, TableMapping } from '../connect/types.ts';
 import { addDays } from '../time.ts';
@@ -353,6 +354,17 @@ export function checkMapping(m: TableMapping): void {
   const names = (m.lookups ?? []).map((l) => l.as ?? l.source);
   if (new Set(names).size < names.length) throw badRequest(`${t.label}에 같은 표를 두 번 붙이려면 별명을 다르게 적어 주세요.`);
   if ((m.lookups ?? []).some((l) => !Object.keys(l.on).length)) throw badRequest(`${t.label}에 붙일 표를 잇는 열이 비어 있습니다.`);
+  const made = Object.values(m.columns).flatMap((x) => x.from ?? []).find((f) => isPaired(f));
+  if (!m.pair) { if (made) throw badRequest(`${t.label}에서 '${made}'는 차변 줄과 대변 줄을 묶을 때만 고를 수 있습니다. 원천 열을 다시 골라 주세요.`); return; }
+  const { entry, debit, credit, side, down } = m.pair;
+  if (m.target !== 'journal_entries') throw badRequest(`차변 줄과 대변 줄을 묶는 것은 ${TABLE.journal_entries.label}에서만 할 수 있습니다.`);
+  if (!entry.length || !debit || !credit || (side && (!side.column || !side.debit || !side.credit || side.debit === side.credit))) throw badRequest('차변 줄과 대변 줄을 묶으려면 전표번호와 금액이 적힌 열을 골라 주세요. 차변인지 대변인지 적힌 열을 골랐으면 두 값도 서로 다르게 적어 주세요.');
+  const wrong = Object.entries(m.columns).find(([name, x]) => (x.from ?? []).slice(0, 1).some((f) => !canHold(m, name, f)));
+  if (wrong) throw badRequest(`차변 줄과 대변 줄을 묶을 때 ${t.columns.find((c) => c.name === wrong[0])!.label}에는 '${wrong[1].from![0]}'를 넣을 수 없습니다. 열을 다시 골라 주세요.`);
+  if (m.mode !== 'append') return;
+  // 줄마다 다른 열로 새것을 가려내면 전표의 일부만 읽어 차변과 대변이 맞지 않게 된다
+  if (down) throw badRequest('전표번호가 첫 줄에만 있는 분개장은 새것만 가려 읽을 수 없습니다. 전부 새로 받기로 바꿔 주세요.');
+  if (![...entry, ...(m.columns.posting_date?.from ?? [])].includes(m.watermarkColumn!)) throw badRequest('차변 줄과 대변 줄을 묶을 때 새것을 가려낼 열은 전표일자나 전표번호만 고를 수 있습니다.');
 }
 
 export function saveMappings(ctx: AppContext, c: ConnectorRow, mappings: TableMapping[]): void {
@@ -365,7 +377,7 @@ export function saveMappings(ctx: AppContext, c: ConnectorRow, mappings: TableMa
       // 읽는 곳이나 기준 열이 바뀌면 지난 기준값은 뜻이 없다
       const was = old.get(m.target);
       const w = was && (JSON.parse(was.mapping) as TableMapping);
-      const keep = w && w.mode === m.mode && w.source === m.source && w.watermarkColumn === m.watermarkColumn && JSON.stringify([w.filter ?? [], w.more ?? []]) === JSON.stringify([m.filter ?? [], m.more ?? []]);
+      const keep = w && w.mode === m.mode && w.source === m.source && w.watermarkColumn === m.watermarkColumn && JSON.stringify([w.filter ?? [], w.more ?? [], w.pair ?? null]) === JSON.stringify([m.filter ?? [], m.more ?? [], m.pair ?? null]);
       ctx.sys.run('INSERT INTO connector_mappings (connector_id, target, mapping, watermark, updated_at) VALUES (:id, :target, :mapping, :watermark, :at)', { id: c.id, target: m.target, mapping: JSON.stringify(m), watermark: keep ? was!.watermark : null, at: ctx.now() });
     }
   });

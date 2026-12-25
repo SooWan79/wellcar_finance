@@ -10,6 +10,8 @@ import type { CondUse, Limit, PerUnit, Plan, ValueUse } from './plan.ts';
 import { isTime, rivalOf, seen } from './plan.ts';
 import { periodShort } from './period.ts';
 import type { Period } from './period.ts';
+import { REFS } from '../detect/refs.ts';
+import { voucherSql, voucherSum } from '../dict/voucher.ts';
 import { lit, ruleBase, ruleSql } from './rules.ts';
 import { readSide } from './versus.ts';
 import { oneSay } from './each.ts';
@@ -22,6 +24,8 @@ export interface CompileEnv {
   /** 담당자 번호와 이름 */
   users: Map<string, string>;
   cfg: () => DetectConfig;
+  /** 차변이나 대변이 여러 줄이라 계정의 짝마다 나뉜 전표가 있는지 */
+  paired: () => boolean;
 }
 export interface MeasureCol { name: string; key: string; format: ValueFormat; /** 견줄 기간의 값, 비중처럼 곁들인 열 */ role: 'main' | 'prev' | 'delta' | 'share' | 'part'; label: string }
 export interface Compiled {
@@ -36,6 +40,8 @@ export interface Compiled {
   groups?: string;
   /** 내역에서 금액이 있는 열. 잘리지 않은 내역이면 합계를 따로 묻지 않고 여기서 더한다 */
   amountAt?: number;
+  /** 한 건이 여러 묶음에 들어 있어 묶음의 값을 더해도 전체가 되지 않는다 */
+  overlap?: true;
 }
 /** 조건을 걸 수 없는 자료일 때 */
 export class PlanError extends Error {}
@@ -174,7 +180,12 @@ function ruleCte(id: string, over: Record<string, number>, env: CompileEnv): str
   const cfg = env.cfg();
   const groups = new Map<string, string[]>();
   for (const c of env.codes) { const k = JSON.stringify({ ...cfg.get(id, c).params, ...over }); groups.set(k, [...(groups.get(k) ?? []), c]); }
-  const parts = [...groups].map(([k, codes]) => ruleSql(id, JSON.parse(k), env.today, groups.size > 1 ? codes : null));
+  const paired = REFS[id].table === 'journal_entries' && env.paired();
+  const parts = [...groups].map(([k, codes]) => {
+    const sql = ruleSql(id, JSON.parse(k), env.today, groups.size > 1 ? codes : null, paired);
+    // 알림처럼 전표 하나를 한 건으로 센다
+    return paired ? `SELECT * FROM (SELECT x.*, row_number() OVER (PARTITION BY entity_code, ${voucherSql('ref_id')} ORDER BY pair_krw DESC) AS nth FROM (\n${sql}\n) x) WHERE nth = 1` : sql;
+  });
   if (parts.length === 1) return parts[0];
   return parts.map((s, i) => `SELECT * FROM (\n${s}\n) g${i + 1}`).join('\nUNION ALL\n');
 }
@@ -233,6 +244,15 @@ function limitSql(expr: string, l: Limit): string {
   return out.join(' AND ');
 }
 
+/** 전표 하나를 가리키는 값. 차변이나 대변이 여러 줄인 전표는 계정의 짝마다 한 행이다 */
+const VOUCHER = `j.entity_code || '|' || ${voucherSql('j.je_no')}`;
+/** 짝으로 나뉜 전표를 한 건으로 견줄 금액. 계정을 가리지 않고 물었으면 전표의 합계고, 가렸으면 그 전표에서 그 계정에 적힌 금액이다 */
+function voucherMoney(x: Query): { sql: string; label: string } | null {
+  if (x.base.table !== 'journal_entries' || !x.env.paired()) return null;
+  const account = x.where.some((w) => /\ba[dc]\.|\bj\.account_/.test(w));
+  return { sql: voucherSum('j', account), label: account ? '계정 합계' : '전표 합계' };
+}
+
 /** 조건을 뺄 것(skip)은 비중을 구할 때 분모에 남기려고 따로 뗀 조건이다 */
 function filters(p: Plan, x: Query, m: Measure | undefined, period: Period | null, opt: { list?: boolean; skipConds?: boolean } = {}): void {
   const { base } = x;
@@ -257,7 +277,7 @@ function filters(p: Plan, x: Query, m: Measure | undefined, period: Period | nul
     x.where.push(pick(c.sql, n.names, n.not));
   }
   for (const l of p.limits) {
-    if (l.on === 'row') { if (!base.amount) throw new PlanError(`${base.noun} 자료에는 건별 금액이 없어 금액으로 고를 수 없습니다.`); x.where.push(limitSql(base.amount, l)); }
+    if (l.on === 'row') { if (!base.amount) throw new PlanError(`${base.noun} 자료에는 건별 금액이 없어 금액으로 고를 수 없습니다.`); x.where.push(limitSql(voucherMoney(x)?.sql ?? base.amount, l)); }
     if (l.on === 'value' && m?.row) x.where.push(limitSql(m.row, l));
   }
 }
@@ -299,6 +319,17 @@ const canCount = (m: Measure, b: Base): boolean => m.sql.startsWith('SUM(') && m
 export const shareOfCond = (p: Plan): boolean => p.share === true && (p.conds.length > 0 || p.values.length > 0) && (!p.dims.length || p.dims.every((d) => isTime(d) || d === 'entity' || d === 'country' || d === 'dept'));
 
 export function compile(asked: Plan, env: CompileEnv): Compiled {
+  const c = build(asked, env);
+  if (asked.base !== 'journal_entries' || !env.paired()) return c;
+  // 여러 줄인 전표는 계정의 짝마다 한 행이라, 건수는 행이 아니라 전표번호로 센다
+  const each = (sql: string): string => sql.replaceAll('AVG(j.amount_krw)', 'SUM(j.amount_krw) * 1.0 / COUNT(*)').replaceAll('COUNT(*)', `COUNT(DISTINCT ${VOUCHER})`);
+  const totals = c.totals && each(c.totals);
+  if (!c.measures.length) return { ...c, amountAt: undefined, totals, ...(c.groups ? { groups: each(c.groups) } : {}) };
+  // 한 전표에 계정이 여럿이면 계정마다 센 건수를 더해도 전체 건수가 되지 않는다
+  return { ...c, sql: each(c.sql), totals, ...(asked.dims.includes('account') && c.measures[0].format === 'int' ? { overlap: true } : {}) };
+}
+
+function build(asked: Plan, env: CompileEnv): Compiled {
   const p = seen(asked);
   const codes = env.codes.filter((c) => (!p.entities.length || p.entities.includes(c)) && !p.without?.includes(c));
   if (!codes.length && p.without?.length) throw new PlanError('말씀하신 법인을 빼면 볼 수 있는 법인이 남지 않습니다. 다른 법인이나 기준을 말씀해 주세요.');
@@ -333,13 +364,17 @@ export function compile(asked: Plan, env: CompileEnv): Compiled {
     if (due && dueCol) extra(`CAST(julianday(${lit(env.today)}) - julianday(${dueCol}) AS INTEGER)`, '지난 날수', 'days');
     // 모은 값에 건 기준을 목록에서 빠뜨리면 조건을 흘려들은 답이 된다
     if (p.limits.some((l) => l.on === 'group' || l.on === 'count')) throw new PlanError("금액이나 횟수의 기준을 무엇마다 모은 값에 걸지 알지 못했습니다. '거래처별', '직원별'처럼 나눌 기준을 함께 적어 주세요.");
-    const limit = Math.min(p.top ?? LIST_LIMIT, 1000);
-    const money = m?.row ?? base.amount;
+    const paired = voucherMoney(x);
+    if (paired) { cols.splice(cols.indexOf('j.amount_krw') + 1, 0, `${paired.sql} AS ${q(paired.label)}`); hints[paired.label] = { format: 'krw' }; }
+    const limit = Math.min(paired && p.top ? 1000 : p.top ?? LIST_LIMIT, 1000);
+    const money = paired ? q(paired.label) : m?.row ?? base.amount;
     const date = base.date ? `${base.date} DESC` : null;
     const age = AGE[base.table] ?? base.date;
     // 비율 지표의 금액은 매출이나 부채 총액이라 거래 금액과 견주면 늘 맨 앞에 온다
     const order = p.sort === 'oldest' && age ? age : p.sort === 'recent' || !money ? (base.order && p.sort !== 'recent' && !m?.date ? base.order : date) : p.sort === 'desc' ? `${base.table === 'risk_alerts' ? "a.ref_type = 'kri', " : ''}${money} DESC` : p.sort === 'asc' ? `${money}` : base.order ?? date;
-    const sql = head(`SELECT ${cols.join(', ')}\n${x.from()}${x.cond()}\nORDER BY ${order ?? cols[0].split(' AS ')[0]}\nLIMIT ${limit}`);
+    // 전표를 몇 건만 물었으면 줄이 아니라 전표를 그만큼 고른다
+    if (paired && p.top) x.where.push(`${VOUCHER} IN (\n    SELECT ${VOUCHER} ${x.from().replace(/\n/g, ' ')}${x.cond().replace(/\n\s*/g, ' ')}\n    GROUP BY 1 ORDER BY ${(order ?? '1').replace(q(paired.label), paired.sql)} LIMIT ${p.top}\n  )`);
+    const sql = head(`SELECT ${cols.join(', ')}\n${x.from()}${x.cond()}\nORDER BY ${order ?? cols[0].split(' AS ')[0]}${paired ? ', j.je_no' : ''}\nLIMIT ${limit}`);
     const t = new Query(base, env);
     filters(p, t, m, p.period, { list: true });
     // 알림의 금액은 같은 거래가 겹치고 비율형 지표의 잔액도 섞여 있어 그대로 더하지 않는다

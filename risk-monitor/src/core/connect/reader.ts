@@ -1,6 +1,8 @@
 // 매핑대로 원천을 읽는다. 여러 표로 나뉜 자료는 열쇠로 찾아 붙여 한 행으로 만든다.
 import type { Lookup, SourceConnection, SourceFilter, SourceRow, SourceValue, TableMapping } from './types.ts';
 import type { Getter } from './transform.ts';
+import { lineColumn, pairColumns, pairLines, pairStats } from './lines.ts';
+import type { PairStats, RowPart } from './lines.ts';
 import { parseNumber, toText } from './parse.ts';
 
 const prefixOf = (l: Lookup): string => `${l.as ?? l.source}.`;
@@ -17,7 +19,8 @@ function locate(m: TableMapping, name: string): [number, string] {
 function columnsNeeded(m: TableMapping): string[][] {
   const out: Set<string>[] = [new Set(), ...(m.lookups ?? []).map(() => new Set<string>())];
   const want = (name: string) => { const [i, c] = locate(m, name); out[i].add(c); };
-  for (const c of Object.values(m.columns)) for (const f of c.from ?? []) want(f);
+  for (const c of Object.values(m.columns)) for (const f of c.from ?? []) { const x = m.pair ? lineColumn(f) : f; if (x) want(x); }
+  for (const f of m.pair ? pairColumns(m.pair) : []) want(f);
   (m.lookups ?? []).forEach((l, i) => { for (const [mine, theirs] of Object.entries(l.on)) { out[i + 1].add(mine); want(theirs); } });
   if (m.watermarkColumn) out[0].add(m.watermarkColumn);
   // 상수만 채우는 매핑이라도 행 수는 읽어야 한다
@@ -48,13 +51,19 @@ async function loadIndex(source: SourceConnection, l: Lookup, columns: string[],
 
 async function collect(parts: AsyncIterable<SourceRow[]>): Promise<SourceRow[][]> { const out: SourceRow[][] = []; for await (const p of parts) out.push(p); return out; }
 
-export interface ReadPlan { batch: number; limit?: number; since?: string | number | null }
+export interface ReadPlan { batch: number; limit?: number; since?: string | number | null; /** 분개장을 묶은 결과를 여기에 적는다 */ pairs?: PairStats }
 
 export const mainFilters = (m: TableMapping, since?: string | number | null): SourceFilter[] =>
   [...filters(m.filter), ...(since != null && m.watermarkColumn ? [{ column: m.watermarkColumn, op: '>=' as const, value: since }] : [])];
 
-/** 붙인 행을 묶음으로 돌려준다. limit을 주면(미리 보기) 붙일 표도 필요한 열쇠만 읽는다. mains는 주 표에서 읽은 그대로의 행이다 */
-export async function* joinedRows(source: SourceConnection, m: TableMapping, plan: ReadPlan): AsyncGenerator<{ rows: Getter[]; mains: SourceRow[]; read: number }> {
+/** 표준 표의 한 행이 될 것을 묶음으로 돌려준다. mains는 주 표에서 읽은 그대로의 행이다. 차변과 대변이 줄로 나뉜 전표는 짝지은 뒤에 돌려준다 */
+export function joinedRows(source: SourceConnection, m: TableMapping, plan: ReadPlan): AsyncGenerator<RowPart> {
+  const lines = joinedLines(source, m, plan);
+  return m.pair ? pairLines(lines, m, plan.pairs ?? pairStats(), plan.limit) : lines;
+}
+
+/** 주 표의 행마다 다른 표를 열쇠로 찾아 붙인다. limit을 주면(미리 보기) 붙일 표도 필요한 열쇠만 읽는다 */
+async function* joinedLines(source: SourceConnection, m: TableMapping, plan: ReadPlan): AsyncGenerator<RowPart> {
   const lookups = m.lookups ?? [];
   const need = columnsNeeded(m);
   const full = plan.limit ? null : await loadAll();
@@ -84,6 +93,6 @@ export async function* joinedRows(source: SourceConnection, m: TableMapping, pla
       for (const r of rows) r[i + 1] = index.get(refs.map((f) => keyText(get(r, f))).join('\u0001'));
       if (l.required) rows = rows.filter((r) => r[i + 1]);
     }
-    yield { rows: rows.map((r) => (name) => get(r, name)), mains: rows.map((r) => r[0]!), read: main.length };
+    yield { rows: rows.map((r) => (name) => get(r, name)), mains: rows.map((r) => r[0]!), read: main.length, dropped: main.length - rows.length };
   }
 }

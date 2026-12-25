@@ -9,10 +9,12 @@ import { ApiError, badRequest } from '../context.ts';
 import { int, josa } from '../format.ts';
 import { checkLoad, checkRefs } from './checks.ts';
 import type { LoadStats } from './checks.ts';
+import { pairRange, voucherNo } from '../dict/voucher.ts';
+import { pairStats } from './lines.ts';
 import { joinedRows, mainFilters } from './reader.ts';
 import { companyColumn, looseCompany, readsOnly } from './aliases.ts';
 import { likelyRate, saysWon } from './fx.ts';
-import { parseDate, toText } from './parse.ts';
+import { parseDate, saysTotal, toText } from './parse.ts';
 import { compileRow, rateFinder, styleOf } from './transform.ts';
 import type { ConvertEnv } from './transform.ts';
 import type { SourceConnection, TableMapping } from './types.ts';
@@ -98,7 +100,9 @@ export async function syncAll(o: SyncInput): Promise<SyncOutput> {
   const bad = checks.filter((c) => c.status === '실패');
   const loaded = !failed && !bad.length;
   const tables: SyncTable[] = stages.map((s) => {
-    const skipped = s.stats.read - s.stats.staged;
+    // 분개장은 여러 줄이 한 행이 되고, 되풀이되는 값은 한 번만 넣으므로 뺀 줄을 따로 센다
+    const x = s.stats;
+    const skipped = x.once ? 0 : x.pairs ? x.dropped + (x.totals ?? 0) + [...x.skipped.values()].reduce((a, b) => a + b, 0) : x.read - x.staged;
     return { target: s.t.name, label: s.t.label, read: s.stats.read, written: loaded ? s.stats.staged : 0, skipped, ms: s.ms, error: bad.find((c) => c.table === s.t.name)?.detail ?? null };
   });
   if (failed) tables.push({ target: failed.m.target, label: TABLE[failed.m.target].label, read: 0, written: 0, skipped: 0, ms: 0, error: failed.error });
@@ -110,11 +114,6 @@ export async function syncAll(o: SyncInput): Promise<SyncOutput> {
     : bad.length ? `${bad[0].label} 점검에서 멈췄습니다. ${bad[0].detail} 기존 자료는 그대로 두었습니다.` : null;
   return { status: error ? '실패' : checks.some((c) => c.status === '주의') ? '주의' : '완료', tables, checks, watermarks, error };
 }
-
-/** 엑셀에는 소계와 합계 줄이 섞여 있다. 번호 자리에 '합계'라고 적혔거나, 번호나 날짜가 비었는데 그런 말이 적힌 줄은 자료가 아니다 */
-const TOTAL = /^[일월년]?계$|^(총?합계|소계|총계|누계)|(합계|소계|총계|누계)$/;
-/** 'TOTAL-01'처럼 숫자가 붙은 것은 합계가 아니라 그렇게 지은 번호다 */
-const saysTotal = (v: unknown): boolean => typeof v === 'string' && (TOTAL.test(v.replace(/[^가-힣a-z]/gi, '')) || /^\D*total\W*$/i.test(v));
 
 const stageName = (runId: string, target: string): string => `stage_${runId.replace(/\W/g, '')}_${target}`;
 
@@ -128,6 +127,7 @@ async function stage(o: SyncInput, t: TableDef, m: TableMapping, envOf: (s: Load
   const amount = t.columns.findIndex((c) => c.name === 'amount_krw');
   const stats: LoadStats = {
     table: t, mode: m.mode, expected: await countAll(o.source, m, since), read: 0, dropped: 0, skipped: new Map(), issues: new Map(), duplicates: 0, amountRead: 0, staged: 0, amountLoaded: 0,
+    ...(m.pair ? { pairs: pairStats() } : {}), once: m.once,
     companies: new Set(), loose: loose && looseCompany(loose, o.company!), before: existing(o, t), src: o.src ?? null, allowDrop: o.allowDrop,
     asIs: o.entity.currency === 'KRW' ? [] : t.columns.filter((c) => { const x = m.columns[c.name]; return c.type === 'krw' && x?.from?.length && x.transform !== 'fx_krw' && !saysWon(...x.from); }).map((c) => c.label),
   };
@@ -142,12 +142,13 @@ async function stage(o: SyncInput, t: TableDef, m: TableMapping, envOf: (s: Load
   const day = t.name === 'fx_rates' && m.columns.month?.from?.length === 1 ? m.columns.month.from[0] : null;
   const daily = new Map<string, { day: string; row: SqlValue[] }>();
   const rateAt = names.indexOf('rate_krw');
+  const met = new Set<string>();
   let mark: Watermark | null = since;
   let told = 0;
 
-  for await (const part of joinedRows(o.source, m, { batch: BATCH, since })) {
+  for await (const part of joinedRows(o.source, m, { batch: BATCH, since, pairs: stats.pairs })) {
     stats.read += part.read;
-    stats.dropped += part.read - part.rows.length;
+    stats.dropped += part.dropped;
     const rows: SqlValue[][] = [];
     for (const [nth, get] of part.rows.entries()) {
       if (company && stats.companies.size < 5) { const c = toText(get(company)); if (c) stats.companies.add(c); }
@@ -156,6 +157,11 @@ async function stage(o: SyncInput, t: TableDef, m: TableMapping, envOf: (s: Load
       if (m.mode === 'append') mark = later(mark, get(m.watermarkColumn!));
       if (t.name === 'fx_rates' && !(Number(row[rateAt]) > 0)) row[rateAt] = null;
       const empty = must.find(({ i }) => row[i] == null);
+      if (m.once) {
+        const key = t.key.map((k) => row[names.indexOf(k)]).join('|');
+        if (!empty && !met.has(key) && !ids.some((f) => saysTotal(get(f)))) { met.add(key); rows.push(row); }
+        continue;
+      }
       if (ids.some((f) => saysTotal(get(f))) || (empty && Object.values(part.mains[nth]).some(saysTotal))) { stats.totals = (stats.totals ?? 0) + 1; continue; }
       for (const x of issues) env.issue(...x);
       if (amount >= 0) stats.amountRead += Number(row[amount] ?? 0);
@@ -231,9 +237,16 @@ function fillCardHolder(mart: Db, entity: string): void {
     WHERE entity_code = :e AND coalesce(emp_id, '') = '' AND EXISTS (SELECT 1 FROM cards c WHERE c.entity_code = card_transactions.entity_code AND c.card_id = card_transactions.card_id AND c.card_type IS NOT '공용' AND coalesce(c.emp_id, '') <> '')`, { e: entity });
 }
 
+/** 한 행이던 전표가 고쳐져 짝이 여럿이 되면 번호가 달라진다. 다시 받은 전표는 앞에 넣은 짝을 모두 지우고 넣는다 */
+function dropVouchers(o: SyncInput, s: Stage): void {
+  const numbers = new Set(o.mart.all<{ no: string }>(`SELECT je_no AS no FROM temp.${s.name}`).map((r) => voucherNo(r.no)));
+  for (const no of numbers) o.mart.run(`DELETE FROM journal_entries AS x WHERE x.entity_code = :e AND (x.je_no = :no OR x.je_no BETWEEN :from AND :to) AND NOT ${THEIRS}`, { e: o.entity.entity_code, no, ...pairRange(no), others: othersOf(o, s.t) });
+}
+
 function swap(o: SyncInput, s: Stage): void {
   const cols = s.t.columns.map((c) => c.name).join(', ');
   // 법인 구분이 없는 표(환율, 계정과목)는 그룹이 함께 쓰므로 지우지 않고 더하거나 고치기만 한다
+  if (s.m.pair && s.m.mode === 'append') dropVouchers(o, s);
   if (s.m.mode === 'replace' && hasEntity(s.t)) o.mart.run(`DELETE FROM ${s.t.name} AS x WHERE x.entity_code = :e AND NOT ${THEIRS}`, { e: o.entity.entity_code, others: othersOf(o, s.t) });
-  o.mart.run(`INSERT OR REPLACE INTO ${s.t.name} (${cols}, ${OWNER_COLUMN}) SELECT ${cols}, :src FROM temp.${s.name} ORDER BY rowid`, { src: o.src ?? null });
+  o.mart.run(`INSERT OR ${s.m.once ? 'IGNORE' : 'REPLACE'} INTO ${s.t.name} (${cols}, ${OWNER_COLUMN}) SELECT ${cols}, :src FROM temp.${s.name} ORDER BY rowid`, { src: o.src ?? null });
 }

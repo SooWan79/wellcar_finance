@@ -1,6 +1,7 @@
 // ERP마다 다른 표·열 이름을 표준 표에 잇는 사전. 자동 매핑이 읽고, 데모 원천(sample.ts)이 거꾸로 써서 ERP 모양의 표를 만든다.
 // 열마다 후보를 앞에서부터 찾는다. ZZ로 시작하는 열은 표준 SAP에 없어 회사가 추가해 쓰는 열이다.
-import type { ColumnMapping, Lookup, RowFilter } from './types.ts';
+import type { ColumnMapping, LinePair, Lookup, RowFilter } from './types.ts';
+import { CREDIT, DEBIT, PAIR_AMOUNT, PAIR_NO } from './lines.ts';
 
 export interface Candidate extends ColumnMapping {
   /** 첫 원천 열의 표본이 이 모양일 때만 쓴다 */
@@ -14,6 +15,8 @@ export interface Preset {
   source: string;
   lookups?: Lookup[];
   filter?: RowFilter[];
+  /** 차변과 대변이 줄로 나뉜 전표. entry는 한 전표를 알아보는 열의 후보다 */
+  pair?: Omit<LinePair, 'entry' | 'down'> & { entry: Candidate | Candidate[] };
   columns: Record<string, Candidate | Candidate[]>;
 }
 
@@ -114,12 +117,11 @@ export const SAP: PresetFamily = {
       collected_krw: won('ZZCOLLECT_KRW'), collected_date: d('ZZCOLLECT_DAT'), status: cd('ZZCLRSTAT', { A: '미수', B: '부분수금', C: '완납' }), bl_no: t('LIKP.BOLNR'),
     } },
     // 송장·매출·지급 전표는 각각의 표에서 읽으므로 총계정원장 전표만 가져온다
-    { target: 'journal_entries', source: 'BKPF', filter: [{ column: 'BLART', values: ['SA', 'SB', 'AB', 'ZA'] }], lookups: [
-      { source: 'BSEG', as: 'BSEG_S', on: { BUKRS: 'BUKRS', BELNR: 'BELNR', GJAHR: 'GJAHR' }, filter: [{ column: 'SHKZG', values: ['S'] }], sum: ['DMBTR'] }, { source: 'BSEG', as: 'BSEG_H', on: { BUKRS: 'BUKRS', BELNR: 'BELNR', GJAHR: 'GJAHR' }, filter: [{ column: 'SHKZG', values: ['H'] }] },
-    ], columns: {
-      entity_code: t('BUKRS'), je_no: doc('BELNR', 'GJAHR'), posting_date: d('BUDAT'), entry_at: dt('CPUDT', 'CPUTM'), account_debit: k('BSEG_S.HKONT'), account_credit: k('BSEG_H.HKONT'), amount_krw: won('BSEG_S.DMBTR'), description: [t('BKTXT'), t('BSEG_S.SGTXT')],
-      source: cd('TCODE', { FB50: '수기', FB01: '수기', FBB1: '수기', FBD1: '자동', 'F-03': '반제', FB1S: '반제', '*': '자동' }), created_by: t('USNAM'), approved_by: [t('ZZAPPROVER'), t('PPNAM')], is_reversal: cd('XREVERSAL', { '': '0', 1: '1', 2: '1' }), cleared_date: d('BSEG_S.AUGDT'), ref_no: t('XBLNR'),
-    } },
+    { target: 'journal_entries', source: 'BSEG', lookups: [{ source: 'BKPF', on: { BUKRS: 'BUKRS', BELNR: 'BELNR', GJAHR: 'GJAHR' }, filter: [{ column: 'BLART', values: ['SA', 'SB', 'AB', 'ZA'] }], required: true }],
+      pair: { entry: doc('BELNR', 'GJAHR'), debit: 'DMBTR', credit: 'DMBTR', side: { column: 'SHKZG', debit: 'S', credit: 'H' } }, columns: {
+        entity_code: t('BUKRS'), je_no: t(PAIR_NO), posting_date: d('BKPF.BUDAT'), entry_at: dt('BKPF.CPUDT', 'BKPF.CPUTM'), account_debit: k(`${DEBIT}HKONT`), account_credit: k(`${CREDIT}HKONT`), amount_krw: won(PAIR_AMOUNT), description: [t('BKPF.BKTXT'), t('SGTXT')],
+        source: cd('BKPF.TCODE', { FB50: '수기', FB01: '수기', FBB1: '수기', FBD1: '자동', 'F-03': '반제', FB1S: '반제', '*': '자동' }), created_by: t('BKPF.USNAM'), approved_by: [t('BKPF.ZZAPPROVER'), t('BKPF.PPNAM')], is_reversal: cd('BKPF.XREVERSAL', { '': '0', 1: '1', 2: '1' }), cleared_date: d(`${DEBIT}AUGDT`), ref_no: t('BKPF.XBLNR'),
+      } },
     { target: 'fixed_assets', source: 'ANLA', lookups: [{ source: 'ANLC', on: { BUKRS: 'BUKRS', ANLN1: 'ANLN1' } }], columns: {
       entity_code: t('BUKRS'), asset_id: k('ANLN1'), asset_name: t('TXT50'), category: cd('ANLKL', { 2000: '기계장치', 3100: '차량', 3000: '비품', 1100: '건물', 4000: '소프트웨어' }), acquired_date: d('AKTIV'), acquired_cost_krw: won('ANLC.KANSW'), book_value_krw: won('ANLC.ZZBUCHWERT'),
       disposed_date: d('DEAKT'), disposal_price_krw: won('ANLC.ZZERLOES'), disposed_to: t('ZZKUNNR'), approved_by: t('ZZAPPROVER'),
@@ -184,9 +186,9 @@ export const DOUZONE: PresetFamily = {
     { target: 'ar_invoices', source: 'SA_IVH', lookups: [{ source: 'SA_IVL', on: { CD_COMPANY: 'CD_COMPANY', NO_IV: 'NO_IV' } }], columns: {
       entity_code: t('CD_COMPANY'), ar_id: t('NO_IV'), so_no: t('SA_IVL.NO_SO'), customer_id: t('CD_PARTNER'), ship_date: d('SA_IVL.DT_IO'), revenue_date: d('DT_PROCESS'), due_date: d('DT_RCP_RSV'), amount: n('AM_EX'), currency: t('CD_EXCH'), amount_krw: n('AM_K'), collected_krw: n('AM_RCP'), collected_date: d('DT_RCP'), status: cd('ST_RCP', { N: '미수', P: '부분수금', Y: '완납' }), bl_no: t('NO_BL'),
     } },
-    { target: 'journal_entries', source: 'FI_DOCU', lookups: [{ source: 'FI_DOCU', as: 'FI_DOCU_CR', on: { CD_COMPANY: 'CD_COMPANY', NO_DOCU: 'NO_DOCU' }, filter: [{ column: 'TP_DRCR', values: ['2'] }] }], filter: [{ column: 'TP_DRCR', values: ['1'] }], columns: {
-      entity_code: t('CD_COMPANY'), je_no: t('NO_DOCU'), posting_date: d('DT_ACCT'), entry_at: dt('DT_WRITE', 'TM_WRITE'), account_debit: t('CD_ACCT'), account_credit: t('FI_DOCU_CR.CD_ACCT'), amount_krw: n('AM_DR'), description: t('NM_NOTE'), source: cd('CD_DOCU', { '11': '수기', '21': '자동', '31': '반제' }),
-      created_by: t('ID_WRITE'), approved_by: t('ID_ACCEPT'), is_reversal: x('YN_REVERSE'), cleared_date: d('DT_BAN'), ref_no: t('NO_REF'),
+    { target: 'journal_entries', source: 'FI_DOCU', pair: { entry: t('NO_DOCU'), debit: 'AM_DR', credit: 'AM_CR', side: { column: 'TP_DRCR', debit: '1', credit: '2' } }, columns: {
+      entity_code: t('CD_COMPANY'), je_no: t(PAIR_NO), posting_date: d('DT_ACCT'), entry_at: dt('DT_WRITE', 'TM_WRITE'), account_debit: t(`${DEBIT}CD_ACCT`), account_credit: t(`${CREDIT}CD_ACCT`), amount_krw: n(PAIR_AMOUNT), description: t('NM_NOTE'), source: cd('CD_DOCU', { '11': '수기', '21': '자동', '31': '반제' }),
+      created_by: t('ID_WRITE'), approved_by: t('ID_ACCEPT'), is_reversal: x('YN_REVERSE'), cleared_date: d(`${DEBIT}DT_BAN`), ref_no: t('NO_REF'),
     } },
   ],
 };

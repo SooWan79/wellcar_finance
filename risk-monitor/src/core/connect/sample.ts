@@ -9,6 +9,7 @@ import { DOUZONE, SAP, listOf } from './presets.ts';
 import { shiftDecimal, toText } from './parse.ts';
 import { sapScale } from './transform.ts';
 import { memorySource } from './memory.ts';
+import { CREDIT, DEBIT, PAIR_AMOUNT, PAIR_NO } from './lines.ts';
 import type { MemoryTable } from './memory.ts';
 import type { SourceConnection, SourceRow, SourceValue } from './types.ts';
 
@@ -54,7 +55,7 @@ function explode(p: Preset, rows: Row[], out: Map<string, MemoryTable>, seen: Se
   const def = TABLE[p.target];
   const picks = def.columns.map((c) => ({ c, m: listOf(p.columns[c.name] ?? []).find((x) => !x.when && x.from?.length) })).filter((x) => x.m) as { c: TableDef['columns'][number]; m: Candidate }[];
   // 다른 표준 표가 만드는 원천 표는 여기서 또 만들지 않는다
-  const lookups = (p.lookups ?? []).filter((l) => l.source === p.source || !mains.has(l.source));
+  const lookups = (p.lookups ?? []).filter((l) => p.pair || l.source === p.source || !mains.has(l.source));
   const label = new Map(picks.flatMap(({ c, m }) => m.from!.map((f) => [f, c.label] as const)));
   const described = new Set<string>();
   const add = (name: string, prefix: string, row: SourceRow): void => {
@@ -72,6 +73,7 @@ function explode(p: Preset, rows: Row[], out: Map<string, MemoryTable>, seen: Se
     for (const { c, m } of picks) invert(m, r[c.name], (r.currency as string | null) ?? null).forEach((x, i) => { if (!v.has(m.from![i])) v.set(m.from![i], x); });
     for (const f of p.filter ?? []) v.set(f.column, f.values[0]);
     const day = compact(def.dateColumn ? r[def.dateColumn] : null).slice(0, 8);
+    if (p.pair) for (const [i, f] of listOf(p.pair.entry)[0].from!.entries()) v.set(f, i ? linkValue(f, day) ?? null : v.get(PAIR_NO) ?? null);
     const part = (prefix: string): SourceRow => Object.fromEntries([...v].filter(([f]) => (prefix ? f.startsWith(prefix) : !f.includes('.'))).map(([f, x]) => [f.slice(prefix.length), x]));
     for (const l of lookups) {
       const prefix = `${l.as ?? l.source}.`;
@@ -82,7 +84,14 @@ function explode(p: Preset, rows: Row[], out: Map<string, MemoryTable>, seen: Se
       }
       for (const f of l.filter ?? []) v.set(prefix + f.column, f.values[0]);
     }
-    add(p.source, '', part(''));
+    if (p.pair) {
+      const { debit, credit, side } = p.pair;
+      for (const own of [DEBIT, CREDIT]) {
+        const other = part(own === DEBIT ? CREDIT : DEBIT);
+        const amount = { [own === DEBIT ? credit : debit]: null, [own === DEBIT ? debit : credit]: v.get(PAIR_AMOUNT) ?? null };
+        add(p.source, '', { ...part(''), ...Object.fromEntries(Object.keys(other).map((f) => [f, null])), ...part(own), ...amount, ...(side ? { [side.column]: own === DEBIT ? side.debit : side.credit } : {}) });
+      }
+    } else add(p.source, '', part(''));
     for (const l of lookups) {
       const prefix = `${l.as ?? l.source}.`;
       const row = part(prefix);
@@ -105,7 +114,8 @@ export function openSample(mart: Db, entity: SampleEntity): SourceConnection {
   let built: MemoryTable[] | null = null;
   const build = (): MemoryTable[] => {
     if (built) return built;
-    const mains = new Set(family?.presets.map((p) => p.source));
+    // 전표 머리는 전표가 만든다. 다른 표가 머리를 붙여 읽는다고 거기서 또 만들지 않는다
+    const mains = new Set(family?.presets.flatMap((p) => [p.source, ...(p.pair ? (p.lookups ?? []).map((l) => l.source) : [])]));
     const seen = new Set<string>();
     const out = new Map<string, MemoryTable>();
     for (const t of SOURCE_TABLES) {

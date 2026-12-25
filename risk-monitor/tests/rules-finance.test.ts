@@ -227,3 +227,22 @@ test('전표 1만 건에서도 규칙 하나가 100ms 안에 끝난다', () => {
     assert.ok(ms < 100, `${id} ${ms.toFixed(0)}ms`);
   }
 });
+
+test('차변이나 대변이 여러 줄인 전표는 합계로 견주고 알림 하나로 낸다', () => {
+  const f = setup();
+  const at = '2026-12-19 23:10:00'; // 토요일 심야
+  f.add('journal_entries',
+    je('J1[1]', at, { amount_krw: 6_000_000, account_debit: '1340' }), je('J1[2]', at, { amount_krw: 3_000_000 }), je('J1[3]', at, { amount_krw: 1_000_000 }),
+    je('J10', at, { amount_krw: 9_000_000 }), je('J1', '2026-12-21 10:00:00', { amount_krw: 99_000_000 }),
+    je('J2[1]', at, { amount_krw: 4_000_000 }), je('J2[2]', at, { amount_krw: 5_000_000 }));
+  const got = run(f, 'R2R-01');
+  // 6 + 3 + 1 = 10백만. 짝 하나씩만 보면 기준에 못 미친다. J2는 합쳐도 9백만이라 걸리지 않는다
+  assert.deepEqual(got.map((x) => [x.row.ref_id, x.hit.amount, x.row.siblings]), [['J1[1]', 10_000_000, 2]]);
+  assert.ok(got[0].hit.facts.some((x) => x.value === '가지급금 / 가수금 외 2'), JSON.stringify(got[0].hit.facts));
+
+  const g = setup();
+  const old = (id: string, o = {}) => je(id, '2026-08-01 10:00:00', { account_debit: '1340', ...o });
+  g.add('journal_entries', old('A[1]', { amount_krw: 700_000 }), old('A[2]', { amount_krw: 600_000 }), old('A[3]', { amount_krw: 90_000_000, account_debit: '1010' }), old('B[1]', { amount_krw: 400_000 }), old('B[2]', { amount_krw: 500_000 }));
+  // 가지급금은 전표에 적힌 가지급금 줄만 더한다
+  assert.deepEqual(run(g, 'R2R-06').map((x) => [x.row.ref_id, x.hit.amount]), [['A[1]', 1_300_000]]);
+});

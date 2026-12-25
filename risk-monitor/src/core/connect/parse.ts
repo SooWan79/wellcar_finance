@@ -155,3 +155,8 @@ export function parseFlag(v: SourceValue | undefined): 0 | 1 | null | undefined 
   if (/^(|N|NO|F|FALSE|아니오|아니요|부|해당없음|없음|0|0\.0+|-)$/.test(s)) return 0;
   return undefined;
 }
+
+/** 엑셀에는 소계와 합계 줄이 섞여 있다. 번호 자리에 '합계'라고 적혔거나, 번호나 날짜가 비었는데 그런 말이 적힌 줄은 자료가 아니다 */
+const TOTAL = /^[일월년]?계$|^(총?합계|소계|총계|누계)|(합계|소계|총계|누계)$/;
+/** 'TOTAL-01'처럼 숫자가 붙은 것은 합계가 아니라 그렇게 지은 번호다 */
+export const saysTotal = (v: unknown): boolean => typeof v === 'string' && (TOTAL.test(v.replace(/[^가-힣a-z]/gi, '')) || /^\D*total\W*$/i.test(v));

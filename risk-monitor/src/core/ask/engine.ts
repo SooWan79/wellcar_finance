@@ -37,6 +37,8 @@ export interface EngineEnv {
   cfg: () => DetectConfig;
   /** 어느 법인이 어느 열을 받았는지 */
   ready: (inputs: string[]) => Ready;
+  /** 차변이나 대변이 여러 줄이라 계정의 짝마다 나뉜 전표가 있는지 */
+  paired: () => boolean;
   /** 가드를 거쳐 실행한다 */
   query(sql: string, maxRows: number): Promise<ResultSet>;
 }
@@ -55,7 +57,7 @@ export interface Progress { status(text: string): void; sql(sql: string): void; 
 export const MAX_ROWS = 1000;
 const parseEnv = (env: EngineEnv): ParseEnv => ({ mart: env.mart, today: env.today, codes: env.codes, entities: env.entities, hidden: env.hidden });
 const answerEnv = (env: EngineEnv): AnswerEnv => ({ today: env.today, scope: env.scope, cfg: env.cfg, names: new Map(env.entities.filter((e) => env.codes.includes(e.entity_code)).map((e) => [e.entity_code, e.short_name])) });
-const compileEnv = (env: EngineEnv) => ({ today: env.today, codes: env.codes, users: env.users, cfg: env.cfg });
+const compileEnv = (env: EngineEnv) => ({ today: env.today, codes: env.codes, users: env.users, cfg: env.cfg, paired: env.paired });
 
 /** 해석기가 되묻지 않고 답할 수 있는 질문인지 */
 export function answerable(q: string, env: EngineEnv, prev: Plan | null = null): Plan | null {
@@ -143,6 +145,8 @@ async function run(asked: Plan, question: string, env: EngineEnv, on: Progress):
   }
   const t0 = performance.now();
   const { result, note } = fillTimes(plan, c, await env.query(c.sql, MAX_ROWS), env);
+  const no = plan.base === 'journal_entries' && plan.kind === 'list' ? result.columns.indexOf('je_no') : -1;
+  if (no >= 0 && result.rows.some((r) => String(r[no]).endsWith(']'))) note.push('차변이나 대변이 여러 줄인 전표는 계정의 짝마다 한 줄로 나옵니다.');
   const { amountAt } = c;
   const all = amountAt !== undefined && result.rows.length > 0 && result.rows.length < c.limit && !result.truncated;
   const sums = c.totals && !all ? await env.query(c.totals, 1) : null;

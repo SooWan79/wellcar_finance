@@ -1,9 +1,10 @@
 // 결산과 회계(R2R) 지표
 import { dateKo, dateTimeKo, josa, monthKo, pct, won } from '../../format.ts';
+import { voucherSql } from '../../dict/voucher.ts';
 import type { Rule, RuleRow } from './types.ts';
 
 const memo = (r: RuleRow): string => (r.description ? `적요는 "${r.description}"입니다.` : '적요가 비어 있습니다.');
-const accounts = (r: RuleRow): string => `${r.debit_name ?? '-'} / ${r.credit_name ?? '-'}`;
+const accounts = (r: RuleRow): string => `${r.debit_name ?? '-'} / ${r.credit_name ?? '-'}${r.siblings ? ` 외 ${r.siblings}` : ''}`;
 
 /** 업무 시간이 아닌 까닭. holiday_name, weekday(0 일요일~6 토요일), is_holiday, is_night 열을 읽는다. 예: '토요일 심야' */
 export function offHours(r: RuleRow): string {
@@ -17,18 +18,18 @@ export const RULES: Rule[] = [
     id: 'R2R-01', kind: 'exception',
     sql: `
 WITH manual AS (
-  SELECT j.*, substr(j.entry_at, 1, 10) AS entry_date, strftime('%w', substr(j.entry_at, 1, 10)) AS weekday,
+  SELECT j.*, {voucher:j} AS voucher_krw, substr(j.entry_at, 1, 10) AS entry_date, strftime('%w', substr(j.entry_at, 1, 10)) AS weekday,
          CASE WHEN substr(j.entry_at, 12) > '00:00:00' THEN CAST(substr(j.entry_at, 12, 2) AS INTEGER) END AS entry_hour
   FROM journal_entries j
-  WHERE {scope:j} AND j.source = '수기' AND j.amount_krw >= :min_krw
+  WHERE {scope:j} AND j.source = '수기' AND {voucher:j} >= :min_krw
 ), timed AS (
   SELECT m.*, CASE WHEN :night_from > :night_to THEN entry_hour >= :night_from OR entry_hour < :night_to
                    ELSE entry_hour >= :night_from AND entry_hour < :night_to END AS is_night
   FROM manual m
 )
 SELECT t.entity_code, 'journal_entries' AS ref_type, t.je_no AS ref_id, t.entry_date AS event_date,
-       t.je_no, t.entry_at, t.posting_date, t.amount_krw, t.description, t.weekday, t.is_night, h.holiday_date IS NOT NULL AS is_holiday, h.holiday_name,
-       coalesce(e.emp_name, t.created_by) AS creator, d.account_name AS debit_name, c.account_name AS credit_name
+       t.je_no, t.entry_at, t.posting_date, t.voucher_krw AS amount_krw, t.amount_krw AS pair_krw, t.description, t.weekday, t.is_night, h.holiday_date IS NOT NULL AS is_holiday, h.holiday_name,
+       coalesce(e.emp_name, t.created_by) AS creator, coalesce(d.account_name, t.account_debit) AS debit_name, coalesce(c.account_name, t.account_credit) AS credit_name
 FROM timed t
 JOIN entities n ON n.entity_code = t.entity_code
 LEFT JOIN holidays h ON h.country = n.country AND h.holiday_date = t.entry_date
@@ -50,15 +51,15 @@ WHERE h.holiday_date IS NOT NULL OR t.weekday IN ('0', '6') OR t.is_night`,
     id: 'R2R-02', kind: 'exception',
     sql: `
 SELECT j.entity_code, 'journal_entries' AS ref_type, j.je_no AS ref_id, substr(j.entry_at, 1, 10) AS event_date,
-       j.je_no, j.posting_date, j.entry_at, j.amount_krw, j.description,
+       j.je_no, j.posting_date, j.entry_at, {voucher:j} AS amount_krw, j.amount_krw AS pair_krw, j.description,
        days_between(date(j.posting_date, 'start of month', '+1 month', '-1 day'), j.entry_at) AS late_days, f.closed_date,
-       coalesce(e.emp_name, j.created_by) AS creator, d.account_name AS debit_name, c.account_name AS credit_name
+       coalesce(e.emp_name, j.created_by) AS creator, coalesce(d.account_name, j.account_debit) AS debit_name, coalesce(c.account_name, j.account_credit) AS credit_name
 FROM journal_entries j
 LEFT JOIN monthly_financials f ON f.entity_code = j.entity_code AND f.month = substr(j.posting_date, 1, 7)
 LEFT JOIN employees e ON e.entity_code = j.entity_code AND e.emp_id = j.created_by
 LEFT JOIN accounts d ON d.account_code = j.account_debit
 LEFT JOIN accounts c ON c.account_code = j.account_credit
-WHERE {scope:j} AND j.source = '수기' AND j.amount_krw >= :min_krw
+WHERE {scope:j} AND j.source = '수기' AND {voucher:j} >= :min_krw
   AND days_between(date(j.posting_date, 'start of month', '+1 month', '-1 day'), j.entry_at) > :days`,
     hit: (r, p) => ({
       title: `${+r.posting_date.slice(5, 7)}월 장부에 ${r.late_days}일 늦게 넣은 전표`,
@@ -75,14 +76,14 @@ WHERE {scope:j} AND j.source = '수기' AND j.amount_krw >= :min_krw
     id: 'R2R-03', kind: 'exception',
     sql: `
 SELECT j.entity_code, 'journal_entries' AS ref_type, j.je_no AS ref_id, substr(j.entry_at, 1, 10) AS event_date,
-       j.je_no, j.posting_date, j.amount_krw, j.description,
-       coalesce(e.emp_name, j.created_by) AS creator, d.account_name AS debit_name, c.account_name AS credit_name
+       j.je_no, j.posting_date, {voucher:j} AS amount_krw, j.amount_krw AS pair_krw, j.description,
+       coalesce(e.emp_name, j.created_by) AS creator, coalesce(d.account_name, j.account_debit) AS debit_name, coalesce(c.account_name, j.account_credit) AS credit_name
 FROM journal_entries j
 LEFT JOIN employees e ON e.entity_code = j.entity_code AND e.emp_id = j.created_by
 LEFT JOIN accounts d ON d.account_code = j.account_debit
 LEFT JOIN accounts c ON c.account_code = j.account_credit
-WHERE {scope:j} AND j.source = '수기' AND j.entry_at IS NOT NULL AND j.amount_krw >= :min_krw
-  AND j.amount_krw = CAST(j.amount_krw / 10000000 AS INTEGER) * 10000000`,
+WHERE {scope:j} AND j.source = '수기' AND j.entry_at IS NOT NULL AND {voucher:j} >= :min_krw
+  AND {voucher:j} = CAST({voucher:j} / 10000000 AS INTEGER) * 10000000`,
     hit: (r, p) => ({
       title: `딱 떨어지는 ${won(r.amount_krw)} 수기 전표`,
       summary: `${josa(r.creator ?? '작성자 미상', '이', '가')} ${dateKo(r.event_date)}에 천만 원 단위로 떨어지는 ${won(r.amount_krw)} 전표를 손으로 입력했습니다. ${memo(r)}`,
@@ -97,13 +98,13 @@ WHERE {scope:j} AND j.source = '수기' AND j.entry_at IS NOT NULL AND j.amount_
     id: 'R2R-04', kind: 'exception',
     sql: `
 SELECT j.entity_code, 'journal_entries' AS ref_type, j.je_no AS ref_id, substr(j.entry_at, 1, 10) AS event_date,
-       j.je_no, j.entry_at, j.posting_date, j.amount_krw, j.description, j.approved_by,
-       coalesce(e.emp_name, j.created_by) AS creator, d.account_name AS debit_name, c.account_name AS credit_name
+       j.je_no, j.entry_at, j.posting_date, {voucher:j} AS amount_krw, j.amount_krw AS pair_krw, j.description, j.approved_by,
+       coalesce(e.emp_name, j.created_by) AS creator, coalesce(d.account_name, j.account_debit) AS debit_name, coalesce(c.account_name, j.account_credit) AS credit_name
 FROM journal_entries j
 LEFT JOIN employees e ON e.entity_code = j.entity_code AND e.emp_id = j.created_by
 LEFT JOIN accounts d ON d.account_code = j.account_debit
 LEFT JOIN accounts c ON c.account_code = j.account_credit
-WHERE {scope:j} AND j.source = '수기' AND j.entry_at IS NOT NULL AND j.amount_krw >= :min_krw
+WHERE {scope:j} AND j.source = '수기' AND j.entry_at IS NOT NULL AND {voucher:j} >= :min_krw
   AND (j.approved_by IS NULL OR j.approved_by = j.created_by)`,
     hit: (r, p) => ({
       title: r.approved_by ? `${josa(r.creator, '이', '가')} 쓰고 승인한 ${won(r.amount_krw)} 전표` : `승인자 없는 ${won(r.amount_krw)} 전표`,
@@ -120,14 +121,14 @@ WHERE {scope:j} AND j.source = '수기' AND j.entry_at IS NOT NULL AND j.amount_
     id: 'R2R-05', kind: 'exception',
     sql: `
 SELECT j.entity_code, 'journal_entries' AS ref_type, j.je_no AS ref_id, substr(j.entry_at, 1, 10) AS event_date,
-       j.je_no, j.posting_date, j.amount_krw, j.description, group_concat(w.value, ', ') AS found,
-       coalesce(e.emp_name, j.created_by) AS creator, d.account_name AS debit_name, c.account_name AS credit_name
+       j.je_no, j.posting_date, {voucher:j} AS amount_krw, j.amount_krw AS pair_krw, j.description, group_concat(w.value, ', ') AS found,
+       coalesce(e.emp_name, j.created_by) AS creator, coalesce(d.account_name, j.account_debit) AS debit_name, coalesce(c.account_name, j.account_credit) AS credit_name
 FROM journal_entries j
 JOIN json_each(:words) w ON w.value <> '' AND (instr(j.description, w.value) > 0 OR instr(j.description, replace(w.value, ' ', '')) > 0)
 LEFT JOIN employees e ON e.entity_code = j.entity_code AND e.emp_id = j.created_by
 LEFT JOIN accounts d ON d.account_code = j.account_debit
 LEFT JOIN accounts c ON c.account_code = j.account_credit
-WHERE {scope:j} AND j.source = '수기' AND j.entry_at IS NOT NULL AND j.amount_krw >= :min_krw
+WHERE {scope:j} AND j.source = '수기' AND j.entry_at IS NOT NULL AND {voucher:j} >= :min_krw
 GROUP BY j.entity_code, j.je_no`,
     hit: (r, p) => ({
       title: `"${r.found}" 적요의 ${won(r.amount_krw)} 전표`,
@@ -143,15 +144,19 @@ GROUP BY j.entity_code, j.je_no`,
     // 계정코드는 회사마다 달라 계정과목명으로 찾는다. '임원가지급금' 같은 하위 계정도 들어간다.
     id: 'R2R-06', kind: 'exception',
     sql: `
-SELECT j.entity_code, 'journal_entries' AS ref_type, j.je_no AS ref_id, date(j.posting_date, (:days + 1) || ' days') AS event_date,
-       j.je_no, j.posting_date, days_between(j.posting_date, :today) AS open_days, j.amount_krw, j.description, d.account_name AS debit_name,
-       coalesce(e.emp_name, j.created_by) AS creator, t.dept_name
-FROM journal_entries j
-JOIN accounts d ON d.account_code = j.account_debit AND d.account_name LIKE '%가지급금%'
-LEFT JOIN employees e ON e.entity_code = j.entity_code AND e.emp_id = j.created_by
+WITH open AS (
+  SELECT j.*, coalesce(d.account_name, j.account_debit) AS debit_name, sum(j.amount_krw) OVER (PARTITION BY j.entity_code, ${voucherSql('j.je_no')}) AS advance_krw
+  FROM journal_entries j
+  LEFT JOIN accounts d ON d.account_code = j.account_debit
+  WHERE {scope:j} AND coalesce(d.account_name, j.account_debit) LIKE '%가지급금%' AND j.cleared_date IS NULL AND j.posting_date < date(:today, -:days || ' days')
+)
+SELECT o.entity_code, 'journal_entries' AS ref_type, o.je_no AS ref_id, date(o.posting_date, (:days + 1) || ' days') AS event_date,
+       o.je_no, o.posting_date, days_between(o.posting_date, :today) AS open_days, o.advance_krw AS amount_krw, o.amount_krw AS pair_krw, o.description, o.debit_name,
+       coalesce(e.emp_name, o.created_by) AS creator, t.dept_name
+FROM open o
+LEFT JOIN employees e ON e.entity_code = o.entity_code AND e.emp_id = o.created_by
 LEFT JOIN departments t ON t.entity_code = e.entity_code AND t.dept_code = e.dept_code
-WHERE {scope:j} AND j.cleared_date IS NULL AND j.amount_krw >= :min_krw
-  AND j.posting_date < date(:today, -:days || ' days')`,
+WHERE o.advance_krw >= :min_krw`,
     hit: (r, p) => ({
       title: `${r.open_days}일째 정리 안 된 가지급금 ${won(r.amount_krw)}`,
       summary: `${dateKo(r.posting_date)}에 나간 가지급금 ${won(r.amount_krw)}이 ${r.open_days}일이 지나도록 정리되지 않았습니다. ${r.creator ? `전표는 ${josa(r.creator, '이', '가')} 작성했습니다. ` : ''}${memo(r)}`,

@@ -7,6 +7,7 @@ import { DetectConfig } from '../detect/config.ts';
 import { learnedScore } from '../detect/engine.ts';
 import { DETECTOR_IMPLS } from '../detect/ai/index.ts';
 import type { AiFinding } from '../detect/ai/types.ts';
+import { sameRef } from '../dict/voucher.ts';
 import { descendants } from '../scope.ts';
 import { getSetting } from '../sys/schema.ts';
 import { addDays } from '../time.ts';
@@ -39,7 +40,7 @@ function previewDetector(ctx: AppContext, tree: EntityNode[], user: User, id: st
     const out = new Map<string, AiFinding>();
     if (!on.length) return out;
     for (const f of impl.run({ db: ctx.mart, today, entities: on, params: (c) => cfg.get(id, c).params, alertFrom: from }).findings) {
-      const key = `${f.entity_code}|${f.ref_type}|${f.ref_id}`;
+      const key = `${f.entity_code}|${f.ref_type}|${sameRef(f.ref_type, String(f.ref_id))}`;
       if (f.event_date.slice(0, 10) < from || f.event_date.slice(0, 10) > today || scoreOf(id, f) < Number(cfg.get(id, f.entity_code).params.cut ?? 80)) continue;
       const old = out.get(key);
       if (!old || old.score < f.score) out.set(key, f);

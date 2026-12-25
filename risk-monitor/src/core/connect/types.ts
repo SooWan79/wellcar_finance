@@ -84,6 +84,18 @@ export interface Lookup {
   /** 맞는 행이 없으면 주 표의 행도 버린다 */
   required?: boolean;
 }
+/** 전표 한 건이 차변 줄과 대변 줄로 나뉜 분개장을 전표마다 묶어 차변과 대변의 짝으로 읽는 방법(lines.ts) */
+export interface LinePair {
+  /** 한 전표를 알아보는 열. 번호가 날마다 새로 시작하면 [날짜, 번호] */
+  entry: string[];
+  /** 차변금액과 대변금액의 열. 금액이 한 열이면 둘이 같고 side로 가른다. side도 없으면 양수가 차변, 음수가 대변이다 */
+  debit: string;
+  credit: string;
+  /** 차변 줄인지 대변 줄인지 적힌 열과 그 값 */
+  side?: { column: string; debit: string; credit: string };
+  /** 번호와 날짜가 전표의 첫 줄에만 있는 엑셀이면, 빈 칸을 윗줄과 같은 값으로 읽는다 */
+  down?: boolean;
+}
 /** 이 값인 행만 읽는다. 예: 회사 코드, 전표 유형 */
 export interface RowFilter { column: string; values: string[] }
 
@@ -95,6 +107,10 @@ export interface TableMapping {
   /** 열 이름이 같아 이어서 읽는 원천 표. 달마다 나뉜 파일이 그렇다 */
   more?: string[];
   lookups?: Lookup[];
+  /** 차변과 대변이 줄로 나뉜 전표를 묶는 방법 */
+  pair?: LinePair;
+  /** 줄마다 되풀이되는 값에서 한 번씩만 뽑아 아직 없는 것만 더한다. 분개장에 적힌 계정과목이 그렇다 */
+  once?: boolean;
   filter?: RowFilter[];
   /** entity_code에 회사 코드 열을 이으면 값은 쓰지 않고, 여러 회사가 섞였는지만 확인한다 */
   columns: Record<string, ColumnMapping>;

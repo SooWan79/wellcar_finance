@@ -2,6 +2,7 @@
 import type { AppContext } from '../context.ts';
 import type { AlertSource, Evidence, ProcessCode, Severity, User } from '../types.ts';
 import { DUE_DAYS, ownerFinder, refreshScores } from '../detect/engine.ts';
+import { sameRef } from '../dict/voucher.ts';
 import { getSetting } from '../sys/schema.ts';
 import { addDays } from '../time.ts';
 import { won } from '../format.ts';
@@ -34,7 +35,7 @@ export function addEvent(ctx: AppContext, a: { alert_id: string; entity_code: st
 /** 같은 원장 건으로 이미 만든 알림이 열려 있으면 새로 만들지 않고 그 번호를 돌려준다 */
 export function createAlert(ctx: AppContext, user: Pick<User, 'id' | 'name'>, a: NewAlert): { alert_id: string; created: boolean } {
   const ref = { type: a.ref_type || 'custom', id: a.ref_id || ctx.newId('M') };
-  const key = `${a.indicator_id}|${a.entity_code}|${ref.type}|${ref.id}`;
+  const key = `${a.indicator_id}|${a.entity_code}|${ref.type}|${sameRef(ref.type, ref.id)}`;
   const out = ctx.mart.tx(() => {
     // 끝낸 건과 같은 원장 건이 다시 문제가 되면 새 알림으로 남긴다. 앞선 판단 기록을 지우지 않기 위해서다
     const same = ctx.mart.all<{ alert_id: string; status: string }>("SELECT alert_id, status FROM risk_alerts WHERE dedupe_key = :key OR substr(dedupe_key, 1, length(:key) + 3) = :key || '|A-'", { key });

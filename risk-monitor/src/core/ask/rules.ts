@@ -4,6 +4,7 @@ import { RULE } from '../detect/rules/index.ts';
 import { INDICATOR } from '../detect/catalog.ts';
 import { defaults } from '../detect/config.ts';
 import { REFS, refKey } from '../detect/refs.ts';
+import { bindVoucher } from '../dict/voucher.ts';
 import type { Base, Col, DimKey } from './semantic.ts';
 
 export const lit = (v: string | number): string => (typeof v === 'number' ? String(v) : `'${v.replace(/'/g, "''")}'`);
@@ -119,13 +120,13 @@ export function ruleBase(id: string, amount?: string): Base {
   };
 }
 
-/** 규칙 SQL에 기준값을 채워 혼자 돌 수 있는 문장으로 만든다. codes를 주면 그 법인만 본다 */
-export function ruleSql(id: string, params: ParamValues, today: string, codes: string[] | null): string {
+/** 규칙 SQL에 기준값을 채워 혼자 돌 수 있는 문장으로 만든다. codes를 주면 그 법인만 본다. paired는 여러 줄로 나뉜 전표가 있다는 뜻이다 */
+export function ruleSql(id: string, params: ParamValues, today: string, codes: string[] | null, paired = false): string {
   const rule = RULE.get(id);
   if (!rule) throw new Error(`규칙이 없습니다: ${id}`);
   const p: ParamValues = { ...defaults(INDICATOR[id].params), ...params };
   const list = codes?.map(lit).join(', ');
-  return rule.sql.trim()
+  return (paired ? bindVoucher(rule.sql) : rule.sql.replace(/\{voucher:(\w+)\}/g, '$1.amount_krw')).trim()
     .replace(/\{scope:(\w+)\}( AND )?/g, (_, a: string, and?: string) => (list ? `${a}.entity_code IN (${list})${and ?? ''}` : and ? '' : '1 = 1'))
     .replace(/\n\s*WHERE 1 = 1(?=\n|$)/g, '')
     .replace(/:([a-z_]+)\b/g, (m, k: string) => (k === 'today' ? lit(today) : k in p ? lit(Array.isArray(p[k]) ? JSON.stringify(p[k]) : (p[k] as number)) : m));

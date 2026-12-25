@@ -97,7 +97,7 @@ export const ALIASES: Record<string, string[]> = {
   collected_krw: ['수금액', '수금금액', '입금액', '회수액'],
   collected_date: ['수금일자', '수금일', '입금일자', '입금일', '회수일자', '회수일'],
   'ar_invoices.status': ['수금상태', '수금여부', '미수구분'],
-  'journal_entries.je_no': ['전표번호', '전표 번호'],
+  'journal_entries.je_no': ['전표번호', '전표 번호', '전표no', '전표 no', '기표번호', 'document no', 'document number', 'doc no', 'voucher no', 'slip no', '번호'],
   entry_at: ['입력일시', '입력일자', '등록일시', '기표일시', '생성일시', '입력일', '등록일자', '등록일', '작성일시', '작성일자', '작성일', 'entry date', 'created date'],
   account_debit: ['차변계정', '차변계정코드', '차변'],
   account_credit: ['대변계정', '대변계정코드', '대변'],
@@ -183,8 +183,17 @@ export function valueOf(table: string, c: { name: string; enum?: string[] }, raw
   return same ?? Object.entries(VALUES[`${table}.${c.name}`] ?? {}).find(([, list]) => list.includes(v))?.[0] ?? null;
 }
 
-/** 표의 기준 날짜는 '일자'라고만 적는 일이 많다 */
-export const aliasesOf = (table: string, column: string): string[] => [...(ALIASES[`${table}.${column}`] ?? ALIASES[column] ?? []), ...(TABLE[table].dateColumn === column ? ['일자', '날짜'] : [])];
+/** 원천에서 자주 보는 표 이름 */
+export const TABLE_ALIASES: Record<string, string[]> = { journal_entries: ['분개장', 'general ledger', 'gl entry', 'journal line'] };
+
+/** '작성자사번'처럼 사람을 부르는 말 뒤에 사번이나 코드가 붙은 이름. '작성자'와 함께 있으면 '작성자'는 이름일 때가 많다 */
+const withNumber = (names: string[]): string[] => names.flatMap((x) => (/[가-힣]자$/.test(x) ? [`${x}사번`, `${x}ID`, `${x}코드`, x] : [x]));
+export function aliasesOf(table: string, column: string): string[] {
+  const names = ALIASES[`${table}.${column}`] ?? ALIASES[column] ?? [];
+  // 표의 기준 날짜는 '일자'라고만 적는 일이 많다
+  if (TABLE[table].dateColumn === column) return [...names, '일자', '날짜'];
+  return TABLE[table].columns.find((c) => c.name === column)?.ref === 'employees.emp_id' ? withNumber(names) : names;
+}
 
 // ───────────── 회사 코드 ─────────────
 

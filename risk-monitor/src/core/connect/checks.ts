@@ -6,6 +6,7 @@ import { TABLE, hasEntity } from '../dict/tables.ts';
 import type { TableDef } from '../dict/tables.ts';
 import { dec, int, josa, won } from '../format.ts';
 import { rateRange } from './fx.ts';
+import type { PairStats } from './lines.ts';
 
 export interface LoadStats {
   table: TableDef;
@@ -13,8 +14,12 @@ export interface LoadStats {
   /** 원천이 알려 준 건수. 모르면 null */
   expected: number | null;
   read: number;
-  /** 다른 회사 자료라서 뺀 행 */
+  /** 다른 회사 자료라서 뺀 행. 분개장이면 고르지 않은 종류의 전표도 들어 있다 */
   dropped: number;
+  /** 차변과 대변이 줄로 나뉜 전표를 묶은 결과 */
+  pairs?: PairStats;
+  /** 되풀이되는 값에서 한 번씩만 뽑은 자료 */
+  once?: boolean;
   skipped: Map<string, number>;
   /** 소계나 합계 줄이라서 뺀 행 */
   totals?: number;
@@ -50,6 +55,8 @@ const MAX_SKIP = 0.5;
 /** 이만큼 있던 자료가 이 비율 아래로 줄면 원천을 잘못 고른 것일 수 있어 멈추고 묻는다 */
 const DROP_FROM = 100;
 const DROP_TO = 0.1;
+/** 맞지 않는 전표가 이만큼은 있어야 묶는 열을 잘못 고른 것으로 본다 */
+const OFF_FROM = 5;
 /** 시각까지 보는 지표가 있는 열과, 날짜만 받았을 때 그 지표가 어떻게 하는지 */
 export const CLOCK: Record<string, { column: string; then: string }> = {
   card_transactions: { column: 'used_at', then: '심야 사용이나 분할 결제처럼 시각을 보는 지표는 이 자료를 빼고 봅니다' },
@@ -77,13 +84,20 @@ export function checkLoad(mart: Db, entity: string, s: LoadStats, today: string)
     return out;
   }
 
+  if (s.once) {
+    add('건수', '통과', s.staged ? `${int(s.read)}줄에서 ${t.label} ${int(s.staged)}가지를 찾아, 아직 없는 것만 더했습니다.` : `${josa(t.label, '을', '를')} 찾지 못했습니다.`);
+    return out;
+  }
+
   // 건수
   const skipped = total(s.skipped);
+  const others = s.pairs ? '받지 않기로 한 전표나 다른 회사의 줄' : '다른 회사의 자료';
   const why = [...s.skipped].map(([k, n]) => `${k} ${int(n)}건`).join(', ');
   if (!s.read && s.mode === 'replace' && s.before.n) add('건수', '실패', `원천에서 한 건도 읽지 못했습니다. 지금 있는 ${int(s.before.n)}건을 지우지 않으려고 바꾸지 않았습니다. 조건과 회사 코드를 확인해 주세요.`);
   else if (s.expected != null && s.expected !== s.read) add('건수', '주의', `원천은 ${int(s.expected)}건이라고 했는데 ${int(s.read)}건을 읽었습니다. 읽는 동안 원천이 바뀌었을 수 있습니다.`);
   else if (s.read && s.read === s.dropped && s.mode === 'replace' && s.before.n) add('건수', '실패', `읽은 ${int(s.read)}건이 모두 다른 회사의 자료입니다. 회사 코드를 확인해 주세요.`);
-  else add('건수', '통과', `원천 ${int(s.read)}건 가운데 ${int(s.staged)}건을 넣었습니다.${s.dropped ? ` 다른 회사의 자료 ${int(s.dropped)}건은 뺐습니다.` : ''}${s.totals ? ` 합계 줄 ${int(s.totals)}건은 뺐습니다.` : ''}`);
+  else add('건수', '통과', `${s.pairs ? `분개장 ${int(s.read)}줄을 전표 ${int(s.pairs.entries)}건으로 묶었습니다.${s.pairs.split ? ` 차변이나 대변이 여러 줄인 ${int(s.pairs.split)}건은 계정의 짝마다 나눠 모두 ${int(s.staged)}행으로 넣었습니다.` : ''}`
+    : `원천 ${int(s.read)}건 가운데 ${int(s.staged)}건을 넣었습니다.`}${s.dropped ? ` ${others} ${int(s.dropped)}건은 뺐습니다.` : ''}${s.pairs?.empty ? ` 금액이 없는 전표 ${int(s.pairs.empty)}건은 뺐습니다.` : ''}${s.totals ? ` 합계 줄 ${int(s.totals)}건은 뺐습니다.` : ''}`);
 
   // 필수 값
   if (skipped) add('필수 값', skipped > (s.read - s.dropped - (s.totals ?? 0)) * MAX_SKIP ? '실패' : '주의', `꼭 있어야 하는 값이 비어 ${int(skipped)}건을 건너뛰었습니다(${why}).`);
@@ -172,6 +186,8 @@ export function checkLoad(mart: Db, entity: string, s: LoadStats, today: string)
   }
 
   // 차변과 대변
+  if (s.pairs?.off) add('차변과 대변의 합계', s.pairs.off > s.pairs.entries * MAX_SKIP && s.pairs.off >= OFF_FROM ? '실패' : '주의', `차변 합계와 대변 합계가 다른 전표가 ${int(s.pairs.off)}건 있습니다(예: ${s.pairs.example}). 빠진 줄이 없는지, 한 전표를 알아보는 열이 맞는지 확인해 주세요.`);
+  else if (s.pairs) add('차변과 대변의 합계', '통과', '전표마다 차변 합계와 대변 합계가 같습니다.');
   if (t.name === 'journal_entries') {
     const bad = count('(x.account_debit IS NULL OR x.account_credit IS NULL OR x.amount_krw IS NULL)');
     add('차변과 대변', bad ? '주의' : '통과', bad ? `차변이나 대변 계정, 금액이 비어 있는 전표가 ${int(bad)}건 있습니다.` : '모든 전표에 차변과 대변 계정, 금액이 있습니다.');

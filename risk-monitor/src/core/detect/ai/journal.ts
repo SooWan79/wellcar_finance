@@ -1,6 +1,7 @@
 // AI-JNL 드문 전표 조합. 차변과 대변 계정의 조합이 법인 안과 그룹 전체에서 얼마나 드문지, 작성자와 계정의 만남이 낯선지 본다.
 import type { AiContext, AiFinding, AiResult, DetectorImpl } from './types.ts';
 import type { Fact } from '../../types.ts';
+import { voucherNo } from '../../dict/voucher.ts';
 import { dateKo, int, josa, won } from '../../format.ts';
 import { diffDays, hasTime, isWeekend } from '../../time.ts';
 import { mad, median, rareMass, tailFit } from './ml.ts';
@@ -21,8 +22,17 @@ const WEIGHT: Record<Key, number> = { pair: 1.2, group: 0.8, creator: 0.7, amoun
 export const detectors: DetectorImpl[] = [{ id: 'AI-JNL', run }];
 
 interface Pair { n: number; months: Set<string>; amounts: number[] }
-interface Book { n: number; pairs: Map<string, Pair>; debit: Map<string, number>; credit: Map<string, number> }
-const pairKey = (r: Entry): string => `${r.debit}|${r.credit}`;
+/** n은 함께 적힌 계정 조합의 수, vouchers는 전표 수. 한 줄에 차변과 대변이 하나씩인 전표뿐이면 둘이 같다 */
+interface Book { n: number; vouchers: number; pairs: Map<string, Pair>; debit: Map<string, number>; credit: Map<string, number> }
+const pairKey = (r: Pick<Entry, 'debit' | 'credit'>): string => `${r.debit}|${r.credit}`;
+/** 한 전표에서 함께 적힌 것으로 셀 조합의 수. 계정이 아주 많은 전표는 넣을 때 맺은 짝만 센다 */
+const MAX_COMBOS = 400;
+/** 줄이 여럿인 전표에서 어느 줄끼리 짝이 되었는지는 금액의 우연이다. 드문 정도는 그 전표에 함께 적힌 차변과 대변을 모두 함께 쓰인 것으로 보고 잰다 */
+function combosOf(rows: Entry[]): Pick<Entry, 'debit' | 'credit'>[] {
+  if (rows.length === 1) return rows;
+  const [debits, credits] = [[...new Set(rows.map((r) => r.debit))], [...new Set(rows.map((r) => r.credit))]];
+  return debits.length * credits.length <= MAX_COMBOS ? debits.flatMap((debit) => credits.map((credit) => ({ debit, credit }))) : [...new Map(rows.map((r) => [pairKey(r), r])).values()];
+}
 
 function run(ctx: AiContext): AiResult {
   const rows = ctx.db.all<Entry>(`
@@ -37,13 +47,17 @@ function run(ctx: AiContext): AiResult {
   const lists = groupBy(rows, (r) => r.entity_code);
   const books = new Map<string, Book>();
   for (const [code, list] of lists) {
-    const b: Book = { n: list.length, pairs: new Map(), debit: new Map(), credit: new Map() };
-    for (const r of list) {
-      const k = pairKey(r);
-      let p = b.pairs.get(k);
-      if (!p) { p = { n: 0, months: new Set(), amounts: [] }; b.pairs.set(k, p); }
-      p.n += 1; p.months.add(r.posting_date.slice(0, 7)); p.amounts.push(r.amount_krw);
-      add(b.debit, r.debit); add(b.credit, r.credit);
+    const b: Book = { n: 0, vouchers: 0, pairs: new Map(), debit: new Map(), credit: new Map() };
+    for (const rows of groupBy(list, (r) => voucherNo(r.je_no)).values()) {
+      b.vouchers += 1;
+      for (const x of combosOf(rows)) {
+        const k = pairKey(x);
+        let p = b.pairs.get(k);
+        if (!p) { p = { n: 0, months: new Set(), amounts: [] }; b.pairs.set(k, p); }
+        p.n += 1; p.months.add(rows[0].posting_date.slice(0, 7));
+        b.n += 1; add(b.debit, x.debit); add(b.credit, x.credit);
+      }
+      for (const r of rows) b.pairs.get(pairKey(r))!.amounts.push(r.amount_krw);
     }
     books.set(code, b);
   }
@@ -119,8 +133,8 @@ function scoreEntity(list: Entry[], books: Map<string, Book>, accountOf: (c: str
     const partner = [...book.pairs].filter(([k]) => k.startsWith(`${r.debit}|`) && k !== pairKey(r)).sort((a, b) => b[1].n - a[1].n)[0];
     const most = [...hours].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))[0]?.[0];
     const reasons: Reason[] = [
-      { key: 'pair', label: '계정 조합', value: `${d} / ${c}, 이 법인에서 ${p.n}건`, normal: partner ? `${josa(d, '은', '는')} 주로 ${accountOf(partner[0].split('|')[1])} 계정과 함께 쓰임` : `전표 ${int(book.n)}건 가운데 드문 조합`, size: parts[i][0] },
-      { key: 'group', label: '다른 법인의 사용', value: g.elsewhere ? `${g.elsewhereEntities}곳에서 ${int(g.elsewhere)}건` : '쓴 적 없음', normal: `다른 법인 전표 ${int(groupTotal)}건과 비교`, size: parts[i][1] },
+      { key: 'pair', label: '계정 조합', value: `${d} / ${c}, 이 법인에서 ${p.n}건`, normal: partner ? `${josa(d, '은', '는')} 주로 ${accountOf(partner[0].split('|')[1])} 계정과 함께 쓰임` : `전표 ${int(book.vouchers)}건 가운데 드문 조합`, size: parts[i][0] },
+      { key: 'group', label: '다른 법인의 사용', value: g.elsewhere ? `${g.elsewhereEntities}곳에서 ${int(g.elsewhere)}건` : '쓴 적 없음', normal: `다른 법인 전표 ${int(others.reduce((s, b) => s + b.vouchers, 0))}건과 비교`, size: parts[i][1] },
       { key: 'creator', label: '작성자와 계정', value: `${who}, ${d} 전표 ${own.m.get(r.debit) ?? 1}건`, normal: `이 작성자의 전표 ${int(own.n)}건`, size: parts[i][2] },
       { key: 'amount', label: '전표 금액', value: won(r.amount_krw), normal: `${josa(d, '은', '는')} 보통 ${wonRange(usual)}`, size: parts[i][3] },
       { key: 'time', label: '입력 시각', value: hasTime(r.entry_at) ? hourOf(r) : '-', normal: most ? `주로 ${most}` : '-', size: parts[i][4] },
@@ -138,7 +152,7 @@ function scoreEntity(list: Entry[], books: Map<string, Book>, accountOf: (c: str
     out.push({
       entity_code: entity, ref_type: 'journal_entries', ref_id: r.je_no, event_date: r.entry_at.slice(0, 10), score,
       title: `${josa(d, '과', '와')} ${c}, 드문 계정 조합`,
-      summary: `${dateKo(r.posting_date)} 전표에서 차변 ${josa(d, '과', '와')} 대변 ${josa(c, '으로', '로')} ${josa(won(r.amount_krw), '을', '를')} 처리했습니다. 이 조합은 전체 전표 ${int(book.n)}건 가운데 ${p.n}건뿐이라 거래 내용을 확인할 필요가 있습니다.`,
+      summary: `${dateKo(r.posting_date)} 전표에서 차변 ${josa(d, '과', '와')} 대변 ${josa(c, '으로', '로')} ${josa(won(r.amount_krw), '을', '를')} 처리했습니다. 이 조합은 전체 전표 ${int(book.vouchers)}건 가운데 ${p.n}건뿐이라 거래 내용을 확인할 필요가 있습니다.`,
       party: who, amount: r.amount_krw, facts, factors: toFactors(reasons), pattern: `pair:${r.debit}/${r.credit}|${topReason(reasons).key}`,
     });
   });

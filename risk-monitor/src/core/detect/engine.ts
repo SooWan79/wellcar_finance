@@ -16,6 +16,7 @@ import { addDays, addMonths, monthEnd, monthOf, monthStart, monthsBetween } from
 import { getSetting } from '../sys/schema.ts';
 import { guardSql } from '../ask/sqlguard.ts';
 import { TABLES, column, describeColumn } from '../dict/tables.ts';
+import { bindVoucher, pairRange, sameRef, voucherNo } from '../dict/voucher.ts';
 import { isState, parseRef } from './refs.ts';
 import { int, josa, show, won } from '../format.ts';
 import { DISK_FULL, diskFull } from '../db/full.ts';
@@ -61,10 +62,10 @@ export function riskScore(items: { severity: number; age: number }[]): number {
   return Math.round(100 * (1 - Math.exp(-s / 30)));
 }
 
-/** 규칙 SQL에 법인 조건을 끼운다 */
-export const bindScope = (sql: string): string => sql.replace(/\{scope:(\w+)\}/g, (_, a: string) => `${a}.entity_code IN (SELECT entity_code FROM run_scope)`);
+/** 규칙 SQL에 법인 조건과 전표의 합계를 끼운다 */
+export const bindScope = (sql: string): string => bindVoucher(sql).replace(/\{scope:(\w+)\}/g, (_, a: string) => `${a}.entity_code IN (SELECT entity_code FROM run_scope)`);
 /** 화면에 보여 줄 때는 읽기 쉬운 말로 */
-export const displaySql = (sql: string): string => sql.replace(/\{scope:(\w+)\}/g, (_, a: string) => `${a}.entity_code IN (/* 지표를 켠 법인 */)`).trim();
+export const displaySql = (sql: string): string => sql.replace(/\{voucher:(\w+)\}(?= AS)/g, '$1.amount_krw /* 여러 줄인 전표는 그 합계 */').replace(/\{voucher:(\w+)\}/g, '$1.amount_krw').replace(/\{scope:(\w+)\}/g, (_, a: string) => `${a}.entity_code IN (/* 지표를 켠 법인 */)`).trim();
 
 const sqlParams = (p: ParamValues): Record<string, SqlValue> => Object.fromEntries(Object.entries(p).map(([k, v]) => [k, Array.isArray(v) ? JSON.stringify(v) : v]));
 
@@ -103,7 +104,21 @@ function setScope(db: Db, codes: string[]): void {
 /** 규칙 하나를 한 묶음의 법인에 돌린다(미리 보기에서도 쓴다) */
 export function runRule(db: Db, rule: Rule, codes: string[], params: ParamValues, today: string): RuleRow[] {
   setScope(db, codes);
-  return db.all<RuleRow>(bindScope(rule.sql), { today, ...sqlParams(params) });
+  return oneVoucher(db.all<RuleRow>(bindScope(rule.sql), { today, ...sqlParams(params) }));
+}
+
+/** 계정의 짝마다 나뉜 전표는 금액이 가장 큰 짝 하나로 알린다. 규칙은 짝의 금액(pair_krw)과 함께 전표의 합계를 낸다 */
+function oneVoucher(rows: RuleRow[]): RuleRow[] {
+  if (rows[0]?.ref_type !== 'journal_entries') return rows;
+  const best = new Map<string, RuleRow>();
+  const size = (r: RuleRow): number => Math.abs(Number(r.pair_krw ?? r.__amount ?? 0));
+  for (const r of rows) {
+    const key = `${r.entity_code}|${voucherNo(String(r.ref_id))}`;
+    const had = best.get(key);
+    const siblings = had ? Number(had.siblings) + 1 : 0;
+    best.set(key, had && size(had) >= size(r) ? { ...had, siblings } : { ...r, siblings });
+  }
+  return [...best.values()];
 }
 
 const lastDay = (d: unknown): string => String(d ?? '').slice(0, 10);
@@ -129,7 +144,7 @@ function customRows(db: Db, sql: string, codes: string[], id: string, today: str
   const moneyCol = columns.find((c) => describeColumn(c).format === 'krw');
   const ent = columns.indexOf('entity_code');
   if (ent < 0) throw new Error('결과에 entity_code 열이 있어야 지표로 쓸 수 있습니다.');
-  return rows.map((r, i) => {
+  return oneVoucher(rows.map((r, i) => {
     const o: RuleRow = Object.fromEntries(columns.map((c, k) => [c, r[k]]));
     o.ref_type = keyed ? keyed.t.name : 'custom';
     o.ref_id = keyed ? String(o[keyed.key]) : `${id}:${r.map((v) => String(v ?? '')).join('|').slice(0, 80) || i}`;
@@ -137,7 +152,7 @@ function customRows(db: Db, sql: string, codes: string[], id: string, today: str
     o.__amount = moneyCol ? Number(o[moneyCol]) : null;
     o.__columns = columns;
     return o;
-  });
+  }));
 }
 
 export async function runDetection(env: EngineEnv, opts: DetectOptions): Promise<RunSummary> {
@@ -285,7 +300,7 @@ async function detect(env: EngineEnv, opts: DetectOptions, runId: string): Promi
         const e = byCode.get(f.entity_code);
         const date = lastDay(f.event_date);
         if (!e || date > today || date < histFrom) continue;
-        const key = `${f.entity_code}|${f.ref_type}|${f.ref_id}`;
+        const key = `${f.entity_code}|${f.ref_type}|${sameRef(f.ref_type, String(f.ref_id))}`;
         if (seen.has(key)) continue;
         seen.add(key);
         const { cut: limit, ...basis } = cfg.get(d.id, f.entity_code).params;
@@ -387,6 +402,9 @@ export function ownerFinder(ctx: Pick<EngineEnv, 'mart' | 'sys'>): (indicator: s
 
 interface SaveOpts { today: string; now: string; alertFrom: string; codes: string[]; ids: string[]; evaluated: Set<string>; values: Values; backdate: boolean }
 
+/** 같은 문제인지 가리는 열쇠 */
+const keyOf = (c: Caught): string => `${c.indicator}|${c.entity}|${c.ref_type}|${sameRef(c.ref_type, c.ref_id)}`;
+
 function saveAlerts(env: EngineEnv, cfg: DetectConfig, caught: Caught[], o: SaveOpts): { created: number; reopened: number; resolved: number; fresh: Caught[] } {
   const { mart, sys } = env;
   const existing = new Map(mart.all<Row>("SELECT alert_id, dedupe_key, status, verdict, severity, detected_at, assignee_id, json_extract(evidence, '$.gone') AS gone FROM risk_alerts").map((r) => [String(r.dedupe_key), r]));
@@ -399,11 +417,11 @@ function saveAlerts(env: EngineEnv, cfg: DetectConfig, caught: Caught[], o: Save
   let seq = Number(mart.get<{ n: number }>("SELECT coalesce(max(CAST(substr(alert_id, 3) AS INTEGER)), 10000) AS n FROM risk_alerts")?.n ?? 10000);
 
   for (const c of [...caught].sort((a, b) => a.event_date.localeCompare(b.event_date) || a.indicator.localeCompare(b.indicator) || a.ref_id.localeCompare(b.ref_id))) {
-    const key = `${c.indicator}|${c.entity}|${c.ref_type}|${c.ref_id}`;
+    const key = keyOf(c);
     if (keys.has(key)) continue;
     keys.add(key);
     const evidence = JSON.stringify(c.evidence);
-    const base = { severity: c.severity, score: c.score, title: c.hit.title, summary: c.hit.summary, amount: c.hit.amount == null ? null : Math.round(c.hit.amount), party: c.hit.party ?? null, evidence, now: o.now, event_date: c.event_date };
+    const base = { severity: c.severity, score: c.score, title: c.hit.title, summary: c.hit.summary, amount: c.hit.amount == null ? null : Math.round(c.hit.amount), party: c.hit.party ?? null, evidence, now: o.now, event_date: c.event_date, ref_id: c.ref_id };
     const old = existing.get(key);
     if (old) {
       if (old.status === '종결' && old.verdict !== '조건해소') continue; // 사람이 끝낸 건은 다시 열지 않는다
@@ -411,7 +429,7 @@ function saveAlerts(env: EngineEnv, cfg: DetectConfig, caught: Caught[], o: Save
       // 다시 연 알림은 기한도 오늘부터 새로 센다. 아직 아무도 손대지 않은 알림의 심각도가 바뀌면 기한도 그 심각도에 맞춘다. 사람이 처리하고 있는 건의 기한은 바꾸지 않는다
       const from = reopen ? o.now : old.status === '신규' && Number(old.severity) !== c.severity ? String(old.detected_at) : null;
       const due = from && addDays(from.slice(0, 10), DUE_DAYS[c.severity]);
-      mart.run(`UPDATE risk_alerts SET severity = :severity, score = :score, title = :title, summary = :summary, amount_krw = :amount, party = :party, evidence = :evidence, event_date = :event_date${due ? ', due_date = :due' : ''}${reopen ? ", status = '신규', verdict = NULL, closed_at = NULL, detected_at = :now, updated_at = :now, assignee_id = :assignee" : ''} WHERE dedupe_key = :key`, { ...base, key, due, assignee: reopen ? ownerOf(c.indicator, c.entity, c.process, old.assignee_id as string | null) : undefined });
+      mart.run(`UPDATE risk_alerts SET severity = :severity, score = :score, title = :title, summary = :summary, amount_krw = :amount, party = :party, evidence = :evidence, event_date = :event_date, ref_id = :ref_id${due ? ', due_date = :due' : ''}${reopen ? ", status = '신규', verdict = NULL, closed_at = NULL, detected_at = :now, updated_at = :now, assignee_id = :assignee" : ''} WHERE dedupe_key = :key`, { ...base, key, due, assignee: reopen ? ownerOf(c.indicator, c.entity, c.process, old.assignee_id as string | null) : undefined });
       if (old.gone && !reopen) event(String(old.alert_id), c.entity, o.now, '탐지', '다시 점검해 보니 이 조건에 또 걸립니다.');
       if (reopen) { reopened += 1; fresh.push(c); event(String(old.alert_id), c.entity, o.now, '탐지', '같은 건이 다시 조건에 걸려 알림을 다시 열었습니다.'); }
       continue;
@@ -422,7 +440,7 @@ function saveAlerts(env: EngineEnv, cfg: DetectConfig, caught: Caught[], o: Save
     const at = o.backdate && next < o.now ? next : o.now;
     mart.run(`INSERT INTO risk_alerts (alert_id, entity_code, source, indicator_id, indicator_name, process, severity, score, title, summary, event_date, detected_at, amount_krw, party, ref_type, ref_id, evidence, status, assignee_id, due_date, updated_at, dedupe_key)
       VALUES (:id, :ent, :source, :ind, :name, :process, :severity, :score, :title, :summary, :event_date, :at, :amount, :party, :ref_type, :ref_id, :evidence, '신규', :assignee, :due, :at, :key)`,
-    { ...base, id, ent: c.entity, source: c.source, ind: c.indicator, name: c.name, process: c.process, at, ref_type: c.ref_type, ref_id: c.ref_id, assignee: ownerOf(c.indicator, c.entity, c.process), due: addDays(at.slice(0, 10), DUE_DAYS[c.severity]), key });
+    { ...base, id, ent: c.entity, source: c.source, ind: c.indicator, name: c.name, process: c.process, at, ref_type: c.ref_type, assignee: ownerOf(c.indicator, c.entity, c.process), due: addDays(at.slice(0, 10), DUE_DAYS[c.severity]), key });
     event(id, c.entity, at, '탐지', `${c.source === 'AI' ? 'AI 탐지기' : 'Rule 지표'}인 ${josa(c.name, '이', '가')} 찾았습니다.`);
     created += 1;
     fresh.push(c);
@@ -496,12 +514,19 @@ export function markOf(mart: Db, values: Values, a: Pick<Stale, 'indicator_id' |
   return (h >>> 0).toString(16);
 }
 
+/** 계정의 짝이 달라졌을 뿐 전표는 남아 있는지 */
+function hasVoucher(mart: Db, entity: string, id: string): boolean {
+  const no = voucherNo(id);
+  return !!mart.get('SELECT 1 AS x FROM journal_entries WHERE entity_code = :entity AND (je_no = :no OR je_no BETWEEN :from AND :to) LIMIT 1', { entity, no, ...pairRange(no) });
+}
+
 /** AI 알림의 바탕이 된 자료가 없어졌거나 바뀌었으면 닫을 때 적을 까닭. 그대로면 null */
 function whyMoved(mart: Db, values: Values, a: Stale): string | null {
-  if (a.ref_type !== 'kri' && !rowOf(mart, a.ref_type, a.entity_code, a.ref_id, ['1'])) return '이 알림이 가리키는 자료가 원장에서 없어져 닫았습니다.';
+  const changed = '원장의 자료가 바뀌어 다시 계산해 보니 조건에 맞지 않아 닫았습니다.';
+  if (a.ref_type !== 'kri' && !rowOf(mart, a.ref_type, a.entity_code, a.ref_id, ['1'])) return a.ref_type === 'journal_entries' && hasVoucher(mart, a.entity_code, a.ref_id) ? changed : '이 알림이 가리키는 자료가 원장에서 없어져 닫았습니다.';
   const { mark, also } = JSON.parse(a.evidence) as Judged;
   const now = markOf(mart, values, a, also);
-  return mark && now && mark !== now ? '원장의 자료가 바뀌어 다시 계산해 보니 조건에 맞지 않아 닫았습니다.' : null;
+  return mark && now && mark !== now ? changed : null;
 }
 
 /** 사람이 처리하고 있어 저절로 닫지 않는 알림이 지금 자료로는 조건에 걸리지 않게 되었는지 */
@@ -582,6 +607,6 @@ function notify(env: EngineEnv, fresh: Caught[], tree: ReturnType<typeof entityT
     const mine = u.role === 'admin' || scope.includes('*') ? hot : hot.filter((c) => tree.find((e) => e.entity_code === c.entity)?.path.some((p) => scope.includes(p)));
     const send = (title: string, body: string, link: string) => env.sys.run("INSERT INTO notifications (user_id, at, kind, title, body, link) VALUES (:u, :at, '알림', :title, :body, :link)", { u: u.id, at, title, body, link });
     if (mine.length > 5) send(`${SEVERITY_LABEL[min]}${min < 4 ? ' 이상' : ''} 등급 알림 ${mine.length}건이 새로 생겼습니다`, mine.slice(0, 3).map((c) => c.hit.title).join(', '), '#alerts');
-    else for (const c of mine) send(c.hit.title, `${tree.find((e) => e.entity_code === c.entity)?.entity_name ?? c.entity}${c.hit.amount ? `, ${won(c.hit.amount)}` : ''}`, `#alert-${ids.get(`${c.indicator}|${c.entity}|${c.ref_type}|${c.ref_id}`) ?? ''}`);
+    else for (const c of mine) send(c.hit.title, `${tree.find((e) => e.entity_code === c.entity)?.entity_name ?? c.entity}${c.hit.amount ? `, ${won(c.hit.amount)}` : ''}`, `#alert-${ids.get(keyOf(c)) ?? ''}`);
   }
 }

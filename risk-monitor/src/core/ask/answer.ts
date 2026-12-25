@@ -6,6 +6,7 @@ import { fillLogic } from '../detect/config.ts';
 import type { DetectConfig } from '../detect/config.ts';
 import { dateKo, dateTimeKo, dec, int, josa, monthKo, pct, show, won } from '../format.ts';
 import { monthOf, weekStart } from '../time.ts';
+import { voucherNo } from '../dict/voucher.ts';
 import { COND, DIMS, MEASURES } from './semantic.ts';
 import type { DimKey, Measure } from './semantic.ts';
 import { AGE, DUE, LIST_LIMIT, additive, baseOf, condSay, contractState, dimLabel, exceptOf, measureOf, measuresOf, plainKey, shareOfCond, standing } from './compile.ts';
@@ -265,7 +266,9 @@ export function writeAnswer(asked: Plan, c: Compiled, r: ResultSet, cols: Result
   if (p.kind === 'list') {
     if (!r.rows.length && m?.whole) return finish([`${where(p, env)}에는 ${subject(what)} 없습니다.`]);
     if (!r.rows.length) return finish([`${where(p, env)}에서 ${rule ? `'${INDICATOR[rule].name}' 지표에 맞는 건을` : josa(what, '을', '를')} 찾지 못했습니다.`, ...empty()]);
-    const n = total?.n ?? r.rows.length;
+    // 차변이나 대변이 여러 줄인 전표는 계정의 짝마다 한 줄이지만 한 건이다
+    const here = base.table === 'journal_entries' ? new Set(r.rows.map((x) => `${x[at('법인')] ?? ''}|${voucherNo(String(x[at('je_no')]))}`)).size : r.rows.length;
+    const n = total?.n ?? here;
     // 합계에 쓴 바로 그 금액 열로 가장 큰 건을 고른다. 다른 금액 열로 고르면 합계보다 큰 값이 나온다
     const sumOf = m?.row && m.format === 'krw' && !m.ratio ? m.row : base.amount;
     const size = !!sumOf?.startsWith('abs(');
@@ -279,7 +282,8 @@ export function writeAnswer(asked: Plan, c: Compiled, r: ResultSet, cols: Result
     const amountSay = (v: unknown): string => (adjust ? `${josa(won(Math.abs(Number(v))), '을', '를')} ${Number(v) < 0 ? '줄였습니다' : '늘렸습니다'}` : `${won(size ? Math.abs(Number(v)) : Number(v))}입니다`);
     const amount = total?.total != null && base.amount ? `이고, ${adjust ? '늘린 금액과 줄인 금액을 크기로' : size ? `${josa(moneyName, '을', '를')} 크기로` : `${josa(moneyName, '을', '를')} 모두`} 더하면 ${won(total.total)}입니다` : '입니다';
     out.push(rule ? `${where(p, env)}에서 '${INDICATOR[rule].name}'에 해당해 확인이 필요한 ${topic(base.noun)} ${int(n)}${base.unit}${amount}.` : `${topic(`${where(p, env)}의 ${what}`)} 모두 ${int(n)}${base.unit}${amount}.`);
-    const pick = m?.row && p.limits.some((l) => l.on === 'value') ? Math.max(cols.findIndex((x) => x.name === m.label), cols.findIndex((x) => m.row?.endsWith(`.${x.name}`) && /^\w+\.\w+$/.test(m.row))) : money;
+    const pooled = Math.max(at('전표 합계'), at('계정 합계'));
+    const pick = pooled >= 0 ? pooled : m?.row && p.limits.some((l) => l.on === 'value') ? Math.max(cols.findIndex((x) => x.name === m.label), cols.findIndex((x) => m.row?.endsWith(`.${x.name}`) && /^\w+\.\w+$/.test(m.row))) : money;
     const grade = base.table === 'risk_alerts' ? cols.findIndex((x) => x.name === '심각도') : -1;
     if (grade >= 0 && n <= r.rows.length && !p.values.some((v) => v.dim === 'severity')) out.push(`심각도로 나누면 ${['위험', '경고', '주의', '참고'].map((g) => [g, r.rows.filter((x) => x[grade] === g).length] as const).filter(([, k]) => k).map(([g, k]) => `${g} ${int(k)}건`).join(', ')}입니다.`);
     if (r.rows.length > 1 && (p.sort === 'oldest' || p.newest)) {
@@ -307,9 +311,9 @@ export function writeAnswer(asked: Plan, c: Compiled, r: ResultSet, cols: Result
       const lead = [date >= 0 && best[date] ? `${cols[date].format === 'month' ? monthKo(String(best[date])) : dateKo(String(best[date]).slice(0, 10), env.today)}${dueCol && cols[date].name === dueCol ? (base.table === 'contracts' ? (String(best[date]) < env.today ? '에 끝난' : '에 끝나는') : '이 기한인') : ''}` : '', who >= 0 && best[who] ? `${String(best[who])} 건` : '한 건'].filter(Boolean).join(' ');
       // 고객 목록의 금액은 거래가 아니라 한도이고, 음수뿐인 목록에서는 가장 큰 것을 말할 뜻이 없다
       const place = base.unit !== '건' && who >= 0;
-      if (value(best) > 0 && (n <= r.rows.length || p.sort === 'desc' || low)) out.push(...by(best, place ? `${subject(cols[pick].label.replace(/\(원\)$/, ''))} 가장 ${low ? '작은' : '큰'} ${topic(base.unit === '곳' ? '곳' : base.noun)} ${josa(String(best[who] ?? ''), '으로', '로')} ${pick === money ? amountSay(best[pick]) : `${say(best[pick], cols[pick].format)}입니다`}.` : `${pick === money ? subject(moneyName) : `${subject(cols[pick].label)}`} 가장 ${cols[pick].format === 'pct' ? (low ? '낮은' : '높은') : low ? '작은' : '큰'} 것은 ${lead}으로 ${pick === money ? amountSay(best[pick]) : `${say(best[pick], cols[pick].format)}입니다`}.`));
+      if (value(best) > 0 && (n <= here || p.sort === 'desc' || low)) out.push(...by(best, place ? `${subject(cols[pick].label.replace(/\(원\)$/, ''))} 가장 ${low ? '작은' : '큰'} ${topic(base.unit === '곳' ? '곳' : base.noun)} ${josa(String(best[who] ?? ''), '으로', '로')} ${pick === money ? amountSay(best[pick]) : `${say(best[pick], cols[pick].format)}입니다`}.` : `${pick === money ? subject(moneyName) : `${subject(cols[pick].label)}`} 가장 ${cols[pick].format === 'pct' ? (low ? '낮은' : '높은') : low ? '작은' : '큰'} 것은 ${lead}으로 ${pick === money ? amountSay(best[pick]) : `${say(best[pick], cols[pick].format)}입니다`}.`));
     } else if (r.rows.length === 1 && p.who) out.push(...by(r.rows[0]));
-    if (n > r.rows.length) out.push(`표에는 ${p.sort === 'oldest' ? '오래된 것부터' : !(m?.row ?? base.amount) && p.sort !== 'recent' ? (base.order ? '차례대로' : '최근 것부터') : p.sort === 'desc' ? '큰 것부터' : p.sort === 'asc' ? '작은 것부터' : '최근 것부터'} ${josa(`${int(r.rows.length)}${base.unit}`, '을', '를')} 보여 드립니다.${!p.top && r.rows.length >= LIST_LIMIT ? ' 기간이나 법인을 좁히면 나머지도 볼 수 있습니다.' : ''}`);
+    if (n > here) out.push(`표에는 ${p.sort === 'oldest' ? '오래된 것부터' : !(m?.row ?? base.amount) && p.sort !== 'recent' ? (base.order ? '차례대로' : '최근 것부터') : p.sort === 'desc' ? '큰 것부터' : p.sort === 'asc' ? '작은 것부터' : '최근 것부터'} ${josa(`${int(here)}${base.unit}`, '을', '를')} 보여 드립니다.${!p.top && r.rows.length >= LIST_LIMIT ? ' 기간이나 법인을 좁히면 나머지도 볼 수 있습니다.' : ''}`);
     return finish(out);
   }
 
@@ -368,8 +372,8 @@ export function writeAnswer(asked: Plan, c: Compiled, r: ResultSet, cols: Result
 
   const time = p.dims.find(isTime);
   const other = p.dims.find((d) => !isTime(d));
-  const sum = total?.total != null && m && !m.ratio && !condShare ? total.total : null;
-  const whole = total?.total != null && (m?.ratio || condShare) ? total.total : null;
+  const sum = total?.total != null && m && !m.ratio && !condShare && !c.overlap ? total.total : null;
+  const whole = total?.total != null && (m?.ratio || condShare || c.overlap) ? total.total : null;
 
   /** 함께 물은 다른 값도 한 문장씩 말한다 */
   const others = (whoIs: (x: unknown[]) => string): string[] => ms.slice(1).flatMap((x) => {

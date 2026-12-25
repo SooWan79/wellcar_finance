@@ -275,8 +275,9 @@ test('국내 전산에서 흔한 열 이름을 알아보고, 받는 계좌에 �
   assert.equal(out.error, null);
   // 한쪽 표만 번호 앞에 0을 붙여 적어도 서로 이어진다
   assert.deepEqual({ ...f.mart.get<object>("SELECT v.vendor_name AS v, p.paid_at AS at, c.field AS f FROM payments p JOIN vendors v ON v.vendor_id = p.vendor_id JOIN vendor_changes c ON c.vendor_id = v.vendor_id") }, { v: '한빛정밀', at: '2026-12-09 14:30:00', f: '계좌번호' });
-  // 머리와 줄로 나뉜 전표는 전표번호로 잇는다
-  assert.deepEqual({ ...f.mart.get<object>('SELECT account_debit AS d, account_credit AS c, amount_krw AS n FROM journal_entries') }, { d: '811', c: '111', n: 1000 });
+  // 머리와 줄로 나뉜 전표는 전표번호로 잇고, 여러 줄이면 계정의 짝마다 나눈다
+  assert.deepEqual(f.mart.all<object>('SELECT je_no AS no, account_debit AS d, account_credit AS c, amount_krw AS n, description AS t FROM journal_entries ORDER BY 1').map((r) => ({ ...r })), [
+    { no: 'J1[1]', d: '811', c: '111', n: 700, t: '가' }, { no: 'J1[2]', d: '135', c: '111', n: 300, t: '가' }]);
 });
 
 test('지표가 보는 열은 규칙의 SQL에서 뽑는다', () => {

@@ -18,7 +18,7 @@ const STOP = new Set(['ON', 'WHERE', 'GROUP', 'ORDER', 'LEFT', 'INNER', 'CROSS',
 
 /** SQL 하나가 조건이나 계산에 쓰는 열을 '표.열'로 돌려준다. 보여 주려고 그대로 옮기기만 하는 열은 뺀다. whole이면 마지막 결과의 목록도 쓰는 것으로 센다 */
 export function usedColumns(sql: string, whole = false): Set<string> {
-  const t = tokenize(sql.replace(/\{scope:(\w+)\}/g, "$1.entity_code = ''"));
+  const t = tokenize(sql.replace(/\{scope:(\w+)\}/g, "$1.entity_code = ''").replace(/\{voucher:(\w+)\}/g, '$1.amount_krw'));
   // 괄호 깊이와, 지금 있는 SELECT 목록의 깊이
   const depth: number[] = [];
   let d = 0;

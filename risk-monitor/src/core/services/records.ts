@@ -7,6 +7,7 @@ import type { AlertRow, Evidence, Fact, Level, ValueFormat } from '../types.ts';
 import { LEVEL_LABEL } from '../types.ts';
 import type { RecordBlock, RecordField } from '../api/contract.ts';
 import { TABLE, column, formatOf, hasEntity } from '../dict/tables.ts';
+import { pairRange, voucherNo } from '../dict/voucher.ts';
 import { INDICATOR } from '../detect/catalog.ts';
 import { parseRef, refKey } from '../detect/refs.ts';
 import { addMonths, monthEnd } from '../time.ts';
@@ -346,10 +347,14 @@ const PATHS: Record<string, Path> = {
     for (const [table, label] of [['payments', '원천 지급'], ['ap_invoices', '원천 송장'], ['ar_invoices', '원천 매출']]) if (src) b.link(table, label, [b.one(table, src)]);
     b.put('monthly_financials', '그달 결산 마감', [b.one('monthly_financials', day(j.posting_date).slice(0, 7))].filter((m) => m && m.closed_date != null), { flag: (m) => (day(j.entry_at) > day(m.closed_date) ? 'closed_date' : '') });
     employee(b, j.created_by, '작성자');
-    const near = { id: j.je_no, p: day(j.posting_date) };
-    if (b.is('AI-JNL')) b.put('journal_entries', '같은 계정 조합의 다른 전표', b.rows('journal_entries', "t.source = :s AND t.je_no <> :id AND t.posting_date BETWEEN date(:p, '-1 year') AND :today AND t.account_debit = :dr AND t.account_credit = :cr", { ...near, s: j.source, dr: j.account_debit, cr: j.account_credit }, 'ORDER BY t.posting_date DESC'));
-    else if (b.is('R2R-06')) b.put('journal_entries', '같은 계정의 정리 안 된 전표', b.rows('journal_entries', "t.source = :s AND t.je_no <> :id AND t.posting_date BETWEEN date(:p, '-180 days') AND :today AND t.account_debit = :dr AND t.cleared_date IS NULL", { ...near, s: j.source, dr: j.account_debit }, 'ORDER BY t.posting_date', 6));
-    else b.put('journal_entries', '같은 작성자의 앞뒤 수기 전표', b.rows('journal_entries', "t.source = '수기' AND t.je_no <> :id AND t.posting_date BETWEEN date(:p, '-31 days') AND date(:p, '+31 days') AND t.created_by = :by", { ...near, by: j.created_by }, 'ORDER BY abs(julianday(t.posting_date) - julianday(:p)), t.je_no', 6));
+    // 차변이나 대변이 여러 줄인 전표는 계정의 짝마다 한 행이다
+    const no = voucherNo(text(j.je_no));
+    if (no !== j.je_no) b.link('journal_entries', '같은 전표의 다른 줄', b.rows('journal_entries', 't.je_no BETWEEN :from AND :to AND t.je_no <> :id', { ...pairRange(no), id: j.je_no }, 'ORDER BY length(t.je_no), t.je_no', 30));
+    const other = 't.je_no <> :no AND t.je_no NOT BETWEEN :from AND :to';
+    const near = { no: j.je_no, ...pairRange(no), p: day(j.posting_date) };
+    if (b.is('AI-JNL')) b.put('journal_entries', '같은 계정 조합의 다른 전표', b.rows('journal_entries', `t.source = :s AND ${other} AND t.posting_date BETWEEN date(:p, '-1 year') AND :today AND t.account_debit = :dr AND t.account_credit = :cr`, { ...near, s: j.source, dr: j.account_debit, cr: j.account_credit }, 'ORDER BY t.posting_date DESC'));
+    else if (b.is('R2R-06')) b.put('journal_entries', '같은 계정의 정리 안 된 전표', b.rows('journal_entries', `t.source = :s AND ${other} AND t.posting_date BETWEEN date(:p, '-180 days') AND :today AND t.account_debit = :dr AND t.cleared_date IS NULL`, { ...near, s: j.source, dr: j.account_debit }, 'ORDER BY t.posting_date', 6));
+    else b.put('journal_entries', '같은 작성자의 앞뒤 수기 전표', b.rows('journal_entries', `t.source = '수기' AND ${other} AND t.posting_date BETWEEN date(:p, '-31 days') AND date(:p, '+31 days') AND t.created_by = :by`, { ...near, by: j.created_by }, 'ORDER BY abs(julianday(t.posting_date) - julianday(:p)), t.je_no', 6));
   },
 
   fixed_assets(b, f) {

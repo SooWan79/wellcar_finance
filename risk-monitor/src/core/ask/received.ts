@@ -19,6 +19,7 @@ const EITHER: Record<string, string> = { 'ar_invoices.status': 'ar_invoices.stat
 /** 비어 있는 것을 '아직 안 했다'로 읽는 값. 통째로 비었으면 아직 안 한 것인지 받지 않은 것인지 알 수 없다 */
 const OPEN = 'ar_invoices.status|ar_invoices.collected_krw';
 const MEASURED: Record<string, string[]> = {
+  expense: ['accounts.account_type'],
   unpaid: ['ap_invoices.status'], receivable: [OPEN], overdue_ar: [OPEN, 'ar_invoices.due_date'], overdue_rate: [OPEN, 'ar_invoices.due_date'], collect_rate: ['ar_invoices.collected_krw'], collected: ['ar_invoices.collected_krw'],
   receipt_rate: ['card_transactions.receipt_attached'], no_receipt_rate: ['card_transactions.receipt_attached'], unsettled: ['card_transactions.settlement_status'], per_person: ['card_transactions.purpose', 'card_transactions.attendees'],
   private_ratio: ['purchase_orders.contract_method'], defect_rate: ['production_orders.defect_qty'], receipt_defect: ['goods_receipts.defect_qty'], discount: ['sales_orders.discount_pct'], late_inspection: ['safety_inspections.planned_date', 'safety_inspections.done_date'],

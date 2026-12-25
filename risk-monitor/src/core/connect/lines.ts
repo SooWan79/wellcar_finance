@@ -1,0 +1,203 @@
+// 분개장처럼 전표 한 건이 차변 줄과 대변 줄로 나뉜 자료를 전표마다 묶어 차변과 대변의 짝으로 만든다.
+// 짝으로 나눠도 전표의 합계와 계정마다의 합계는 원천과 같다.
+import type { ColumnMapping, LinePair, SourceColumn, SourceRow, SourceValue, TableMapping } from './types.ts';
+import type { Getter } from './transform.ts';
+import { TABLE } from '../dict/tables.ts';
+import { pairNo } from '../dict/voucher.ts';
+import { aliasesOf } from './aliases.ts';
+import { saysWon, scaleOf } from './fx.ts';
+import { plainName } from './names.ts';
+import { parseNumber, saysTotal, toText } from './parse.ts';
+
+/** 짝지은 행에서 '차변.계정코드'는 차변 줄의, '대변.계정코드'는 대변 줄의 계정코드다. 앞말이 없는 열은 차변 줄, 대변 줄, 전표의 첫 줄 순서로 찾은 값이다 */
+export const DEBIT = '차변.';
+export const CREDIT = '대변.';
+/** 짝지어 나눈 금액 */
+export const PAIR_AMOUNT = '짝.금액';
+/** 전표번호. 짝이 여럿이면 뒤에 '[2]'처럼 몇 번째 짝인지 붙는다 */
+export const PAIR_NO = '짝.번호';
+
+/** 가리키는 이름에서 원천의 열 이름만. 짝지으며 만든 값이면 null */
+export const lineColumn = (name: string): string | null => (name === PAIR_AMOUNT || name === PAIR_NO ? null : name.startsWith(DEBIT) || name.startsWith(CREDIT) ? name.slice(DEBIT.length) : name);
+/** 짝지어야 생기는 이름인지 */
+export const isPaired = (name: string): boolean => lineColumn(name) !== name;
+/** 짝지으려고 읽어야 하는 열 */
+export const pairColumns = (p: LinePair): string[] => [...new Set([...p.entry, p.debit, p.credit, ...(p.side ? [p.side.column] : [])])];
+
+/** 묶을 때 정해진 열에만 넣을 수 있는 이름. 줄마다 다른 원천 열을 넣으면 전표의 번호와 금액이 어긋난다 */
+const MADE: Record<string, string> = { je_no: PAIR_NO, amount_krw: PAIR_AMOUNT, account_debit: DEBIT, account_credit: CREDIT };
+/** 이 열에 넣을 수 있는 이름인지 */
+export const canHold = (m: TableMapping, column: string, name: string): boolean => (m.pair && MADE[column] ? name.startsWith(MADE[column]) : !isPaired(name));
+
+/** 차대 구분에 적는 값. 앞이 차변, 뒤가 대변이다 */
+const SIDES: [string, string][] = [['S', 'H'], ['D', 'C'], ['DR', 'CR'], ['차변', '대변'], ['차', '대'], ['1', '2'], ['3', '4'], ['Debit', 'Credit'], ['debit', 'credit']];
+/** 값을 보니 차대 구분이면 차변과 대변을 뜻하는 값. worded면 뜻이 글자로 적힌 것만 본다 */
+export const sidesIn = (c: SourceColumn, worded = false): [string, string] | undefined => (c.sample?.length ? SIDES.find((p) => (!worded || /[차대]/.test(p[0])) && c.sample!.every((v) => p.includes(v))) : undefined);
+/** 묶은 금액을 넣는 방법. 법인 통화가 원화가 아니고 열 이름에도 원화라고 적혀 있지 않으면 환율을 곱한다 */
+export function pairedAmount(c: { name: string; label?: string }, currency: string): Partial<ColumnMapping> {
+  const factor = scaleOf(c.name, c.label);
+  return { ...(currency === 'KRW' || saysWon(c.name, c.label) ? {} : { transform: 'fx_krw' as const }), ...(factor ? { factor } : {}) };
+}
+
+/** 매핑을 묶어 읽는 것으로 바꾼다. 금액과 차대 구분처럼 묶는 데 쓴 열은 다른 자리에서 뺀다 */
+export function pairUp(m: TableMapping, pair: LinePair, account: [string, string], amount: Partial<ColumnMapping> = {}, sure?: number): TableMapping {
+  const spent = new Set([pair.debit, pair.credit, pair.side?.column, ...account]);
+  const by = sure == null ? {} : { confidence: sure };
+  const columns: Record<string, ColumnMapping> = Object.fromEntries(Object.entries(m.columns).filter(([, x]) => !x.from?.some((f) => spent.has(f))));
+  columns.je_no = { from: [PAIR_NO], transform: 'trim', ...by };
+  columns.account_debit = { from: [DEBIT + account[0]], transform: 'trim', ...by };
+  columns.account_credit = { from: [CREDIT + account[1]], transform: 'trim', ...by };
+  columns.amount_krw = { from: [PAIR_AMOUNT], transform: 'number', ...by, ...amount };
+  return { ...m, pair, columns: Object.fromEntries(TABLE.journal_entries.columns.flatMap((c) => (columns[c.name] ? [[c.name, columns[c.name]]] : []))) };
+}
+/** 묶지 않고 한 줄을 한 건으로 읽는 것으로 되돌린다 */
+export function pairOff(m: TableMapping): TableMapping {
+  const { pair, ...rest } = m;
+  const columns = Object.fromEntries(Object.entries(m.columns).filter(([, x]) => !x.from?.some(isPaired)));
+  const names = aliasesOf('journal_entries', 'je_no').map(plainName);
+  const no = pair?.entry.find((f) => names.includes(plainName(f))) ?? pair?.entry.find((f) => f !== m.columns.posting_date?.from?.[0]);
+  return { ...rest, columns: { ...columns, ...(no ? { je_no: { from: [no], transform: 'trim' as const } } : {}) } };
+}
+
+export interface PairStats {
+  /** 묶은 전표 수 */
+  entries: number;
+  /** 짝이 둘 이상인 전표 */
+  split: number;
+  /** 차변과 대변의 합계가 다른 전표 */
+  off: number;
+  example: string;
+  /** 금액이 적힌 줄이 하나도 없는 전표 */
+  empty: number;
+}
+export const pairStats = (): PairStats => ({ entries: 0, split: 0, off: 0, example: '', empty: 0 });
+
+export interface RowPart { rows: Getter[]; mains: SourceRow[]; read: number; dropped: number }
+
+interface Line { get: Getter; main: SourceRow; amount: number | null }
+interface Entry { no: string; debits: Line[]; credits: Line[]; first: Line }
+interface Pair { debit?: Line; credit?: Line; amount: number | null }
+
+const blank = (v: SourceValue | undefined): boolean => toText(v) == null;
+/** 번호 앞에 붙이는 날짜는 20261201처럼 줄여 적는다 */
+const compact = (s: string): string => { const d = /^(\d{4})\D(\d{1,2})\D(\d{1,2})(?!\d)/.exec(s); return d ? d[1] + d[2].padStart(2, '0') + d[3].padStart(2, '0') : s; };
+/** 0.1을 여러 번 더하고 빼며 생기는 꼬리를 자른다 */
+const tidy = (n: number): number => Number(n.toPrecision(15));
+const same = (a: number, b: number): boolean => Math.abs(a - b) <= Math.max(0.005, Math.abs(a) * 1e-9);
+const sum = (list: Line[]): number => list.reduce((a, l) => a + (l.amount ?? 0), 0);
+
+/** 차변 줄과 대변 줄을 짝짓는다. 금액이 같은 줄끼리 먼저 잇고, 나머지는 적힌 순서대로 금액을 나눠 잇는다 */
+export function pairsOf(debits: Line[], credits: Line[]): Pair[] {
+  const some = (l: Line) => l.amount != null && l.amount !== 0;
+  if (![...debits, ...credits].some(some)) return debits.length + credits.length ? [{ debit: debits[0], credit: credits[0], amount: (debits[0] ?? credits[0]).amount }] : [];
+  // 전표를 통째로 음수로 적은 취소 전표는 계정을 그대로 두고 금액만 음수로 둔다
+  const minus = [...debits, ...credits].every((l) => !some(l) || l.amount! < 0);
+  const flip = (l: Line): Line => ({ ...l, amount: -l.amount! });
+  const pick = (own: Line[], other: Line[]) => (minus ? own.filter(some).map(flip) : [...own.filter((l) => l.amount! > 0), ...other.filter((l) => l.amount! < 0).map(flip)]);
+  const left = [pick(debits, credits), pick(credits, debits)].map((list, side) => list.map((l, at) => ({ l, at, side, rest: l.amount! })));
+  const out: (Pair & { a: number; b: number })[] = [];
+  const join = (d: typeof left[0][0] | undefined, c: typeof left[0][0] | undefined, amount: number) => { out.push({ debit: d?.l, credit: c?.l, amount: tidy(minus ? -amount : amount), a: d?.at ?? Infinity, b: c?.at ?? Infinity }); };
+  const cents = (n: number) => Math.round(n * 100);
+  const byAmount = new Map<number, typeof left[0]>();
+  for (const c of left[1]) byAmount.set(cents(c.rest), [...(byAmount.get(cents(c.rest)) ?? []), c]);
+  for (const d of left[0]) {
+    const c = byAmount.get(cents(d.rest))?.shift();
+    if (c) { join(d, c, d.rest); d.rest = 0; c.rest = 0; }
+  }
+  const [ds, cs] = left.map((list) => list.filter((x) => x.rest > 0));
+  let [i, j] = [0, 0];
+  while (i < ds.length && j < cs.length) {
+    const [d, c] = [ds[i], cs[j]];
+    const n = same(d.rest, c.rest) ? Math.max(d.rest, c.rest) : Math.min(d.rest, c.rest);
+    join(d, c, n);
+    for (const x of [d, c]) { x.rest = tidy(x.rest - n); if (x.rest <= 0.005) x.rest = 0; }
+    if (!d.rest) i += 1;
+    if (!c.rest) j += 1;
+  }
+  // 차변과 대변이 맞지 않는 전표도 금액을 버리지 않고 한쪽 계정을 비워 둔다
+  for (const d of ds.slice(i)) join(d, undefined, d.rest);
+  for (const c of cs.slice(j)) join(undefined, c, c.rest);
+  return out.sort((x, y) => x.a - y.a || x.b - y.b).map(({ debit, credit, amount }) => ({ debit, credit, amount }));
+}
+
+/** 차변 줄인지 대변 줄인지와 금액. 둘 다 적힌 줄은 양쪽에 넣는다 */
+export function sidesOf(get: Getter, p: Omit<LinePair, 'entry'>): { debit?: number | null; credit?: number | null } {
+  const n = (f: string): number | null => parseNumber(get(f)) ?? null;
+  const s = p.side && toText(get(p.side.column));
+  if (s != null && s === p.side!.debit) return { debit: n(p.debit) };
+  if (s != null && s === p.side!.credit) return { credit: n(p.credit) };
+  if (p.debit === p.credit) {
+    // 구분이 없는 한 열이면 차변은 양수, 대변은 음수로 적은 것이다
+    const v = p.side ? null : n(p.debit);
+    return !v ? {} : v > 0 ? { debit: v } : { credit: -v };
+  }
+  const [d, c] = [n(p.debit), n(p.credit)];
+  return { ...(d ? { debit: d } : {}), ...(c ? { credit: c } : {}) };
+}
+
+const PIECE = 2000;
+
+/** 줄을 모두 읽어 전표마다 묶은 뒤, 짝마다 한 행으로 돌려준다. 원천이 전표 순서로 정렬돼 있지 않아도 된다 */
+export async function* pairLines(parts: AsyncIterable<RowPart>, m: TableMapping, stats: PairStats, limit?: number): AsyncGenerator<RowPart> {
+  const p = m.pair!;
+  // 번호와 날짜를 전표의 첫 줄에만 적는 엑셀이 많다
+  const down = p.down ? [...new Set([...p.entry, ...(m.columns.posting_date?.from ?? [])])] : [];
+  const accounts = [m.columns.account_debit, m.columns.account_credit].flatMap((x) => (x?.from ?? []).map((f) => lineColumn(f)).filter((f): f is string => f != null));
+  const above = new Map<string, SourceValue>();
+  const entries = new Map<string, Entry>();
+  const loose: { get: Getter; main: SourceRow }[] = [];
+  let read = 0;
+  let last = '';
+  for await (const part of parts) {
+    read += part.read;
+    for (const [i, raw] of part.rows.entries()) {
+      const main = part.mains[i];
+      const words = Object.values(main).some(saysTotal);
+      const nowhere = accounts.every((f) => blank(raw(f)) || saysTotal(raw(f)));
+      if (words && nowhere) { loose.push({ get: () => null, main }); continue; }
+      let get = raw;
+      if (down.length) {
+        const kept = new Map<string, SourceValue>();
+        for (const f of down) { const v = raw(f); if (!blank(v)) above.set(f, v!); else if (!nowhere && above.has(f)) kept.set(f, above.get(f)!); }
+        if (kept.size) get = (name) => (kept.has(name) ? kept.get(name) : raw(name));
+      }
+      const key = p.entry.map((f) => toText(get(f)));
+      if (key.some((v) => v == null)) { loose.push({ get: () => null, main }); continue; }
+      const id = key.join('\u0001');
+      let e = entries.get(id);
+      if (!e) { e = { no: key.map((v) => compact(v!)).join('-'), debits: [], credits: [], first: { get, main, amount: null } }; entries.set(id, e); }
+      last = id;
+      const s = sidesOf(get, p);
+      if (s.debit !== undefined) e.debits.push({ get, main, amount: s.debit });
+      if (s.credit !== undefined) e.credits.push({ get, main, amount: s.credit });
+    }
+    yield { rows: [], mains: [], read: part.read, dropped: part.dropped };
+  }
+  // 앞부분만 읽는 미리 보기에서는 끝에서 잘린 전표를 뺀다
+  if (limit && read >= limit && entries.size > 1) entries.delete(last);
+
+  let out: RowPart = { rows: [], mains: [], read: 0, dropped: 0 };
+  for (const x of loose) { out.rows.push(x.get); out.mains.push(x.main); }
+  for (const e of entries.values()) {
+    const pairs = pairsOf(e.debits, e.credits);
+    if (!pairs.length) { stats.empty += 1; continue; }
+    stats.entries += 1;
+    if (pairs.length > 1) stats.split += 1;
+    if (!same(sum(e.debits), sum(e.credits))) { stats.off += 1; stats.example ||= e.no; }
+    for (const [i, { debit, credit, amount }] of pairs.entries()) {
+      const no = pairNo(e.no, pairs.length > 1 ? i + 1 : undefined);
+      out.rows.push((name) => {
+        if (name === PAIR_AMOUNT) return amount;
+        if (name === PAIR_NO) return no;
+        if (name.startsWith(DEBIT)) return debit?.get(name.slice(DEBIT.length)) ?? null;
+        if (name.startsWith(CREDIT)) return credit?.get(name.slice(CREDIT.length)) ?? null;
+        const seen = [debit, credit, e.first].flatMap((l) => (l ? [l.get(name)] : []));
+        // 빈 글자와 빈 칸은 뜻이 다를 수 있어(취소 구분이 비면 취소가 아니다) 원천의 것을 그대로 돌려준다
+        return seen.find((v) => !blank(v)) ?? seen[0];
+      });
+      out.mains.push((debit ?? credit ?? e.first).main);
+    }
+    if (out.rows.length >= PIECE) { yield out; out = { rows: [], mains: [], read: 0, dropped: 0 }; }
+  }
+  yield out;
+}

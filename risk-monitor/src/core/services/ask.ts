@@ -31,9 +31,10 @@ const KEPT_ROWS = 200;
 export function engineEnv(h: { mart: Db; sys: Db; today: string }, tree: EntityNode[], user: User, codes: string[], scope: string | null | undefined, query: EngineEnv['query']): EngineEnv {
   const mine = new Set(allowedCodes(tree, user));
   let cfg: DetectConfig | null = null;
+  let paired: boolean | null = null;
   return {
     mart: h.mart, today: h.today, codes, entities: tree.filter((e) => mine.has(e.entity_code)), hidden: tree.filter((e) => !mine.has(e.entity_code)),
-    scope: scopeName(h.sys, tree, user, scope), users: userNames(h.sys), cfg: () => { cfg ??= new DetectConfig(h.sys, tree); return cfg; }, ready: (inputs) => readyIn(h, inputs), query,
+    scope: scopeName(h.sys, tree, user, scope), users: userNames(h.sys), cfg: () => { cfg ??= new DetectConfig(h.sys, tree); return cfg; }, ready: (inputs) => readyIn(h, inputs), paired: () => (paired ??= !!h.mart.get("SELECT 1 AS x FROM journal_entries WHERE je_no LIKE '%]' LIMIT 1")), query,
   };
 }
 
