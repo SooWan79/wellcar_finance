@@ -66,10 +66,10 @@ WHERE c.field = '계좌번호'${widened ? '' : ` AND ${q.within('c.changed_at')}
   UNION ALL SELECT o.po_date, '발주', o.po_no, ${emp('o.requester_id')}, o.amount_krw FROM ap_invoices i JOIN purchase_orders o ON o.entity_code = i.entity_code AND o.po_no = i.po_no WHERE i.entity_code = ${ent} AND i.invoice_id = ${inv}
   UNION ALL SELECT g.gr_date, '입고', g.gr_no, ${emp('g.inspected_by')}, NULL FROM ap_invoices i JOIN goods_receipts g ON g.entity_code = i.entity_code AND g.po_no = i.po_no WHERE i.entity_code = ${ent} AND i.invoice_id = ${inv}
   UNION ALL SELECT i.posting_date, '송장 등록', i.invoice_id, ${emp('i.created_by')}, i.amount_krw FROM ap_invoices i WHERE i.entity_code = ${ent} AND i.invoice_id = ${inv}
-  UNION ALL SELECT p.paid_at, '지급 작성', p.payment_id, ${emp('p.created_by')}, p.amount_krw FROM payments p WHERE p.entity_code = ${ent} AND p.payment_id = ${lit(top.payment_id)}
+  UNION ALL SELECT p.paid_at, '지급 실행', p.payment_id, ${emp('p.created_by')}, p.amount_krw FROM payments p WHERE p.entity_code = ${ent} AND p.payment_id = ${lit(top.payment_id)}
   UNION ALL SELECT p.approved_at, '지급 승인', p.payment_id, ${emp('p.approved_by')}, p.amount_krw FROM payments p WHERE p.entity_code = ${ent} AND p.payment_id = ${lit(top.payment_id)}
   UNION ALL SELECT b.txn_at, '은행 출금', b.txn_id, ${emp('b.initiated_by')}, b.amount_krw FROM bank_transactions b WHERE b.entity_code = ${ent} AND b.payment_id = ${lit(top.payment_id)}
-) WHERE 일시 IS NOT NULL ORDER BY 일시, 일`,
+) WHERE 일시 IS NOT NULL ORDER BY 일시, 일 = '은행 출금', 일`,
         tell: (r) => {
           const has = (k: string): boolean => r.some((x) => x.일 === k);
           const missing = ['발주', '입고', '송장 등록'].filter((k) => !has(k));
@@ -92,7 +92,7 @@ WHERE p.entity_code = ${ent} AND ${q.within('p.paid_at')} AND p.created_by = (SE
       sql: `SELECT p.entity_code, p.payment_id, e.short_name AS 법인, v.vendor_name AS 거래처, p.paid_at AS 지급일시, p.amount_krw AS 지급금액, CASE WHEN EXISTS (SELECT 1 FROM vendor_changes c WHERE c.entity_code = p.entity_code AND c.vendor_id = p.vendor_id AND c.field = '계좌번호' AND digits(p.payee_account) IN (digits(c.old_value), digits(c.new_value))) THEN '있음' ELSE '없음' END AS 변경기록
 FROM payments p JOIN vendors v ON v.entity_code = p.entity_code AND v.vendor_id = p.vendor_id JOIN entities e ON e.entity_code = p.entity_code
 WHERE ${q.within('p.paid_at')} AND p.payee_account IS NOT NULL AND v.bank_account IS NOT NULL AND digits(p.payee_account) <> digits(v.bank_account) ORDER BY 변경기록 DESC, p.amount_krw DESC`,
-      tell: (r) => { const none = r.filter((x) => x.변경기록 === '없음'); return !r.length ? '모든 지급이 등록된 계좌로 나갔습니다.' : none.length ? `변경 기록이 없는데 다른 계좌로 나간 지급이 ${none.length}건 있습니다.` : `${r.length}건이 지금 등록된 계좌와 다르지만, 모두 변경 기록에 있는 예전 계좌로 나간 지급입니다.`; },
+      tell: (r) => { const none = r.filter((x) => x.변경기록 === '없음'); return !r.length ? '지급 기록에 적힌 돈은 모두 등록된 계좌로 나갔습니다. 지급 기록 없이 은행에서 바로 나간 이체는 자금 지표가 따로 봅니다.' : none.length ? `변경 기록이 없는데 다른 계좌로 나간 지급이 ${none.length}건 있습니다.` : `${r.length}건이 지금 등록된 계좌와 다르지만, 모두 변경 기록에 있는 예전 계좌로 나간 지급입니다.`; },
     });
     const bare = odd.rows.filter((x) => x.변경기록 === '없음');
 

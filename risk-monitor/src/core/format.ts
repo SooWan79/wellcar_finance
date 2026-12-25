@@ -2,47 +2,35 @@
 import type { ValueFormat } from './types.ts';
 
 const nf = new Intl.NumberFormat('ko-KR');
-export const int = (n: number): string => nf.format(Math.round(n));
+// + 0은 '-0'을 '0'으로 적기 위해서다
+export const int = (n: number): string => nf.format(Math.round(n) + 0);
 
 /** 3억 8,200만 원, 214만 원, 5만 원, 63,000원. 10만 원부터 만 단위로 반올림한다 */
 export function won(n: number | null | undefined): string {
   if (n == null || !Number.isFinite(n)) return '-';
-  const sign = n < 0 ? '-' : '';
   const v = Math.abs(Math.round(n));
-  if (v >= 1_0000_0000_0000) {
-    const jo = Math.floor(v / 1_0000_0000_0000);
-    const eok = Math.round((v % 1_0000_0000_0000) / 1_0000_0000);
-    return `${sign}${int(jo)}조${eok ? ` ${int(eok)}억` : ''} 원`;
-  }
-  if (v >= 1_0000_0000) {
-    let eok = Math.floor(v / 1_0000_0000);
-    let man = Math.round((v % 1_0000_0000) / 1_0000);
-    if (man === 10000) { eok += 1; man = 0; }
-    return `${sign}${int(eok)}억${man ? ` ${int(man)}만` : ''} 원`;
-  }
-  if (v >= 10_0000 || (v && v % 1_0000 === 0)) {
-    const man = Math.round(v / 1_0000);
-    return man === 10000 ? `${sign}1억 원` : `${sign}${int(man)}만 원`;
-  }
-  return `${sign}${int(v)}원`;
+  const sign = n < 0 && v ? '-' : '';
+  if (v < 10_0000 && (!v || v % 1_0000)) return `${sign}${int(v)}원`;
+  // 보여 줄 가장 작은 단위로 먼저 반올림한다. 단위를 먼저 고르면 '1조 10,000억 원'이 나온다
+  const man = Math.round(v / 1_0000);
+  const pair = (x: number, big: string, small: string): string => `${sign}${int(Math.floor(x / 1_0000))}${big}${x % 1_0000 ? ` ${int(x % 1_0000)}${small}` : ''} 원`;
+  if (man >= 1_0000_0000) return pair(Math.round(v / 1_0000_0000), '조', '억');
+  return man >= 1_0000 ? pair(man, '억', '만') : `${sign}${int(man)}만 원`;
 }
 
 /** 차트 축과 좁은 칸: 3.8억, 214만 */
 export function wonShort(n: number | null | undefined): string {
   if (n == null || !Number.isFinite(n)) return '-';
-  const sign = n < 0 ? '-' : '';
   const v = Math.abs(n);
-  const one = (x: number) => (x >= 100 ? int(x) : String(Math.round(x * 10) / 10));
-  if (v >= 1_0000_0000_0000) return `${sign}${one(v / 1_0000_0000_0000)}조`;
-  if (v >= 1_0000_0000) return `${sign}${one(v / 1_0000_0000)}억`;
-  if (v >= 1_0000) return `${sign}${int(v / 1_0000)}만`;
-  return `${sign}${int(v)}`;
+  const one = (x: number) => (x >= 100 ? Math.round(x) : Math.round(x * 10) / 10);
+  const [x, unit] = Math.round(v / 1_0000) < 1_0000 ? (v >= 1_0000 ? [Math.round(v / 1_0000), '만'] : [Math.round(v), ''])
+    : one(v / 1_0000_0000) < 1_0000 ? [one(v / 1_0000_0000), '억'] : [one(v / 1_0000_0000_0000), '조'];
+  return `${n < 0 && x ? '-' : ''}${x >= 100 ? int(x) : x}${unit}`;
 }
 
 export const dec = (n: number, d = 1): string => {
   const p = 10 ** d;
-  const r = Math.round(n * p) / p;
-  return nf.format(r);
+  return nf.format(Math.round(n * p) / p + 0);
 };
 export const pct = (n: number | null | undefined, d = 1): string => (n == null || !Number.isFinite(n) ? '-' : `${dec(n, d)}%`);
 

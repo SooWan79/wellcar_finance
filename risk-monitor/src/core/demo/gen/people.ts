@@ -52,7 +52,7 @@ export function addLeave(c: Ctx, s: Staff, type: string, from: string, to: strin
 
 export function makeLeavesAndTrips(c: Ctx): void {
   const { w, rng } = c;
-  const lastDay = w.yesterday;
+  const lastDay = c.until;
   const cities = TRIP_CITIES[c.country].filter((x) => x !== '서울' || !['HQ01', 'KR30', 'KR40'].includes(c.code));
   const abroad = c.country === 'KR' ? ['VN', 'CN', 'US', 'DE', 'JP', 'ID'] : ['KR', c.country === 'CN' ? 'VN' : 'CN'];
   const travellers = new Set([...c.role.sales, ...c.role.salesHead, ...c.role.exec, ...c.role.buyer, ...c.staff.filter((s) => s.job === '영업' || s.job === '연구원' || s.position === '부장')]);
@@ -88,7 +88,7 @@ const ROLE_OF: [keyof Ctx['role'], string[]][] = [
 export function addAccount(c: Ctx, s: Staff, system: string, o: { created?: string; login?: string; status?: string; privileged?: boolean } = {}): Rec {
   const { w, rng } = c;
   const hired = String(s.row.hire_date);
-  return w.add('user_accounts', { entity_code: c.code, account_id: `${s.id.toLowerCase()}.${SYSTEM[system]}`, emp_id: s.id, system_name: system, privilege: o.privileged ? '특권' : '일반', created_date: o.created ?? hired, last_login_date: o.login ?? addDays(w.yesterday, -rng.weighted([[0, 6], [1, 3], [rng.int(2, 25), 3]] as const)), status: o.status ?? '활성' });
+  return w.add('user_accounts', { entity_code: c.code, account_id: `${s.id.toLowerCase()}.${SYSTEM[system]}`, emp_id: s.id, system_name: system, privilege: o.privileged ? '특권' : '일반', created_date: o.created ?? hired, last_login_date: o.login ?? addDays(c.until, -rng.weighted([[0, 6], [1, 3], [rng.int(2, 25), 3]] as const)), status: o.status ?? '활성' });
 }
 const SYSTEM: Record<string, string> = { ERP: 'erp', 그룹웨어: 'gw', 고객정보: 'crm', 설계도면: 'plm', 급여: 'pay' };
 export function grant(c: Ctx, account: Rec, role: string, date: string): Rec {
@@ -98,7 +98,7 @@ export function grant(c: Ctx, account: Rec, role: string, date: string): Rec {
 export function makeAccounts(c: Ctx): void {
   const { w, rng } = c;
   for (const s of c.staff) {
-    const gone = s.resign ? { status: rng.chance(0.7) ? '삭제' : '잠금', login: s.resign } : s.row.status === '휴직' ? { status: '잠금', login: addDays(w.today, -120) } : String(s.row.hire_date) > addDays(w.today, -26) ? { login: w.yesterday } : {};
+    const gone = s.resign ? { status: rng.chance(0.7) ? '삭제' : '잠금', login: s.resign } : s.row.status === '휴직' ? { status: '잠금', login: addDays(w.today, -120) } : String(s.row.hire_date) > addDays(w.today, -26) ? { login: c.until } : {};
     const expert = c.role.it.includes(s);
     addAccount(c, s, '그룹웨어', gone);
     const roles = ROLE_OF.filter(([r]) => c.role[r].includes(s)).flatMap((x) => x[1]);
@@ -130,11 +130,11 @@ export function makeLogs(c: Ctx): void {
   const { w, rng } = c;
   const accounts = w.list('user_accounts', c.code).filter((a) => a.status === '활성' && String(a.created_date) < w.start);
   const n = Math.round(11 * c.e.volume);
-  const span = diffDays(w.start, w.yesterday);
+  const span = diffDays(w.start, c.until);
   for (let i = 0; i < n * 11; i += 1) {
     const a = rng.pick(accounts);
     const d = nextBiz(c, addDays(w.start, rng.int(0, span)));
-    if (d > w.yesterday) continue;
+    if (d > c.until) continue;
     const kind = rng.weighted([['로그인실패', 5], ['다운로드', 5], ['로그인', 2], ['권한변경', 0.4]] as const);
     const ts = at(rng, d, 8, 20);
     if (kind === '로그인실패') for (let k = rng.int(1, 3); k > 0; k -= 1) addLog(c, a, `${ts.slice(0, 17)}${rng.int(0, 5)}${k}`, kind, null);

@@ -104,6 +104,9 @@ test('바뀐 계좌로 나간 지급: 변경 기록과 지급을 직접 이어 �
   assert.equal(report.findings[0].amount_krw, hit.amt);
   assert.ok(report.findings[0].alertIds?.length);
   assert.match(report.actions[0].who, /Nguyễn Thị Hạnh/);
+  // 승인하고, 지급하고, 돈이 빠져나간 순서다. 같은 시각이면 지급이 출금보다 앞이다
+  const path = report.evidence.find((e) => e.title === '이 지급의 앞뒤에 있었던 일')!.data.result;
+  assert.deepEqual(path.rows.slice(-3).map((r) => r[path.columns.indexOf('일')]), ['지급 승인', '지급 실행', '은행 출금']);
 });
 
 test('법인카드: 가장 많이 겹친 분의 건수와 금액이 원장과 같다', async () => {

@@ -9,4 +9,4 @@ const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 const fileName = (s: string): string => `${s.replace(/[\\/:*?"<>|]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80) || '자료'}.xlsx`;
 export const saveSheets = (name: string, sheets: SheetData[]): Promise<void> => saveFile(fileName(name), writeXlsx(sheets), XLSX);
 /** 조회 결과 하나를 시트로. 숫자는 숫자로, 머리글은 화면에 보이는 우리말로 적는다 */
-export const resultSheet = (name: string, d: Pick<SqlResult, 'columns' | 'result'>): SheetData => ({ name, columns: d.columns.map((c) => ({ header: c.label })), rows: d.result.rows });
+export const resultSheet = (name: string, d: Pick<SqlResult, 'columns' | 'result'>): SheetData => ({ name, columns: d.columns.map((c) => ({ header: c.label, format: c.format })), rows: d.result.rows });

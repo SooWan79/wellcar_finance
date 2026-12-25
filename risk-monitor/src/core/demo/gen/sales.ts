@@ -47,7 +47,7 @@ export function sell(c: Ctx, cu: Customer, date: string, krw: number, o: SellOpt
   return sale;
 }
 export function collect(c: Ctx, s: Sale, date: string): void {
-  if (date > c.w.yesterday) return;
+  if (date > c.until) return;
   Object.assign(s.ar, { collected_krw: s.ar.amount_krw, collected_date: date, status: '완납' });
   const cu = c.customers.find((x) => x.id === s.ar.customer_id);
   const b = c.bankAccounts[1] ?? c.bankAccounts[0];
@@ -88,7 +88,7 @@ export function makeSales(c: Ctx): void {
       const sum = xs.reduce((s, x) => s + x.f, 0);
       for (const x of xs) {
         const d = shipDay(c, m);
-        if (d <= w.yesterday) sell(c, x.cu, d, (total * x.f) / sum);
+        if (d <= c.until) sell(c, x.cu, d, (total * x.f) / sum);
       }
     };
     draw(nRelated, related, target * share);
@@ -96,11 +96,11 @@ export function makeSales(c: Ctx): void {
   });
   // 아직 출하하지 않은 최근 주문
   for (const cu of rng.shuffle(others).slice(0, 3)) {
-    const s = sell(c, cu, w.yesterday, (e.monthly_revenue / 40) * rng.factor(0.3), { collect: null });
+    const s = sell(c, cu, c.until, (e.monthly_revenue / 40) * rng.factor(0.3), { collect: null });
     c.w.drop(s.ar); c.w.drop(s.je);
     c.sales.pop();
     s.so.status = '접수';
-    s.so.so_date = prevBiz(c, addDays(w.yesterday, -rng.int(0, 5)));
+    s.so.so_date = prevBiz(c, addDays(c.until, -rng.int(0, 5)));
   }
 }
 
@@ -120,7 +120,7 @@ export function makeReturns(c: Ctx): void {
   for (const s of c.sales) {
     if (s.used || quarterEndGap(String(s.ar.revenue_date)) < 8 || !c.rng.chance(0.06)) continue;
     const d = nextBiz(c, addDays(String(s.ar.revenue_date), c.rng.int(5, 38)));
-    if (d <= c.w.yesterday) giveBack(c, s, d, Number(s.ar.amount_krw) * c.rng.range(0.03, 0.17));
+    if (d <= c.until) giveBack(c, s, d, Number(s.ar.amount_krw) * c.rng.range(0.03, 0.17));
   }
 }
 

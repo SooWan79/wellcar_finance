@@ -38,7 +38,7 @@ export function rcmSheet(v: PoolView): SheetData[] {
     ...LIB_PROCESSES.map((p) => ['업무 프로세스', p.name, p.desc]),
   ];
   return [
-    { name: '통제기술서', columns: columns.map(([header, width]) => ({ header, width })), rows: v.items.map((x) => columns.map(([, , get]) => get(x))) },
+    { name: '통제기술서', columns: columns.map(([header, width]) => ({ header, width })), rows: v.items.map((x) => columns.map(([, , get]) => get(x))), print: { wide: 2, repeat: 2 } },
     { name: '작성 안내', columns: [{ header: '구분', width: 18 }, { header: '값', width: 22 }, { header: '설명', width: 100 }], rows: guide },
   ];
 }

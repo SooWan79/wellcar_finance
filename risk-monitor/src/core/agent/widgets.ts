@@ -132,7 +132,7 @@ WHERE b.month = (SELECT max(month) FROM inventory_balances WHERE month < substr(
   {
     id: 'finance', name: '손익과 자금', words: ['손익', '이익', '자금', '현금', '결산', '부채', '환율', '환헤지', '재무', '영업이익'],
     widgets: [
-      w('지난달 매출', 's', one('매출', 'krw'), `SELECT sum(revenue_krw) AS 매출 FROM monthly_financials WHERE month = ${LAST_MONTH}`),
+      w('지난달 매출', 's', one('매출', 'krw'), `SELECT sum(revenue_krw) AS 매출 FROM monthly_financials WHERE month = ${LAST_MONTH}`, '결산 자료의 매출로, 반품을 뺀 금액입니다.'),
       w('달마다 매출과 영업이익', 'l', chart('line', '월', ['매출', '영업이익'], 'krw'), `SELECT month AS 월, sum(revenue_krw) AS 매출, sum(operating_profit_krw) AS 영업이익 FROM monthly_financials WHERE month >= substr(date(:today, 'start of month', '-12 months'), 1, 7) GROUP BY month ORDER BY month`),
       w('법인별 영업이익률', 'm', chart('hbar', '법인', '영업이익률', 'pct'), `SELECT e.short_name AS 법인, round(100.0 * sum(f.operating_profit_krw) / sum(f.revenue_krw), 1) AS 영업이익률
 FROM monthly_financials f ${NAME} f.entity_code WHERE f.month >= substr(date(:today, 'start of month', '-3 months'), 1, 7) GROUP BY f.entity_code HAVING sum(f.revenue_krw) > 0 ORDER BY 영업이익률 DESC`, '최근 석 달입니다.'),

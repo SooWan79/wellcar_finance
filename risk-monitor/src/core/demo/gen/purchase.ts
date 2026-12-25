@@ -51,7 +51,7 @@ export function journal(c: Ctx, o: { date: string; entry?: string; dr: AccountNa
   });
 }
 
-/** 발주 한 건과 그 뒤 흐름을 만든다. 어제까지 일어난 데까지만 만든다 */
+/** 발주 한 건과 그 뒤 흐름을 만든다. 받은 자료에 있을 만큼만 만든다 */
 export function buy(c: Ctx, v: Vendor, date: string, o: BuyOptions = {}): Chain {
   const { w, rng, e } = c;
   const item = o.item ?? v.items[v.items.length > 1 && rng.chance(0.35) ? 1 : 0];
@@ -80,12 +80,12 @@ export function buy(c: Ctx, v: Vendor, date: string, o: BuyOptions = {}): Chain 
   const ch: Chain = { v, po, gr: null, inv: null, pay: null, bank: null, invJe: null, payJe: null, used: false };
   v.chains.push(ch);
   const grDate = nextBiz(c, addDays(due, rng.weighted([[0, 6], [1, 2], [2, 1]] as const)));
-  if (o.orderOnly || grDate > w.yesterday) return ch;
+  if (o.orderOnly || grDate > c.until) return ch;
   po.status = '입고완료';
   ch.gr = w.add('goods_receipts', { entity_code: c.code, po_no: po.po_no, vendor_id: v.id, gr_date: grDate, item_code: item.code, qty, inspected_by: c.role.store[0].id, result: rng.chance(0.96) ? '합격' : '조건부', defect_qty: rng.chance(0.12) ? Math.floor(qty * rng.range(0, 0.004)) : 0 });
   const invDate = nextBiz(c, addDays(grDate, rng.int(0, 2)));
   const posting = nextBiz(c, addDays(invDate, rng.int(0, 1)));
-  if (posting > w.yesterday) return ch;
+  if (posting > c.until) return ch;
   const terms = o.terms ?? v.terms;
   ch.inv = w.add('ap_invoices', {
     entity_code: c.code, vendor_id: v.id, vendor_invoice_no: vendorInvoiceNo(c, v, invDate), po_no: po.po_no, invoice_date: invDate, posting_date: posting, due_date: addDays(invDate, terms), qty, unit_price: price, currency: v.currency,
@@ -122,7 +122,7 @@ export function bankOut(c: Ctx, o: { at: string; amount: number; name: string; a
 export function pay(c: Ctx, ch: Chain, date: string, approver?: Staff, exactAt?: string): void {
   const { rng, w } = c;
   const { v, inv } = ch;
-  if (!inv || date > w.yesterday) return;
+  if (!inv || date > c.until) return;
   const paidAt = exactAt ?? at(rng, date, 10, 17);
   const ok = approver ?? v.payApprover;
   const payment = w.add('payments', {
@@ -167,14 +167,14 @@ export function direct(c: Ctx, v: Vendor, date: string, supply: number, text: st
 
 export function makePurchases(c: Ctx): void {
   const { w, rng, e } = c;
-  for (const v of c.vendors) if (!v.reserved) flow(c, v, w.start, w.yesterday);
+  for (const v of c.vendors) if (!v.reserved) flow(c, v, w.start, c.until);
   const small = c.vendors.filter((v) => !v.reserved && ['용역', 'MRO', 'IT', '설비', '광고'].includes(v.category));
   if (!small.length) return;
   for (const m of [...w.months, monthOf(w.today)]) {
     const n = Math.round(2.6 * e.volume + 1);
     for (let i = 0; i < n; i += 1) {
       const d = nextBiz(c, addDays(`${m}-01`, rng.int(0, 27)));
-      if (d <= w.yesterday) { const v = rng.pick(small); direct(c, v, d, clamp(roundTo(650_000 * rng.factor(0.75), 1000), 60_000, 3_900_000), rng.pick(DIRECT_TEXT)); }
+      if (d <= c.until) { const v = rng.pick(small); direct(c, v, d, clamp(roundTo(650_000 * rng.factor(0.75), 1000), 60_000, 3_900_000), rng.pick(DIRECT_TEXT)); }
     }
   }
 }
@@ -186,7 +186,7 @@ export function makeVendorChanges(c: Ctx): void {
   const base = (v: Vendor, field: string, oldValue: string, newValue: string, d: string) => w.add('vendor_changes', { entity_code: c.code, vendor_id: v.id, changed_at: at(rng, d, 9, 18), field, old_value: oldValue, new_value: newValue, changed_by: c.role.buyer[0].id, approved_by: c.role.buyHead[0].id });
   pool.slice(0, Math.max(2, Math.round(pool.length * 0.3))).forEach((v, i) => {
     const d = nextBiz(c, addDays(w.start, rng.int(20, Math.max(30, diffDays(w.start, w.today) - 20))));
-    if (d > w.yesterday) return;
+    if (d > c.until) return;
     if (i % 3 === 0) base(v, '전화번호', String(v.row.phone).replace(/\d$/, (x) => String((+x + 5) % 10)), String(v.row.phone), d);
     else if (i % 3 === 1) base(v, '주소', `${String(v.row.address)} 별관`, String(v.row.address), d);
     else base(v, '대표자', personName(c.country, rng), String(v.row.ceo_name), d);

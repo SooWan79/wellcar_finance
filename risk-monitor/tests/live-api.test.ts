@@ -1,7 +1,7 @@
 // 실시간 재생과 초기화
 import assert from 'node:assert/strict';
 import { after, before, describe, test } from 'node:test';
-import type { AlertItem, LiveItem } from '../src/core/api/contract.ts';
+import type { AlertItem, Dashboard, LiveItem } from '../src/core/api/contract.ts';
 import { testApp } from './helpers/app.ts';
 import { demoApp } from './helpers/demo.ts';
 import type { DemoApp } from './helpers/demo.ts';
@@ -45,6 +45,8 @@ describe('새 거래 넣기', () => {
     assert.equal((await put('admin', id)).status, 409);
     assert.equal(a.mart.all('SELECT 1 FROM risk_alerts').length, before.size + made.length);
     assert.equal(a.sys.get<{ n: number }>("SELECT count(*) AS n FROM audit_log WHERE action = '데모 거래 넣기' AND target = :id", { id })?.n, 1);
+    // 같은 지급을 AI도 찾지만, 첫 줄은 까닭이 뚜렷한 규칙의 문장으로 적는다
+    if (id === 'L1') assert.match((await a.call<Dashboard>('admin', 'GET', '/api/dashboard')).json.headline.before, /^전자에서 바뀐 계좌로/);
   });
 
   test('모두 넣으면 모두 끝난 것으로 나온다', async () => {

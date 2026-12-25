@@ -109,16 +109,18 @@ function everyday(c: Ctx): Cast {
   return cast;
 }
 
-/** 오늘 새벽에 생긴 일. 오늘 자료는 이것과 자동이체뿐이다 */
+/** 마지막으로 자료를 받은 날, 받기 전까지 생긴 일. 그날 자료는 이것과 자동이체뿐이다 */
 function dawn(c: Ctx): void {
   const { w, rng } = c;
+  const [day, hour] = [c.cut.slice(0, 10), +c.cut.slice(11, 13)];
+  const night = Math.min(5, hour);
   const card = rng.pick(c.staff.filter((s) => s.card && s.job === '전산 담당'));
-  swipe(c, card, { category: '소프트웨어', at: at(rng, w.today, 2, 5), amount: rng.int(180, 960) * 100, purpose: '소모품비' });
+  swipe(c, card, { category: '소프트웨어', at: at(rng, day, night - 3, night), amount: rng.int(180, 960) * 100, purpose: '소모품비' });
   const accounts = w.list('user_accounts', c.code).filter((a) => a.status === '활성' && a.system_name === '그룹웨어' && String(a.created_date) < addDays(w.today, -30));
   for (let i = 0; i < 3; i += 1) {
     const a = rng.pick(accounts);
-    addLog(c, a, at(rng, w.today, 5, 5.9), '로그인', null);
-    a.last_login_date = w.today;
+    addLog(c, a, at(rng, day, hour - 1, hour), '로그인', null);
+    a.last_login_date = day;
   }
 }
 

@@ -6,7 +6,7 @@ import { WATCHED_NAME } from './accounts.ts';
 import { ITEMS, PLACE, SERVICE_SALES, companyNamer, customerNamer, personName } from './names.ts';
 import type { ItemSpec, VendorCategory } from './names.ts';
 import { Rng } from './rng.ts';
-import { digits, money, nextBiz, roundTo } from './world.ts';
+import { digits, lastSync, money, nextBiz, roundTo } from './world.ts';
 import type { Ctx, Customer, Profile, Rec, RoleName, Staff, Vendor, World } from './world.ts';
 
 const P = (purchase: number, cogs: number, sga: number, terms: number[], vat: number, related: number, inventoryDays: number, cashMonths: number, debtRatio: number, hedge: number | null, closeDays: number, entertain: number): Profile =>
@@ -33,8 +33,9 @@ const REST: Record<string, [string, number][]> = {
 export type Cast = Record<string, Staff>;
 
 export function makeContext(w: World, e: DemoEntity): Ctx {
+  const cut = lastSync(e, w.today);
   return {
-    w, e, code: e.entity_code, country: e.country, rng: new Rng(w.seed, e.entity_code), staff: [], role: {} as Ctx['role'], vendors: [], customers: [], sales: [], items: [], bankAccounts: [], spent: new Set(), visits: new Map(), vendorName: companyNamer(e.country, new Rng(w.seed, `${e.entity_code}-vendor`)),
+    w, e, cut, until: addDays(cut.slice(0, 10), -1), code: e.entity_code, country: e.country, rng: new Rng(w.seed, e.entity_code), staff: [], role: {} as Ctx['role'], vendors: [], customers: [], sales: [], items: [], bankAccounts: [], spent: new Set(), visits: new Map(), vendorName: companyNamer(e.country, new Rng(w.seed, `${e.entity_code}-vendor`)),
     phoneSeq: DEMO_ENTITIES.indexOf(e) * 1000, invoiceSeq: 0, profile: PROFILE[e.entity_code],
   };
 }
@@ -266,7 +267,7 @@ export function priceContracts(c: Ctx, v: Vendor, until?: string): void {
 export function addContract(c: Ctx, v: Vendor, r: Rec, renew?: number): Rec {
   const { w, rng } = c;
   const end = String(r.end_date);
-  const soon = end >= w.yesterday && end <= addDays(w.today, 45);
+  const soon = end >= c.until && end <= addDays(w.today, 45);
   return w.add('contracts', { entity_code: c.code, vendor_id: v.id, item_code: null, unit_price: null, ...r, auto_renew: renew ?? (soon || rng.chance(0.35) ? 1 : 0), owner_id: v.buyer.id, status: end < w.today ? '만료' : '유효' });
 }
 

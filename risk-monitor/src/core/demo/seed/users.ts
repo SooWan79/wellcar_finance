@@ -33,7 +33,6 @@ export function seedUsers(o: SeedEnv, passHash: string | null): void {
 export function seedSettings(o: SeedEnv): void {
   const s: Record<string, unknown> = {
     groupName: DEMO_GROUP, alertWindowDays: 90, detectAt: '06:10', notifySeverity: 4, webhookUrl: null, llm: { enabled: true, sendRows: true }, maskPii: true,
-    asOf: [`${o.today} 06:00:00`, o.now()].sort()[0],
   };
   for (const [k, v] of Object.entries(s)) setSetting(o.sys, k, v);
 }

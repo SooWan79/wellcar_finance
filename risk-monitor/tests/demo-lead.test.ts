@@ -4,6 +4,8 @@ import assert from 'node:assert/strict';
 import type { AgentReport, AgentReportItem, Dashboard } from '../src/core/api/contract.ts';
 import { demoApp } from './helpers/demo.ts';
 import type { DemoApp } from './helpers/demo.ts';
+import { SOURCE_TABLES } from '../src/core/dict/tables.ts';
+import { getSetting } from '../src/core/sys/schema.ts';
 
 // 성탄절, 월말과 겹친 일요일, 분기 첫날처럼 자료 모양이 달라지는 날
 for (const today of ['2026-12-25', '2027-02-28', '2027-04-01']) describe(`${today}에 만든 데모`, () => {
@@ -25,6 +27,23 @@ for (const today of ['2026-12-25', '2027-02-28', '2027-04-01']) describe(`${toda
     const r = (await a.call<AgentReport>('admin', 'GET', `/api/agent/reports/${brief.id}`)).json;
     assert.equal(r.findings[0].alertIds[0], first);
     assert.match(r.headline, /전자 베트남/);
+  });
+
+  // 계획한 날, 계약과 휴가의 시작일은 앞날이어도 된다
+  test('자료를 마지막으로 받은 때보다 뒤에 생긴 거래가 없다', () => {
+    const got = a.sys.all<{ code: string; at: string }>('SELECT entity_code AS code, max(last_sync_at) AS at FROM connectors GROUP BY 1');
+    assert.equal(got.length, 12);
+    assert.equal(getSetting(a.sys, 'asOf', ''), got.map((g) => g.at).sort().at(-1));
+    const zone = new Map(a.mart.all<{ entity_code: string; timezone: string }>('SELECT entity_code, timezone FROM entities').map((e) => [e.entity_code, e.timezone]));
+    for (const { code, at } of got) {
+      const local = new Date(`${at.replace(' ', 'T')}+09:00`).toLocaleString('sv-SE', { timeZone: zone.get(code) });
+      for (const t of SOURCE_TABLES) {
+        const c = t.columns.find((x) => x.name === t.dateColumn);
+        if (!c || c.type === 'month' || ['safety_inspections', 'contracts', 'leaves', 'business_trips'].includes(t.name) || !t.columns.some((x) => x.name === 'entity_code')) continue;
+        const last = a.mart.get<{ v: string | null }>(`SELECT max(${c.name}) AS v FROM ${t.name} WHERE entity_code = :code`, { code })?.v;
+        assert.ok(!last || last <= (c.type === 'datetime' ? local : local.slice(0, 10)), `${code} ${t.name}의 ${last}, 받은 때는 ${local}`);
+      }
+    }
   });
 
   test('알림의 처리 상태는 마지막 기록과 같고, 기록은 알림이 생긴 뒤부터 어제 저녁까지다', () => {

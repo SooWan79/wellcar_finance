@@ -48,6 +48,23 @@ test('엑셀 쓰기: 다시 읽으면 같은 값이고 수식은 글자로 남�
   assert.deepEqual(a.rows.map((r) => Object.values(r)), [['P1', '2026-12-24', '2026-12-24 23:41:05', 1234.5, '=1+1'], ['0012', null, null, -3, '<b>&"한글"'], ['@x', '1950-01-31', '2026-01-01', 0, '+82-2']]);
 });
 
+test('엑셀 쓰기: 가로 용지에 맞춰 인쇄되고 머리글이 쪽마다 나온다', () => {
+  const long = '여러 줄로 나눠 적어야 할 만큼 긴 설명입니다. 옆 칸에 가려지지 않게 칸 안에서 줄을 바꿉니다.';
+  const text = new TextDecoder().decode(writeXlsx([
+    { name: "통제'기술서", columns: [{ header: '이름', width: 20 }, { header: '금액' }, { header: '비중', format: 'pct' }, { header: '점수' }], rows: [['짧은 글', 1_500_000, 12.3, 4], [long, 900, 7, 5]], print: { wide: 2, repeat: 2 } },
+    { name: '안내', columns: [{ header: '설명' }], rows: [['한 줄']] },
+  ]));
+  assert.match(text, /<pageSetup paperSize="9" fitToWidth="2" fitToHeight="0" orientation="landscape"\/>/);
+  assert.match(text, /<pageSetup paperSize="9" fitToWidth="1" /);
+  assert.match(text, /localSheetId="0">'통제''기술서'!\$A:\$B,'통제''기술서'!\$1:\$1</);
+  assert.match(text, /localSheetId="1">'안내'!\$1:\$1</);
+  assert.match(text, /<autoFilter ref="A1:D3"\/>/);
+  const style = (ref: string): number => Number(new RegExp(`<c r="${ref}" s="(\\d+)"`).exec(text)?.[1]);
+  const looks = [.../<cellXfs[^>]*>(.*)<\/cellXfs>/.exec(text)![1].matchAll(/<xf .*?<\/xf>/g)].map((m) => m[0]);
+  assert.match(looks[style('A3')], /wrapText="1"/); assert.doesNotMatch(looks[style('A2')], /wrapText/);
+  assert.match(looks[style('B3')], /numFmtId="3"/); assert.match(looks[style('C2')], /numFmtId="166"/); assert.match(looks[style('D2')], /numFmtId="0"/);
+});
+
 test('엑셀 쓰기: LibreOffice가 열고, 수식으로 계산하지 않는다', { skip: !existsSync('/usr/bin/soffice') }, () => {
   const dir = mkdtempSync(join(tmpdir(), 'rm-xlsx-'));
   try {

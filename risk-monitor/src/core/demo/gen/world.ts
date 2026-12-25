@@ -25,7 +25,6 @@ export interface Truth { entity: string; scenario: string; indicator: string; ty
 export class World {
   readonly seed: number;
   readonly today: string;
-  readonly yesterday: string;
   /** 자료가 시작하는 날 */
   readonly start: string;
   /** 끝난 달 14개 */
@@ -42,7 +41,6 @@ export class World {
   constructor(seed: number, today: string) {
     this.seed = seed;
     this.today = today;
-    this.yesterday = addDays(today, -1);
     this.start = monthStart(addMonths(monthOf(today), -14));
     this.last = addMonths(monthOf(today), -1);
     this.months = monthsBetween(this.start, this.last);
@@ -124,6 +122,10 @@ export interface Sale { so: Rec; ar: Rec; receipt: Rec | null; je: Rec; used: bo
 /** 한 법인을 만드는 동안 함께 쓰는 것 */
 export interface Ctx {
   w: World; e: DemoEntity; code: string; country: string; rng: Rng;
+  /** 마지막으로 자료를 받은 때(그 나라 시각). 이보다 뒤에 생긴 일은 자료에 없다 */
+  cut: string;
+  /** 하루가 온전히 담긴 마지막 날. 평소 거래는 이날까지만 만든다 */
+  until: string;
   staff: Staff[];
   /** 담당 업무별 직원 */
   role: Record<RoleName, Staff[]>;
@@ -157,6 +159,13 @@ export interface Profile {
   /** 매출 대비 접대비(%) */
   entertain: number;
 }
+
+/** 날마다 이 시각(한국)에 자료를 받는다. 한 곳은 오늘 새벽에 실패해 어제 받은 것이 마지막이다 */
+export const SYNC_TIME = '05:00';
+export const SYNC_FAILED = 'CN12';
+export const lastSync = (e: DemoEntity, today: string): string =>
+  // 스웨덴 표기가 '2026-12-24 12:00:00' 모양이다
+  new Date(`${e.entity_code === SYNC_FAILED ? addDays(today, -1) : today}T${SYNC_TIME}:00+09:00`).toLocaleString('sv-SE', { timeZone: e.timezone });
 
 export const isWorkday = (c: Ctx, d: string): boolean => !c.w.cal.isOff(c.country, d);
 export const nextBiz = (c: Ctx, d: string): string => c.w.cal.next(c.country, d);

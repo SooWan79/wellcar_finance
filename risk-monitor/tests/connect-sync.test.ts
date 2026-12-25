@@ -50,6 +50,22 @@ test('이름만 보고 잇는다', async () => {
   assert.deepEqual([m.target, m.origin, m.columns.vendor_id.from, m.columns.vendor_name.from, m.columns.biz_no.from, m.columns.bank_account.from, m.columns.created_date.from], ['vendors', '이름 비교', ['거래처코드'], ['거래처명'], ['사업자등록번호'], ['계좌번호'], ['등록일자']]);
 });
 
+test('파일 이름이 어느 표와 닮았어도 열이 훨씬 잘 맞는 표로 잇는다', async () => {
+  const used = [{ 카드번호: '5525-1111-2222-3333', 사용일시: '2026-12-03 12:10', 가맹점: '달빛초밥', 업종: '일반음식점', 이용금액: '58500', 통화: 'KRW', 사번: 'E1010', 승인번호: '38475610' }, { 카드번호: '5525-1111-2222-3333', 사용일시: '2026-12-05 23:41', 가맹점: '새벽포차', 업종: '유흥주점', 이용금액: '150000', 통화: 'KRW', 사번: 'E1010', 승인번호: '38475611' }];
+  const owned = [{ 카드번호: '5525-1111-2222-3333', 사번: 'E1010', 카드구분: '개인형', 월한도: '3000000', 상태: '정상', 발급일: '2025-01-02' }, { 카드번호: '5525-1111-2222-4444', 사번: 'E1011', 카드구분: '공용', 월한도: '5000000', 상태: '정상', 발급일: '2025-02-02' }];
+  const targets = async (name: string, rows: SourceRow[]) => (await automap(source({ [name]: rows }), { entity: KR10 })).map((m) => m.target);
+  for (const name of ['법인카드_12월', '법인카드', '카드', '카드사용내역', '12월']) assert.deepEqual(await targets(name, used), ['card_transactions'], name);
+  for (const name of ['법인카드', '카드목록']) assert.deepEqual(await targets(name, owned), ['cards'], name);
+
+  // 두 건이 모두 들어간다. 카드 목록으로 읽으면 같은 카드라 한 건으로 줄어든다
+  const f = fixture();
+  f.add('employees', { entity_code: 'KR10', emp_id: 'E1010', emp_name: '홍길동' });
+  const s = source({ 법인카드_12월: used });
+  const out = await sync(f, s, await automap(s, { entity: KR10 }));
+  assert.equal(out.error, null);
+  assert.equal(f.mart.get<{ n: number }>("SELECT count(*) AS n FROM card_transactions WHERE entity_code = 'KR10'")?.n, 2);
+});
+
 test('도중에 실패하면 이미 읽은 표도 넣지 않는다', async () => {
   const f = fixture();
   f.add('vendors', { vendor_id: 'OLD', vendor_name: '옛 거래처' });

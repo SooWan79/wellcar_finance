@@ -26,7 +26,7 @@ export interface Stage { w: World; ctx: (code: string) => Ctx; cast: Record<stri
 export class PlantError extends Error {}
 const fail = (what: string): never => { throw new PlantError(`데모 자료를 심지 못했습니다: ${what}`); };
 /** 개수가 모자라면 바로 알린다. 이야기는 정해진 건수를 꼭 지켜야 한다 */
-function must(c: Ctx, id: string, indicator: string, f: Planter, n: number, when: 'recent' | 'window', to = c.w.yesterday): void {
+function must(c: Ctx, id: string, indicator: string, f: Planter, n: number, when: 'recent' | 'window', to = c.until): void {
   const got = f(c, { id, n, from: addDays(c.w.today, when === 'recent' ? -28 : -87), to });
   if (got !== n) fail(`${id} ${c.code} ${indicator} ${got}/${n}`);
 }
@@ -187,7 +187,7 @@ function s12(st: Stage): void {
 function s18(st: Stage): void {
   for (const [code, n] of [['KR30', 6], ['KR10', 2]] as const) {
     const c = st.ctx(code);
-    const { today, yesterday } = c.w;
+    const { today } = c.w;
     const pick = (k: number) => pickChains(c, k, (ch) => ch.v.row.subcontract === 1 && day(ch.gr?.gr_date) >= addDays(today, -147) && day(ch.gr?.gr_date) <= addDays(today, -63));
     const rows = pick(n);
     // 하도급 거래가 모자라면 앞뒤 발주와 떨어진 날에 한 건씩 보탠다
@@ -202,7 +202,7 @@ function s18(st: Stage): void {
       const paid = nextBiz(c, addDays(got, c.rng.int(66, 94)));
       unpay(c, ch);
       pay(c, ch, paid);
-      c.w.plant('S18', 'CMP-01', 'ap_invoices', ch.inv as Rec, `${ch.v.name}에서 ${got}에 받은 일의 대금을 ${ch.pay ? `${diffDays(got, paid)}일 만에 지급` : `${diffDays(got, yesterday)}일 넘게 미지급`}`);
+      c.w.plant('S18', 'CMP-01', 'ap_invoices', ch.inv as Rec, `${ch.v.name}에서 ${got}에 받은 일의 대금을 ${ch.pay ? `${diffDays(got, paid)}일 만에 지급` : `${diffDays(got, c.until)}일 넘게 미지급`}`);
     }
   }
 }
@@ -251,7 +251,7 @@ function s33(c: Ctx): void {
   const made = ([['물류', '한결나름운수', 7e6], ['용역', '맑은터청소', 4.2e6], ['용역', '든든지기경비', 5.1e6]] as const).map(([category, name, center]) => {
     const v = addVendor(c, { category, name, center, cadence: 30, reserved: true, buyer: deputy, method: '경쟁입찰', terms: 30, itemCount: 1 });
     Object.assign(v.row, { address, phone: deputy.row.phone });
-    flow(c, v, c.w.start, c.w.yesterday);
+    flow(c, v, c.w.start, c.until);
     return v;
   });
   c.w.plant('S33', 'AI-NET', 'vendors', made[0].row, `${josa(made.map((v) => v.name).join(', '), '이', '가')} 주소와 전화번호를 함께 쓰고 구매팀 ${deputy.name}의 번호와 같음`, true);
@@ -260,7 +260,7 @@ function s33(c: Ctx): void {
 // ───────────── 매출 이야기 ─────────────
 function s04(c: Ctx): void {
   const { w, rng } = c;
-  const { today, yesterday } = w;
+  const { today } = w;
   // 반품이 최근 90일 안에 들어오도록 가장 가까운 분기 말을 고른다
   let end = monthEnd(w.last);
   while (quarterEndGap(end) !== 0 || diffDays(end, today) < 20) end = monthEnd(addDays(monthStart(end), -1));
@@ -268,7 +268,7 @@ function s04(c: Ctx): void {
   for (const m of w.months) {
     const d = nextBiz(c, `${m}-${String(rng.int(6, 18)).padStart(2, '0')}`);
     // 분기 말을 앞둔 달에는 몰아 받은 매출만 있다
-    if (m !== monthOf(end) && d <= yesterday) sell(c, dealer, d, c.e.monthly_revenue * 0.05 * rng.factor(0.12)).used = true;
+    if (m !== monthOf(end) && d <= c.until) sell(c, dealer, d, c.e.monthly_revenue * 0.05 * rng.factor(0.12)).used = true;
   }
   const last4 = bizDays(c, addDays(end, -3), end);
   const days = last4.length ? last4 : [prevBiz(c, end)];
@@ -276,7 +276,7 @@ function s04(c: Ctx): void {
   for (const s of push) s.used = true;
   const total = push.reduce((s, x) => s + Number(x.ar.amount_krw), 0);
   const from = addDays(end, 4) > addDays(today, -87) ? addDays(end, 4) : addDays(today, -87);
-  const to = addDays(end, 35) < yesterday ? addDays(end, 35) : yesterday;
+  const to = addDays(end, 35) < c.until ? addDays(end, 35) : c.until;
   const back = bizDays(c, from, to);
   push.slice(0, 6).forEach((s, i) => {
     const r = giveBack(c, s, back[Math.floor(((i + 0.5) * back.length) / 6)], (total * 0.18) / 6 * [1.2, 0.8, 1.1, 0.9, 1.05, 0.95][i], '판매 부진 반품');
@@ -325,7 +325,7 @@ function s06(c: Ctx): void {
   let end = monthEnd(w.last);
   if (diffDays(end, w.today) < 17) end = monthEnd(addMonths(w.last, -1));
   const from = addDays(end, 11) > addDays(w.today, -28) ? addDays(end, 11) : addDays(w.today, -28);
-  const stop = monthEnd(addDays(end, 1)) < w.yesterday ? monthEnd(addDays(end, 1)) : w.yesterday;
+  const stop = monthEnd(addDays(end, 1)) < c.until ? monthEnd(addDays(end, 1)) : c.until;
   const days = bizDays(c, from, stop);
   const texts = ['차이 조정', '추후 정리', '지난달 차이 조정', '용역비 추가 계상'];
   const by = c.role.ledger[1];
@@ -506,9 +506,9 @@ function s30(c: Ctx, s: Staff, n: number, when: 'recent' | 'window'): void {
   const { w, rng } = c;
   const kinds = ['백화점', '온라인쇼핑', '마트', '온라인쇼핑', '백화점', '마트', '온라인쇼핑', '백화점'] as const;
   for (let i = 0; i < n; i += 1) {
-    const d = quietDay(c, s, addDays(w.today, when === 'recent' ? -29 : -20), w.yesterday) ?? fail(`S30 ${c.code}`);
+    const d = quietDay(c, s, addDays(w.today, when === 'recent' ? -29 : -20), c.until) ?? fail(`S30 ${c.code}`);
     const category = kinds[i];
-    const t = swipe(c, s, { category, at: rng.chance(0.5) ? at(rng, d, 12, 13) : at(rng, d, 17, 19), amount: rng.int(1180, 2790) * 100, purpose: '소모품비', memo: '실험실 비품', settled: w.yesterday });
+    const t = swipe(c, s, { category, at: rng.chance(0.5) ? at(rng, d, 12, 13) : at(rng, d, 17, 19), amount: rng.int(1180, 2790) * 100, purpose: '소모품비', memo: '실험실 비품', settled: c.until });
     w.plant('S30', 'AI-CRD', 'card_transactions', t, `${josa(s.name, '이', '가')} 평소 쓰지 않던 ${category}에서 결제`, true);
   }
 }

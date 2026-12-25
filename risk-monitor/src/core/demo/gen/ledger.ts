@@ -20,23 +20,23 @@ export function makeManualEntries(c: Ctx): void {
   for (const m of w.months) for (const [dr, cr, text, share] of usual) {
     const end = monthEnd(m);
     const day = rng.chance(0.55) ? prevBiz(c, addDays(end, -rng.int(0, 2))) : nextBiz(c, addDays(end, rng.int(1, 4)));
-    const entry = day > addDays(end, 9) || day > w.yesterday ? prevBiz(c, end) : day;
+    const entry = day > addDays(end, 9) || day > c.until ? prevBiz(c, end) : day;
     journal(c, { date: end, entry: at(rng, entry, 9, 19), dr, cr, amount: uneven(c, (e.monthly_revenue * share) / 100 * rng.factor(0.12)), text: `${+m.slice(5)}월 ${text}`, source: '수기', by: rng.pick(by).id, ok: ok.id });
   }
   // 달 중간에 생기는 작은 정산. 그 법인이 늘 쓰는 계정으로만 적는다
   const small = usual.filter((x) => x[1] === '미지급금');
   for (const m of [...w.months, monthOf(w.today)]) for (let i = Math.round(2 + 2 * e.volume); i > 0; i -= 1) {
     const d = nextBiz(c, addDays(`${m}-01`, rng.int(1, 25)));
-    if (d > w.yesterday) continue;
+    if (d > c.until) continue;
     const [dr, cr, text] = rng.pick(small.length ? small : usual);
     journal(c, { date: d, entry: at(rng, d, 9, 18), dr, cr, amount: uneven(c, clamp(1_400_000 * rng.factor(0.7), 80_000, 30_000_000)), text, source: '수기', by: rng.pick(by).id, ok: ok.id });
   }
   // 출장비 가지급금은 한 달 남짓이면 정리한다
   for (const m of [...w.months, monthOf(w.today)]) for (let i = Math.round(1 + e.volume); i > 0; i -= 1) {
     const d = nextBiz(c, addDays(`${m}-01`, rng.int(1, 25)));
-    if (d > w.yesterday) continue;
+    if (d > c.until) continue;
     const back = nextBiz(c, addDays(d, rng.int(9, 36)));
-    journal(c, { date: d, entry: at(rng, d, 9, 18), dr: '가지급금', cr: '보통예금', amount: uneven(c, 900_000 * rng.factor(0.5)), text: `출장비 선지급 ${rng.pick(c.role.sales).name}`, source: '수기', by: by[0].id, ok: ok.id, cleared: back <= w.yesterday ? back : null });
+    journal(c, { date: d, entry: at(rng, d, 9, 18), dr: '가지급금', cr: '보통예금', amount: uneven(c, 900_000 * rng.factor(0.5)), text: `출장비 선지급 ${rng.pick(c.role.sales).name}`, source: '수기', by: by[0].id, ok: ok.id, cleared: back <= c.until ? back : null });
   }
   for (const m of w.months) {
     const d = payDate(c, m);
@@ -54,7 +54,7 @@ export function makeAutoDebits(c: Ctx): void {
   const tax = mk(local ? '관할 세무서 납부계좌' : 'Local Tax Office', '용역', 1);
   const phone = mk(local ? '이음텔레콤 기업회선' : 'Corporate Telecom Line', 'IT', 1);
   const insurance = mk(local ? '든든손해보험' : 'Harbor Mutual Insurance', '용역', 1);
-  const out = (v: Vendor, when: string, amount: number, memo: string) => { if (when < `${w.today} 05:59:59`) bankOut(c, { at: when, amount, name: v.name, account: String(v.row.bank_account), memo }); };
+  const out = (v: Vendor, when: string, amount: number, memo: string) => { if (when < c.cut) bankOut(c, { at: when, amount, name: v.name, account: String(v.row.bank_account), memo }); };
   for (const m of [...w.months, monthOf(w.today)]) {
     const total = w.list('payroll', c.code).filter((p) => p.month === m).reduce((s, p) => s + Number(p.gross_pay_krw), 0);
     if (total) out(payroll, at(rng, payDate(c, m), 9, 11), total, `${+m.slice(5)}월 급여`);
@@ -64,7 +64,7 @@ export function makeAutoDebits(c: Ctx): void {
     out(phone, `${nextBiz(c, `${m}-20`)} 04:${rng.int(10, 55)}:12`, clamp(c.e.headcount * 41_000 * rng.range(0.9, 1.1), 200_000, 6_000_000), '통신요금 자동이체');
     out(insurance, `${nextBiz(c, `${m}-15`)} 04:${rng.int(10, 55)}:40`, clamp(c.e.headcount * 58_000 * rng.range(0.95, 1.05), 300_000, 7_500_000), '보험료 자동이체');
   }
-  out(phone, `${w.today} 04:21:08`, clamp(c.e.headcount * 9_000, 100_000, 900_000), '데이터 회선 자동이체');
+  out(phone, `${c.cut.slice(0, 10)} 0${Math.min(4, +c.cut.slice(11, 13) - 1)}:21:08`, clamp(c.e.headcount * 9_000, 100_000, 900_000), '데이터 회선 자동이체');
 }
 
 // ───────────── 월별 재무 ─────────────
@@ -111,7 +111,7 @@ export function makeFinancials(c: Ctx, f: Figures): void {
     const currentDebt = Math.round(Math.min(debt * 0.62, cost * 2.2));
     w.add('monthly_financials', {
       entity_code: c.code, month: m, revenue_krw: Math.round(f.revenue[i]), cogs_krw: f.cogs[i], sga_krw: f.sga[i], operating_profit_krw: op, net_income_krw: net, current_assets_krw: Math.round(cash + receivable + stock + cost * 0.15 * rng.range(0.9, 1.1)), current_liabilities_krw: currentDebt,
-      total_liabilities_krw: debt, equity_krw: Math.round(equity), cash_krw: cash, closed_date: close <= w.yesterday ? close : null,
+      total_liabilities_krw: debt, equity_krw: Math.round(equity), cash_krw: cash, closed_date: close <= c.until ? close : null,
     });
   });
 }
@@ -134,13 +134,13 @@ export function makeAssets(c: Ctx): void {
   for (const [name, category, cost] of kinds) for (let i = rng.int(1, 3); i > 0; i -= 1) {
     const price = roundTo(cost * rng.range(0.8, 1.25), 10_000);
     const acquired = nextBiz(c, addDays(w.start, -rng.int(-300, 1500)));
-    if (acquired <= w.yesterday) addAsset(c, `${name} ${i}호`, category, price, acquired);
+    if (acquired <= c.until) addAsset(c, `${name} ${i}호`, category, price, acquired);
   }
   // 오래 쓴 자산은 장부가액 가까이에 판다
   for (let i = rng.int(1, 2); i > 0; i -= 1) {
     const d = nextBiz(c, addDays(w.start, rng.int(20, 360)));
     const book = roundTo(rng.range(4, 16) * 1_000_000, 1000);
-    if (d <= w.yesterday) addAsset(c, `업무용 승용차 구형 ${i}호`, '차량', 36_000_000, addDays(d, -rng.int(1200, 1900)), { date: d, book, price: roundTo(book * rng.range(0.82, 1.15), 10_000), to: c.country === 'KR' ? '새길중고차상사' : 'Used Vehicle Dealer' });
+    if (d <= c.until) addAsset(c, `업무용 승용차 구형 ${i}호`, '차량', 36_000_000, addDays(d, -rng.int(1200, 1900)), { date: d, book, price: roundTo(book * rng.range(0.82, 1.15), 10_000), to: c.country === 'KR' ? '새길중고차상사' : 'Used Vehicle Dealer' });
   }
 }
 

@@ -60,7 +60,7 @@ export function makeAdjustments(c: Ctx): void {
     const d = nextBiz(c, addDays(`${m}-01`, rng.int(0, 27)));
     const it = rng.pick(items);
     const value = clamp(1_900_000 * rng.factor(0.8), 2 * it.spec.cost, 14_000_000);
-    if (d > w.yesterday) continue;
+    if (d > c.until) continue;
     const down = rng.chance(0.76);
     const reason = rng.pick(REASONS);
     adjust(c, it, d, down || ONLY_OUT.includes(reason) ? -value : value, reason);
@@ -75,7 +75,7 @@ export function makeProduction(c: Ctx): void {
   const lines = LINES[c.code];
   if (!lines) return;
   const products = c.items.filter((i) => i.spec.group === '제품');
-  for (let d = w.start; d <= w.yesterday; d = addDays(d, 1)) {
+  for (let d = w.start; d <= c.until; d = addDays(d, 1)) {
     if (!isWorkday(c, d)) continue;
     const m = monthOf(d);
     const back = m > w.last ? -1 : w.months.length - 1 - w.months.indexOf(m);
@@ -97,7 +97,7 @@ export function makeClaims(c: Ctx): void {
   const pool = c.items.filter((i) => ['제품', '상품'].includes(i.spec.group) || (i.spec.group === '용역' && !i.spec.category));
   for (const m of [...w.months, monthOf(w.today)]) for (let i = rng.int(0, Math.ceil(e.volume)); i > 0; i -= 1) {
     const d = nextBiz(c, addDays(`${m}-01`, rng.int(0, 27)));
-    if (d > w.yesterday) continue;
+    if (d > c.until) continue;
     w.add('quality_claims', { entity_code: c.code, claim_date: d, customer_id: rng.pick(c.customers).id, item_code: rng.pick(pool).code, claim_amount_krw: roundTo(clamp(3_400_000 * rng.factor(0.7), 200_000, 40_000_000), 10_000), cause: rng.pick(['외관 흠집', '성능 미달', '수량 부족', '포장 파손', '납기 지연']), status: d > addDays(w.today, -25) ? rng.pick(['접수', '조사중']) : rng.weighted([['보상완료', 5], ['기각', 2]] as const) });
   }
 }
@@ -110,7 +110,7 @@ export function makeSafety(c: Ctx): void {
   if (risky) for (const m of [...w.months, monthOf(w.today)]) {
     if (!rng.chance(e.industry === 'CONST' ? 0.75 : 0.45)) continue;
     const d = nextBiz(c, addDays(`${m}-01`, rng.int(0, 27)));
-    if (d > w.yesterday) continue;
+    if (d > c.until) continue;
     const near = rng.chance(0.6);
     addIncident(c, at(rng, d, 9, 18), rng.pick(sites), near ? '아차사고' : '경상', near ? 0 : rng.int(0, 2), rng.pick(['추락', '끼임', '충돌', '넘어짐', '전기']));
   }
@@ -118,12 +118,12 @@ export function makeSafety(c: Ctx): void {
     const planned = nextBiz(c, addDays(`${m}-01`, 4 + sites.indexOf(site) * 7));
     const done = nextBiz(c, addDays(planned, rng.int(0, 3)));
     // 예정일이 지나면 며칠 안에 끝낸다. 아직 며칠 안 지난 점검만 남아 있다
-    const finished = done <= w.yesterday;
+    const finished = done <= c.until;
     w.add('safety_inspections', { entity_code: c.code, site, planned_date: planned, done_date: finished ? done : null, inspector_id: c.role.admin[0].id, findings: finished ? rng.weighted([[0, 4], [1, 3], [2, 2], [4, 1]] as const) : null });
   }
 }
 export function addIncident(c: Ctx, when: string, site: string, severity: string, lost: number, cause: string): Rec {
-  const age = c.w.yesterday >= addDays(when.slice(0, 10), 40) ? '완료' : c.w.yesterday >= addDays(when.slice(0, 10), 12) ? '개선중' : '조사중';
+  const age = c.until >= addDays(when.slice(0, 10), 40) ? '완료' : c.until >= addDays(when.slice(0, 10), 12) ? '개선중' : '조사중';
   const reported = addDays(when.slice(0, 10), 1);
-  return c.w.add('safety_incidents', { entity_code: c.code, occurred_at: when, site, severity, lost_days: lost, cause, reported_date: reported > c.w.yesterday ? when.slice(0, 10) : reported, status: age });
+  return c.w.add('safety_incidents', { entity_code: c.code, occurred_at: when, site, severity, lost_days: lost, cause, reported_date: reported > c.until ? when.slice(0, 10) : reported, status: age });
 }

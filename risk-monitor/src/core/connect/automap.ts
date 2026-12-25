@@ -59,6 +59,7 @@ export async function automap(source: SourceConnection, o: AutomapOptions): Prom
   const pairs: { score: number; m: TableMapping }[] = [];
   for (const { t } of scan) {
     const l = await load(t);
+    const fits: { score: number; m: TableMapping; read: number }[] = [];
     for (const target of targets) {
       const nameScore = tableNameScore(t, target);
       const m = byName(target, l, o);
@@ -69,8 +70,11 @@ export async function automap(source: SourceConnection, o: AutomapOptions): Prom
       // 표 이름이 낯설어도 꼭 있어야 할 열이 둘 이상이고 모두 분명하면 그 표로 본다
       const full = must.length > 1 && must.every((c) => m.columns[c.name]?.from && (m.columns[c.name].confidence ?? 0) >= 80);
       const score = Math.max(nameScore * 0.55 + cover * 0.45, full ? 0.45 + cover * 0.2 : 0);
-      if (score >= 0.45 && (full || nameScore >= 0.3 || cover >= 0.7)) pairs.push({ score, m });
+      if (score >= 0.45 && (full || nameScore >= 0.3 || cover >= 0.7)) fits.push({ score, m, read: new Set(Object.values(m.columns).flatMap((x) => x.from ?? [])).size });
     }
+    // '법인카드_12월'처럼 이름은 카드 목록인데 열은 카드 사용 내역인 파일이 있다. 다른 표보다 훨씬 적은 열만 읽는 짝은 이름이 비슷해도 뒤로 미룬다
+    const most = Math.max(...fits.map((f) => f.read));
+    for (const f of fits) pairs.push({ score: f.score * Math.min(1, f.read / most / 0.6), m: f.m });
   }
   for (const { m } of pairs.sort((a, b) => b.score - a.score)) if (!out.has(m.target) && !used.has(m.source)) { out.set(m.target, m); used.add(m.source); }
   // 달마다 나뉜 파일은 열 이름이 같다. DB에서는 백업해 둔 표일 수 있어 시트만 이어 읽는다

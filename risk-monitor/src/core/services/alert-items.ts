@@ -28,10 +28,11 @@ const UNDATED = Object.values(TABLE).filter((t) => !t.dateColumn && !t.name.star
 export const PENDING = "a.status IN ('신규', '소명완료')";
 /**
  * 하나만 꼽을 때의 순서. 상황판 첫 줄과 주간 브리핑이 함께 쓴다. 방금 일어난 거래는 늦을수록 되돌리기 어려우므로
- * 우선순위를 그대로 두고, 거래처나 계정의 이어지는 상태는 0.75, 달마다 재는 비율은 0.5를 곱한다. 같으면 먼저 찾은 것부터다.
+ * 우선순위를 그대로 두고, 거래처나 계정의 이어지는 상태는 0.75, 달마다 재는 비율은 0.5를 곱한다. 같으면 까닭이 뚜렷한
+ * 규칙 지표가 AI 탐지기보다 먼저이고, 그다음은 먼저 찾은 것부터다.
  */
 export const LEAD = `${PRIORITY} * (CASE WHEN a.ref_type = 'kri' THEN 0.5 WHEN a.source IN ('DOC', 'MANUAL') THEN 1
-  WHEN a.indicator_id IN (${listed(LASTING)}) OR a.ref_type IN (${listed([...UNDATED, 'custom'])}) THEN 0.75 ELSE 1 END) DESC, a.detected_at, a.alert_id`;
+  WHEN a.indicator_id IN (${listed(LASTING)}) OR a.ref_type IN (${listed([...UNDATED, 'custom'])}) THEN 0.75 ELSE 1 END) DESC, a.source = 'AI', a.detected_at, a.alert_id`;
 
 const ORDER = {
   lead: LEAD,

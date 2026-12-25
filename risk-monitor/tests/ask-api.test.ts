@@ -198,7 +198,7 @@ test('SQL이 막히면 오류를 알려 두 번까지 고치게 하고, 그래�
   const r = await ask('admin', '지난달 거래처별 매입 상위 10곳');
   assert.equal(broken.prompts.length, 3);
   assert.equal(r.turn.engine, '내장 분석 엔진');
-  assert.match(r.turn.answer, /32\.5%/);
+  assert.match(r.turn.answer, /표에 나온 10곳의 몫은 [\d.]+%입니다/);
   assert.equal(r.events.filter((e) => e.t === 'sql').length, 1);
   assert.ok(r.events.some((e) => e.t === 'status' && /내장 분석 엔진으로/.test(e.text)));
 });

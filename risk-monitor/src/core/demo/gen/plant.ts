@@ -118,7 +118,7 @@ export const priceJump: Planter = (c, s) => {
   return made;
 };
 
-export const payBeforeReceipt: Planter = (c, s) => pickChains(c, s.n, (ch) => inside(s, ch.pay?.paid_at) && !ch.v.row.subcontract && Number(ch.pay?.amount_krw) >= 11_000_000 && addDays(day(ch.pay?.paid_at), 14) <= c.w.yesterday).map((ch) => {
+export const payBeforeReceipt: Planter = (c, s) => pickChains(c, s.n, (ch) => inside(s, ch.pay?.paid_at) && !ch.v.row.subcontract && Number(ch.pay?.amount_krw) >= 11_000_000 && addDays(day(ch.pay?.paid_at), 14) <= c.until).map((ch) => {
   const gr = ch.gr as Rec;
   gr.gr_date = nextBiz(c, addDays(day(ch.pay?.paid_at), c.rng.int(3, 8)));
   c.w.plant(s.id, 'P2P-12', 'payments', ch.pay as Rec, `${ch.v.name} 물건을 받기(${gr.gr_date}) 전에 나간 지급`);
@@ -126,7 +126,7 @@ export const payBeforeReceipt: Planter = (c, s) => pickChains(c, s.n, (ch) => in
 
 export const lateOrder: Planter = (c, s) => {
   const moved = (ch: Chain): string => nextBiz(c, addDays(day(ch.inv?.invoice_date) > day(ch.gr?.gr_date) ? day(ch.inv?.invoice_date) : day(ch.gr?.gr_date), 3));
-  return pickChains(c, s.n, (ch) => !ch.po?.contract_no && Number(ch.po?.amount_krw) >= 1_500_000 && Math.abs(Number(ch.po?.amount_krw) / limit(c) - 0.97) > 0.08 && inside(s, moved(ch)) && moved(ch) <= c.w.yesterday && apart(ch.v, moved(ch), ch.po)).map((ch) => {
+  return pickChains(c, s.n, (ch) => !ch.po?.contract_no && Number(ch.po?.amount_krw) >= 1_500_000 && Math.abs(Number(ch.po?.amount_krw) / limit(c) - 0.97) > 0.08 && inside(s, moved(ch)) && moved(ch) <= c.until && apart(ch.v, moved(ch), ch.po)).map((ch) => {
     const po = ch.po as Rec;
     const d = moved(ch);
     Object.assign(po, { po_date: d, approved_at: at(c.rng, d, 13, 18) });

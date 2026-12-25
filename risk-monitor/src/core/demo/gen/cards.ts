@@ -50,7 +50,7 @@ export function swipe(c: Ctx, s: Staff, o: Swipe): Rec {
   const amount = cur === 'KRW' ? o.amount : money(cur === 'VND' || cur === 'IDR' ? roundTo(o.amount / rate, 1000) : o.amount / rate, cur);
   const online = o.category === '온라인쇼핑' || o.category === '소프트웨어' || o.category === '통신';
   const settled = o.open ? null : o.settled ?? addDays(day, rng.int(2, 16));
-  const done = settled != null && settled <= w.yesterday;
+  const done = settled != null && settled <= c.until;
   return w.add('card_transactions', {
     entity_code: c.code, card_id: s.card?.card_id ?? null, emp_id: s.id, used_at: o.at, merchant_name: merchant, merchant_biz_no: merchantNo(country, merchant), merchant_category: o.category, country, city: online ? '온라인' : o.city ?? PLACE[c.code].city,
     amount, currency: cur, amount_krw: Math.round(amount * rate), approval_status: o.canceled ? '취소' : '승인', purpose: done || o.purpose === '접대비' ? o.purpose : null, memo: done ? o.memo ?? rng.pick(PLACE_MEMO[o.category] ?? CARD_MEMO[o.purpose]) : null,
@@ -86,7 +86,7 @@ export function makeCards(c: Ctx, must: Staff[]): void {
     const favorite = new Map<string, string[]>();
     for (const [k] of habit) favorite.set(k, rng.shuffle(merchantsOf(c.country, k)).slice(0, k === '일반음식점' ? 4 : 2));
     const from = String(s.card?.issued_date) > w.start ? String(s.card?.issued_date) : w.start;
-    const to = s.resign ? addDays(s.resign, -1) : w.yesterday;
+    const to = s.resign ? addDays(s.resign, -1) : c.until;
     const n = Math.round((Math.max(0, diffDays(from, to)) / 30) * rng.range(1.5, 3.2));
     for (let i = 0; i < n; i += 1) {
       const category = rng.weighted(habit);
@@ -122,11 +122,11 @@ export function makeCards(c: Ctx, must: Staff[]): void {
   // 접대. 매출에 견준 규모를 정해 놓고 1인당 한도 안에서 쓴다
   const hosts = holders.filter((s) => !s.resign && s.row.status === '재직' && (habitOf(s) === '영업' || s.position === '임원') && String(s.row.hire_date) < w.start && String(s.card?.issued_date) < w.start);
   for (const m of [...w.months, monthOf(w.today)]) {
-    let budget = (e.monthly_revenue * c.profile.entertain) / 100 * rng.range(0.85, 1.15) * (m === monthOf(w.today) ? Math.min(1, +w.yesterday.slice(8, 10) / 30) : 1);
+    let budget = (e.monthly_revenue * c.profile.entertain) / 100 * rng.range(0.85, 1.15) * (m === monthOf(w.today) ? Math.min(1, +c.until.slice(8, 10) / 30) : 1);
     for (let guard = 0; budget > 30_000 && guard < 200; guard += 1) {
       const s = rng.pick(hosts);
       const day = nextBiz(c, addDays(`${m}-01`, rng.int(0, +monthEnd(m).slice(8, 10) - 1)));
-      if (day > w.yesterday || s.busy.has(day)) continue;
+      if (day > c.until || s.busy.has(day)) continue;
       const merchant = pickMerchant(c, s, day, merchantsOf(c.country, '일반음식점'));
       const key = `${s.id}|${day}|${merchant}`;
       if (seen.has(key)) continue;
@@ -149,7 +149,7 @@ export function postCards(c: Ctx): void {
     const [m, account] = k.split('|');
     if (m > c.w.last) continue;
     const d = nextBiz(c, addDays(monthEnd(m), 3));
-    if (d <= c.w.yesterday) journal(c, { date: monthEnd(m), entry: at(c.rng, d, 9, 18), dr: account as AccountName, cr: '미지급금', amount: sums.get(k) ?? 0, text: `${+m.slice(5)}월 법인카드 정산`, by: c.role.ledger[0].id, ok: c.role.ledgerHead[0].id });
+    if (d <= c.until) journal(c, { date: monthEnd(m), entry: at(c.rng, d, 9, 18), dr: account as AccountName, cr: '미지급금', amount: sums.get(k) ?? 0, text: `${+m.slice(5)}월 법인카드 정산`, by: c.role.ledger[0].id, ok: c.role.ledgerHead[0].id });
   }
 }
 

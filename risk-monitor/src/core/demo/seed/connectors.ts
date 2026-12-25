@@ -8,8 +8,10 @@ import type { SampleEntity } from '../../connect/sample.ts';
 import type { TableMapping } from '../../connect/types.ts';
 import type { Db } from '../../db/types.ts';
 import { SOURCE_TABLES, TABLE, hasEntity } from '../../dict/tables.ts';
+import { setSetting } from '../../sys/schema.ts';
 import { addDays } from '../../time.ts';
 import { Rng } from '../gen/rng.ts';
+import { SYNC_FAILED, SYNC_TIME } from '../gen/world.ts';
 import type { SeedEnv } from './env.ts';
 
 const CARD = ['cards', 'card_transactions'];
@@ -28,7 +30,7 @@ const PLANS: Plan[] = [
   { entity: 'US13', name: 'NetSuite' }, { entity: 'DE21', name: 'SAP Business One' }, { entity: 'ID61', name: '현지 회계 프로그램' },
 ];
 /** 지난 새벽 수집에 실패한 곳. 화면에서 다시 수집하면 정상으로 돌아온다 */
-const FAILED = { entity: 'CN12', message: '원천 서버가 답하지 않아 접속하지 못했습니다. 기존 자료는 그대로 두었습니다.' };
+const FAILED = { entity: SYNC_FAILED, message: '원천 서버가 답하지 않아 접속하지 못했습니다. 기존 자료는 그대로 두었습니다.' };
 const DAYS = 3;
 
 export async function seedConnectors(o: SeedEnv): Promise<void> {
@@ -44,7 +46,7 @@ export async function seedConnectors(o: SeedEnv): Promise<void> {
       const taken = p.only ? [] : PLANS.filter((x) => x.entity === p.entity && x.only).flatMap((x) => x.only!);
       const mine = (mapped.get(p.entity) ?? []).filter((m) => (p.only ? p.only.includes(m.target) : !taken.includes(m.target)));
       const id = `CN-${String(i + 1).padStart(2, '0')}${p.entity.toLowerCase()}`;
-      const schedule = p.schedule ?? '매일 05:00';
+      const schedule = p.schedule ?? `매일 ${SYNC_TIME}`;
       const at = (d: string, s: number): string => `${d} ${schedule.slice(-5)}:${String(s).padStart(2, '0')}`;
       const fail = p.entity === FAILED.entity;
       const last = at(fail ? addDays(today, -1) : today, 41);
@@ -70,6 +72,7 @@ export async function seedConnectors(o: SeedEnv): Promise<void> {
       if (fail) for (const u of ['admin', 'risk', 'kr10']) sys.run("INSERT INTO notifications (user_id, at, kind, title, body, link) VALUES (:u, :at, '데이터', :title, :body, :link)", { u, at: at(today, 41), title: `전자 쑤저우의 '${p.name}' 자료 수집에 실패했습니다`, body: FAILED.message, link: `#connect-${id}` });
     }
   });
+  setSetting(sys, 'asOf', sys.get<{ at: string }>('SELECT max(last_sync_at) AS at FROM connectors')?.at ?? null);
 }
 
 /** ERP 모양이 같은 법인끼리는 매핑도 같다. 앞 법인에서 본 것과 열까지 같은 표는 그대로 쓰고 나머지만 새로 잇는다 */
