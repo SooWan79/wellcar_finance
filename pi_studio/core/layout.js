@@ -186,8 +186,9 @@ export function layout({ cells, edges, lanes }, size = SIZE) {
     const [px, py] = pts.at(-1);
     if (!r.straight) pts.push(r.in === 'L' ? [px, end[1]] : [end[0], py]);
     pts.push(end);
-    return { from: a.id, to: b.id, label: r.e.label || '', back: !!r.e.back, implied: !!r.e.implied, points: tidy(pts), labelAt: labelSpot(r, pts) };
+    return { from: a.id, to: b.id, label: r.e.label || '', back: !!r.e.back, implied: !!r.e.implied, points: tidy(pts), labelAt: null };
   });
+  placeLabels(lines, boxes, { left: S.lane, width, height });
 
   return { width, height, laneWidth: S.lane, boxes, lines, lanes: bands, columns: colX.map((cx, i) => ({ x: cx, w: colW[i] })) };
 }
@@ -238,11 +239,28 @@ function assignTracks(segs) {
   return tracks;
 }
 
-function labelSpot(r, pts) {
-  if (!r.e.label) return null;
-  const [x, y] = pts[0];
-  if (r.out === 'R') return { x: x + 6, y: y - 6, anchor: 'start' };
-  return r.out === 'T' ? { x: x + 6, y: y - 6, anchor: 'start' } : { x: x + 6, y: y + 14, anchor: 'start' };
+// 갈래 이름의 자리. 선을 따라 놓을 수 있는 곳을 모두 견주어, 상자·데이터 표시·다른 이름·선을 가장 덜 가리는 곳을 고릅니다.
+// 나가는 쪽에 가까울수록 좋게 봅니다(갈래는 나가는 곳에서 읽히므로).
+function placeLabels(lines, boxes, { left, width, height }) {
+  const hit = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h, put = [];
+  const solid = boxes.flatMap((b) => [{ x: b.x, y: b.y, w: b.w, h: b.h + (b.below || 0) }, ...(b.kind === 'work' ? [{ x: b.x, y: b.y - 9, w: 70, h: 9 }] : [])]); // 상자 왼쪽 위에는 문제점 표시가 걸칩니다
+  const wires = lines.flatMap((l) => l.points.slice(1).map((q, i) => { const p = l.points[i]; return { x: Math.min(p[0], q[0]) - 0.5, y: Math.min(p[1], q[1]) - 0.5, w: Math.abs(p[0] - q[0]) + 1, h: Math.abs(p[1] - q[1]) + 1 }; }));
+  for (const l of lines) {
+    if (!l.label) continue;
+    const w = textWidth(l.label), spots = [];
+    l.points.slice(1).forEach(([x2, y2], i) => {
+      const [x1, y1] = l.points[i], flat = Math.abs(y1 - y2) < 0.5, on = flat ? Math.sign(x2 - x1) : Math.sign(y2 - y1);
+      if (flat) for (const x of [on > 0 ? x1 + 6 : x1 - 6 - w, (x1 + x2 - w) / 2, on > 0 ? x2 - 12 - w : x2 + 12]) spots.push({ i, x, y: y1 - 6 }, { i, x, y: y1 + 14 });
+      else for (const y of [on > 0 ? y1 + 14 : y1 - 7, (y1 + y2) / 2 + 4, on > 0 ? y2 - 12 : y2 + 20]) spots.push({ i, x: x1 + 6, y }, { i, x: x1 - 6 - w, y });
+    });
+    const cost = (s, k) => {
+      const r = { x: s.x - 2, y: s.y - 11, w: w + 4, h: 14 }, out = r.x < left || r.y < 0 || r.x + r.w > width || r.y + r.h > height;
+      return s.i * 3 + k * 0.1 + (out ? 200 : 0) + solid.filter((b) => hit(r, b)).length * 60 + put.filter((b) => hit(r, b)).length * 60 + wires.filter((b) => hit(r, b)).length * 14;
+    };
+    const best = spots.map((s, k) => ({ s, c: cost(s, k) })).sort((a, b) => a.c - b.c)[0].s;
+    l.labelAt = { x: best.x, y: best.y, anchor: 'start' };
+    put.push({ x: best.x - 2, y: best.y - 11, w: w + 4, h: 14 });
+  }
 }
 
 // 같은 점과 한 줄로 이어지는 점을 덜어 냅니다.

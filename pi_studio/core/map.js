@@ -142,7 +142,7 @@ export function boxShapes(b) {
     if (time) out.push(text(x + w - 10, y + h - 8, time, { size: 10.5, fill: 'ink2', anchor: 'end' }));
     out.push(...markShapes(b.status, x + w - 8, y + 6));
   }
-  if (b.issues) { const t = `문제점 ${b.issues}`, tw = textWidth(t, 10) + 10, left = b.kind === 'decision' ? x + 14 : x + 18 + textWidth(b.code, 11); out.push(rect(left, y - (b.kind === 'decision' ? -8 : 8), tw, 15, { fill: 'paper', stroke: 'ink', sw: 1, r: 2 }), text(left + 5, y + (b.kind === 'decision' ? 19 : 3), t, { size: 10 })); }
+  if (b.issues) { const t = `문제점 ${b.issues}`, tw = textWidth(t, 10) + 10, left = b.kind === 'decision' ? x + 14 : x + 9; out.push(rect(left, y - (b.kind === 'decision' ? -8 : 8), tw, 15, { fill: 'paper', stroke: 'ink', sw: 1, r: 2 }), text(left + 5, y + (b.kind === 'decision' ? 19 : 3), t, { size: 10 })); }
   b.chips.forEach((c, i) => {
     const cy = y + h + 15 + i * CHIP;
     out.push(...dirShapes(c.dir, x + 24, cy - 3.5), text(x + (c.dir === 'more' ? 24 : 41), cy, clip(c.name, w - 44, 11), { size: 11, fill: c.dir === 'more' ? 'ink3' : 'ink2', data: c.id }));
