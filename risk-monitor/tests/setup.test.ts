@@ -7,7 +7,9 @@ import { HOLIDAY_COUNTRIES, HOLIDAY_YEARS, holidaysFirmTo, holidaysOf, holidaysT
 import type { EntityRow } from '../src/core/api/contract.ts';
 import { nothingToRun } from '../src/core/services/detectors.ts';
 import { BASE_SOD, seedBasics } from '../src/core/services/setup.ts';
-import { COUNTRIES } from '../src/web/pages/entities/data.ts';
+import { can } from '../src/core/auth/permissions.ts';
+import type { Role } from '../src/core/types.ts';
+import { COUNTRIES, nextOf } from '../src/web/pages/entities/data.ts';
 
 const NEW = { entity_code: 'JP21', entity_name: '누리벨전자 일본', short_name: '전자 일본', entity_type: 'OVERSEAS', parent_code: 'KR10', country: 'JP', currency: 'JPY', industry: 'MFG', erp_system: null, ownership_pct: 100, timezone: 'Asia/Tokyo', approval_limit_krw: 50_000_000, materiality_krw: 100_000_000 };
 const days = (a: Pick<TestApp, 'mart'>, country: string, year = 2026): string[] => a.mart.all<{ d: string }>("SELECT holiday_date AS d FROM holidays WHERE country = :country AND substr(holiday_date, 1, 4) = :year ORDER BY 1", { country, year: `${year}` }).map((r) => r.d);
@@ -96,6 +98,35 @@ test('기본 자료만으로 평일 공휴일의 카드 사용과 한 사람이 
   assert.deepEqual([a.refs('CRD-01'), a.refs('ITG-02').length], [[], 0]);
   seedBasics(a.ctx);
   assert.deepEqual([a.refs('CRD-01'), a.refs('ITG-02').length], [['T1'], 1]);
+});
+
+test('준비 중인 법인은 빠진 것부터 다음 할 일로 가리키고, 그 일을 할 수 없는 사람은 남은 준비를 보는 화면으로 보낸다', async () => {
+  const a = testApp();
+  assert.equal((await a.call('admin', 'POST', '/api/entities', NEW)).status, 200);
+  const next = async (role: Role = 'admin') => {
+    const e = (await a.call<EntityRow[]>('admin', 'GET', '/api/entities?scope=ALL')).json.find((x) => x.entity_code === 'JP21')!;
+    const n = nextOf(e, (x) => can(role, x));
+    return [n.step, n.label, n.href, n.text];
+  };
+  const rest = ['남은 준비 보기', '#entities-JP21'];
+  assert.deepEqual(await next(), ['pool', '리스크 Pool 정하기', '#pool-JP21?add=recommend', '리스크 Pool을 정하고 자료를 연결한 뒤 운영을 시작하면 점검합니다.']);
+  assert.deepEqual((await next('entity')).slice(0, 2), ['pool', '리스크 Pool 정하기']);
+
+  assert.equal((await a.call('admin', 'POST', '/api/pool/JP21/add', { riskIds: ['R-P2P-01'] })).status, 200);
+  const data = '점검할 리스크는 담았습니다. 자료를 연결한 뒤 운영을 시작하면 점검합니다.';
+  assert.deepEqual(await next(), ['data', '데이터 연결하기', '#connect?new=1&entity=JP21', data]);
+  assert.deepEqual(await next('risk'), ['data', ...rest, data], '연결은 시스템 관리자가 만든다');
+  // 연결은 만들었지만 받은 자료가 없으면 새로 만들지 않고 그 연결로 보낸다
+  a.sys.run("INSERT INTO connectors (id, entity_code, name, kind, config) VALUES ('C1', 'JP21', 'ERP', 'postgres', '{}')");
+  assert.deepEqual((await next()).slice(0, 3), ['data', '데이터 연결하기', '#connect?entity=JP21']);
+
+  a.add('payments', { entity_code: 'JP21', payment_id: 'P1', paid_at: '2026-12-01 10:00:00', amount_krw: 1000 });
+  assert.deepEqual(await next('risk'), ['start', '운영 시작하기', '#entities-JP21', '리스크를 담고 자료도 받았습니다. 운영을 시작하면 점검합니다.']);
+  assert.deepEqual((await next('auditor')).slice(0, 3), ['start', ...rest]);
+
+  // 담은 것을 모두 제외하면 다시 Pool부터다
+  assert.equal((await a.call('admin', 'PUT', '/api/pool/JP21/R-P2P-01', { status: '제외', note: '지급은 본사가 대신합니다.' })).status, 200);
+  assert.deepEqual([(await next())[0], (await next())[3]], ['pool', '자료는 들어왔습니다. 리스크 Pool을 정한 뒤 운영을 시작하면 점검합니다.']);
 });
 
 test('운영 중인 법인이 없으면 점검했다고 하지 않고 까닭과 할 일을 말한다', async () => {

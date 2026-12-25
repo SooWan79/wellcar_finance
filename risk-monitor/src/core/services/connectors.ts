@@ -12,6 +12,7 @@ import { setSetting } from '../sys/schema.ts';
 import type { User } from '../types.ts';
 import { can } from '../auth/permissions.ts';
 import { listUsers } from './users.ts';
+import { companyColumn, looseCompany, readsOnly } from '../connect/aliases.ts';
 import { automap, guessTarget } from '../connect/automap.ts';
 import { FILE_LIMIT, FILE_TYPES, extension, openFiles, readFiles } from '../connect/files.ts';
 import type { UploadedFile } from '../connect/files.ts';
@@ -343,15 +344,15 @@ export const suggestMappings = (ctx: AppContext, c: ConnectorRow, only?: string[
 /** 수집하기 전에 매핑이 말이 되는지 본다 */
 export function checkMapping(m: TableMapping): void {
   const t = SOURCE_TABLES.find((x) => x.name === m.target);
-  if (!t) throw badRequest('수집할 수 없는 표가 매핑에 있습니다. 표를 다시 골라 주세요.');
+  if (!t) throw badRequest('수집할 수 없는 표가 들어 있습니다. 표를 다시 골라 주세요.');
   for (const name of Object.keys(m.columns)) if (!t.columns.some((c) => c.name === name)) throw badRequest(`${t.label} 표에 '${name}' 열이 없습니다.`);
   const has = (name: string): boolean => { const x = m.columns[name]; return !!x && (!!x.from?.length || (x.value != null && x.value !== '') || x.transform === 'fx_krw'); };
   const empty = t.columns.filter((c) => c.name !== 'entity_code' && (t.key.includes(c.name) || c.required) && !has(c.name));
-  if (m.enabled && empty.length) throw badRequest(`${t.label} 매핑에서 ${josa(empty.map((c) => c.label).join(', '), '이', '가')} 비어 있습니다. 원천 열을 골라 주세요.`);
-  if (m.enabled && m.mode === 'append' && !m.watermarkColumn) throw badRequest(`${t.label} 매핑에서 새 자료를 구분할 기준 열을 골라 주세요.`);
+  if (m.enabled && empty.length) throw badRequest(`${t.label}에 넣을 열 가운데 ${josa(empty.map((c) => c.label).join(', '), '이', '가')} 비어 있습니다. 원천 열을 골라 주세요.`);
+  if (m.enabled && m.mode === 'append' && !m.watermarkColumn) throw badRequest(`${t.label}에서 새것을 가려낼 열을 골라 주세요.`);
   const names = (m.lookups ?? []).map((l) => l.as ?? l.source);
-  if (new Set(names).size < names.length) throw badRequest(`${t.label} 매핑에서 같은 표를 두 번 붙이려면 별명을 다르게 적어 주세요.`);
-  if ((m.lookups ?? []).some((l) => !Object.keys(l.on).length)) throw badRequest(`${t.label} 매핑에서 붙일 표를 잇는 열이 비어 있습니다.`);
+  if (new Set(names).size < names.length) throw badRequest(`${t.label}에 같은 표를 두 번 붙이려면 별명을 다르게 적어 주세요.`);
+  if ((m.lookups ?? []).some((l) => !Object.keys(l.on).length)) throw badRequest(`${t.label}에 붙일 표를 잇는 열이 비어 있습니다.`);
 }
 
 export function saveMappings(ctx: AppContext, c: ConnectorRow, mappings: TableMapping[]): void {
@@ -428,8 +429,12 @@ export function preview(ctx: AppContext, c: ConnectorRow, m: TableMapping, pii: 
       for (const get of part.rows) { rows.push(convert(get)); if (company) companies.add(String(get(company) ?? '')); }
     }
     const notes = [...issues].map(([text, x]) => `${text}. ${x.n}건이며 예를 들면 '${x.example}'입니다.`);
-    if (companies.size > 1) notes.unshift(`회사 코드가 여러 개 보입니다(${[...companies].slice(0, 4).join(', ')}). 연결 설정에 이 법인의 회사 코드를 적고 매핑을 다시 만들어 주세요.`);
-    if (!company && companyOf(c) && !m.filter?.length && hasEntity(t)) notes.push('이 표에는 회사 코드 열이 없어 표 전체를 이 법인의 자료로 봅니다.');
+    const code = companyOf(c);
+    if (code && hasEntity(t) && !readsOnly(m, code)) {
+      const column = company ?? companyColumn(await s.columns(m.source));
+      if (column) notes.unshift(looseCompany(column, code));
+      else if (!m.filter?.length) notes.push('이 표에는 회사 코드 열이 없어 표 전체를 이 법인의 자료로 봅니다.');
+    } else if (companies.size > 1) notes.unshift(`회사 코드가 여러 개 보입니다(${[...companies].slice(0, 4).join(', ')}). 연결 설정에 이 법인의 회사 코드를 적은 뒤 '다시 맞추기'를 눌러 주세요.`);
     if (!rows.length) notes.push('조건에 맞는 자료가 없습니다. 원천 표와 회사 코드를 확인해 주세요.');
     for (const { col, i } of shown) if (rows.length && (col.required || t.key.includes(col.name)) && rows.some((r) => r[i] == null)) notes.push(`${josa(col.label, '이', '가')} 비어 있는 행이 있습니다. 이런 행은 수집할 때 건너뜁니다.`);
     const mask = (v: SqlValue): SqlValue => ctx.mart.get<{ v: SqlValue }>('SELECT mask_pii(:v) AS v', { v })?.v ?? null;
@@ -446,7 +451,7 @@ export async function syncConnector(ctx: AppContext, id: string, o: { by?: User 
   const busy = runningIn(ctx.sys);
   if (busy.has(id)) throw conflict('이미 수집하고 있습니다. 끝난 뒤 다시 해 주세요.');
   const mappings = mappingsOf(ctx, id).filter((m) => m.enabled);
-  if (!mappings.length) throw badRequest('이어 놓은 표가 없습니다. 표를 고르고 매핑을 저장한 뒤 수집해 주세요.');
+  if (!mappings.length) throw badRequest('이어 놓은 표가 없습니다. 표 맞추기에서 받을 표를 골라 저장한 뒤 수집해 주세요.');
   busy.add(id);
   const run: SyncRun = { id: ctx.newId('SY'), started_at: ctx.now(), finished_at: null, status: '수집중', tables: [], checks: [], error: null };
   try {
@@ -455,7 +460,7 @@ export async function syncConnector(ctx: AppContext, id: string, o: { by?: User 
     send({ t: 'stage', text: '원천에 접속하고 있습니다.', done: 0, total: mappings.length + 1 });
     try {
       const marks = new Map(ctx.sys.all<{ target: string; watermark: string }>('SELECT target, watermark FROM connector_mappings WHERE connector_id = :id AND watermark IS NOT NULL', { id }).map((r) => [r.target, JSON.parse(r.watermark) as Watermark]));
-      const out = await withSource(ctx, c, (source) => syncAll({ mart: ctx.mart, src: c.kind === 'sample' ? null : c.id, others: othersOf(ctx, c), allowDrop: o.allowDrop, runId: run.id, entity: entityOf(ctx, c.entity_code), source, mappings, watermarks: marks, today: ctx.today(), send }));
+      const out = await withSource(ctx, c, (source) => syncAll({ mart: ctx.mart, src: c.kind === 'sample' ? null : c.id, others: othersOf(ctx, c), allowDrop: o.allowDrop, runId: run.id, entity: entityOf(ctx, c.entity_code), company: companyOf(c), source, mappings, watermarks: marks, today: ctx.today(), send }));
       Object.assign(run, { status: out.status, tables: out.tables, checks: out.checks, error: out.error });
       for (const [target, w] of out.watermarks) ctx.sys.run('UPDATE connector_mappings SET watermark = :w WHERE connector_id = :id AND target = :target', { id, target, w: JSON.stringify(w) });
     } catch (e) {

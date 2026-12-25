@@ -1,12 +1,16 @@
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createApp } from '../src/core/api/app.ts';
 import { treeOf } from '../src/core/api/kit.ts';
 import { ApiError } from '../src/core/context.ts';
+import type { Settings } from '../src/core/api/contract.ts';
+import { announce } from '../src/core/services/notify.ts';
 import type { PreviewJob } from '../src/core/services/preview.ts';
 import { openNodeDb } from '../src/core/db/node.ts';
 import { GuardError } from '../src/core/ask/sqlguard.ts';
@@ -16,6 +20,7 @@ import { hashPassword, loadKey, sealer, verifyPassword } from '../src/server/cry
 import { weakPassword } from '../src/core/auth/password.ts';
 import { serverAuth } from '../src/server/auth.ts';
 import { isDue, nextTry, startScheduler } from '../src/server/scheduler.ts';
+import { postWebhook } from '../src/server/webhook.ts';
 import { testApp } from './helpers/app.ts';
 import { getSetting, setSetting } from '../src/core/sys/schema.ts';
 import { nowKst } from '../src/core/time.ts';
@@ -147,15 +152,17 @@ test('쓰다 만 백업은 남기지 않고, 온전한 백업을 밀어내지도
 
 test('예약 작업은 실패하면 한 시간 뒤에, 서버가 꺼져 끊겼으면 켜자마자 다시 한다', () => {
   const at = (now: string, t: Parameters<typeof nextTry>[3], last: string | null = '2026-12-23') => nextTry(`2026-12-24 ${now}`, '06:30', last, t, 2);
-  const tried = (n: number, failed: boolean) => ({ day: '2026-12-24', n, at: '2026-12-24 06:30:10', failed });
+  const tried = (n: number, failed: boolean) => ({ n, at: '2026-12-24 06:30:10', failed });
   assert.equal(at('06:29:59', null), 'wait');
   assert.equal(at('06:30:00', null), 'run');
   assert.equal(at('06:31:00', tried(1, false)), 'run', '도중에 꺼졌다');
   assert.equal(at('07:30:00', tried(1, true)), 'wait');
   assert.equal(at('07:30:10', tried(1, true)), 'run');
   assert.equal(at('09:00:00', tried(2, false)), 'stop', '정한 횟수를 다 썼다');
-  assert.equal(at('09:00:00', tried(1, false), '2026-12-24'), 'wait', '오늘 몫을 마쳤다');
-  assert.equal(at('06:30:00', { ...tried(2, true), day: '2026-12-23' }), 'run', '어제 기록은 보지 않는다');
+  assert.equal(at('09:00:00', tried(1, false), '2026-12-24 06:30:10'), 'wait', '오늘 몫을 마쳤다');
+  assert.equal(at('06:30:00', { ...tried(2, true), at: '2026-12-23 07:30:10' }), 'run', '어제 기록은 보지 않는다');
+  // 아침에 두 번 다 실패했어도 시각을 뒤로 옮기면 옮긴 시각의 몫은 새로 센다
+  assert.equal(nextTry('2026-12-24 22:31:00', '22:31', '2026-12-24 07:30:10', { ...tried(2, true), at: '2026-12-24 07:30:40' }, 2), 'run');
 });
 
 test('자동 백업이 실패하면 관리자에게 알리고, 다른 예약 작업은 그대로 한다', async () => {
@@ -182,7 +189,7 @@ test('자동 백업이 실패하면 관리자에게 알리고, 다른 예약 작
   await tick();
   await tick();
   assert.equal(backups, 2);
-  assert.equal(getSetting(t.sys, 'job:backup', null), '2026-12-24');
+  assert.equal(getSetting(t.sys, 'job:backup', null), '2026-12-24 08:00:30');
   assert.equal(noted().length, admins.length, '알림은 되풀이하지 않는다');
 });
 
@@ -192,14 +199,14 @@ test('서버가 켜져 있던 동안 끊긴 예약 점검은 다시 켤 때 한 
   const sys = openNodeDb(f.sys);
   setSetting(sys, 'detectAt', '00:00');
   setSetting(sys, 'job:detect', '2026-01-01');
-  setSetting(sys, 'job:detect:try', { day, n: 1, at: nowKst(), failed: false });
-  setSetting(sys, 'job:backup', day);
+  setSetting(sys, 'job:detect:try', { n: 1, at: nowKst(), failed: false });
+  setSetting(sys, 'job:backup', nowKst());
   sys.run("INSERT INTO detect_runs (id, started_at, trigger, scope, status, stats) VALUES ('cut', :at, '예약', '[\"*\"]', '실행중', '{}')", { at: nowKst() });
   const port = 18000 + Math.floor(Math.random() * 2000);
   const p = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', join(import.meta.dirname, '../src/server/main.ts')], { env: { ...process.env, RM_DEMO: '', RM_DATA_DIR: dirname(f.mart), PORT: String(port), HOST: '127.0.0.1' }, stdio: 'ignore' });
   try {
     const until = async (ok: () => boolean | Promise<boolean>): Promise<void> => { for (let i = 0; i < 300; i += 1) { if (await ok()) return; await new Promise((r) => setTimeout(r, 100)); } assert.fail('기다려도 끝나지 않습니다'); };
-    await until(() => getSetting(sys, 'job:detect', null) === day);
+    await until(() => getSetting(sys, 'job:detect', '').startsWith(day));
     const runs = sys.all<{ trigger: string; status: string }>('SELECT trigger, status FROM detect_runs ORDER BY rowid').map((r) => `${r.trigger} ${r.status}`);
     assert.deepEqual(runs, ['예약 실패', '예약 완료']);
     assert.equal(getSetting<{ n: number } | null>(sys, 'job:detect:try', null)?.n, 2);
@@ -214,11 +221,84 @@ test('서버가 켜져 있던 동안 끊긴 예약 점검은 다시 켤 때 한 
   } finally { const gone = new Promise((ok) => p.once('exit', ok)); p.kill(); await gone; sys.close(); }
 });
 
-test('예약 시각이 지나면 하루에 한 번만 돈다', () => {
-  assert.equal(isDue('2026-12-24 06:29:59', '06:30', '2026-12-23'), false);
-  assert.equal(isDue('2026-12-24 06:30:00', '06:30', '2026-12-23'), true);
-  assert.equal(isDue('2026-12-24 09:00:00', '06:30', '2026-12-24'), false);
+test('예약 시각이 지나면 하루에 한 번만 돌고, 오늘 돈 뒤에 시각을 뒤로 옮기면 그때 다시 돈다', () => {
+  assert.equal(isDue('2026-12-24 06:29:59', '06:30', '2026-12-23 06:30:10'), false);
+  assert.equal(isDue('2026-12-24 06:30:00', '06:30', '2026-12-23 06:30:10'), true);
+  assert.equal(isDue('2026-12-24 06:30:30', '06:30', '2026-12-24 06:30:00'), false);
   assert.equal(isDue('2026-12-24 09:00:00', null, null), false);
+  assert.equal(isDue('2026-12-24 22:30:59', '22:31', '2026-12-24 06:30:10'), false);
+  assert.equal(isDue('2026-12-24 22:31:00', '22:31', '2026-12-24 06:30:10'), true);
+  assert.equal(isDue('2026-12-24 22:31:30', '22:31', '2026-12-24 22:31:00'), false);
+  assert.equal(isDue('2026-12-24 09:00:00', '05:00', '2026-12-24 06:30:10'), false, '앞으로 옮기면 내일부터다');
+});
+
+test('운영 중인 법인이 없으면 예약 점검을 한 것으로 치지 않고, 설정 화면에는 다음 점검이 언제인지 나온다', async () => {
+  const t = testApp();
+  const { ctx } = t;
+  let clock = '2026-12-24 07:00:00';
+  let broken = false;
+  const ran: string[] = [];
+  ctx.now = () => clock;
+  ctx.today = () => clock.slice(0, 10);
+  ctx.detect = async () => { ran.push(clock.slice(5, 16)); if (broken) throw new Error('자료를 읽지 못했습니다'); return {} as Awaited<ReturnType<typeof ctx.detect>>; };
+  /** 그 시각에 예약 실행이 한 번 돈 뒤 화면에 나오는 다음 점검 */
+  const tick = async (at: string): Promise<string | null | undefined> => {
+    clock = at;
+    const stop = startScheduler(ctx, { sync: async () => {} });
+    await new Promise((r) => setTimeout(r, 20));
+    stop();
+    return (await t.call<Settings>('admin', 'GET', '/api/settings')).json.nextDetectAt;
+  };
+  const move = async (detectAt: string | null) => (await t.call<Settings>('admin', 'PUT', '/api/settings', { detectAt })).json.nextDetectAt;
+
+  t.mart.run("UPDATE entities SET status = '준비'");
+  assert.deepEqual([await tick('2026-12-24 07:00:00'), ran, getSetting(t.sys, 'job:detect', null)], [null, [], null]);
+  // 그날 운영을 시작하면 오늘 몫을 바로 한다
+  t.mart.run("UPDATE entities SET status = '운영' WHERE entity_code = 'KR10'");
+  assert.deepEqual([await tick('2026-12-24 14:00:00'), ran], ['2026-12-25 06:30', ['12-24 14:00']]);
+  // 시각을 오늘 안의 뒤 시각으로 옮기면 그 시각에 한 번 더 한다
+  assert.equal(await move('22:31'), '2026-12-24 22:31');
+  assert.deepEqual([await tick('2026-12-24 22:30:40'), ran.length], ['2026-12-24 22:31', 1]);
+  assert.deepEqual([await tick('2026-12-24 22:31:10'), ran], ['2026-12-25 22:31', ['12-24 14:00', '12-24 22:31']]);
+  assert.deepEqual([await tick('2026-12-24 22:31:40'), ran.length], ['2026-12-25 22:31', 2]);
+  // 앞으로 옮기면 오늘은 이미 했으니 내일부터다
+  assert.equal(await move('21:00'), '2026-12-25 21:00');
+  assert.deepEqual([await tick('2026-12-24 23:00:00'), ran.length], ['2026-12-25 21:00', 2]);
+  assert.equal(await move(null), undefined);
+  // 실패하면 한 시간 뒤에 다시 한다고 말한다
+  await move('05:00');
+  broken = true;
+  assert.equal(await tick('2026-12-25 05:00:20'), '2026-12-25 06:00:20');
+});
+
+test('웹훅으로 보내지 못하면 까닭을 관리자에게 하루에 한 번까지 알리고, 주소는 적지 않는다', async () => {
+  const t = testApp();
+  const { ctx } = t;
+  let clock = '2026-12-24 06:31:00';
+  ctx.now = () => clock;
+  ctx.today = () => clock.slice(0, 10);
+  t.add('risk_alerts', { alert_id: 'A-1', source: 'RULE', indicator_id: 'P2P-07', indicator_name: '계좌를 바꾼 직후 지급', process: 'P2P', severity: 4, title: '계좌를 바꾼 지 이틀 만에 지급', summary: '', event_date: '2026-12-22', detected_at: clock, updated_at: clock, amount_krw: 382_000_000, ref_type: 'payments', ref_id: 'P1', status: '신규', dedupe_key: 'k1' });
+  const told = () => t.sys.all<{ who: string; kind: string; title: string; body: string; link: string }>("SELECT user_id AS who, kind, title, body, link FROM notifications ORDER BY id").map((x) => ({ ...x }));
+  // 받는 쪽을 흉내 낸 서버. 주소마다 다르게 답한다
+  const seen: string[] = [];
+  const hook = createServer((q, r) => { q.on('data', (b) => seen.push(String(b))); if (q.url === '/hang') return; r.writeHead(q.url === '/ok' ? 200 : q.url === '/moved' ? 302 : 404, { location: '/ok' }).end(); });
+  await new Promise<void>((ok) => { hook.listen(0, '127.0.0.1', ok); });
+  const base = `http://127.0.0.1:${(hook.address() as AddressInfo).port}`;
+  try {
+    ctx.webhook = (p) => postWebhook(`${base}/ok`, p);
+    await announce(ctx, clock);
+    assert.deepEqual([JSON.parse(seen[0]).text, told()], ['확인이 필요한 알림 1건이 새로 생겼습니다.\n[위험] 전자: 계좌를 바꾼 지 이틀 만에 지급 (3억 8,200만 원)', []]);
+    ctx.webhook = (p) => postWebhook(`${base}/secret-key`, p);
+    await announce(ctx, clock);
+    await announce(ctx, clock);
+    assert.deepEqual(told(), [{ who: 'admin', kind: '데이터', title: '웹훅으로 보내지 못했습니다', body: '새 알림 1건을 사내 메신저로 보내지 못했습니다. 받는 쪽이 받아들이지 않았습니다(응답 코드 404). 관리의 설정에서 받을 주소를 확인해 주세요. 알림은 알림 목록에 그대로 있습니다.', link: '#admin?tab=settings' }]);
+    clock = '2026-12-25 06:31:00';
+    await announce(ctx, '2026-12-24 00:00:00');
+    assert.equal(told().length, 2, '다음 날 또 실패하면 다시 알린다');
+    await assert.rejects(postWebhook(`${base}/hang`, {}, 200), /답하지 않았습니다/);
+    await assert.rejects(postWebhook(`${base}/moved`, {}), /다른 주소로 넘기고 있습니다/);
+  } finally { hook.closeAllConnections(); await new Promise((ok) => { hook.close(ok); }); }
+  await assert.rejects(postWebhook(`${base}/ok`, {}), /연결하지 못했습니다/);
 });
 
 test('로그인: 설정 코드, 쿠키, 실패 제한, 비밀번호 변경 뒤 다른 기기 끊기, 만료', async () => {

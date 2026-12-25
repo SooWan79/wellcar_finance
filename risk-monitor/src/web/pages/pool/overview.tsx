@@ -13,11 +13,12 @@ function Lead({ rows }: { rows: PoolSummary[] }) {
   const live = rows.filter((r) => r.total);
   const high = live.reduce((n, r) => n + r.high, 0);
   const manual = live.reduce((n, r) => n + r.manual, 0);
+  const waiting = live.reduce((n, r) => n + r.waiting, 0);
   const top = live.reduce<PoolSummary | null>((a, b) => (b.high > (a?.high ?? 0) ? b : a), null);
   const same = live.filter((r) => r.high === top?.high).length;
   const empty = rows.filter((r) => !r.total && r.status !== '중단');
   if (!live.length) return <PageHead title="아직 리스크를 담은 법인이 없습니다" sub="법인을 골라 추천으로 시작해 주세요. 담은 리스크의 지표만 그 회사에서 돕니다." />;
-  const sub = [`사람이 직접 평가해야 하는 리스크가 ${int(manual)}개 있습니다.`, empty.length ? `${empty.map((r) => r.short_name).join(', ')}의 Pool은 아직 비어 있습니다.` : ''].filter(Boolean).join(' ');
+  const sub = [`사람이 직접 평가해야 하는 리스크가 ${int(manual)}개 있습니다.`, waiting ? `지표가 이어진 ${int(waiting)}개는 자료를 연결${live.some((r) => r.waiting && r.status !== '운영') ? '하고 운영을 시작' : ''}하면 저절로 점검합니다.` : '', empty.length ? `${empty.map((r) => r.short_name).join(', ')}의 Pool은 아직 비어 있습니다.` : ''].filter(Boolean).join(' ');
   return <PageHead title={top ? <>위험 단계인 리스크가 {int(high)}개이고, {live.length === 1 ? <><Circle>{top.short_name}</Circle>에 모두 있습니다</> : same > 1 ? <>가장 많은 회사는 <Circle>{int(top.high)}개</Circle>씩인 {int(same)}곳입니다</> : <>가장 많은 곳은 <Circle>{top.short_name} {int(top.high)}개</Circle>입니다</>}</> : '위험 단계인 리스크가 있는 회사가 없습니다'} sub={sub} />;
 }
 
@@ -38,6 +39,7 @@ export function Overview() {
         { key: 'high', label: '위험 단계', align: 'right', phone: 'side', sort: (r) => r.high, render: (r) => (r.high ? link(href('pool', { level: 3 }, r.entity_code), `${phone ? '위험 ' : ''}${int(r.high)}개`, 'pl-high') : r.total ? <span className="muted">{phone ? '위험 없음' : '없음'}</span> : phone ? start(r) : '') },
         { key: 'total', label: '담은 리스크', align: 'right', sort: (r) => r.total, render: (r) => (r.total ? `${int(r.total)}개` : none) },
         { key: 'auto', label: '지표로 점검', align: 'right', sort: (r) => (r.total ? r.auto / r.total : null), render: (r) => (r.total ? <span className="pl-share"><i aria-hidden="true"><b style={{ width: `${(r.auto / r.total) * 100}%` }} /></i>{int(r.auto)}개</span> : none) },
+        ...(rows.some((r) => r.waiting) ? [{ key: 'waiting', label: '점검 대기', wide: true, align: 'right' as const, sort: (r: PoolSummary) => r.waiting, render: (r: PoolSummary) => (r.waiting ? link(href('pool', { way: 'waiting' }, r.entity_code), `${int(r.waiting)}개`) : none) }] : []),
         { key: 'manual', label: '사람이 평가', wide: true, align: 'right', sort: (r) => r.manual, render: (r) => (r.manual ? link(href('pool', { way: 'manual' }, r.entity_code), `${int(r.manual)}개`) : none) },
         { key: 'open', label: '열린 알림', align: 'right', sort: (r) => r.open, render: (r) => (r.open ? link(href('alerts', { status: 'open', entity: r.entity_code }), `${int(r.open)}건`) : none) },
         { key: 'at', label: '마지막으로 바꾼 때', align: 'right', sort: (r) => r.updated_at, render: (r) => (!r.total && !phone && start(r)) || <span className="muted">{r.updated_at ? dateKo(r.updated_at, session.today) : '바꾼 적 없음'}</span> },

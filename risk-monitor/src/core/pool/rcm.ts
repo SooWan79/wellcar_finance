@@ -10,7 +10,7 @@ import { BANDS, SCORING } from './bands.ts';
 export const numberOf = (s: string): number => { const m = /^0*(\d+)(?:\.0+)?점?$/.exec(s.normalize('NFKC').trim()); return m ? Number(m[1]) : NaN; };
 
 const COL = { id: '리스크 번호', status: '적용 여부', likelihood: '발생가능성(1~5)', impact: '영향도(1~5)', note: '메모' } as const;
-const COVERAGE: Record<PoolItem['coverage'], string> = { auto: '지표로 상시 점검', partial: '일부만 상시 점검', manual: '담당자가 직접 평가' };
+const COVERAGE: Record<PoolItem['coverage'], string> = { auto: '지표로 상시 점검', partial: '일부만 상시 점검', start: '운영을 시작하면 상시 점검', data: '자료를 연결하면 상시 점검', manual: '담당자가 직접 평가' };
 const numbered = (v: string[]): string | null => (v.length ? v.map((s, i) => (v.length > 1 ? `${i + 1}) ${s}` : s)).join(' \n') : null);
 
 export function rcmSheet(v: PoolView): SheetData[] {
@@ -19,7 +19,7 @@ export function rcmSheet(v: PoolView): SheetData[] {
     ['리스크 설명', 50, (x) => x.risk.statement], ['원인', 40, (x) => numbered(x.risk.causes)], ['예상되는 영향', 40, (x) => numbered(x.risk.impacts)],
     ['통제 활동', 50, (x) => numbered(x.risk.controls.map((c) => `${c.name} (${c.type}, ${c.method})`))],
     [COL.likelihood, 16, (x) => x.likelihood], [COL.impact, 13, (x) => x.impact], ['고유위험 점수', 14, (x) => x.inherent], ['현재 점수', 11, (x) => x.current], ['현재 단계', 11, (x) => LEVEL_LABEL[x.level]],
-    ['담당자', 14, (x) => x.owner_name], ['점검 방식', 18, (x) => COVERAGE[x.coverage]], ['연결 지표', 34, (x) => numbered(x.indicators.map((i) => `${i.name} (${i.id})`))], ['열린 알림', 11, (x) => x.open],
+    ['담당자', 14, (x) => x.owner_name], ['점검 방식', 26, (x) => (x.status === '적용' ? COVERAGE[x.coverage] : null)], ['연결 지표', 34, (x) => numbered(x.indicators.map((i) => `${i.name} (${i.id})`))], ['열린 알림', 11, (x) => x.open],
     ['근거 규정', 34, (x) => numbered(x.risk.regulations)], [COL.status, 11, (x) => x.status], [COL.note, 40, (x) => x.note], ['담은 날', 12, (x) => x.added_at.slice(0, 10) || null],
   ];
   const e = v.entity;

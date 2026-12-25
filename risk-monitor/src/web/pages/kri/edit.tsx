@@ -6,7 +6,7 @@ import type { Severity, Thresholds } from '../../../core/types.ts';
 import { api } from '../../lib/api.ts';
 import { useSession } from '../../lib/session.tsx';
 import { refreshAll, useAction } from '../../lib/store.ts';
-import { Btn, Dialog, Notice, Segment, Switch, Tag, ask, askDiscard } from '../../ui/index.ts';
+import { Btn, Dialog, Segment, Switch, Tag, ToFix, ask, askDiscard, toFirstError } from '../../ui/index.ts';
 import { LimitFields, ParamField, Target } from './fields.tsx';
 import type { Draft, LimitDraft } from './fields.tsx';
 import { PreviewBox, say, usePreview } from './preview.tsx';
@@ -34,15 +34,18 @@ export function EditPanel({ d, first, onClose, onSaved }: { d: IndicatorDetail; 
   const origin = entity === '*' ? '처음' : '물려받는';
   const where = entity === '*' ? '그룹 공통' : nameOf(entity);
 
-  const bad = meta.params.some((p) => paramError(p, form.params[p.key])) || !!limitError(meta, form.thresholds)
-    || (meta.params.some((p) => p.key === 'night_from') && form.params.night_from === form.params.night_to);
-  const next = { ...form, params: form.params as IndicatorSetting['params'], thresholds: form.thresholds as Thresholds };
-  const params = Object.fromEntries(meta.params.filter((p) => !same(form.params[p.key], now.params[p.key])).map((p) => [p.key, form.params[p.key]]));
+  // 끄면 기준을 적는 칸이 사라진다. 고치던 기준은 두고 끄기만 저장해야 보이지 않는 칸 때문에 막히지 않는다
+  const use: Form = form.enabled ? form : { ...formOf(now), enabled: false };
+  const clash = (key: string): string | null => (key === 'night_to' && use.params.night_from === use.params.night_to ? '심야 시작과 끝이 같으면 심야 시간이 없어집니다. 서로 다른 시각을 적어 주세요.' : null);
+  const wrong = meta.params.filter((p) => paramError(p, use.params[p.key]) ?? clash(p.key)).length + (limitError(meta, use.thresholds) ? 1 : 0);
+  const bad = wrong > 0;
+  const next = { ...use, params: use.params as IndicatorSetting['params'], thresholds: use.thresholds as Thresholds };
+  const params = Object.fromEntries(meta.params.filter((p) => !same(use.params[p.key], now.params[p.key])).map((p) => [p.key, use.params[p.key]]));
   const patch = {
-    ...(form.enabled !== now.enabled ? { enabled: form.enabled } : {}), ...(Object.keys(params).length ? { params } : {}),
-    ...(LIMIT_KEYS.some((k) => form.thresholds[k] !== now.thresholds[k]) ? { thresholds: form.thresholds } : {}),
+    ...(use.enabled !== now.enabled ? { enabled: use.enabled } : {}), ...(Object.keys(params).length ? { params } : {}),
+    ...(LIMIT_KEYS.some((k) => use.thresholds[k] !== now.thresholds[k]) ? { thresholds: use.thresholds } : {}),
   };
-  const severity = form.severity !== now.severity;
+  const severity = use.severity !== now.severity;
   const counts = Object.keys(patch).length > 0;
   const dirty = counts || severity;
   const t = usePreview(`/api/indicators/${meta.id}`, entity, counts && !bad ? patch : null);
@@ -51,7 +54,7 @@ export function EditPanel({ d, first, onClose, onSaved }: { d: IndicatorDetail; 
   const close = async () => { if (await leave()) onClose(); };
   const move = async (code: string) => { if (await leave()) { setEntity(code); setForm(formOf(settingAt(d, code).now)); } };
   const [save, saving] = useAction(async () => {
-    await api.put(`/api/indicators/${meta.id}/config`, { entity_code: entity, ...patch, ...(severity ? { severity: form.severity } : {}) });
+    await api.put(`/api/indicators/${meta.id}/config`, { entity_code: entity, ...patch, ...(severity ? { severity: use.severity } : {}) });
     refreshAll();
     onSaved({ entity, where, changes: changesOf(meta, now, next) });
   });
@@ -65,15 +68,14 @@ export function EditPanel({ d, first, onClose, onSaved }: { d: IndicatorDetail; 
 
   return (
     <Dialog side size="lg" open busy={saving || resetting} onClose={() => void close()} title="기준 바꾸기" sub={meta.name}
-      foot={<>{own && <span className="fl-foot"><Btn kind="quiet" busy={resetting} disabled={saving} onClick={() => void reset()}>{entity === '*' ? '처음 기준으로' : '물려받은 값으로'}</Btn></span>}<Btn disabled={saving} onClick={() => void close()}>그만두기</Btn><Btn kind="primary" busy={saving} disabled={!dirty || bad || resetting} onClick={() => void save()}>기준 저장</Btn></>}>
+      foot={<><ToFix n={wrong} />{own && <span className="fl-foot"><Btn kind="quiet" busy={resetting} disabled={saving} onClick={() => void reset()}>{entity === '*' ? '처음 기준으로' : '물려받은 값으로'}</Btn></span>}<Btn disabled={saving} onClick={() => void close()}>그만두기</Btn><Btn kind="primary" busy={saving} disabled={!dirty || resetting} onClick={() => { if (bad) toFirstError(); else void save(); }}>기준 저장</Btn></>}>
       <div className="kr-edit">
       <div className="stack">
       <Target value={entity} onPick={(v) => void move(v)} common={!!d.common?.canEdit} codes={d.entities.map((e) => e.entity_code)} />
       <div className="fl-switch"><Switch on={form.enabled} onToggle={(enabled) => set({ enabled })} label={form.enabled ? '이 지표를 켜 두었습니다' : '이 지표를 껐습니다'} />{own && <Tag tone="blue">{entity === '*' ? '처음 기준에서 바꿈' : '따로 둔 기준'}</Tag>}</div>
       {form.enabled && <>
-        {meta.params.filter((p) => p.type !== 'list').length > 0 && <div className="fl-pair">{meta.params.filter((p) => p.type !== 'list').map((p) => <ParamField key={`${entity}${p.key}`} p={p} value={form.params[p.key]} inherited={base.params[p.key]} origin={origin} onChange={(v) => set({ params: { ...form.params, [p.key]: v } })} />)}</div>}
+        {meta.params.filter((p) => p.type !== 'list').length > 0 && <div className="fl-pair">{meta.params.filter((p) => p.type !== 'list').map((p) => <ParamField key={`${entity}${p.key}`} p={p} value={form.params[p.key]} inherited={base.params[p.key]} origin={origin} clash={clash(p.key)} onChange={(v) => set({ params: { ...form.params, [p.key]: v } })} />)}</div>}
         {meta.params.filter((p) => p.type === 'list').map((p) => <ParamField key={`${entity}${p.key}`} p={p} value={form.params[p.key]} inherited={base.params[p.key]} origin={origin} onChange={(v) => set({ params: { ...form.params, [p.key]: v } })} />)}
-        {form.params.night_from !== undefined && form.params.night_from === form.params.night_to && <Notice tone="bad">심야 시작과 끝이 같으면 심야 시간이 없어집니다. 서로 다른 시각을 적어 주세요.</Notice>}
         <LimitFields meta={meta} value={form.thresholds} inherited={base.thresholds} origin={origin} onChange={(thresholds) => set({ thresholds })} />
         {meta.kind === 'exception' && (
           <div className="field"><span className="fl-label">알림의 심각도</span>

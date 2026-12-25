@@ -27,6 +27,8 @@ export const diffDays = (a: string, b: string): number => Math.round((utc(b).get
 /** 0 일요일 ~ 6 토요일 */
 export const weekday = (s: string): number => utc(s).getUTCDay();
 export const isWeekend = (s: string): boolean => { const w = weekday(s); return w === 0 || w === 6; };
+/** 몇 시인지 아는 일시인지. 원천에 날짜만 있으면 0시 0분 0초로 담으므로 그 정각은 시각을 모르는 것으로 본다. 지표의 SQL은 같은 뜻을 substr(열, 12) > '00:00:00'으로 적는다 */
+export const hasTime = (s: string): boolean => s.slice(11) > '00:00:00';
 
 export const monthOf = (s: string): string => s.slice(0, 7);
 export function addMonths(m: string, n: number): string {

@@ -7,6 +7,7 @@ import { numbersHold } from '../src/core/ask/model.ts';
 import { seedAsk } from '../src/core/demo/seed/ask.ts';
 import { LlmError } from '../src/core/llm/types.ts';
 import type { LlmProvider } from '../src/core/llm/types.ts';
+import { won } from '../src/core/format.ts';
 import { setSetting } from '../src/core/sys/schema.ts';
 import { stopwatch } from './helpers/clock.ts';
 
@@ -158,10 +159,12 @@ function fake(s: Script): { llm: LlmProvider; prompts: string[]; systems: string
 }
 const use = (llm: LlmProvider | null): void => { app.ctx.llm = () => llm; };
 const draft = (sql: string, more: object = {}): object => ({ answerable: true, sql, reason: '', options: [], followups: [], ...more });
+/** 지난달 매입액 상위 다섯 곳. 가상 자료가 바뀌어도 시험이 흔들리지 않게 그때그때 구한다 */
+const TOP = app.mart.all<{ name: string; sum: number }>("SELECT v.vendor_name AS name, SUM(i.amount_krw) AS sum FROM ap_invoices i JOIN vendors v USING (entity_code, vendor_id) WHERE i.posting_date LIKE '2026-11-%' GROUP BY v.entity_code, v.vendor_id ORDER BY 2 DESC LIMIT 5");
 const GOOD = "SELECT v.vendor_name AS 거래처, SUM(i.amount_krw) AS 매입액 FROM ap_invoices i JOIN vendors v ON v.entity_code = i.entity_code AND v.vendor_id = i.vendor_id WHERE i.posting_date LIKE '2026-11-%' GROUP BY v.entity_code, v.vendor_id ORDER BY 2 DESC LIMIT 5";
 
 test('모델이 쓴 SQL도 가드를 거치고, 결과에 있는 숫자만 쓴 글은 그대로 보인다', async () => {
-  const f = fake({ json: () => draft(GOOD, { followups: ['법인별 영업이익률'] }), text: () => '지난달에는 (주)도담솔운수에서 68억 249만 원을 매입해 가장 많았습니다. 다섯 곳을 더하면 272억 1,829만 원입니다.' });
+  const f = fake({ json: () => draft(GOOD, { followups: ['법인별 영업이익률'] }), text: () => `지난달에는 ${TOP[0].name}에서 ${won(TOP[0].sum)}을 매입해 가장 많았습니다. 다섯 곳을 더하면 ${won(TOP.reduce((n, x) => n + x.sum, 0))}입니다.` });
   use(f.llm);
   const { turn, id } = await ask('admin', '지난달 거래처별 매입 상위 5곳');
   assert.equal(turn.engine, '시험 모델');
@@ -176,12 +179,12 @@ test('모델이 쓴 SQL도 가드를 거치고, 결과에 있는 숫자만 쓴 �
 });
 
 test('모델이 틀린 숫자를 말하면 계산한 문장으로 답한다', async () => {
-  for (const wrong of ['가장 많은 곳은 (주)도담솔운수로 99억 원입니다.', '지난달보다 37.5% 늘었습니다.', '거래처는 모두 812곳입니다.']) {
+  for (const wrong of [`가장 많은 곳은 ${TOP[0].name}로 99억 원입니다.`, '지난달보다 37.5% 늘었습니다.', '거래처는 모두 812곳입니다.']) {
     const f = fake({ json: () => draft(GOOD), text: () => wrong });
     use(f.llm);
     const { turn } = await ask('admin', '지난달 거래처별 매입 상위 5곳');
     assert.doesNotMatch(turn.answer, /99억|37\.5|812/);
-    assert.match(turn.answer, /68억 249만 원/);
+    assert.ok(turn.answer.includes(won(TOP[0].sum)), turn.answer);
   }
 });
 
@@ -225,7 +228,7 @@ test('거절할 질문은 모델에 보내지 않고, 결과를 보내지 않게
   const { turn } = await ask('admin', '지난달 거래처별 매입 상위 5곳');
   setSetting(app.sys, 'llm', {});
   assert.equal(f.texts.length, 0);
-  assert.match(turn.answer, /68억 249만 원/);
+  assert.ok(turn.answer.includes(won(TOP[0].sum)), turn.answer);
 });
 
 test('개인정보를 볼 수 있는 사람이 물어도 모델에는 가려서 보낸다', async () => {

@@ -2,7 +2,7 @@
 import type { Row } from '../../db/types.ts';
 import { dateTimeKo, int, josa, pct, won } from '../../format.ts';
 import type { AgentFinding } from '../../api/contract.ts';
-import { addDays, diffDays } from '../../time.ts';
+import { addDays, diffDays, hasTime } from '../../time.ts';
 import { finding, lit } from '../inquiry.ts';
 import type { Draft, Look } from '../inquiry.ts';
 import { maxBy, names, sum } from '../say.ts';
@@ -130,8 +130,8 @@ FROM card_transactions t JOIN employees w ON w.entity_code = t.entity_code AND w
       });
       await q.look<Row & { 때: string; 사용건수: number; 사용금액: number }>({
         title: '주말이나 늦은 밤에 쓴 건이 있는지 봅니다', as: '사용한 때', chart: { type: 'bar', x: '때', y: ['사용건수'], format: 'int' }, hints: { 때: { label: '사용한 때' }, 사용건수: { label: '사용 건수', format: 'int' } },
-        sql: `SELECT CASE WHEN CAST(substr(used_at, 12, 2) AS INTEGER) >= 23 OR CAST(substr(used_at, 12, 2) AS INTEGER) < 5 THEN '밤 11시부터 새벽 5시' WHEN strftime('%w', used_at) IN ('0', '6') THEN '주말 낮과 저녁' ELSE '평일 낮과 저녁' END AS 때, count(*) AS 사용건수, sum(amount_krw) AS 사용금액 FROM card_transactions WHERE ${q.within('used_at')} AND approval_status IS NOT '취소' GROUP BY 때 ORDER BY 사용건수 DESC`,
-        tell: (r) => { const odd = r.filter((x) => !x.때.startsWith('평일')); return odd.length ? `${odd.map((x) => `${josa(x.때, '이', '가')} ${x.사용건수}건`).join(', ')}입니다. 알림이 된 건은 없습니다.` : '모두 평일 낮과 저녁에 썼습니다.'; },
+        sql: `SELECT CASE WHEN substr(used_at, 12) <= '00:00:00' THEN '시각을 모르는 사용' WHEN CAST(substr(used_at, 12, 2) AS INTEGER) >= 23 OR CAST(substr(used_at, 12, 2) AS INTEGER) < 5 THEN '밤 11시부터 새벽 5시' WHEN strftime('%w', used_at) IN ('0', '6') THEN '주말 낮과 저녁' ELSE '평일 낮과 저녁' END AS 때, count(*) AS 사용건수, sum(amount_krw) AS 사용금액 FROM card_transactions WHERE ${q.within('used_at')} AND approval_status IS NOT '취소' GROUP BY 때 ORDER BY 사용건수 DESC`,
+        tell: (r) => { const known = r.filter((x) => x.때 !== '시각을 모르는 사용'); const odd = known.filter((x) => !x.때.startsWith('평일')); return !r.length ? '이 기간에 쓴 건이 없습니다.' : !known.length ? '받은 자료에 쓴 시각이 없어 나누지 못했습니다.' : odd.length ? `${odd.map((x) => `${josa(x.때, '이', '가')} ${x.사용건수}건`).join(', ')}입니다. 알림이 된 건은 없습니다.` : '모두 평일 낮과 저녁에 썼습니다.'; },
       });
     }
 
@@ -140,7 +140,7 @@ FROM card_transactions t JOIN employees w ON w.entity_code = t.entity_code AND w
       hints: { 미정산건수: { label: '정산이 밀린 건', format: 'int' }, 미정산금액: { label: '정산이 밀린 금액' }, 영수증없음: { label: '영수증 없는 건', format: 'int' }, 가장오래된날: { label: '가장 오래된 사용일', format: 'date' } },
       sql: `SELECT t.entity_code, e.short_name AS 법인, sum(t.settlement_status = '미정산') AS 미정산건수, sum(CASE WHEN t.settlement_status = '미정산' THEN t.amount_krw ELSE 0 END) AS 미정산금액, sum(t.receipt_attached = 0) AS 영수증없음, substr(min(t.used_at), 1, 10) AS 가장오래된날
 FROM card_transactions t JOIN entities e ON e.entity_code = t.entity_code WHERE t.used_at >= ${lit(q.period.from)} AND t.used_at < ${lit(addDays(q.today, -30) < q.period.to ? addDays(q.today, -30) : addDays(q.period.to, 1))} AND t.approval_status IS NOT '취소' AND t.amount_krw >= 50000 AND (t.settlement_status = '미정산' OR t.receipt_attached = 0) GROUP BY t.entity_code ORDER BY 미정산건수 DESC, 영수증없음 DESC, 법인`,
-      tell: (r) => (r.length ? `정산이 밀린 건이 ${int(sum(r, (x) => x.미정산건수))}건, 영수증이 없는 건이 ${int(sum(r, (x) => x.영수증없음))}건입니다.${r.length > 1 ? ` ${josa(r[0].법인, '이', '가')} 가장 많습니다.` : ''}` : '5만 원이 넘는 사용은 모두 제때 정산했고 영수증도 있습니다.'),
+      tell: (r) => (r.length ? `정산이 밀린 건이 ${int(sum(r, (x) => x.미정산건수))}건, 영수증이 없는 건이 ${int(sum(r, (x) => x.영수증없음))}건입니다.${r.length > 1 ? ` ${josa(r[0].법인, '이', '가')} 가장 많습니다.` : ''}` : '5만 원이 넘는 사용 가운데 미정산이나 영수증 없음으로 적힌 건은 없습니다.'),
     });
 
     const refs = (code: string, ids: string[]) => ids.map((id) => ({ table: 'card_transactions', entity: code, id }));
@@ -262,7 +262,7 @@ FROM d JOIN entities e ON e.entity_code = d.entity_code ORDER BY d.n DESC`,
       const days = after && big.퇴사일 ? diffDays(big.퇴사일, big.접속일시.slice(0, 10)) : 0;
       const hour = Number(big.접속일시.slice(11, 13));
       findings.push(finding(after ? `${big.법인}에서 퇴사한 분의 계정으로 자료 ${int(big.건수)}건이 내려받아졌습니다` : `${big.법인}에서 자료 ${int(big.건수)}건을 한 번에 내려받은 기록이 있습니다`,
-        `${after ? `${josa(big.이름 ?? '이 직원', '은', '는')} ${q.day(big.퇴사일)}에 퇴사했는데, ${days}일 뒤인 ` : `${big.이름 ?? '이 직원'}의 계정으로 `}${dateTimeKo(big.접속일시, q.today)}에 ${big.시스템} 자료를 내려받은 기록이 있습니다. ${hour < 6 || hour >= 22 ? '업무 시간이 아닌 밤에 있었던 일입니다. ' : ''}${big.평소건수 ? `이 법인에서 한 번에 받는 자료는 보통 ${int(big.평소건수)}건쯤입니다. ` : ''}본인이 썼는지, 다른 사람이 계정을 썼는지는 접속 기록만으로 알 수 없습니다. 개인정보가 들어 있다면 신고 기한이 있어 가장 먼저 확인합니다.`,
+        `${after ? `${josa(big.이름 ?? '이 직원', '은', '는')} ${q.day(big.퇴사일)}에 퇴사했는데, ${days}일 뒤인 ` : `${big.이름 ?? '이 직원'}의 계정으로 `}${dateTimeKo(big.접속일시, q.today)}에 ${big.시스템} 자료를 내려받은 기록이 있습니다. ${hasTime(big.접속일시) && (hour < 6 || hour >= 22) ? '업무 시간이 아닌 밤에 있었던 일입니다. ' : ''}${big.평소건수 ? `이 법인에서 한 번에 받는 자료는 보통 ${int(big.평소건수)}건쯤입니다. ` : ''}본인이 썼는지, 다른 사람이 계정을 썼는지는 접속 기록만으로 알 수 없습니다. 개인정보가 들어 있다면 신고 기한이 있어 가장 먼저 확인합니다.`,
         4, null, [...down.ids, ...(trace?.ids ?? []), ...(after ? alive.ids : [])], q.alertIds({ refs: [{ table: 'access_logs', entity: big.entity_code, id: big.log_id }, ...alive.rows.filter((x) => x.emp_id === big.emp_id && x.entity_code === big.entity_code).map((x) => ({ table: 'user_accounts', entity: x.entity_code, id: x.account_id }))] })));
       q.act(big.entity_code, 'ITG', 1, `${big.이름 ?? '해당'} 계정을 바로 잠그고 접속 기록을 보존한 뒤, 내려받은 ${int(big.건수)}건에 개인정보가 있는지 확인해 신고할 일인지 정합니다.`);
     }

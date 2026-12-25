@@ -40,6 +40,7 @@ function run(ctx: AiContext): AiResult {
   const all = ctx.db.all<Pick<Entity, 'entity_code' | 'entity_type' | 'industry'>>("SELECT entity_code, entity_type, industry FROM entities WHERE status = '운영' ORDER BY entity_code");
   const sums = load(ctx, codes, from, monthEnd(last), last);
   const findings: AiFinding[] = [];
+  const seen = new Map<string, number>();
   let scored = 0;
   for (const e of ctx.entities) {
     const mine = sums.get(e.entity_code);
@@ -55,11 +56,12 @@ function run(ctx: AiContext): AiResult {
       if (others.length < MIN_GROUP - 1) continue;
       scored += 1;
       const value = ratio(mine, r);
+      seen.set(`${e.entity_code}|${r.id}:${last}`, value);
       const f = compare(e, r, value, others, groupName, widest, last, mine);
       if (f) findings.push(f);
     }
   }
-  return { findings, scored };
+  return { findings, scored, values: seen };
 }
 
 const ratio = (s: Sums, r: Ratio): number => (100 * s[r.num]) / s[r.den];

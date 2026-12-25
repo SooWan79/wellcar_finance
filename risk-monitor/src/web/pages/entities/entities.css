@@ -2,7 +2,7 @@
 .en-name { display: flex; align-items: center; gap: 4px; } .en-name > span { display: grid; min-width: 0; } .en-name strong { font-weight: 500; }
 .en-name > button, .en-name > i { width: 24px; height: 24px; flex: none; } .en-name > button { display: grid; place-items: center; border: 0; padding: 0; background: none; border-radius: 6px; color: var(--ink2); } .en-name > button:hover { background: var(--line); } .en-name > button[aria-expanded='false'] .icon { transform: rotate(-90deg); }
 .en-score { display: inline-flex; align-items: center; gap: 8px; } .en-score .sev { min-width: 36px; text-align: center; }
-.en-link:hover { text-decoration: none; } .en-link:hover .health { text-decoration: underline; text-underline-offset: 3px; }
+.en-link { display: inline-flex; align-items: center; min-height: 24px; margin: -3px 0; } .en-link:hover { text-decoration: none; } .en-link:hover .health { text-decoration: underline; text-underline-offset: 3px; }
 
 /* 옆 창 */
 .en-now { border: 1px solid var(--line); border-radius: 10px; } .en-now li { border-top: 1px solid var(--line); } .en-now li:first-child { border-top: 0; }
@@ -10,10 +10,10 @@
 .en-kv { grid-template-columns: repeat(3, minmax(0, 1fr)); padding-top: 4px; }
 
 /* 점검을 시작하기까지. 끝난 일은 파랗게 표시하고 다음 일만 크게 */
-.en-start { padding-bottom: 14px; border-bottom: 1px solid var(--line); } .en-start h3 { font-size: 16px; margin-bottom: 12px; }
+.en-start { padding-bottom: 14px; border-bottom: 1px solid var(--line); } .en-start h3 { font-size: 1rem; margin-bottom: 12px; }
 .en-start li { display: flex; gap: 12px; position: relative; padding-bottom: 18px; } .en-start li:last-child { padding-bottom: 0; } .en-start li:not(:last-child)::before { content: ''; position: absolute; left: 10px; top: 24px; bottom: 2px; width: 1px; background: var(--line2); }
 .en-dot { width: 21px; height: 21px; margin-top: 1px; border-radius: 50%; border: 1.5px solid var(--edge); display: grid; place-items: center; flex: none; } .done > .en-dot { background: var(--blue); border-color: var(--blue); color: var(--on-blue); } .next > .en-dot { border: 6px solid var(--blue); }
-.en-start li > div { min-width: 0; display: grid; justify-items: start; gap: 2px; } .en-start li p { color: var(--ink2); font-size: 13.5px; } .en-start li a { font-size: 13.5px; } .en-start li .btn { margin-top: 8px; font-size: 14px; } .en-start li strong small { font-weight: 400; color: var(--blue); }
+.en-start li > div { min-width: 0; display: grid; justify-items: start; gap: 2px; } .en-start li p { color: var(--ink2); font-size: .84375rem; } .en-start li a { font-size: .84375rem; } .en-start li .btn { margin-top: 8px; font-size: .875rem; } .en-start li strong small { font-weight: 400; color: var(--blue); }
 
 .en-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: start; } .en-form > .notice, .en-full { grid-column: 1 / -1; }
 

@@ -5,8 +5,8 @@ const live = (ui) => ui.live;
 const get = (ui, path) => ui.page.evaluate(async (p) => (await fetch(p)).json(), path);
 const STATUS = ['불일치', '확인 필요', '원장 없음', '실패', '일치', '확인 완료'];
 const idOf = async (ui) => decodeURIComponent((await ui.hash).slice(5));
-/** 세 폭이 같은 서버를 함께 쓰므로 폭마다 다른 데모 문서를 쓴다 */
-const SAMPLE = { wide: ['은행나무갈비 영수증', /합계가 원장보다.*적습니다/], phone: ['거래명세서', /수량이 원장보다.*많습니다/], dark: ['통장 사본', /예금주가 원장과 다릅니다/] };
+/** 세 폭이 같은 서버를 함께 쓰므로 폭마다 다른 데모 문서를 쓴다. 상호는 가상 자료에 따라 달라지므로 설명으로 찾는다 */
+const SAMPLE = { wide: ['뒤바뀐 영수증', /합계가 원장보다.*(적|많)습니다/], phone: ['거래명세서', /수량이 원장보다.*많습니다/], dark: ['통장 사본', /예금주가 원장과 다릅니다/] };
 const h1 = async (ui) => (await ui.text('.dc h1')).replace(/\s+/g, ' ').replace(/ (?=[이가을를] )/g, '');
 
 const upload = async (ui, name, text) => {
@@ -121,7 +121,7 @@ export default {
     }],
     ['파일로 직접 연 데모도 곁의 도구로 사진을 읽는다', async (ui) => {
       if (!ui.page.url().startsWith('file:')) return;
-      await ui.goto('#docs'); await ui.click('text=달빛초밥 영수증'); await opened(ui);
+      await ui.goto('#docs'); await ui.click('.dc-samples li button:has-text("모두 맞는 영수증")'); await opened(ui);
       ui.ok((await ui.$('.dc').textContent()).includes('내장 글자 인식'), `곁의 ocr 폴더를 쓰지 않았습니다: ${(await ui.$('.dc').textContent()).slice(0, 300)}`);
       await remove(ui);
     }],
@@ -211,7 +211,10 @@ export default {
     ['자료가 없는 법인은 다음 할 일을 알려 준다', async (ui) => {
       await ui.scope('IN14');
       await ui.goto('#docs');
-      ui.ok(await ui.count('.drop') === 0 && await ui.count('.dc a[href="#connect"]') > 0, '연결을 안내하지 않습니다');
+      // 연결 점검이 이 법인에 자료를 남겼으면 올릴 수 있어야 하고, 없으면 연결부터 하라고 해야 한다
+      const { rows } = (await get(ui, '/api/entities?scope=ALL')).find((e) => e.entity_code === 'IN14');
+      if (rows) ui.ok(await ui.count('.drop') > 0, '자료를 받은 법인인데 올리는 곳이 없습니다');
+      else ui.ok(await ui.count('.drop') === 0 && await ui.count('.dc a[href="#connect"]') > 0, '연결을 안내하지 않습니다');
       await ui.shot('docs-preparing');
       await ui.scope('ALL');
     }],

@@ -33,7 +33,7 @@ const breathe = (): Promise<void> => new Promise((r) => { setTimeout(r, 0); });
 export function memorySource(o: { version: string; tables: () => Promise<MemoryTable[]> }): SourceConnection {
   const find = async (name: string): Promise<MemoryTable> => {
     const t = (await o.tables()).find((x) => x.name === name);
-    if (!t) throw badRequest(`원천에 '${name}' 표가 없습니다. 표 목록을 다시 불러와 주세요.`);
+    if (!t) throw badRequest(`원천에 '${name}' 표가 없습니다. 표 이름을 확인해 주세요.`);
     return t;
   };
   const known = (t: MemoryTable, names: string[]): void => {

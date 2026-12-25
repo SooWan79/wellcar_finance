@@ -4,9 +4,10 @@ import type { DocItem, DocStatus, Page } from '../../../core/api/contract.ts';
 import { dateTimeKo, int, josa, won } from '../../../core/format.ts';
 import { href, patchQuery, go, useRoute } from '../../lib/router.ts';
 import { useScoped, useSession } from '../../lib/session.tsx';
-import { usePhone, useSettled } from '../../lib/store.ts';
+import { onStartOver, usePhone, useSettled } from '../../lib/store.ts';
 import { Btn, Circle, Empty, Fail, LinkBtn, Load, PageHead, Pager, SearchBox, Select, Sheet, Skeleton, Table, Tabs, Tag } from '../../ui/index.ts';
 import type { Col } from '../../ui/index.ts';
+import { useWaiting } from '../entities/start.tsx';
 import { job } from './job.ts';
 import { STATUS, STATUSES } from './text.ts';
 import { UploadArea, kindOptions } from './upload.tsx';
@@ -14,6 +15,7 @@ import { UploadArea, kindOptions } from './upload.tsx';
 const SIZE = 20;
 /** 상세에서 돌아올 목록의 조건과 마지막으로 연 문서 */
 export const trail = { hash: 'docs', last: null as string | null };
+onStartOver(() => { Object.assign(trail, { hash: 'docs', last: null }); });
 export const StatusOf = ({ value }: { value: DocStatus }) => <Tag tone={STATUS[value].tone}>{STATUS[value].label}</Tag>;
 
 type Counts = Partial<Record<DocStatus, number>> & { all: number };
@@ -41,12 +43,14 @@ function Lead({ c, preparing }: { c: Counts; preparing: boolean }) {
   return <PageHead title={title} sub={left ? `${left} 더 있습니다.` : undefined} />;
 }
 
+const partyOf = (d: DocItem): string => d.party ?? (d.kind === 'unknown' ? '알아보지 못한 문서' : d.kind_label);
+const what = (d: DocItem): string => (d.kind === 'unknown' ? d.name : `${d.kind_label}, ${d.name}`);
+
 function useCols(): Col<DocItem>[] {
   const { session, entity, scope } = useSession();
   const phone = usePhone();
   const single = scope !== 'ALL' && !entity(scope)?.children.length;
-  const name = (d: DocItem) => <a href={href('doc', {}, d.id)} tabIndex={-1}>{d.party ?? (d.kind === 'unknown' ? '알아보지 못한 문서' : d.kind_label)}</a>;
-  const what = (d: DocItem) => (d.kind === 'unknown' ? d.name : `${d.kind_label}, ${d.name}`);
+  const name = (d: DocItem) => <a href={href('doc', {}, d.id)} tabIndex={-1}>{partyOf(d)}</a>;
   const amount = (d: DocItem) => (d.amount_krw == null ? null : <b className="num">{d.amount_krw < 1_000_000 ? `${int(d.amount_krw)}원` : won(d.amount_krw)}</b>);
   const todo = (d: DocItem) => (d.mismatches ? <span className={d.status === '확인 완료' ? 'num' : 'num red'}>{int(d.mismatches)}가지</span> : d.status === '원장 없음' ? '거래 찾기' : d.status === '실패' ? '값 적기' : null);
   const none = <span className="muted">-</span>;
@@ -59,7 +63,7 @@ function useCols(): Col<DocItem>[] {
   ) }];
   const cols: (Col<DocItem> | false)[] = [
     { key: 'status', label: '결과', width: 92, render: (d) => <StatusOf value={d.status} /> },
-    { key: 'doc', label: '문서', wrap: true, render: (d) => <span className="dc-two">{name(d)}<small>{what(d)}</small></span> },
+    { key: 'doc', label: '문서', phone: 'title', wrap: true, render: (d) => <span className="dc-two">{name(d)}<small>{what(d)}</small></span> },
     { key: 'amount', label: '금액', align: 'right', render: (d) => amount(d) ?? none },
     { key: 'off', label: '확인할 것', align: 'right', render: (d) => todo(d) ?? none },
     !single && { key: 'entity', label: '법인', render: (d) => d.short_name ?? <span className="muted">정하지 않음</span> },
@@ -71,7 +75,8 @@ function useCols(): Col<DocItem>[] {
 
 export function List() {
   const { raw, q } = useRoute();
-  const { can, scope, entity, scopeLabel } = useSession();
+  const { can, scope, scopeLabel } = useSession();
+  const preparing = useWaiting([scope])[0]?.rows === 0;
   const { counts, error, retry } = useCounts();
   const [status, kind, word] = [q.get('status') ?? '', q.get('kind') ?? '', q.get('q') ?? ''];
   const page = Math.max(1, Number(q.get('page')) || 1);
@@ -89,7 +94,6 @@ export function List() {
   if (!counts) return error ? <Fail error={error} retry={retry} /> : <Skeleton lines={9} />;
   const act = can('doc.act');
   const narrowed = !!kind || !!word;
-  const preparing = scope !== 'ALL' && entity(scope)?.status === '준비';
   const tabs = [{ value: '', label: '모두', count: narrowed ? undefined : counts.all }, ...STATUSES.filter((s) => (counts[s] ?? 0) > 0 || s === status).map((s) => ({ value: s as string, label: STATUS[s].label, count: narrowed ? undefined : counts[s] ?? 0 }))];
   return (
     <div className="dc">
@@ -106,7 +110,7 @@ export function List() {
           </div>
           <Load q={list} lines={6}>{(d) => (
             <>
-              <Table<DocItem> label="올린 증빙" rows={d.rows} rowKey={(x) => x.id} cols={cols} active={trail.last} onRow={(x) => go('doc', {}, x.id)}
+              <Table<DocItem> label="올린 증빙" rows={d.rows} rowKey={(x) => x.id} name={(x) => `${partyOf(x)} ${what(x)}`} cols={cols} active={trail.last} onRow={(x) => go('doc', {}, x.id)}
                 empty={<Empty title="조건에 맞는 증빙이 없습니다" action={<Btn onClick={() => { setText(''); patchQuery({ status: null, kind: null, q: null, page: null }); }}>조건 모두 지우기</Btn>} />} />
               <Pager page={d.page} size={d.size} total={d.total} onPage={(p) => patchQuery({ page: p === 1 ? null : p })} />
             </>

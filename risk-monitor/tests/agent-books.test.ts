@@ -40,6 +40,8 @@ function sound(r: AgentReport, id: string): void {
   }
   for (const e of r.evidence) assert.ok(e.data.result.rows.length <= 200);
   for (const x of r.actions) assert.ok(x.what && x.who && x.when);
+  // 확인해 보지도 않고 정상일 수 있는 돈을 되돌려 달라고 하지 않는다
+  for (const { what } of r.actions) if (/은행에 .*요청/.test(what)) assert.match(what, /확인하고, .+하면 .*은행에/, id);
   const sentences = r.summary.match(/다\.(?=\s|$)/g) ?? [];
   assert.ok(sentences.length >= 3 && sentences.length <= 5, `${id} 요약 ${sentences.length}문장`);
   const said = [r.headline, r.summary, ...r.findings.flatMap((f) => [f.title, f.detail]), ...r.actions.map((x) => x.what)];

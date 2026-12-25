@@ -144,6 +144,9 @@ test('ITG-05 로그인 실패: 계정과 날짜별로 세고 첫 기록이 대�
   assert.deepEqual(r.map((x) => [x.row.ref_id, x.row.event_date, x.row.n]), [['a1-2026-12-10-99', '2026-12-10', 10]]);
   assert.match(r[0].hit.summary, /03:00부터 03:09까지 로그인에 10번 실패했습니다\. 접속한 IP 주소는 2곳입니다/);
   assert.equal(f.refs('ITG-05', { count: 9 }).length, 3);
+  // 원천에 날짜만 있으면 몇 시부터 몇 시까지인지 말하지 않는다
+  for (let i = 0; i < 10; i += 1) f.add('access_logs', { log_id: `d${i}`, account_id: 'a4', accessed_at: '2026-12-12 00:00:00', action: '로그인실패' });
+  assert.match(f.run('ITG-05').find((x) => x.row.account_id === 'a4')!.hit.summary, /2026년 12월 12일에 로그인에 10번 실패했습니다/);
 });
 
 test('ITG-06 특권 계정 비중: 그달 말까지 만든 활성 계정', () => {

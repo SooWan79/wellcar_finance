@@ -1,5 +1,6 @@
 // 법인 화면이 쓰는 목록과 계산
 import type { EntityNode, EntityRow, UserRow } from '../../../core/api/contract.ts';
+import type { Action } from '../../../core/auth/permissions.ts';
 import { holidaysFirmTo } from '../../../core/calendar/holidays.ts';
 import { INDUSTRIES } from '../../../core/library/axes.ts';
 import { int, josa } from '../../../core/format.ts';
@@ -29,6 +30,17 @@ export const COUNTRIES: { code: string; name: string; currency: string; zones: s
   { code: 'MX', name: '멕시코', currency: 'MXN', zones: ['America/Mexico_City'] }, { code: 'BR', name: '브라질', currency: 'BRL', zones: ['America/Sao_Paulo'] },
   { code: 'CA', name: '캐나다', currency: 'CAD', zones: ['America/Toronto', 'America/Vancouver'] }, { code: 'AU', name: '호주', currency: 'AUD', zones: ['Australia/Sydney', 'Australia/Perth'] },
 ];
+
+export interface Next { step: 'pool' | 'data' | 'start'; label: string; href: string; text: string }
+/** 준비 중인 법인의 다음 할 일과 그 화면. 처음 설치한 회사의 안내, 상황판, 대시보드가 같은 판단을 쓴다. 그 일을 할 수 없는 사람은 남은 준비를 보는 화면으로 보낸다 */
+export function nextOf(e: Pick<EntityRow, 'entity_code' | 'risks' | 'rows' | 'connectors'>, can: (a: Action) => boolean): Next {
+  const code = e.entity_code;
+  const rest = href('entities', {}, code);
+  const go = (step: Next['step'], need: Action, label: string, to: string, text: string): Next => ({ step, text, ...(can(need) ? { label, href: to } : { label: '남은 준비 보기', href: rest }) });
+  if (!e.risks) return go('pool', 'pool.edit', '리스크 Pool 정하기', href('pool', { add: 'recommend' }, code), `${e.rows ? '자료는 들어왔습니다. 리스크 Pool을 정한' : '리스크 Pool을 정하고 자료를 연결한'} 뒤 운영을 시작하면 점검합니다.`);
+  if (!e.rows) return go('data', 'connector.edit', '데이터 연결하기', href('connect', { new: e.connectors ? null : 1, entity: code }), '점검할 리스크는 담았습니다. 자료를 연결한 뒤 운영을 시작하면 점검합니다.');
+  return go('start', 'entity.edit', '운영 시작하기', rest, '리스크를 담고 자료도 받았습니다. 운영을 시작하면 점검합니다.');
+}
 
 /** 먼저 준비하기를 권할 법인. 지주회사는 점검할 거래가 적어 사업을 하는 법인을 앞에 둔다 */
 export const pickFirst = <T extends { industry: string }>(list: T[]): T | undefined => list.find((e) => e.industry !== 'HOLD') ?? list[0];

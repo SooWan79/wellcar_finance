@@ -21,8 +21,9 @@ function Figure({ w, data }: { w: Widget; data: SqlResult }) {
   const at = data.result.columns.indexOf(w.chart.y![0]);
   const [v, col] = [data.result.rows[0][at], data.columns[at]];
   const unit = /(건수|알림수)$/.test(col?.name ?? '') ? '건' : /(명수|인원)$/.test(col?.name ?? '') ? '명' : '';
-  // 자료가 아직 없는 법인의 0은 '없다'가 아니라 '모른다'이다
-  if (v == null || (!v && entity(scope)?.status === '준비')) return <p className="none">아직 자료가 들어오지 않아 숫자를 알 수 없습니다.</p>;
+  // 준비 중인 법인의 0은 '없다'가 아니라 '모른다'이다
+  if (!v && entity(scope)?.status === '준비') return <p className="none">아직 준비 중인 법인이라 숫자를 알 수 없습니다.</p>;
+  if (v == null) return <p className="none">아직 자료가 들어오지 않아 숫자를 알 수 없습니다.</p>;
   const text = typeof v === 'number' ? fullText(v, col?.format ?? w.chart.format) + unit : '-';
   return <div className="bo-num"><strong style={{ '--em': textW(text, 1) } as CSSProperties}>{text}</strong>{w.note && <p>{w.note}</p>}</div>;
 }

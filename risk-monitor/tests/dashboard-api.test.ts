@@ -61,8 +61,8 @@ describe('데모 자료의 상황판', () => {
     });
   }
 
-  test('위험 알림에 걸린 금액은 상황판, 알림 목록, 질문의 답, 준비된 위젯이 모두 같다', async () => {
-    const widget = TOPICS.flatMap((t) => t.widgets).find((w) => w.title === '위험 알림에 걸린 금액');
+  test('위험 등급 알림에 걸린 금액은 상황판, 알림 목록, 질문의 답, 준비된 위젯이 모두 같다', async () => {
+    const widget = TOPICS.flatMap((t) => t.widgets).find((w) => w.title === '위험 등급 알림에 걸린 금액');
     assert.ok(widget);
     for (const [user, scope] of [['admin', 'ALL'], ['admin', 'VN11'], ['kr10', 'ALL'], ['vn11', 'ALL']] as const) {
       const d = await get(user, scope);
@@ -222,12 +222,40 @@ test('자료도 점검 기록도 없는 시스템', async () => {
   const waiting = (await a.call<Dashboard>('admin', 'GET', '/api/dashboard')).json;
   assert.equal(waiting.headline.before, '점검할 자료가 아직 없습니다.');
   assert.deepEqual([kr10(waiting).cells, kr10(waiting).empty], [{}, ['P2P']]);
-  // 자료까지 들어왔지만 아직 한 번도 돌리지 않은 때
-  const need = new Set(BASE_RISKS.find((x) => x.id === 'R-P2P-01')!.indicators.flatMap((id) => INDICATOR[id].tables));
-  for (const t of need) if (!a.mart.get(`SELECT 1 FROM ${t}`)) a.mart.run(`INSERT INTO ${t} (${['entity_code', ...TABLE[t].key.filter((k) => k !== 'entity_code')].join(', ')}) VALUES (${['entity_code', ...TABLE[t].key.filter((k) => k !== 'entity_code')].map((k) => (k === 'entity_code' ? "'KR10'" : "'X1'")).join(', ')})`);
+  // 자료까지 들어왔지만 아직 한 번도 돌리지 않은 때. 꼭 채워져 있어야 하는 열까지 온 자료다
+  const metas = BASE_RISKS.find((x) => x.id === 'R-P2P-01')!.indicators.map((id) => INDICATOR[id]);
+  const needs = metas.flatMap((m) => m.needs ?? []).flatMap((n) => n.split('|'));
+  for (const t of new Set(metas.flatMap((m) => m.tables))) {
+    const cols = [...new Set([...TABLE[t].key, ...needs.filter((n) => n.startsWith(`${t}.`)).map((n) => n.slice(t.length + 1))])].filter((c) => c !== 'entity_code');
+    a.mart.run(`INSERT INTO ${t} (entity_code, ${cols.join(', ')}) VALUES ('KR10', ${cols.map(() => "'X1'").join(', ')})`);
+  }
   const fed = (await a.call<Dashboard>('admin', 'GET', '/api/dashboard')).json;
   assert.deepEqual([Object.keys(kr10(fed).cells), kr10(fed).empty], [['P2P'], []]);
   assert.equal((await a.call<Dashboard>('admin', 'GET', '/api/dashboard')).json.headline.before, '아직 점검한 기록이 없습니다.');
+});
+
+test('같은 거래의 다른 알림을 누가 맡고 있으면 첫 줄은 다음 거래를 말한다', async () => {
+  const a = testApp();
+  const put = (alert_id: string, ref_type: string, ref_id: string, severity: number) => a.add('risk_alerts', { alert_id, source: 'RULE', indicator_id: 'P2P-06', indicator_name: '작성자와 승인자가 같은 지급', process: 'P2P', severity, score: 100, title: alert_id, summary: '확인이 필요합니다.', event_date: '2026-12-20', detected_at: `2026-12-21 09:00:0${alert_id.slice(2)}`, amount_krw: 1000, ref_type, ref_id, evidence: '{"facts":[]}', status: '신규', dedupe_key: alert_id });
+  // 한 지급을 지표 둘이 잡았고, 그 지급이 나간 은행 출금에서도 하나가 나왔다. 다른 지급에는 가벼운 것이 하나 있다
+  a.add('bank_transactions', { txn_id: 'B-1', payment_id: 'PAY-1', amount_krw: -1000 });
+  put('A-1', 'payments', 'PAY-1', 4);
+  put('A-2', 'payments', 'PAY-1', 4);
+  put('A-3', 'bank_transactions', 'B-1', 4);
+  put('A-9', 'payments', 'PAY-9', 2);
+  const first = async (alert_id: string, status: string): Promise<string | null> => {
+    a.mart.run('UPDATE risk_alerts SET status = :status WHERE alert_id = :alert_id', { alert_id, status });
+    return (await a.call<Dashboard>('risk', 'GET', '/api/dashboard')).json.headline.alertId;
+  };
+  assert.equal(await first('A-1', '신규'), 'A-1');
+  for (const s of ['확인중', '소명요청', '조치중']) assert.equal(await first('A-1', s), 'A-9', s);
+  // 소명이 도착한 건은 사람의 판단을 기다린다. 손대지 않은 다른 이름이 아니라 그 알림이 다시 앞에 온다
+  assert.equal(await first('A-1', '소명완료'), 'A-1');
+  assert.equal(await first('A-3', '소명완료'), 'A-1');
+  // 손을 기다리는 거래가 없으면 처리하고 있는 그 알림을 보인다
+  a.mart.run("UPDATE risk_alerts SET status = '신규' WHERE alert_id = 'A-3'");
+  a.mart.run("UPDATE risk_alerts SET status = '종결' WHERE alert_id = 'A-9'");
+  assert.equal(await first('A-1', '확인중'), 'A-1');
 });
 
 test('법인이 하나도 없으면 점검하지 않는 법인이라 하지 않고 등록부터 권한다', async () => {

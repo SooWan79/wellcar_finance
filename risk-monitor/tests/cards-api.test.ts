@@ -61,7 +61,7 @@ describe('데모 자료의 법인카드', () => {
       assert.ok(s.topPeople.length <= 10 && s.topMerchants.length <= 10);
 
       // 법인별 합계와 사람 목록은 위의 합계를 나눈 것이다
-      const parts = (k: 'count' | 'amount' | 'flagged' | 'open' | 'unsettled'): number => s.entities.reduce((n, e) => n + e[k], 0);
+      const parts = (k: 'count' | 'amount' | 'flagged' | 'open' | 'unsettled'): number => s.entities.reduce((n, e) => n + (e[k] ?? 0), 0);
       near(parts('amount'), s.amount);
       assert.deepEqual([parts('count'), parts('open'), parts('unsettled')], [s.count, s.flagged.open, s.unsettled.count]);
       for (const e of s.entities) near(e.amount, sum(mine.filter((r) => r.entity_code === e.entity_code)), e.entity_code);
@@ -196,6 +196,31 @@ describe('작은 자료로 보는 경계', () => {
     // 인사 자료에 없는 사번
     const p = (await a.call<CardPerson>('admin', 'GET', '/api/cards/people/KR10/E1')).json;
     assert.deepEqual([p.person.emp_name, p.person.card_id, p.peer.people], ['사번 E1', null, 0]);
+  });
+
+  test('날짜만 받은 사용은 0시에 쓴 것으로 보이지 않고, 지난달은 같은 날 하루를 다 넣어 견준다', async () => {
+    const a = testApp();
+    a.add('card_transactions',
+      pay('P1', '2026-11-10 00:00:00', 5_000), pay('P2', '2026-11-11 00:00:00', 7_000),
+      pay('T1', '2026-12-03 00:00:00', 10_000), pay('T2', '2026-12-10 00:00:00', 20_000), pay('T3', '2026-12-09 19:30:00', 30_000));
+    a.mart.run(`INSERT INTO risk_alerts (alert_id, entity_code, source, indicator_id, indicator_name, severity, ref_type, ref_id, status, dedupe_key)
+      VALUES ('A-1', 'KR10', 'RULE', 'CRD-09', '접대비 1인당 한도 초과', 2, 'card_transactions', 'T1', '신규', 'a')`);
+    const s = (await a.call<CardSummary>('admin', 'GET', '/api/cards/summary')).json;
+    assert.deepEqual([s.count, s.untimed, s.prevAmount], [3, 2, 5_000]);
+    assert.deepEqual(s.hours.flatMap((h, d) => h.map((x, i) => [d, i, x.count, x.flagged])).filter((x) => x[2] || x[3]), [[2, 19, 1, 0]]);
+    const at = async (q: string): Promise<string[]> => (await a.call<Txns>('admin', 'GET', `/api/cards/transactions?${q}`)).json.rows.map((r) => r.txn_id);
+    assert.deepEqual([await at('hour=0'), await at('weekday=3'), await at('weekday=2')], [[], [], ['T3']]);
+  });
+
+  test('정산이나 영수증 칸을 받지 않은 법인은 끝나지 않았다거나 없다고 하지 않는다', async () => {
+    const a = testApp();
+    a.add('card_transactions', pay('T1', '2026-12-01 12:00:00', 1_000, { settlement_status: null }), pay('T2', '2026-12-02 12:00:00', 2_000, { settlement_status: null }),
+      ...[pay('V1', '2026-12-01 12:00:00', 3_000, { receipt_attached: 1 }), pay('V2', '2026-12-02 12:00:00', 4_000, { settlement_status: null })].map((x) => ({ ...x, entity_code: 'VN11' })));
+    const s = (await a.call<CardSummary>('admin', 'GET', '/api/cards/summary')).json;
+    assert.deepEqual(s.unsettled, { count: 1, amount: 4_000 });
+    assert.deepEqual(Object.fromEntries(s.entities.map((e) => [e.entity_code, e.unsettled])), { KR10: null, VN11: 1 });
+    const rows = (await a.call<Txns>('admin', 'GET', '/api/cards/transactions')).json.rows;
+    assert.deepEqual(Object.fromEntries(rows.map((r) => [r.txn_id, r.receipt_attached])), { T1: null, T2: null, V1: 1, V2: 0 });
   });
 
   test('자료가 없으면 빈 화면이 된다', async () => {

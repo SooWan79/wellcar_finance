@@ -92,6 +92,14 @@ describe('알림 설명', () => {
     assert.deepEqual((await ask(id)).events, [{ t: 'error', message: '언어 모델이 답하지 않기로 했습니다.' }]);
   });
 
+  test('앞서 닫으면서 남긴 말을 따오고, 뒤의 조사를 그 말에 맞춘다', async () => {
+    setSetting(a.sys, 'llm', { enabled: false });
+    const closed = "status = '종결' AND verdict IN ('정탐', '오탐', '예외승인')";
+    const ind = a.mart.get<{ v: string }>(`SELECT indicator_id AS v FROM risk_alerts WHERE ${closed} GROUP BY indicator_id ORDER BY count(*) DESC, indicator_id LIMIT 1`)!.v;
+    a.mart.run(`UPDATE alert_events SET note = '담당 부서가 확인한 정상 거래임' WHERE kind = '상태변경' AND alert_id IN (SELECT alert_id FROM risk_alerts WHERE indicator_id = :ind AND ${closed})`, { ind });
+    assert.match((await ask(idOf(`indicator_id = '${ind}'`))).text, /닫으면서 "담당 부서가 확인한 정상 거래임"이라고 적었습니다\./);
+  });
+
   test('모델이 없어도 모든 지표의 알림을 자료에 있는 말로 설명한다', async () => {
     setSetting(a.sys, 'llm', { enabled: false });
     for (const { id, ind, summary } of a.mart.all<{ id: string; ind: string; summary: string }>('SELECT max(alert_id) AS id, indicator_id AS ind, summary FROM risk_alerts GROUP BY indicator_id')) {

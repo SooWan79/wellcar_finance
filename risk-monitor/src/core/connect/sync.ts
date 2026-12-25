@@ -10,6 +10,7 @@ import { int, josa } from '../format.ts';
 import { checkLoad, checkRefs } from './checks.ts';
 import type { LoadStats } from './checks.ts';
 import { joinedRows, mainFilters } from './reader.ts';
+import { companyColumn, looseCompany, readsOnly } from './aliases.ts';
 import { likelyRate, saysWon } from './fx.ts';
 import { parseDate, toText } from './parse.ts';
 import { compileRow, rateFinder, styleOf } from './transform.ts';
@@ -31,6 +32,8 @@ export interface SyncInput {
   allowDrop?: boolean;
   runId: string;
   entity: ConvertEnv['entity'];
+  /** 연결 설정에 적은 이 법인의 회사 코드 */
+  company?: string;
   source: SourceConnection;
   mappings: TableMapping[];
   watermarks: Map<string, Watermark>;
@@ -108,6 +111,11 @@ export async function syncAll(o: SyncInput): Promise<SyncOutput> {
   return { status: error ? '실패' : checks.some((c) => c.status === '주의') ? '주의' : '완료', tables, checks, watermarks, error };
 }
 
+/** 엑셀에는 소계와 합계 줄이 섞여 있다. 번호 자리에 '합계'라고 적혔거나, 번호나 날짜가 비었는데 그런 말이 적힌 줄은 자료가 아니다 */
+const TOTAL = /^[일월년]?계$|^(총?합계|소계|총계|누계)|(합계|소계|총계|누계)$/;
+/** 'TOTAL-01'처럼 숫자가 붙은 것은 합계가 아니라 그렇게 지은 번호다 */
+const saysTotal = (v: unknown): boolean => typeof v === 'string' && (TOTAL.test(v.replace(/[^가-힣a-z]/gi, '')) || /^\D*total\W*$/i.test(v));
+
 const stageName = (runId: string, target: string): string => `stage_${runId.replace(/\W/g, '')}_${target}`;
 
 /** 원천을 끝까지 읽어 임시 표에 담는다 */
@@ -116,15 +124,19 @@ async function stage(o: SyncInput, t: TableDef, m: TableMapping, envOf: (s: Load
   const name = stageName(o.runId, t.name);
   o.mart.exec(`CREATE TEMP TABLE ${name} AS SELECT * FROM ${t.name} WHERE 0`);
   const since = m.mode === 'append' ? o.watermarks.get(t.name) ?? null : null;
+  const loose = o.company && hasEntity(t) && !readsOnly(m, o.company) ? m.columns.entity_code?.from?.[0] ?? companyColumn(await o.source.columns(m.source)) : undefined;
   const amount = t.columns.findIndex((c) => c.name === 'amount_krw');
   const stats: LoadStats = {
     table: t, mode: m.mode, expected: await countAll(o.source, m, since), read: 0, dropped: 0, skipped: new Map(), issues: new Map(), duplicates: 0, amountRead: 0, staged: 0, amountLoaded: 0,
-    companies: new Set(), before: existing(o, t), src: o.src ?? null, allowDrop: o.allowDrop,
+    companies: new Set(), loose: loose && looseCompany(loose, o.company!), before: existing(o, t), src: o.src ?? null, allowDrop: o.allowDrop,
     asIs: o.entity.currency === 'KRW' ? [] : t.columns.filter((c) => { const x = m.columns[c.name]; return c.type === 'krw' && x?.from?.length && x.transform !== 'fx_krw' && !saysWon(...x.from); }).map((c) => c.label),
   };
-  const convert = compileRow(t, m.columns, envOf(stats));
+  const env = envOf(stats);
+  const issues: Parameters<ConvertEnv['issue']>[] = [];
+  const convert = compileRow(t, m.columns, { ...env, issue: (...x) => { issues.push(x); } });
   const names = t.columns.map((c) => c.name);
   const must = t.columns.map((c, i) => ({ c, i })).filter(({ c }) => c.name !== 'entity_code' && (c.required || t.key.includes(c.name)));
+  const ids = t.key.flatMap((k) => (k === 'entity_code' ? [] : m.columns[k]?.from ?? []));
   const company = m.columns.entity_code?.from?.[0];
   // 하루마다 고시한 환율은 달마다 마지막 날만 남긴다
   const day = t.name === 'fx_rates' && m.columns.month?.from?.length === 1 ? m.columns.month.from[0] : null;
@@ -137,13 +149,16 @@ async function stage(o: SyncInput, t: TableDef, m: TableMapping, envOf: (s: Load
     stats.read += part.read;
     stats.dropped += part.read - part.rows.length;
     const rows: SqlValue[][] = [];
-    for (const get of part.rows) {
+    for (const [nth, get] of part.rows.entries()) {
       if (company && stats.companies.size < 5) { const c = toText(get(company)); if (c) stats.companies.add(c); }
+      issues.length = 0;
       const row = convert(get);
-      if (amount >= 0) stats.amountRead += Number(row[amount] ?? 0);
       if (m.mode === 'append') mark = later(mark, get(m.watermarkColumn!));
       if (t.name === 'fx_rates' && !(Number(row[rateAt]) > 0)) row[rateAt] = null;
       const empty = must.find(({ i }) => row[i] == null);
+      if (ids.some((f) => saysTotal(get(f))) || (empty && Object.values(part.mains[nth]).some(saysTotal))) { stats.totals = (stats.totals ?? 0) + 1; continue; }
+      for (const x of issues) env.issue(...x);
+      if (amount >= 0) stats.amountRead += Number(row[amount] ?? 0);
       if (empty) { stats.skipped.set(empty.c.label, (stats.skipped.get(empty.c.label) ?? 0) + 1); continue; }
       const at = day ? parseDate(get(day), styleOf(o.entity)) : null;
       if (at) {
@@ -203,7 +218,7 @@ function later(a: Watermark | null, raw: Parameters<typeof toText>[0]): Watermar
   const s = toText(raw);
   if (s == null) return a;
   // 24.12.2026 같은 글자는 앞뒤 순서를 견줄 수 없어 새 자료를 빠뜨린다
-  if (/^\d{1,2}[./-]\d{1,2}[./-]\d{2,4}/.test(s)) throw badRequest(`증분 기준 열의 값('${s.slice(0, 20)}')은 앞뒤를 견줄 수 없는 날짜 형식입니다. 다른 열을 고르거나 전체 교체로 바꿔 주세요.`);
+  if (/^\d{1,2}[./-]\d{1,2}[./-]\d{2,4}/.test(s)) throw badRequest(`새것을 가려낼 열의 값('${s.slice(0, 20)}')은 앞뒤를 견줄 수 없는 날짜 형식입니다. 다른 열을 고르거나 '전부 새로 받기'로 바꿔 주세요.`);
   const b: Watermark = typeof raw === 'number' ? raw : s;
   if (a == null) return b;
   const [x, y] = [Number(a), Number(b)];

@@ -1,7 +1,7 @@
 // 법인카드 화면이 함께 쓰는 말과 조건
 import type { CardTxn } from '../../../core/api/contract.ts';
 import { dateKo } from '../../../core/format.ts';
-import { weekday } from '../../../core/time.ts';
+import { hasTime, weekday } from '../../../core/time.ts';
 import { patchQuery } from '../../lib/router.ts';
 
 export const DAYS = ['월', '화', '수', '목', '금', '토', '일'];
@@ -12,6 +12,9 @@ export const OTHER = '그 밖의 업종';
 export const monthName = (m: string, today: string): string => (m.slice(0, 4) === today.slice(0, 4) ? `${+m.slice(5)}월` : `${m.slice(0, 4)}년 ${+m.slice(5)}월`);
 /** '12월 17일 (목)' */
 export const dayText = (at: string, today: string): string => `${dateKo(at, today)} (${DAYS[(weekday(at) + 6) % 7]})`;
+/** '14:05'. 날짜만 있는 자료면 비운다 */
+export const clock = (at: string): string => (hasTime(at) ? at.slice(11, 16) : '');
+export const receiptText = (t: Pick<CardTxn, 'receipt_attached'>): string => (t.receipt_attached == null ? '알 수 없음' : t.receipt_attached ? '있음' : '없음');
 export const who = (t: { emp_name: string; position: string }): string => [t.emp_name, t.position].filter(Boolean).join(' ');
 export const team = (t: { short_name: string; dept_name: string }): string => [t.short_name, t.dept_name].filter(Boolean).join(' ');
 

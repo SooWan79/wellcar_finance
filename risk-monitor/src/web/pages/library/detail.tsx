@@ -9,6 +9,7 @@ import { href } from '../../lib/router.ts';
 import { useSession } from '../../lib/session.tsx';
 import { refreshAll, toast, useAction, useApi } from '../../lib/store.ts';
 import { Btn, Dialog, Empty, Menu, Select, Tag, ask } from '../../ui/index.ts';
+import { COUNTRIES } from '../entities/data.ts';
 import { Controls, Lines, Part, ScoreTag, chainName, industryName, signalHref } from '../pool/shared.tsx';
 import { inherent, linkCount } from './filter.ts';
 import { useAdd, useTargets } from './add.ts';
@@ -52,6 +53,7 @@ function Body({ risk: r, onClose, onEdit }: { risk: LibraryItem; onClose: () => 
       <Part title="통제"><Controls list={r.controls} /></Part>
       <div className="pl-pair"><Part title="원인"><Lines list={r.causes} /></Part><Part title="영향"><Lines list={r.impacts} /></Part></div>
       {r.regulations.length > 0 && <Part title="관련 법규"><Lines list={r.regulations} /></Part>}
+      {r.countries && <Part title="해당하는 나라"><p>{r.countries.map((c) => COUNTRIES.find((x) => x.code === c)?.name ?? c).join(', ')}</p><p className="muted small">이 나라에 있는 해외법인에만 권합니다.</p></Part>}
       <Part title={r.on.length ? `법인 ${int(r.on.length)}곳이 Pool에 담았습니다` : '담은 법인'}>
         {r.on.length || r.off.length
           ? <div className="lb-where">{r.on.map((c) => <a key={c} href={href('pool', { risk: r.id }, c)}>{nameOf(c)}</a>)}{r.off.map((c) => <a key={c} className="off" href={href('pool', { risk: r.id, state: 'off' }, c)}>{nameOf(c)}(제외함)</a>)}</div>

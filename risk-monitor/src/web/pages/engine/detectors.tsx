@@ -31,7 +31,7 @@ function One({ d, onTune }: { d: DetectorCard; onTune: (entity: string) => void 
   const off = (['꺼 둠', 'Pool에 없음', '준비 중', '운영 멈춤'] as Exclude<RunState, '켬'>[]).map((s) => ({ s, list: all.filter((e) => stateOf(e) === s) })).filter((x) => x.list.length);
   const where = scope !== 'ALL' ? scopeLabel : whole ? '그룹 전체' : '담당 법인';
   return (
-    <Sheet className="eg-one" title={meta.name} sub={d.lastRunAt ? `${dateTimeKo(d.lastRunAt, session.today)}에 그룹 전체 자료 ${int(d.scored)}건을 살펴봤습니다.` : '아직 돌린 적이 없습니다.'}
+    <Sheet className="eg-one" title={meta.name} sub={d.lastRunAt ? `${dateTimeKo(d.lastRunAt, session.today)}에 그룹 전체 자료 ${int(d.scored)}건을 살펴봤습니다.` : '아직 그룹 전체를 점검한 적이 없습니다.'}
       actions={d.canEdit && all.length > 0 && <Btn size="sm" icon="sliders" onClick={() => onTune(scope === 'ALL' && d.common?.canEdit ? '*' : on[0]?.entity_code ?? all[0].entity_code)}>민감도 바꾸기</Btn>}>
       <div className="eg-say">
         <p>{meta.logic}</p>
@@ -80,7 +80,7 @@ function Body({ list }: { list: DetectorCard[] }) {
       {done && <Notice tone="ok" action={<span className="eg-after">{hit.length > 0 && done.changes.length > 0 && can('run') && <RunButton size="sm" codes={scope === 'ALL' && hit.length === live.length ? undefined : hit} why="바꾼 민감도로 다시 점검합니다. 이미 처리한 알림은 그대로 둡니다." />}<Btn size="sm" kind="quiet" icon="close" aria-label="알림 닫기" onClick={() => setDone(null)} /></span>}><strong>{done.name}의 {done.where} 기준을 {done.back ? '되돌렸습니다' : '저장했습니다'}.</strong> {done.changes.join(' ')}{hit.length > 0 && done.changes.length > 0 && ' 지금 점검하면 새 기준으로 알림을 만듭니다.'}</Notice>}
       <div className="eg-main">
         <Sheet flush title={found ? `AI 탐지기가 최근 90일 동안 ${int(found)}건을 찾았습니다` : '최근 90일 동안 AI 탐지기가 찾은 건이 없습니다'} sub={yes + no ? (yes ? `지금까지 담당자가 판단한 ${int(yes + no)}건 가운데 ${int(yes)}건이 실제 문제였습니다.` : `지금까지 담당자가 판단한 ${int(no)}건은 모두 문제가 아니었습니다.`) : '정해진 기준 없이 평소와 다른 점을 스스로 찾습니다.'}>
-          <Table label="AI 탐지기" cols={cols} rows={rows} rowKey={(x) => x.meta.id} active={d.meta.id} onRow={(x) => pick(x.meta.id)} />
+          <Table label="AI 탐지기" cols={cols} rows={rows} rowKey={(x) => x.meta.id} name={(x) => x.meta.name} active={d.meta.id} onRow={(x) => pick(x.meta.id)} />
         </Sheet>
         <div ref={box} className="eg-side"><One d={d} onTune={setTune} /></div>
       </div>

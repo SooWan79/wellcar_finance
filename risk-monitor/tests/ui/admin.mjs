@@ -67,7 +67,9 @@ export default {
       await ui.shot('admin-settings');
       const days = ui.$('main input[aria-label="알림을 만드는 기간"]');
       await days.fill('10'); await days.blur();
-      ui.ok((await ui.text('main')).includes('30일에서 365일') && await ui.$('main button:has-text("설정 저장")').isDisabled(), '잘못된 기간을 막지 않습니다');
+      await ui.click('main button:has-text("설정 저장")');
+      await ui.page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === '알림을 만드는 기간');
+      ui.ok((await ui.text('main')).includes('30일에서 365일') && (await get(ui, '/api/settings')).alertWindowDays === was.alertWindowDays, '잘못된 기간을 막지 않습니다');
       await days.fill('120'); await days.blur();
       await line(ui, '조회한 거래 내용도 보내기').locator('[role=switch]').click();
       await line(ui, '개인정보 가리기').locator('[role=switch]').click();

@@ -67,16 +67,16 @@ test('CRD-02 심야 사용: 자정을 넘는 구간의 양 끝', () => {
   const { f, use } = setup();
   use('a2259', '2026-12-10 22:59:59');
   use('b2300', '2026-12-10 23:00:00');
-  use('c0000', '2026-12-11 00:00:00');
+  use('c0001', '2026-12-11 00:00:01');
   use('d0459', '2026-12-11 04:59:59', { amount_krw: 50_000 });
   use('e0500', '2026-12-11 05:00:00');
   use('under', '2026-12-11 01:00:00', { amount_krw: 49_999 });
   use('taxi', '2026-12-11 01:00:00', { merchant_category: '택시와 대중교통' });
-  use('dateOnly', '2026-12-11');
-  assert.deepEqual(f.refs('CRD-02'), ['b2300', 'c0000', 'd0459']);
+  use('dateOnly', '2026-12-11 00:00:00'); // 원천에 날짜만 있으면 0시 정각으로 들어온다
+  assert.deepEqual(f.refs('CRD-02'), ['b2300', 'c0001', 'd0459']);
   assert.deepEqual(f.refs('CRD-02', { night_from: 22, night_to: 0 }), ['a2259', 'b2300']);
   // 자정을 넘지 않는 구간도 쓸 수 있다
-  assert.deepEqual(f.refs('CRD-02', { night_from: 0, night_to: 6 }), ['c0000', 'd0459', 'e0500']);
+  assert.deepEqual(f.refs('CRD-02', { night_from: 0, night_to: 6 }), ['c0001', 'd0459', 'e0500']);
   assert.equal(f.run('CRD-02')[1].row.event_date, '2026-12-11');
 });
 
@@ -116,6 +116,7 @@ test('CRD-04 분할 결제: 같은 날 두 묶음, 다른 사람, 다른 가맹�
   use('e1', '2026-12-13 12:00:00', w); use('e2', '2026-12-13 12:05:00', { ...w, entity_code: 'VN11' });
   use('f1', '2026-12-14 23:58:00', { ...w, emp_id: null }); use('f2', '2026-12-15 00:03:00', { ...w, emp_id: null }); // 자정을 넘긴 묶음
   use('g1', '2026-12-16 12:00:00', { ...w, merchant_name: null }); use('g2', '2026-12-16 12:01:00', { ...w, merchant_name: null });
+  use('h1', '2026-12-17 00:00:00', w); use('h2', '2026-12-17 00:00:00', w); // 날짜만 있으면 몇 분 사이인지 알 수 없다
   assert.deepEqual(f.refs('CRD-04'), ['a1', 'b1', 'f1']);
   assert.equal(fact(one(f, 'CRD-04', 'b1'), '사용한 카드 수')?.value, 2);
 });
@@ -212,6 +213,20 @@ test('CRD-08 미정산·증빙 누락: 30일이 지난 다음 날부터', () => 
   assert.match(one(f, 'CRD-08', 'old').summary, /아직 정산되지 않았고 영수증도 붙어 있지 않습니다\.$/);
   assert.ok(f.refs('CRD-08', { days: 29 }).includes('d30'));
 });
+test('CRD-08은 정산 상태와 영수증 가운데 하나만 받아도 그것으로 점검한다', () => {
+  const only = (more: Record<string, Rec>) => { const { f, use } = setup(); f.mart.run('DELETE FROM card_transactions', {}); for (const [id, row] of Object.entries(more)) use(id, '2026-10-01 12:00:00', row); return f; };
+  // 영수증 칸이 없는 회사: 미정산만 찾고, 영수증이 없다고 하지 않는다
+  const a = only({ open: { settlement_status: '미정산', receipt_attached: null }, blank: { settlement_status: null, receipt_attached: null }, done: { settlement_status: '정산완료', receipt_attached: null } });
+  assert.deepEqual(a.refs('CRD-08'), ['blank', 'open']);
+  assert.match(one(a, 'CRD-08', 'open').summary, /아직 정산되지 않았습니다\.$/);
+  assert.equal(one(a, 'CRD-08', 'open').facts.find((x) => x.label === '영수증')!.value, '알 수 없음');
+  // 정산 상태가 없는 회사: 영수증 없는 건만 찾고, 미정산이라고 하지 않는다
+  const b = only({ none: { settlement_status: null, receipt_attached: 0 }, empty: { settlement_status: null, receipt_attached: null }, has: { settlement_status: null, receipt_attached: 1 } });
+  assert.deepEqual(b.refs('CRD-08'), ['empty', 'none']);
+  assert.match(one(b, 'CRD-08', 'none').title, /영수증 없는/);
+  assert.match(one(b, 'CRD-08', 'none').summary, /지났는데, 영수증이 붙어 있지 않습니다\.$/);
+  assert.equal(one(b, 'CRD-08', 'none').facts.find((x) => x.label === '정산 상태')!.value, '알 수 없음');
+});
 
 test('CRD-09 접대비: 1인당 한도를 넘거나 참석자 수가 없다', () => {
   const { f, use } = setup();
@@ -283,7 +298,7 @@ test('CRD-13 이동할 수 없는 연속 사용: 60분까지, 도시가 빈 건�
   use('e1', '2026-12-05 12:00:00'); use('e2', '2026-12-05 12:30:00', { city: '부산', card_id: 'C2' });
   use('f1', '2026-12-06 12:00:00'); use('f2', '2026-12-06 12:30:00', { city: '부산', entity_code: 'VN11' });
   use('g1', '2026-12-07 12:00:00'); use('g2', '2026-12-07 12:30:00', { city: ' 서울 ' });
-  use('h1', '2026-12-08'); use('h2', '2026-12-08', { city: '부산' }); // 시각이 없으면 간격을 알 수 없다
+  use('h1', '2026-12-08 00:00:00'); use('h2', '2026-12-08 00:00:00', { city: '부산' }); // 시각이 없으면 간격을 알 수 없다
   assert.deepEqual(f.refs('CRD-13'), ['a2', 'c4']);
   assert.equal(one(f, 'CRD-13', 'c4').title, '김지후 카드, 서울 사용 30분 뒤 부산');
   assert.deepEqual(f.refs('CRD-13', { minutes: 59 }), ['c4']);

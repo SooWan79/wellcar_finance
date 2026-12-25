@@ -4,16 +4,16 @@ import { josa } from '../../../core/format.ts';
 
 export interface Form {
   name: string; statement: string; type: string; industries: string[]; chains: string[]; process: string; subprocess: string; causes: string; impacts: string;
-  likelihood: number; impact: number; controls: RiskControl[]; links: string[]; regulations: string; where: 'all' | 'overseas' | 'domestic';
+  likelihood: number; impact: number; controls: RiskControl[]; links: string[]; regulations: string; where: 'all' | 'overseas' | 'domestic'; countries: string[];
 }
 export type Errors = Partial<Record<keyof Form, string>>;
 export const LINK_MAX = 20;
 
 export function toForm(r: LibraryRisk | undefined, copy: boolean): Form {
-  if (!r) return { name: '', statement: '', type: '부정', industries: ['COMMON'], chains: [], process: '', subprocess: '', causes: '', impacts: '', likelihood: 3, impact: 3, controls: [], links: [], regulations: '', where: 'all' };
+  if (!r) return { name: '', statement: '', type: '부정', industries: ['COMMON'], chains: [], process: '', subprocess: '', causes: '', impacts: '', likelihood: 3, impact: 3, controls: [], links: [], regulations: '', where: 'all', countries: [] };
   return {
     name: copy ? '' : r.name, statement: r.statement, type: r.type, industries: r.industries, chains: r.chains, process: r.process, subprocess: r.subprocess, causes: r.causes.join('\n'), impacts: r.impacts.join('\n'),
-    likelihood: r.likelihood, impact: r.impact, controls: r.controls, links: [...r.indicators, ...r.detectors], regulations: r.regulations.join('\n'), where: r.overseas ? 'overseas' : r.domestic ? 'domestic' : 'all',
+    likelihood: r.likelihood, impact: r.impact, controls: r.controls, links: [...r.indicators, ...r.detectors], regulations: r.regulations.join('\n'), where: r.overseas ? 'overseas' : r.domestic ? 'domestic' : 'all', countries: r.countries ?? [],
   };
 }
 const rows = (s: string): string[] => [...new Set(s.split('\n').map((x) => x.replace(/\s+/g, ' ').trim()).filter(Boolean))];
@@ -51,6 +51,6 @@ export function toBody(f: Form, isAi: (id: string) => boolean): Record<string, u
   return {
     name: f.name, statement: f.statement, type: f.type, industries: f.industries, chains: f.chains, process: f.process, subprocess: f.subprocess, causes: rows(f.causes), impacts: rows(f.impacts),
     likelihood: f.likelihood, impact: f.impact, controls: f.controls, indicators: f.links.filter((x) => !isAi(x)), detectors: f.links.filter(isAi), regulations: rows(f.regulations),
-    ...(f.where === 'overseas' ? { overseas: true } : f.where === 'domestic' ? { domestic: true } : {}),
+    ...(f.where === 'overseas' ? { overseas: true, countries: f.countries } : f.where === 'domestic' ? { domestic: true } : {}),
   };
 }

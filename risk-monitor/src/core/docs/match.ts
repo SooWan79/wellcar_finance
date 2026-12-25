@@ -2,10 +2,10 @@
 import type { DocCandidate, DocKind } from '../api/contract.ts';
 import type { Db, Params, Row, SqlValue } from '../db/types.ts';
 import { dateKo, dateTimeKo, int } from '../format.ts';
-import { diffDays } from '../time.ts';
+import { addDays, diffDays, hasTime } from '../time.ts';
 import type { FieldValue } from './extract.ts';
 import { PARTY_KEY, TOTAL_KEY } from './kinds.ts';
-import { around, digitSlip, digitsOf, lookalike, nameKey, nameLike, plain, wholeMoney } from './values.ts';
+import { around, digitSlip, digitsOf, distance, lookalike, nameKey, nameLike, plain, wholeMoney } from './values.ts';
 
 /** 대사에 쓰는 문서 값. 통화를 모르면 null */
 export interface DocValues { kind: DocKind; values: Record<string, FieldValue>; alts: Record<string, string[]>; currency: string | null }
@@ -95,8 +95,15 @@ function amountPoint(d: DocValues, key: string, l: Ledger, full: number): Point 
   if (typeof doc !== 'number' || !doc) return null;
   const same = !d.currency || d.currency === ledgerCurrency(l, key);
   const list = [same ? Number(l.values[key] ?? NaN) : NaN, !d.currency || d.currency === 'KRW' ? l.amount_krw ?? NaN : NaN].filter(Number.isFinite);
+  // 취소 전표의 금액은 음수다. 원장은 취소를 음수 한 줄로 따로 올리거나, 원래 거래의 상태만 바꾼다
+  if (doc < 0 && list.every((x) => x > 0)) {
+    const p = amountPoint({ ...d, values: { ...d.values, [key]: -doc } }, key, l, full);
+    return p && (l.row.approval_status === '취소' ? p : [p[0] * 0.55, '취소하기 전 거래와 금액이 비슷합니다']);
+  }
   if (list.some((x) => Math.abs(x - doc) <= 1)) return [full, '금액이 같습니다'];
-  if (list.some((x) => digitSlip(x, doc))) return [full * 0.55, '금액의 숫자 한두 자리만 다릅니다'];
+  // 45,000원과 49,000원처럼 0을 빼면 두 자리뿐인 금액은 우연히도 한 자리만 다르다
+  const long = (x: number) => String(Math.round(Math.abs(x))).replace(/0+$/, '').length > 2;
+  if (list.some((x) => { const slip = digitSlip(x, doc); return slip === '자리 바뀜' || (slip && (long(x) || long(doc))); })) return [full * 0.55, '금액의 숫자 한두 자리만 다릅니다'];
   // 부가세를 빼고 적은 문서가 있다
   if (list.some((x) => Math.abs(x - doc * 1.1) <= 2 || Math.abs(x * 1.1 - doc) <= 2)) return [full * 0.6, '부가세를 빼면 금액이 같습니다'];
   if (list.some((x) => Math.abs(x - doc) <= Math.abs(x) * 0.01)) return [full * 0.5, '금액이 거의 같습니다'];
@@ -126,21 +133,47 @@ function datePoint(d: DocValues, key: string, erp: SqlValue, full: number, what:
   return gap === 0 ? [full, `${what}이 같습니다`] : gap <= 3 ? [full * 0.5, `${what}이 ${gap}일 차이입니다`] : null;
 }
 
+/** 쓴 때. 원장이 시각까지 아는데 서로 다르면 다른 거래라는 뜻이다. 같은 가게에서 같은 금액을 며칠마다 쓰는 일이 흔하다 */
+function whenPoint(d: DocValues, l: Ledger): Point | null {
+  const [at, erp] = [nearestDate(d, 'used_at', l.values.used_at), String(l.values.used_at ?? '')];
+  if (!at || !erp) return null;
+  const days = Math.abs(diffDays(at, erp));
+  const how = days ? `쓴 날이 ${days}일 차이입니다` : '쓴 날이 같습니다';
+  const loose: Point = [days ? 0 : 18, how];
+  const abroad = l.currency !== 'KRW' || (l.row.country ?? 'KR') !== 'KR';
+  // 날짜만 있는 원장은 카드사가 며칠 뒤에 매입한 날을 적어 두기도 한다
+  if (!hasTime(erp)) return loose;
+  // 취소는 쓴 때보다 늦다
+  const later = Number(d.values.total) < 0 && at > erp;
+  if (!hasTime(at)) return days > (abroad ? 1 : 0) && !later ? [-40, how] : loose;
+  const gap = minutesApart(at, erp);
+  if (gap <= 10) return gap <= 1 ? [25, '쓴 시각이 같습니다'] : [8, `쓴 시각이 ${gap}분 차이입니다`];
+  // 날짜만 잘못 읽은 것은 하루 단위로, 해외 거래의 시차는 30분 단위로 벌어진다
+  if (later || gap % 1440 === 0 || (abroad && gap <= 14 * 60 && Math.min(gap % 30, 30 - (gap % 30)) <= 1)) return loose;
+  return days ? [-40, how] : [-22, '쓴 날은 같지만 시각이 다릅니다'];
+}
+/** 두 쪽에 다 있는 번호가 서로 다르다. 한 자리만 다르면 잘못 읽었을 수 있다 */
+const otherNo = (a: unknown, b: unknown): boolean => { const [x, y] = [digitsOf(a), digitsOf(b)]; return x.length > 0 && x.length === y.length && distance(x, y) > 1; };
+
+/** 맞는 것은 더하고 어긋나는 것은 뺀다 */
 function points(d: DocValues, l: Ledger): Point[] {
   const v = d.values;
   const e = l.values;
   const out: (Point | null)[] = [];
   switch (d.kind) {
     case 'receipt': {
-      out.push(amountPoint(d, 'total', l, 40));
-      const at = nearestDate(d, 'used_at', e.used_at);
-      if (at && at.length > 10 && minutesApart(at, String(e.used_at)) <= 10) out.push([25, '쓴 시각이 같습니다']); else out.push(datePoint(d, 'used_at', e.used_at, 18, '쓴 날'));
-      out.push(namePoint(v.merchant, e.merchant, 20, '가맹점'));
-      if (v.biz_no && digitsOf(v.biz_no) === digitsOf(e.biz_no)) out.push([15, '사업자번호가 같습니다']);
-      if (v.card_last4 && v.card_last4 === e.card_last4) out.push([10, '카드 끝자리가 같습니다']);
+      const [when, name] = [whenPoint(d, l), namePoint(v.merchant, e.merchant, 20, '가맹점')];
+      out.push(amountPoint(d, 'total', l, 40), when, name);
+      // 가맹점 이름을 못 읽었어도 사업자번호가 같으면 같은 가게다
+      if (v.biz_no && digitsOf(v.biz_no) === digitsOf(e.biz_no)) out.push([35 - (name?.[0] ?? 0), '사업자번호가 같습니다']);
+      else if (!name && otherNo(v.biz_no, e.biz_no)) out.push([-25, '사업자번호가 다릅니다']);
+      // 같은 카드를 같은 때에 두 곳에서 쓸 수는 없다
+      if (v.card_last4 && v.card_last4 === e.card_last4) out.push([when?.[0] === 25 ? 35 : 10, '카드 끝자리가 같습니다']);
+      else if (otherNo(v.card_last4, e.card_last4)) out.push([-25, '카드 끝자리가 다릅니다']);
       if (v.approval_no && sameApproval(v.approval_no, e.approval_no)) out.push([45, '승인번호가 같습니다']);
+      else if (comparableApproval(v.approval_no, e.approval_no) && otherNo(v.approval_no, e.approval_no)) out.push([-25, '승인번호가 다릅니다']);
       // 날짜와 시각만 같은 것은 같은 때에 카드를 쓴 다른 사람일 뿐이다
-      if (out.filter(Boolean).length === 1 && at) return [];
+      if (when && !out.some((p) => p && p !== when && p[0] > 0)) return [];
       break;
     }
     case 'tax_invoice': case 'invoice':
@@ -166,7 +199,7 @@ function points(d: DocValues, l: Ledger): Point[] {
   const all = out.filter((x): x is Point => x != null);
   // 승인번호나 발주번호는 법인마다 따로 매겨 다른 법인에 같은 번호가 있다. 상대도 금액도 다르면 번호가 같은 것을 절반만 믿는다
   const told = v[PARTY_KEY[d.kind] ?? ''] != null || v[TOTAL_KEY[d.kind] ?? ''] != null;
-  const near = all.some((p) => /이름이|금액이|사업자번호가/.test(p[1]));
+  const near = all.some((p) => p[0] > 0 && /이름이|금액이|사업자번호가|시각이|카드/.test(p[1]));
   return !told || near || d.kind === 'bankbook' || d.kind === 'bl' ? all : all.map((p): Point => (/번호가/.test(p[1]) ? [p[0] / 2, p[1]] : p));
 }
 
@@ -176,6 +209,8 @@ export const minutesApart = (a: string, b: string): number => {
 };
 /** 원장은 승인번호 앞에 기호를 붙여 두기도 한다. 숫자가 여덟 자리 이상 같으면 같은 번호로 본다 */
 export const sameApproval = (a: unknown, b: unknown): boolean => plain(a) === plain(b) || (digitsOf(a).length >= 8 && digitsOf(a) === digitsOf(b));
+/** 카드사 승인번호 대신 자체 번호를 쓰는 원장이 많다. 숫자로만 된 같은 길이일 때만 견준다 */
+export const comparableApproval = (a: unknown, b: unknown): boolean => /^\d+$/.test(String(a)) && /^\d+$/.test(String(b)) && String(a).length === String(b).length;
 
 /** 두 줄을 같은 것으로 견줄 만한 앞쪽 몇 글자. 거래처가 수만 곳이어도 이름을 하나씩 다 견주지 않게 먼저 거른다 */
 function grams(name: FieldValue): string[] {
@@ -207,10 +242,14 @@ function pool(mart: Db, d: DocValues, codes: string[], today: string): Ledger[] 
   switch (d.kind) {
     case 'receipt': {
       if (v.approval_no) add('card_transactions', `${inCodes} AND a.txn_id = :id`, { id: String(v.approval_no) });
-      const wide = spans('used_at', 3);
-      if (!wide.length) wide.push(around(today, 180));
-      // 날짜 구간 안에서 금액이나 가맹점이 닿는 것만. 큰 법인은 사흘에 수천 건이라 금액이 가까운 순으로 자른다
-      for (const [from, to] of wide) add('card_transactions', `${inCodes} AND a.used_at >= :from AND a.used_at < :to || ' 99' ORDER BY abs(a.amount - :total) > 1, a.merchant_name <> :merchant, abs(a.amount - :total)`, { from, to, total: total ?? 0, merchant: String(v.merchant ?? '') });
+      const p: Params = { total: Math.abs(total ?? 0), merchant: v.merchant ?? null, biz: digitsOf(v.biz_no) || null, card: v.card_last4 ?? null };
+      // 날짜 구간 안에서만 본다. 큰 법인은 사흘에 수천 건이라 금액, 가게, 카드, 시각이 많이 맞는 순으로 자른다
+      for (const at of typeof v.used_at === 'string' ? [v.used_at, ...(d.alts.used_at ?? [])] : [null]) {
+        const [from, to] = at ? around(at.slice(0, 10), 3) : around(today, 180);
+        // 취소는 원래 거래보다 몇 주 늦기도 하다
+        add('card_transactions', `${inCodes} AND a.used_at >= :from AND a.used_at < :to || ' 99' ORDER BY (abs(abs(a.amount) - :total) <= 1) + (a.merchant_name IS :merchant) + (replace(a.merchant_biz_no, '-', '') IS :biz) + (substr(a.card_id, -4) IS :card)
+          + coalesce(a.used_at BETWEEN datetime(:at, '-10 minutes') AND datetime(:at, '+10 minutes'), 0) DESC, abs(abs(a.amount) - :total)`, { ...p, at, from: (total ?? 0) < 0 ? addDays(from, -60) : from, to });
+      }
       break;
     }
     case 'tax_invoice': case 'invoice': {
@@ -254,11 +293,18 @@ function pool(mart: Db, d: DocValues, codes: string[], today: string): Ledger[] 
 
 export interface Found { candidates: DocCandidate[]; best: Ledger | null; bestScore: number }
 
+/** 어긋나는 것이 있어 점수가 깎였어도 맞는 것이 있으면 후보로는 보여 준다 */
+function weigh(d: DocValues, l: Ledger): { score: number; raw: number; fits: number; reasons: string[] } {
+  const ps = points(d, l);
+  const raw = ps.reduce((t, p) => t + p[0], 0);
+  return { raw, score: Math.max(0, Math.min(100, Math.round(raw))), fits: ps.reduce((t, p) => t + Math.max(0, p[0]), 0), reasons: ps.map((p) => p[1]) };
+}
+
 /** 점수가 낮거나 1위와 2위가 비슷하면 고르지 않고 사람이 고르게 한다 */
 export function findMatches(mart: Db, d: DocValues, codes: string[], today: string): Found {
   if (d.kind === 'unknown' || !codes.length) return { candidates: [], best: null, bestScore: 0 };
-  const scored = pool(mart, d, codes, today).map((l) => { const ps = points(d, l); return { l, score: Math.min(100, Math.round(ps.reduce((t, p) => t + p[0], 0))), raw: ps.reduce((t, p) => t + p[0], 0), reasons: ps.map((p) => p[1]) }; })
-    .filter((x) => x.score >= KEEP).sort((a, b) => b.raw - a.raw || a.l.ref_id.localeCompare(b.l.ref_id) || a.l.entity_code.localeCompare(b.l.entity_code));
+  const scored = pool(mart, d, codes, today).map((l) => ({ l, ...weigh(d, l) }))
+    .filter((x) => x.fits >= KEEP).sort((a, b) => b.raw - a.raw || a.l.ref_id.localeCompare(b.l.ref_id) || a.l.entity_code.localeCompare(b.l.entity_code));
   const [a, b] = scored;
   const auto = a && a.score >= AUTO && (!b || a.raw - b.raw >= LEAD) ? a : null;
   return {
@@ -266,14 +312,14 @@ export function findMatches(mart: Db, d: DocValues, codes: string[], today: stri
     best: auto?.l ?? null, bestScore: auto?.score ?? 0,
   };
 }
-export const scoreOf = (d: DocValues, l: Ledger): { score: number; reasons: string[] } => { const ps = points(d, l); return { score: Math.min(100, Math.round(ps.reduce((t, p) => t + p[0], 0))), reasons: ps.map((p) => p[1]) }; };
+export const scoreOf = (d: DocValues, l: Ledger): number => weigh(d, l).score;
 
-/** 원화로 바꾼 문서 금액 */
+/** 원화로 바꾼 문서 금액. 취소 전표도 금액의 크기로 적는다 */
 export function docKrw(mart: Db, d: DocValues, key: string | undefined, l: Ledger | null, day: string): number | null {
   const n = key ? d.values[key] : null;
   if (typeof n !== 'number') return null;
   // 계약금액은 외화 계약도 원화로 적는다
   const cur = d.currency ?? (l && key ? ledgerCurrency(l, key) : 'KRW');
   const rate = rateOf(mart, cur, day);
-  return rate == null ? null : Math.round(n * rate);
+  return rate == null ? null : Math.round(Math.abs(n) * rate);
 }

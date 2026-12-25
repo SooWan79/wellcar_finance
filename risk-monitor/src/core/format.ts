@@ -1,4 +1,5 @@
 // 숫자·날짜·우리말 표기. 서버가 만드는 문장과 화면이 같은 규칙을 쓴다.
+import { hasTime } from './time.ts';
 import type { ValueFormat } from './types.ts';
 
 const nf = new Intl.NumberFormat('ko-KR');
@@ -40,10 +41,12 @@ export function dateKo(s: string | null | undefined, today?: string): string {
   const [y, m, d] = [s.slice(0, 4), +s.slice(5, 7), +s.slice(8, 10)];
   return today && y === today.slice(0, 4) ? `${m}월 ${d}일` : `${y}년 ${m}월 ${d}일`;
 }
-/** '2026-12-22 23:41:05' → '12월 22일 23:41' */
+/** '2026-12-22 23:41:05' → '12월 22일 23:41'. 예약한 때처럼 시각을 늘 아는 일시에 쓴다 */
+export const whenKo = (s: string, today?: string): string => `${dateKo(s, today)} ${s.slice(11, 16)}`;
+/** 원장에서 온 일시. 시각을 모르면 날짜만 적는다 */
 export function dateTimeKo(s: string | null | undefined, today?: string): string {
   if (!s) return '-';
-  return s.length >= 16 ? `${dateKo(s, today)} ${s.slice(11, 16)}` : dateKo(s, today);
+  return hasTime(s) ? whenKo(s, today) : dateKo(s, today);
 }
 export const monthKo = (s: string): string => `${s.slice(0, 4)}년 ${+s.slice(5, 7)}월`;
 
@@ -59,7 +62,7 @@ export function show(v: unknown, f: ValueFormat | undefined): string {
     case 'days': return `${dec(Number(v), 0)}일`;
     case 'hours': return `${dec(Number(v), 1)}시간`;
     case 'date': return String(v).slice(0, 10);
-    case 'datetime': return String(v).slice(0, 16);
+    case 'datetime': return String(v).slice(0, hasTime(String(v)) ? 16 : 10);
     case 'month': return String(v).slice(0, 7);
     case 'flag': return Number(v) ? '예' : '아니요';
     default: return typeof v === 'number' ? (Number.isInteger(v) ? int(v) : dec(v, 2)) : String(v);

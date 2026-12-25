@@ -9,7 +9,7 @@ import { api } from '../../lib/api.ts';
 import { useSession } from '../../lib/session.tsx';
 import { messageOf, refreshAll, toast, useApi } from '../../lib/store.ts';
 import { entityOptions } from '../../shell/scope.tsx';
-import { Btn, Dialog, Field, Input, Notice, NumberInput, Select } from '../../ui/index.ts';
+import { Btn, Dialog, Field, Input, Notice, NumberInput, Select, ToFix, toFirstError } from '../../ui/index.ts';
 import { COUNTRIES, holidayText, moved, movedText } from './data.ts';
 
 type Draft = Omit<Entity, 'ownership_pct' | 'approval_limit_krw' | 'materiality_krw'> & { ownership_pct: number | null; approval_limit_krw: number | null; materiality_krw: number | null };
@@ -28,7 +28,7 @@ export function EntityForm({ open, e, tree, parent, onClose, onSaved }: { open: 
 
   const missing = (v: unknown, text: string): string | null => (tried && (v == null || v === '') ? text : null);
   const codeBad = !e && (d.entity_code ? (/^[A-Z0-9]{2,10}$/.test(d.entity_code) ? null : '영문 대문자와 숫자 2자에서 10자로 적어 주세요.') : missing(d.entity_code, '법인 코드를 적어 주세요.'));
-  const valid = d.entity_name.trim() && /^[A-Z0-9]{2,10}$/.test(d.entity_code) && d.ownership_pct != null && d.approval_limit_krw && d.materiality_krw;
+  const wrong = [d.entity_name.trim(), /^[A-Z0-9]{2,10}$/.test(d.entity_code), d.ownership_pct != null, d.approval_limit_krw, d.materiality_krw].filter((ok) => !ok).length;
   const country = COUNTRIES.find((c) => c.code === d.country);
   const zones = [...new Set([...(country?.zones ?? []), d.timezone])];
   const pickCountry = (code: string) => {
@@ -41,7 +41,8 @@ export function EntityForm({ open, e, tree, parent, onClose, onSaved }: { open: 
 
   const save = async () => {
     setTried(true);
-    if (!valid || busy) return;
+    if (busy) return;
+    if (wrong) { toFirstError(); return; }
     setBusy(true);
     try {
       const body = { ...d, entity_name: d.entity_name.trim(), short_name: d.short_name.trim() || d.entity_name.trim(), erp_system: d.erp_system?.trim() || null };
@@ -49,12 +50,12 @@ export function EntityForm({ open, e, tree, parent, onClose, onSaved }: { open: 
       toast(r.access ? `저장했습니다. ${movedText(r.access.gained.map((u) => u.name), r.access.lost.map((u) => u.name), true)}` : e ? '법인 정보를 저장했습니다.' : '새 법인을 등록했습니다. 남은 순서를 마치고 운영을 시작하면 점검합니다.');
       refreshAll();
       onSaved(r);
-    } catch (x) { setFail(messageOf(x)); } finally { setBusy(false); }
+    } catch (x) { setFail(messageOf(x)); toFirstError(); } finally { setBusy(false); }
   };
 
   return (
     <Dialog side open={open} onClose={onClose} busy={busy} title={e ? `${e.short_name} 정보 고치기` : root ? '최상위 회사 등록' : '법인 추가'} sub={e ? undefined : '등록한 뒤 리스크를 담고 자료를 연결하고 운영을 시작하면 점검합니다.'}
-      foot={<><Btn onClick={onClose} disabled={busy}>그만두기</Btn><Btn kind="primary" busy={busy} onClick={() => void save()}>{e ? '저장' : '법인 등록'}</Btn></>}>
+      foot={<><ToFix n={tried ? wrong : 0} /><Btn onClick={onClose} disabled={busy}>그만두기</Btn><Btn kind="primary" busy={busy} onClick={() => void save()}>{e ? '저장' : '법인 등록'}</Btn></>}>
       <form className="en-form" onSubmit={(x) => { x.preventDefault(); void save(); }}>
         <Field label="법인 이름" className="en-full" error={missing(d.entity_name.trim(), '법인 이름을 적어 주세요.')}><Input value={d.entity_name} maxLength={60} onChange={(x) => set({ entity_name: x.target.value })} /></Field>
         <Field label="짧은 이름" optional hint="좁은 칸에 보입니다."><Input value={d.short_name} maxLength={60} placeholder={d.entity_name} onChange={(x) => set({ short_name: x.target.value })} /></Field>
@@ -65,8 +66,8 @@ export function EntityForm({ open, e, tree, parent, onClose, onSaved }: { open: 
         <Field label="업종" hint="리스크 추천에 씁니다."><Select value={d.industry} onPick={(v) => set({ industry: v as Entity['industry'] })} options={INDUSTRIES.map((i) => ({ value: i.code, label: i.short }))} /></Field>
         <Field label="통화"><Input value={d.currency} maxLength={3} onChange={(x) => set({ currency: x.target.value.toUpperCase().trim() })} /></Field>
         <Field label="시간대">{zones.length > 1 ? <Select value={d.timezone} onPick={(v) => set({ timezone: v })} options={zones.map((z) => ({ value: z, label: z }))} /> : <Input value={d.timezone} onChange={(x) => set({ timezone: x.target.value })} />}</Field>
-        <Field label="전결 한도" hint={d.approval_limit_krw ? `${won(d.approval_limit_krw)}. 이 금액 바로 아래로 나눈 발주를 찾습니다.` : undefined} error={missing(d.approval_limit_krw, '금액을 적어 주세요.')}><NumberInput value={d.approval_limit_krw} unit="원" onChange={(v) => set({ approval_limit_krw: v })} /></Field>
-        <Field label="중요성 금액" hint={d.materiality_krw ? `${won(d.materiality_krw)} 이상이면 심각도를 한 단계 올립니다.` : undefined} error={missing(d.materiality_krw, '금액을 적어 주세요.')}><NumberInput value={d.materiality_krw} unit="원" onChange={(v) => set({ materiality_krw: v })} /></Field>
+        <Field label="전결 한도" hint={d.approval_limit_krw ? `${won(d.approval_limit_krw)}. 이 금액 바로 아래로 나눈 발주를 찾습니다.` : undefined} error={missing(d.approval_limit_krw || null, '금액을 적어 주세요.')}><NumberInput value={d.approval_limit_krw} unit="원" onChange={(v) => set({ approval_limit_krw: v })} /></Field>
+        <Field label="중요성 금액" hint={d.materiality_krw ? `${won(d.materiality_krw)} 이상이면 심각도를 한 단계 올립니다.` : undefined} error={missing(d.materiality_krw || null, '금액을 적어 주세요.')}><NumberInput value={d.materiality_krw} unit="원" onChange={(v) => set({ materiality_krw: v })} /></Field>
         <Field label="지분율" error={missing(d.ownership_pct, '지분율을 적어 주세요.')}><NumberInput value={d.ownership_pct} unit="%" onChange={(v) => set({ ownership_pct: v })} /></Field>
         <Field label="ERP 이름" optional><Input value={d.erp_system ?? ''} maxLength={60} onChange={(x) => set({ erp_system: x.target.value })} /></Field>
         {e && <Field label="상태" className="en-full" hint={{ 운영: '날마다 자료를 점검합니다.', 준비: '운영으로 바꾸기 전까지 점검하지 않습니다.', 중단: '날마다 하는 점검에서 빠집니다. 자료와 알림은 그대로 남습니다.' }[d.status]}><Select value={d.status} onPick={(v) => set({ status: v as Entity['status'] })} options={['운영', '준비', '중단'].map((s) => ({ value: s, label: s }))} /></Field>}

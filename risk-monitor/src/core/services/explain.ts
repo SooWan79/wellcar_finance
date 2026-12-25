@@ -7,7 +7,7 @@ import { BUILTIN, llmSetting, withLlm } from '../llm/use.ts';
 import { LlmError } from '../llm/types.ts';
 import { allowedCodes } from '../scope.ts';
 import { PROCESS_NAME } from '../library/axes.ts';
-import { josa, show, won } from '../format.ts';
+import { int, josa, show, won } from '../format.ts';
 import { alertDetail } from './alerts.ts';
 import { checklistFor } from './checklists.ts';
 import { STATUS_TEXT } from './flow.ts';
@@ -59,15 +59,16 @@ function pastText(name: string, past: Past): string {
   if (!past.total) return '';
   const parts = (['정탐', '오탐', '예외승인'] as const).filter((v) => past.counts[v]).map((v) => `${v} ${past.counts[v]}건`);
   const last = past.notes[0];
-  return `지금까지 '${name}'에서 나온 다른 알림 ${past.total}건을 끝냈고, 그 결과는 ${parts.join(', ')}이었습니다.${last ? ` 가장 최근에는 ${josa(last.verdict, '으로', '로')} 닫으면서 "${last.note}"라고 적었습니다.` : ''}`;
+  return `지금까지 '${name}'에서 나온 다른 알림 ${past.total}건을 끝냈고, 그 결과는 ${parts.join(', ')}이었습니다.${last ? ` 가장 최근에는 ${josa(last.verdict, '으로', '로')} 닫으면서 ${josa(`"${last.note}"`, '이라고', '라고')} 적었습니다.` : ''}`;
 }
 
 /** 자료에 있는 값으로만 문장을 만든다. 문단마다 한 덩어리 */
 function builtinText(d: AlertDetail, past: Past): string[] {
   const { steps, normal } = checklistFor(d.alert);
   const out = [whyText(d), `문제가 아닐 수도 있습니다. ${normal}`, `먼저 이렇게 확인해 보세요.\n${steps.slice(0, 3).map((s, i) => `${i + 1}. ${s}`).join('\n')}`];
-  const open = d.related.filter((r) => r.status !== '종결');
-  if (open.length) out.push(`${d.alert.ref_type === 'kri' ? '같은 지표에서' : '같은 거래나 같은 상대에서'} 나온 알림 가운데 아직 끝나지 않은 것이 ${open.length}건 더 있습니다. '${open[0].title}' 건도 함께 보는 것이 좋습니다.`);
+  const { open } = d.relatedTotal;
+  const next = d.related.find((r) => r.status !== '종결');
+  if (open) out.push(`${d.alert.ref_type === 'kri' ? '같은 지표에서' : '같은 거래나 같은 상대에서'} 나온 알림 가운데 아직 끝나지 않은 것이 ${int(open)}건 더 있습니다.${next ? ` '${next.title}' 건도 함께 보는 것이 좋습니다.` : ''}`);
   const history = pastText(d.alert.indicator_name, past);
   if (history) out.push(history);
   return out;

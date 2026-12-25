@@ -2,7 +2,7 @@
 import { addDays, addMonths, daysInMonth, monthEnd, monthOf, monthStart } from '../../time.ts';
 import { journal } from './purchase.ts';
 import { unitPrice } from './master.ts';
-import { at, isWorkday, money, nextBiz, prevBiz } from './world.ts';
+import { at, isWorkday, money, nearBiz, nextBiz, prevBiz } from './world.ts';
 import type { Ctx, Customer, Rec, Sale } from './world.ts';
 
 /** 업종별 달마다의 매출 높낮이(1월~12월) */
@@ -35,7 +35,7 @@ export function sell(c: Ctx, cu: Customer, date: string, krw: number, o: SellOpt
   const price = money(list * (1 - discount / 100), cu.currency);
   const amount = money(qty * price, cu.currency);
   const value = Math.round(amount * rate);
-  const soDate = prevBiz(c, addDays(date, -rng.int(2, 14)));
+  const soDate = nearBiz(c, addDays(date, -rng.int(2, 14)), cu.id, '', addDays(date, -1));
   const so = w.add('sales_orders', { entity_code: c.code, so_date: soDate, customer_id: cu.id, item_code: item.code, qty, list_price: list, unit_price: price, discount_pct: discount, amount, currency: cu.currency, amount_krw: value, salesperson_id: cu.seller.id, approver_id: discount >= 10 ? (cu.seller.id === c.role.salesHead[0].id ? c.role.exec[0].id : c.role.salesHead[0].id) : null, status: '출하완료' });
   const terms = o.terms ?? cu.terms;
   const due = addDays(date, terms);
@@ -43,7 +43,7 @@ export function sell(c: Ctx, cu: Customer, date: string, krw: number, o: SellOpt
   const je = journal(c, { date, dr: '외상매출금', cr: '매출', amount: value, text: `${cu.row.customer_name} ${item.spec.name}`, by: c.role.ledger[0].id, ok: c.role.ledgerHead[0].id, ref: String(ar.ar_id) });
   const sale: Sale = { so, ar, receipt: null, je, used: false };
   c.sales.push(sale);
-  if (o.collect !== null) collect(c, sale, o.collect ?? nextBiz(c, addDays(due, rng.weighted([[-3, 1], [0, 5], [2, 3], [6, 2], [12, 1]] as const))));
+  if (o.collect !== null) collect(c, sale, o.collect ?? nearBiz(c, addDays(due, rng.weighted([[-3, 1], [0, 5], [2, 3], [6, 2], [12, 1]] as const)), cu.id, date));
   return sale;
 }
 export function collect(c: Ctx, s: Sale, date: string): void {
@@ -100,7 +100,7 @@ export function makeSales(c: Ctx): void {
     c.w.drop(s.ar); c.w.drop(s.je);
     c.sales.pop();
     s.so.status = '접수';
-    s.so.so_date = prevBiz(c, addDays(c.until, -rng.int(0, 5)));
+    s.so.so_date = nearBiz(c, addDays(c.until, -rng.int(0, 5)), cu.id, '', c.until);
   }
 }
 
@@ -119,7 +119,7 @@ export function makeReturns(c: Ctx): void {
   if (c.e.industry === 'HOLD' || c.e.industry === 'CONST') return;
   for (const s of c.sales) {
     if (s.used || quarterEndGap(String(s.ar.revenue_date)) < 8 || !c.rng.chance(0.06)) continue;
-    const d = nextBiz(c, addDays(String(s.ar.revenue_date), c.rng.int(5, 38)));
+    const d = nearBiz(c, addDays(String(s.ar.revenue_date), c.rng.int(5, 38)), String(s.ar.customer_id));
     if (d <= c.until) giveBack(c, s, d, Number(s.ar.amount_krw) * c.rng.range(0.03, 0.17));
   }
 }

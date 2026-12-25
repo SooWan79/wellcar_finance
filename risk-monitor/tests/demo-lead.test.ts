@@ -4,6 +4,8 @@ import assert from 'node:assert/strict';
 import type { AgentReport, AgentReportItem, Dashboard } from '../src/core/api/contract.ts';
 import { demoApp } from './helpers/demo.ts';
 import type { DemoApp } from './helpers/demo.ts';
+import { BOOK } from '../src/core/agent/books/index.ts';
+import { dealSql } from '../src/core/detect/deal.ts';
 import { SOURCE_TABLES } from '../src/core/dict/tables.ts';
 import { getSetting } from '../src/core/sys/schema.ts';
 import { addDays } from '../src/core/time.ts';
@@ -84,5 +86,21 @@ for (const today of ['2026-12-25', '2027-02-28', '2027-04-01']) describe(`${toda
       assert.equal(x.status, l?.to ?? '신규', x.alert_id);
       if (l) { assert.equal(l.at, x.updated_at, x.alert_id); assert.ok(l.at > x.detected_at && l.at < today, `${x.alert_id} ${l.at}`); }
     }
+  });
+
+  // 처리 상태를 바꾸므로 맨 뒤에 둔다
+  test('첫 줄의 거래를 맡으면 그 거래는 첫 줄에도 주간 브리핑에도 다른 이름으로 다시 나오지 않는다', async () => {
+    const dealOf = (id: string | null) => a.mart.get<{ k: string }>(`SELECT a.entity_code || '|' || ${dealSql('a')} AS k FROM risk_alerts a WHERE a.alert_id = :id`, { id })!.k;
+    const taken = new Map<string, string>(); // 거래와, 그 거래에서 맡은 알림
+    for (let i = 0; i < 4; i += 1) {
+      const id = (await a.call<Dashboard>('risk', 'GET', '/api/dashboard')).json.headline.alertId;
+      assert.ok(!taken.has(dealOf(id)), `${id}는 이미 맡은 거래입니다`);
+      taken.set(dealOf(id), id!);
+      assert.equal((await a.call('risk', 'POST', `/api/alerts/${id}/status`, { status: '확인중' })).status, 200);
+    }
+    const last = (await a.lines('risk', 'POST', '/api/agent', { goal: BOOK.weekly.goal, playbook: 'weekly', scope: 'ALL' })).events.at(-1) as unknown as { report: AgentReport };
+    const told = last.report.findings[0].alertIds![0];
+    // 이번 주에 손을 기다리는 건이 더 없으면 맡은 알림을 그 이름 그대로 말한다
+    assert.equal(taken.get(dealOf(told)) ?? told, told, '맡은 거래를 다른 지표의 이름으로 다시 말하지 않는다');
   });
 });

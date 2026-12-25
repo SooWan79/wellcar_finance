@@ -10,9 +10,31 @@ const at = async (ui, want) => { const h = await ui.hash; ui.ok(h === want, `주
 /** 앞 기록을 알고 있는 데서 시작한다 */
 const begin = async (ui, ...to) => { for (const h of to) await ui.goto(h); await ui.page.waitForTimeout(100); };
 
+/** 저장이 막히는 양식: 주소, 여는 단추, 저장 단추, 첫 오류 칸, 고칠 곳의 수 */
+const FORMS = [
+  ['#admin', 'main button:has-text("사용자 추가")', 'dialog[open] .dlg-foot .btn-primary', '아이디', 4],
+  ['#entities', 'main button:has-text("법인 추가")', 'dialog[open] .dlg-foot .btn-primary', '법인 이름', 2],
+  ['#alerts', 'main button:has-text("직접 등록")', 'dialog[open] .dlg-foot .btn-primary', '법인', 4],
+  ['#library', 'main button:has-text("직접 만들기")', 'dialog[open] .dlg-foot .btn-primary', '이름', 6],
+  ['#connect?new=1&kind=postgres', null, 'main button:has-text("접속 시험")', '연결 이름', 4],
+];
+
 export default {
   name: '창과 펼침 판', user: 'admin',
   steps: [
+    ['빠진 칸이 있는 채 저장하면 첫 칸으로 데려가고, 몇 곳을 고쳐야 하는지 적는다', async (ui) => {
+      for (const [hash, open, save, at, n] of FORMS) {
+        if (/^#connect/.test(hash) && !ui.live) continue; // 데모 파일은 DB에 붙지 못한다
+        await ui.goto(hash);
+        if (open) await ui.click(open);
+        // 끝까지 내려 둔 채 눌러야 데려가는지 알 수 있다
+        await ui.page.evaluate(() => { const b = document.querySelector('dialog[open] .dlg-body'); if (b) b.scrollTop = b.scrollHeight; else window.scrollTo(0, document.body.scrollHeight); });
+        await ui.blocked(save, at, n);
+        await ui.shot(`form-${hash.slice(1, 8)}`);
+        if (open) { await ui.click('dialog[open] [aria-label="닫기"]'); await gone(ui); }
+      }
+      await ui.goto('#board');
+    }],
     ['창을 열면 초점이 안에 있고 Tab이 밖으로 나가지 않는다', async (ui) => {
       await ui.goto('#pool-KR10');
       await ui.click('main button:has-text("리스크 담기"), main a:has-text("리스크 담기")').catch(() => {});
@@ -36,6 +58,30 @@ export default {
       await ui.page.waitForFunction(() => !document.querySelector('.pop-box'), undefined, { timeout: 5000 });
       ui.ok(await b.evaluate((e) => e === document.activeElement), `버튼으로 돌아오지 않습니다: ${await now(ui)}`);
     }, 'wide,dark'],
+    ['펼침 판은 초점이 밖으로 나가면 닫히고, 초점은 간 자리에 남는다', async (ui) => {
+      await ui.goto(ui.phone ? '#board' : '#alerts');
+      const b = ui.$(ui.phone ? '.bell' : '.al-drop').first();
+      const shown = () => ui.count('.pop-box');
+      await b.focus();
+      await ui.page.keyboard.press('Enter');
+      await ui.page.waitForSelector('.pop-box');
+      for (let i = 0; await shown(); i += 1) {
+        ui.ok(i < 60, '지나가도 판이 닫히지 않습니다');
+        await ui.page.keyboard.press('Tab'); await ui.page.waitForTimeout(40);
+        ui.ok(!(await shown()) || await inside(ui, '.pop'), `초점이 나갔는데 판이 남아 있습니다: ${await now(ui)}`);
+      }
+      const at = await now(ui);
+      ui.ok(!at.startsWith('BODY') && !await b.evaluate((e) => e === document.activeElement), `초점이 간 자리에 남지 않았습니다: ${at}`);
+      await ui.page.keyboard.press('Escape'); await ui.page.waitForTimeout(80);
+      ui.ok(await now(ui) === at, `판이 없는데 Esc가 초점을 옮겼습니다: ${await now(ui)}`);
+      // 판의 빈 자리를 눌러도 닫히지 않고, 밖을 누르면 닫힌다
+      await b.click(); await ui.page.waitForSelector('.pop-box');
+      const box = await ui.$('.pop-box').first().boundingBox();
+      await ui.page.mouse.click(box.x + 3, box.y + 3); await ui.page.waitForTimeout(80);
+      ui.ok(await shown() === 1, '판의 빈 자리를 눌렀더니 닫혔습니다');
+      await ui.page.mouse.click(5, box.y + box.height + 12 < ui.page.viewportSize().height ? box.y + box.height + 12 : 5); await ui.page.waitForTimeout(80);
+      ui.ok(await shown() === 0, '밖을 눌러도 판이 남아 있습니다');
+    }],
     ['창에서 자판만으로 저장 단추까지 갈 수 있다', async (ui) => {
       await ui.goto('#admin');
       await ui.click('main button:has-text("사용자 추가")');

@@ -38,12 +38,13 @@ test('R2R-01 휴일과 심야에 손으로 넣은 전표', () => {
   const f = setup();
   f.add('journal_entries', je('SAT', '2026-12-05 14:00:00'), je('N22', '2026-12-08 22:00:00'), je('N2159', '2026-12-08 21:59:59'), je('N0559', '2026-12-08 05:59:00'), je('N06', '2026-12-08 06:00:00'),
     je('HOL', '2026-10-09 11:00:00'), je('AUTO', '2026-12-05 14:00:00', { source: '자동' }), je('SMALL', '2026-12-05 14:00:00', { amount_krw: 9_999_999 }), je('MIN', '2026-12-06 23:30:00', { amount_krw: 10_000_000, created_by: null, description: null }),
-    je('DAYONLY', '2026-12-08'), je('DAYSAT', '2026-12-05'), je('NONE', null),
+    je('DAYONLY', '2026-12-08 00:00:00'), je('DAYSAT', '2026-12-05 00:00:00'), je('NONE', null), // 0시 정각은 원천에 날짜만 있던 것이라 휴일인지만 본다
     { entity_code: 'VN11', ...je('VHOL', '2026-09-02 11:00:00') }, { entity_code: 'VN11', ...je('VKR', '2026-10-09 11:00:00') }); // 한글날은 베트남 휴일이 아니다
   const got = run(f, 'R2R-01');
   assert.deepEqual(got.map((x) => x.row.ref_id).sort(), ['DAYSAT', 'HOL', 'MIN', 'N0559', 'N22', 'SAT', 'VHOL']);
   const hit = (id: string) => got.find((x) => x.row.ref_id === id)?.hit;
   assert.equal(hit('HOL')?.title, '공휴일(한글날)에 넣은 2,000만 원 전표');
+  assert.match(hit('DAYSAT')?.summary ?? '', /^김지후가 토요일인 2026년 12월 5일에 2,000만 원 전표를/);
   assert.match(hit('MIN')?.summary ?? '', /^작성자 미상이 일요일 심야인 2026년 12월 6일 23:30에 1,000만 원 전표를 손으로 입력했습니다\. 적요가 비어 있습니다\.$/);
   // 심야 구간이 자정을 넘지 않는 설정(0시~6시)
   assert.deepEqual(refs(f, 'R2R-01', { night_from: 0, night_to: 6 }).sort(), ['DAYSAT', 'HOL', 'MIN', 'N0559', 'SAT', 'VHOL']);
@@ -167,6 +168,12 @@ test('SUB-01 한 거래에 하나씩, 하위 법인 쪽 행으로 잡는다', ()
   assert.equal(got[3].hit.title, '누리벨전자와 잔액 5,000만 원 차이');
   // 상대 법인이 지표를 켜지 않아도 견준다
   assert.deepEqual(refs(f, 'SUB-01', {}, ['VN11']), ['2026-11|HQ01|채무', '2026-11|KR10|채무']);
+  // 상대 법인의 잔액을 아직 하나도 받지 않았으면 '상대 장부에 없다'고 하지 않는다. 한 줄이라도 받으면 견준다
+  const alone = setup();
+  alone.add('intercompany_balances', b('KR10', 'KR30', '채권', 100_000_000));
+  assert.deepEqual(refs(alone, 'SUB-01'), []);
+  alone.add('intercompany_balances', b('KR30', 'HQ01', '채무', 1_000));
+  assert.deepEqual(refs(alone, 'SUB-01'), ['2026-11|KR30|채권']);
 });
 
 test('SUB-01 금액은 기준 이상, 비율은 기준 초과', () => {

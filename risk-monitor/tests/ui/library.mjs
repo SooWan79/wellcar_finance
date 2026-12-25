@@ -74,6 +74,21 @@ export default {
       ui.ok(!(await ui.count('dialog[open]')) && (await ui.hash).includes('page=2'), '뒤로 가기로 창만 닫히지 않습니다');
       ui.ok(await ui.text(`${row(ui)} >> nth=0 >> strong`) === first, '목록이 달라졌습니다');
     }],
+    ['고르는 칸은 네모 밖을 눌러도 상세가 열리지 않고, 고른 것은 다른 화면에 다녀와도 남는다', async (ui) => {
+      await ui.goto('#library');
+      const cell = ui.$('.lb-list tbody td.pick').nth(1);
+      const { height } = await cell.boundingBox();
+      await cell.click({ position: { x: 3, y: height - 4 } }); await ui.settle();
+      ui.ok(!await ui.count('dialog[open]') && (await ui.text('.lb-bar')).includes('1개를 골랐습니다'), '칸의 모서리를 눌렀더니 골라지지 않거나 상세가 열립니다');
+      await ui.goto('#board'); await ui.goto('#library');
+      ui.ok(await ui.count('.lb-bar') === 1 && (await ui.text('.lb-bar')).includes('1개를 골랐습니다'), '다른 화면에 다녀왔더니 고른 것이 사라졌습니다');
+      // 조건을 바꿔 가며 고를 수 있게 담을 회사가 같으면 남긴다
+      await ui.goto('#library?type=부정');
+      ui.ok((await ui.text('.lb-bar')).includes('1개를 골랐습니다'), '조건을 바꿨더니 고른 것이 사라졌습니다');
+      await ui.goto('#library');
+      await cell.click({ position: { x: 3, y: 4 } }); await ui.settle();
+      ui.ok(await ui.count('.lb-bar') === 0, '다시 눌러도 풀리지 않습니다');
+    }, 'wide,dark'],
     ['번호 주소로 바로 열리고, 없는 번호는 알려 준다', async (ui) => {
       await ui.goto('#library-R-CMP-03');
       ui.ok((await ui.text('dialog[open] h2')).includes('특수관계자'), '번호로 열리지 않습니다');

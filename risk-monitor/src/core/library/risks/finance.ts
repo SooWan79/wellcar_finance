@@ -274,7 +274,8 @@ export const RISKS: LibraryRisk[] = [
       ctl('예방', '자동', '해외 송금 요청서에 계약서와 현지 등록번호가 없으면 결재가 올라가지 않습니다'),
       ctl('적발', '수동', '매월 본사 자금팀이 법인별로 바로 보낼 수 있는 현금과 묶인 현금을 나눠 보고받습니다'),
     ],
-    indicators: [], detectors: [], regulations: ['외국환거래법'], overseas: true,
+    // 외화 차입이나 투자를 당국에 등록해야 갚고 배당할 돈을 보낼 수 있거나, 외화 송금과 차입에 한도를 두는 나라
+    indicators: [], detectors: [], regulations: ['외국환거래법'], overseas: true, countries: ['VN', 'CN', 'ID', 'IN', 'PH', 'BR', 'TR'],
   },
   {
     id: 'R-TRY-10', name: '직원의 고객자금과 회사자금 횡령', type: '부정', process: 'TRY', subprocess: '자금 집행과 기록의 분리',
@@ -408,7 +409,7 @@ export const RISKS: LibraryRisk[] = [
   },
   {
     id: 'R-SUB-03', name: '해외법인의 고액 현금 지급', type: '부정', process: 'SUB', subprocess: '해외법인 지출 통제',
-    statement: '현금 거래가 흔한 지역에서 지급 방법과 한도를 정하지 않으면 받은 사람을 확인할 수 없는 현금이 나가, 횡령이나 부정한 사례금에 쓰일 수 있습니다.',
+    statement: '본사가 해외법인의 지급 방법과 현금 한도를 정해 두지 않으면 받은 사람을 확인할 수 없는 현금이 나가, 횡령이나 부정한 사례금에 쓰일 수 있습니다.',
     industries: ['COMMON'], chains: ['GOV', 'FINANCE'],
     causes: ['현지 관행을 이유로 현금 지급을 허용', '금고 현금을 불시에 세어 보지 않음', '간이 영수증만으로 비용을 인정'],
     impacts: ['회사 자금 유용', '현지 세무당국의 비용 부인', '뇌물 제공 의혹에 따른 본사 조사'],

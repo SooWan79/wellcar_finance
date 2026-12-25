@@ -5,7 +5,9 @@ import { RISKS as PEOPLE } from '../src/core/library/risks/people.ts';
 import { RISKS as OPERATIONS } from '../src/core/library/risks/operations.ts';
 import { CHAINS, INDUSTRIES } from '../src/core/library/axes.ts';
 import { DETECTOR, DETECTORS, INDICATOR, INDICATORS } from '../src/core/detect/catalog.ts';
-import { recommendFor } from '../src/core/pool/recommend.ts';
+import { HOLIDAY_COUNTRIES } from '../src/core/calendar/holidays.ts';
+import { recommendFor, scoreRisk } from '../src/core/pool/recommend.ts';
+import type { Entity } from '../src/core/types.ts';
 import { DEMO_ENTITIES } from '../src/core/demo/entities.ts';
 import { SCENARIOS } from '../src/core/demo/scenarios.ts';
 
@@ -87,6 +89,42 @@ test('데모 이상거래마다 그 법인에 추천되는 항목이 있다', ()
   }
   assert.deepEqual(missing, []);
   assert.ok(checked > 60, `${checked}건 확인`);
+});
+
+// 국내에는 없고 등록할 수 있는 나라만 적어야 그 나라의 법인에 권할 수 있다
+const ABROAD = HOLIDAY_COUNTRIES.filter((c) => c !== 'KR');
+const overseas = (country: string): Entity => ({ entity_code: 'E1', entity_type: 'OVERSEAS', country, country_name: `${country} 나라`, industry: 'RETAIL' }) as Entity;
+
+test('나라를 적은 리스크는 모두 해외 리스크이고, 적은 나라는 법인을 등록할 수 있는 나라다', () => {
+  const some = [...RISKS, ...OPERATIONS].filter((r) => r.countries);
+  assert.ok(some.length > 0);
+  for (const r of some) {
+    assert.ok(r.overseas && r.countries!.length && new Set(r.countries).size === r.countries!.length, r.id);
+    assert.deepEqual(r.countries!.filter((c) => !ABROAD.includes(c)), [], r.id);
+  }
+});
+
+test('한 나라의 제도에서 생기는 리스크는 그 나라 법인에만 권하고, 나머지 해외 리스크는 나라 이름을 대지 않는다', () => {
+  const all = [...RISKS, ...OPERATIONS];
+  for (const c of ABROAD) {
+    const got = new Map(recommendFor(overseas(c), all).map((s) => [s.risk.id, s]));
+    for (const r of all.filter((x) => x.overseas && got.has(x.id))) assert.equal(got.get(r.id)!.reasons.some((x) => x.includes(`${c} 나라`)), !!r.countries, `${c} ${r.id}`);
+    for (const r of all.filter((x) => x.countries && !x.countries.includes(c))) assert.deepEqual([got.has(r.id), scoreRisk(overseas(c), r).mandatory], [false, false], `${c} ${r.id}`);
+  }
+  // 돈을 나라 밖으로 보내기 어려운 나라에만 묶인 자금을 꼭 필요하다고 권한다
+  const stuck = (c: string) => recommendFor(overseas(c), all).find((s) => s.risk.id === 'R-TRY-09');
+  assert.deepEqual([stuck('VN')?.mandatory, stuck('VN')?.reasons.includes('VN 나라 법인에서 특히 살펴볼 유형')], [true, true]);
+  for (const c of ['US', 'DE', 'JP', 'SG', 'GB']) assert.equal(stuck(c), undefined, c);
+  // 유럽의 화학물질 규정은 유럽 법인에만 맞는다
+  const chem = all.find((r) => r.id === 'R-CMP-11')!;
+  assert.deepEqual(['DE', 'PL', 'US', 'VN', 'GB'].map((c) => scoreRisk({ ...overseas(c), industry: chem.industries[0] as Entity['industry'] }, chem).score > 0), [true, true, false, false, false]);
+});
+
+test('본사는 계열사를 관리하는 쪽이라 나라를 적은 자회사 관리 리스크도 함께 본다', () => {
+  const hq = { entity_type: 'HQ', country: 'KR', country_name: '대한민국', industry: 'HOLD' } as Entity;
+  const r = { ...RISKS.find((x) => x.id === 'R-SUB-03')!, countries: ['VN'] };
+  assert.ok(scoreRisk(hq, r).reasons.includes('해외법인을 관리하는 본사가 함께 볼 리스크'));
+  assert.equal(scoreRisk(hq, { ...r, process: 'TRY' }).score, 0);
 });
 
 test('통제 글은 모두 존댓말로 쓴다', () => {

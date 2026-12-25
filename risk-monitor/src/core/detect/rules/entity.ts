@@ -31,6 +31,7 @@ LEFT JOIN entities n ON n.entity_code = p.entity_code
 LEFT JOIN entities c ON c.entity_code = p.counterparty_code
 WHERE p.diff_krw >= :min_krw
   AND 100.0 * p.diff_krw > :pct * max(abs(p.own_krw), abs(p.other_krw))
+  AND p.counterparty_code IN (SELECT entity_code FROM intercompany_balances)  -- 잔액을 아직 하나도 받지 않은 법인과는 견줄 수 없다
   AND (p.is_missing
     OR EXISTS (SELECT 1 FROM above b WHERE b.entity_code = p.entity_code AND b.upper_code = p.counterparty_code)
     OR (p.side = '채권' AND NOT EXISTS (SELECT 1 FROM above b WHERE b.entity_code = p.counterparty_code AND b.upper_code = p.entity_code)))`,

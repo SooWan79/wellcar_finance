@@ -56,7 +56,7 @@ describe('가상 자료의 성능', () => {
 
   it('직접 만든 지표의 알림은 정답이 없으므로 그 밖에 찾은 건으로 센다', async () => {
     const p = await get('admin');
-    for (const r of p.rows.filter((x) => x.id.startsWith('USR-'))) assert.deepEqual([r.planted, r.found, r.extra], [0, 0, a.mart.all("SELECT 1 FROM risk_alerts WHERE indicator_id = :id AND coalesce(verdict, '') <> '조건해소'", { id: r.id }).length]);
+    for (const r of p.rows.filter((x) => x.id.startsWith('USR-'))) assert.deepEqual([r.planted, r.found, r.extra], [0, 0, a.mart.all("SELECT 1 FROM risk_alerts WHERE indicator_id = :id AND coalesce(verdict, '') <> '조건해소' AND event_date >= '2026-09-25'", { id: r.id }).length]);
   });
 });
 

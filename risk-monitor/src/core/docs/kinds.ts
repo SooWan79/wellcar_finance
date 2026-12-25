@@ -33,21 +33,22 @@ const PO = f('po_no', '발주번호', 'code', ['발주번호', '발주서번호'
 export const KINDS: Record<DocKind, KindSpec> = {
   receipt: {
     label: '영수증', process: 'CRD',
-    signs: [['영수증', 5], ['매출전표', 5], ['신용카드', 3], ['카드번호', 3], ['가맹점', 3], ['승인번호', 1], ['receipt', 5], ['card no', 2], ['merchant', 2], ['hoa don ban le', 6], ['phieu thanh toan', 5], ['so the', 2], ['小票', 5], ['收据', 5]],
+    signs: [['영수증', 5], ['매출전표', 5], ['신용승인', 5], ['신용카드', 3], ['카드번호', 3], ['가맹점', 3], ['승인번호', 1], ['공급대가', 5], ['receipt', 5], ['folio', 4], ['card no', 2], ['merchant', 2], ['hoa don ban le', 6], ['hoa don thanh toan', 6], ['phieu thanh toan', 5], ['phieu tinh tien', 5], ['bien lai', 5], ['so the', 2], ['quittung', 5], ['kassenbon', 5], ['bewirtungsbeleg', 7], ['kwitansi', 5], ['struk', 5], ['小票', 5], ['收据', 5], ['出租车', 8], ['出租汽车', 8]],
     fields: [
-      f('merchant', '가맹점', 'text', ['가맹점명', '가맹점', '상호명', '상호', '매장명', '판매점', 'merchant', 'store', 'cua hang', 'don vi ban', '商户名称', '商户']),
-      f('biz_no', '사업자번호', 'bizno', ['사업자등록번호', '사업자번호', '등록번호', 'tax id', 'vat no', 'ma so thue', 'mst', '税号']),
-      f('used_at', '사용 일시', 'datetime', ['거래일시', '결제일시', '승인일시', '판매일시', '사용일시', '거래일자', '승인일자', '판매일', '거래일', '일시', '날짜', '일자', 'date/time', 'date', 'ngay gio', 'thoi gian', 'ngay', '交易时间', '日期']),
-      f('total', '합계', 'money', ['합계금액', '총합계', '결제금액', '승인금액', '받을금액', '청구금액', '총금액', '총액', '합계', 'grand total', 'total amount', 'amount due', 'total', 'tong cong', 'tong tien', 'thanh toan', '合计', '总计', '金额', '판매금액', '금액', 'amount']),
-      f('vat', '부가세', 'money', ['부가가치세', '부가세액', '부가세', '세액', 'vat', 'sales tax', 'tax', 'thue gtgt', 'thue vat', '税额']),
-      f('card_last4', '카드번호 끝자리', 'code', ['카드번호', '카드 번호', 'card number', 'card no', 'card', 'so the', '卡号', '카드']),
-      f('approval_no', '승인번호', 'code', ['승인번호', '승인 번호', 'approval no', 'approval code', 'auth code', 'approval', 'ma chuan chi', 'ma giao dich', '授权码']),
+      f('merchant', '가맹점', 'text', ['가맹점명', '가맹점', '이용가맹점', '상호명', '상호', '매장명', '매장 :', '판매점', '판매자명', '판매자', '판매처', '사용처', '이용처', '결제처', '가게명', '가게 :', '상점명', '업소명', '점포명', '업체명', '회사명', 'merchant', 'store', 'cua hang', 'don vi ban', '商户名称', '商户']),
+      f('biz_no', '사업자번호', 'bizno', ['사업자등록번호', '사업자번호', '등록번호', 'tax id', 'vat no', 'ma so thue', 'mst', 'npwp', '税号']),
+      f('used_at', '사용 일시', 'datetime', ['거래일시', '결제일시', '승인일시', '판매일시', '사용일시', '이용일시', '매출일시', '정산일시', '주문일시', '판매시각', '판매시간', '거래일자', '승인일자', '판매일', '거래일', '출차', '하차', '일시', '날짜', '일자', 'date/time', 'date', 'ngay gio', 'thoi gian', 'ngay', 'datum', 'tanggal', '交易时间', '日期']),
+      // 할인이 있으면 실제로 낸 금액이 합계보다 앞선다. '거래금액'과 '판매금액'은 부가세를 뺀 금액일 때가 있어 합계 뒤에 둔다
+      f('total', '합계', 'money', ['최종결제금액', '총결제금액', '실결제금액', '결제대상금액', '결제금액', '승인금액', '카드결제', '받을금액', '청구금액', '합계금액', '총합계', '총금액', '총액', '총계', '합계', '공급대가총액', '공급대가', '요금합계', '총요금', '주차요금', '통행요금', '이용요금', '요금', '운임합계', '운임', '납부금액', '총수납금액', '수납금액', '영수금액', '영수액', 'grand total', 'total amount', 'amount due', 'total', 'tong thanh toan', 'thanh toan', 'tong cong', 'tong tien', 'cong :', 'gesamtbetrag', 'gesamt', 'summe', 'betrag', 'jumlah', '实付', '合计', '总计', '金额', '판매합계', '매출합계', '총구매액', '구매금액', '판매금액', '거래금액', '이용금액', '사용금액', '취소금액', '환불금액', '금액', 'amount']),
+      f('vat', '부가세', 'money', ['부가가치세', '부가세액', '부가세', '세액', '세금', 'vat', 'sales tax', 'tax', 'thue gtgt', 'thue vat', 'mwst', 'ppn', '税额']),
+      f('card_last4', '카드번호 끝자리', 'code', ['카드번호', '카드 번호', '이용카드', '결제카드', '사용카드', 'card number', 'card no', 'card', 'so the', 'karte', '卡号', '카드']),
+      f('approval_no', '승인번호', 'code', ['승인번호', '승인 번호', '카드승인번호', '승인no', 'approval no', 'approval code', 'appr code', 'auth code', 'approval', 'auth', 'ma chuan chi', 'ma giao dich', '授权码']),
       CURRENCY,
     ],
   },
   tax_invoice: {
     label: '세금계산서', process: 'P2P',
-    signs: [['세금계산서', 10], ['공급받는자', 4], ['공급받는 자', 4], ['공급가액', 2], ['국세청', 3], ['taxinvoice', 6]],
+    signs: [['세금계산서', 10], ['공급받는자', 4], ['공급가액', 2], ['국세청', 3], ['taxinvoice', 6]],
     fields: [
       f('supplier', '공급자', 'text', ['공급자 상호', '공급자명', '공급자', '상호(법인명)', '상호', '법인명']),
       f('biz_no', '사업자번호', 'bizno', ['공급자 등록번호', '사업자등록번호', '사업자번호', '등록번호']),
@@ -79,7 +80,7 @@ export const KINDS: Record<DocKind, KindSpec> = {
       f('delivery_date', '납품일', 'date', ['납품일자', '납품일', '인도일', '출고일', '거래일자', '거래일', '작성일', '일자', '날짜', 'delivery date', 'ship date', 'date', 'ngay giao', 'ngay', '送货日期', '日期']),
       f('item', '품목', 'text', ['품목명', '대표품목']),
       f('qty', '수량', 'qty', ['총수량', '수량합계', '수량 합계', '합계수량', '납품수량', 'total quantity', 'total qty', 'tong so luong', '总数量']),
-      f('total', '금액', 'money', ['합계금액', '총합계', '총금액', '공급가액', '합계', '총액', 'grand total', 'total amount', 'total', 'tong cong', 'tong tien', '合计', '금액']),
+      f('total', '금액', 'money', ['합계금액', '총합계', '총금액', '공급가액', '합계', '총액', 'grand total', 'total amount', 'total', 'tong cong', 'tong tien', 'cong :', '合计', '금액']),
       CURRENCY,
     ],
   },

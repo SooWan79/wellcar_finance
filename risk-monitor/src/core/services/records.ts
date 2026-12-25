@@ -422,7 +422,9 @@ const PATHS: Record<string, Path> = {
     b.put('cards', '카드', [b.one('cards', t.card_id)], { flag: b.is('CRD-05') ? 'monthly_limit_krw' : b.is('CRD-11') ? 'status' : '' });
     const emp = employee(b, t.emp_id, '사용자');
     if (day(emp?.resign_date) && day(emp?.resign_date) < me.p) { b.mark('employees', emp, 'resign_date'); b.mark('card_transactions', t, 'used_at'); }
-    if (b.is('CRD-08')) b.mark('card_transactions', t, `${t.settlement_status === '정산완료' ? '' : 'settlement_status'} ${t.receipt_attached ? '' : 'receipt_attached'}`);
+    // 원천에서 받지 않은 열에는 표시하지 않는다
+    const noStatus = b.fact('정산 상태') === '알 수 없음';
+    if (b.is('CRD-08')) b.mark('card_transactions', t, `${noStatus || t.settlement_status === '정산완료' ? '' : 'settlement_status'} ${t.receipt_attached || b.fact('영수증') === '알 수 없음' ? '' : 'receipt_attached'}`);
     if (t.emp_id) {
       b.put('leaves', '그날의 휴가', b.rows('leaves', 't.emp_id = :e AND t.start_date <= :p AND coalesce(t.end_date, t.start_date) >= :p', me, 'ORDER BY t.start_date', 3), { flag: 'leave_type start_date end_date' });
       b.put('business_trips', b.is('CRD-07') ? '앞뒤 60일의 출장' : '그날의 출장', b.is('CRD-07')
@@ -434,6 +436,7 @@ const PATHS: Record<string, Path> = {
     if (b.is('CRD-05')) b.put('card_transactions', '그달 이 카드의 큰 사용', b.rows('card_transactions', `t.emp_id = :e AND t.used_at >= substr(:p, 1, 7) AND t.used_at < date(substr(:p, 1, 7) || '-01', '+1 month') AND t.card_id = :k AND ${live}`, me, 'ORDER BY t.amount_krw DESC'));
     else if (b.is('CRD-12')) b.put('card_transactions', '그달 이 가맹점 사용', b.rows('card_transactions', `t.emp_id = :e AND t.used_at >= substr(:p, 1, 7) AND t.used_at < date(substr(:p, 1, 7) || '-01', '+1 month') AND t.merchant_name = :m AND ${live}`, me, 'ORDER BY t.used_at'), { flag: 'merchant_name' });
     else if (b.is('CRD-13')) b.put('card_transactions', '바로 앞 사용', b.rows('card_transactions', `t.emp_id = :e AND t.used_at >= date(:p, '-1 day') AND t.used_at <= :at AND t.card_id = :k AND ${live}`, me, 'ORDER BY t.used_at DESC', 1), { flag: 'used_at city' });
+    else if (b.is('CRD-08') && noStatus) b.put('card_transactions', '이 직원의 영수증 없는 다른 건', b.rows('card_transactions', `t.emp_id = :e AND t.used_at >= date(:today, '-180 days') AND coalesce(t.receipt_attached, 0) = 0 AND ${live}`, me, 'ORDER BY t.used_at'), { flag: 'receipt_attached' });
     else if (b.is('CRD-08')) b.put('card_transactions', '이 직원의 다른 미정산 건', b.rows('card_transactions', `t.emp_id = :e AND t.used_at >= date(:today, '-180 days') AND coalesce(t.settlement_status, '미정산') <> '정산완료' AND ${live}`, me, 'ORDER BY t.used_at'), { flag: 'settlement_status' });
     else if (b.is('AI-CRD', 'AI-TXT', 'CRD-03', 'CRD-10')) b.put('card_transactions', '이 직원의 같은 업종 사용', b.rows('card_transactions', `t.emp_id = :e AND t.used_at >= date(:p, '-180 days') AND t.used_at < date(:p, '+31 days') AND t.merchant_category = :c AND ${live}`, { ...me, c: t.merchant_category }, 'ORDER BY t.used_at DESC', 6));
     else b.put('card_transactions', '이 직원의 앞뒤 사용', b.rows('card_transactions', `t.emp_id = :e AND t.used_at >= date(:p, '-3 days') AND t.used_at < date(:p, '+4 days') AND ${live}`, me, 'ORDER BY abs(julianday(t.used_at) - julianday(:at))', 6));

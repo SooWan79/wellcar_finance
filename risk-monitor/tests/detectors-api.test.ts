@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { testApp } from './helpers/app.ts';
 import { demoApp } from './helpers/demo.ts';
 import type { DemoApp } from './helpers/demo.ts';
-import type { DetectorCard, IndicatorPreview } from '../src/core/api/contract.ts';
+import type { DetectorCard, IndicatorPreview, RunSummary } from '../src/core/api/contract.ts';
 import { DETECTORS } from '../src/core/detect/catalog.ts';
 import { stopwatch } from './helpers/clock.ts';
 
@@ -129,6 +129,22 @@ describe('탐지 실행', () => {
     assert.deepEqual([runs.length, runs[0].status, runs[0].trigger, runs[0].by_name], [1, '완료', '직접 실행', '리스크팀']);
     assert.match(String(a.sys.get<{ scope: string }>('SELECT scope FROM detect_runs')?.scope), /KR10/);
     assert.equal(a.sys.all("SELECT 1 FROM audit_log WHERE action = '탐지 실행'").length, 1);
+  });
+
+  it('일부 법인만 점검한 기록은 어디였는지 적고, 탐지기에는 그룹 전체를 점검한 때와 그때의 건수를 함께 적는다', async () => {
+    const a = testApp();
+    const seed = (id: string, at: string, scope: string[], scored: number) => a.sys.run("INSERT INTO detect_runs (id, started_at, finished_at, trigger, scope, status, stats) VALUES (:id, :at, :at, '예약', :scope, '완료', :stats)", { id, at, scope: JSON.stringify(scope), stats: JSON.stringify({ scored: { 'AI-PAY': scored } }) });
+    const card = async () => { const c = (await a.call<DetectorCard[]>('risk', 'GET', '/api/detectors')).json.find((x) => x.meta.id === 'AI-PAY')!; return [c.lastRunAt, c.scored]; };
+    seed('r1', '2026-12-24 08:00:00', ['KR10', 'VN11'], 3);
+    assert.deepEqual(await card(), [null, 0], '일부만 점검한 것을 그룹 전체라고 하지 않는다');
+    seed('r0', '2026-12-24 06:30:12', ['*'], 120);
+    assert.deepEqual(await card(), ['2026-12-24 06:30:12', 120]);
+    const where = async (user: string) => (await a.call<RunSummary[]>(user, 'GET', '/api/runs')).json.map((r) => r.where);
+    assert.deepEqual(await where('risk'), ['전자, 전자 베트남', undefined]);
+    // 볼 수 없는 법인의 이름은 적지 않는다
+    assert.deepEqual(await where('vn11'), ['법인 2곳', undefined]);
+    a.sys.run("UPDATE detect_runs SET scope = '[\"KR30\"]' WHERE id = 'r1'");
+    assert.deepEqual(await where('vn11'), ['다른 법인 1곳', undefined]);
   });
 
   it('권한과 잘못된 입력을 막는다', async () => {

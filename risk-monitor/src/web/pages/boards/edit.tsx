@@ -7,7 +7,7 @@ import { api } from '../../lib/api.ts';
 import { patchQuery, useRoute } from '../../lib/router.ts';
 import { useSession } from '../../lib/session.tsx';
 import { messageOf, refreshAll, toast, useAction, usePhone } from '../../lib/store.ts';
-import { Btn, Empty, Field, Icon, Input, PageHead, Segment, Sheet, Switch, askDiscard, cx, useInline } from '../../ui/index.ts';
+import { Btn, Empty, Field, Icon, Input, PageHead, Segment, Sheet, Switch, ToFix, askDiscard, cx, toFirstError, useInline } from '../../ui/index.ts';
 import { SIZES, spans } from './pack.ts';
 import { Pick } from './pick.tsx';
 import { MAX_NAME, MAX_WIDGETS, NEW, draftStore, newId } from './store.ts';
@@ -72,8 +72,8 @@ export function Edit({ b, data }: { b: Board; data: Data | undefined }) {
     refreshAll();
     toast(`'${d.name.trim()}' 대시보드를 저장했습니다.`);
   });
-  const blank = !d.name.trim() || d.widgets.some((w) => !w.title.trim());
-  const acts = <><Btn icon="plus" onClick={() => setPick(true)} disabled={saving}>위젯 더하기</Btn><Btn onClick={() => void cancel()} disabled={saving}>그만두기</Btn><Btn kind="primary" icon="save" busy={saving} disabled={!changed || blank} onClick={() => void save()}>저장</Btn></>;
+  const blank = [d.name, ...d.widgets.map((w) => w.title)].filter((x) => !x.trim()).length;
+  const acts = <><ToFix n={blank} /><Btn icon="plus" onClick={() => setPick(true)} disabled={saving}>위젯 더하기</Btn><Btn onClick={() => void cancel()} disabled={saving}>그만두기</Btn><Btn kind="primary" icon="save" busy={saving} disabled={!changed} onClick={() => { if (blank) toFirstError(); else void save(); }}>저장</Btn></>;
   return (
     <div className="stack bo bo-fix" ref={box.ref}>
       <PageHead title="대시보드 고치기" sub={phone ? '저장하기 전에는 아무것도 바뀌지 않습니다.' : '끌거나 버튼을 눌러 순서를 바꿉니다. 줄에 빈칸이 남지 않게 폭은 조금씩 맞춰집니다.'}
@@ -95,7 +95,7 @@ export function Edit({ b, data }: { b: Board; data: Data | undefined }) {
                 onDragStart={(e) => { held.current = w.id; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', w.id); const card = e.currentTarget.closest('li'); if (card) e.dataTransfer.setDragImage(card, 24, 24); setTimeout(() => setDrag(held.current)); }}
                 onDragEnd={() => { held.current = null; setDrag(null); setOver(null); }}
                 onKeyDown={(e: KeyboardEvent) => { const by = ['ArrowUp', 'ArrowLeft'].includes(e.key) ? -1 : ['ArrowDown', 'ArrowRight'].includes(e.key) ? 1 : 0; if (by) { e.preventDefault(); step(w, i, by); } }}><Icon name="menu" size={17} /></button>
-              <Input aria-label={`${i + 1}번째 위젯 제목`} aria-invalid={!w.title.trim() || undefined} value={w.title} maxLength={80} onChange={(e) => change(w.id, { title: e.target.value })} />
+              <Input aria-label={`${i + 1}번째 위젯 제목`} aria-invalid={!w.title.trim() || undefined} placeholder="위젯 제목을 적어 주세요" value={w.title} maxLength={80} onChange={(e) => change(w.id, { title: e.target.value })} />
               <span className="bo-move">
                 <Btn size="sm" kind="quiet" icon="up" aria-label={`${w.title} 앞으로`} disabled={i === 0} onClick={() => step(w, i, -1)} />
                 <Btn size="sm" kind="quiet" icon="down" aria-label={`${w.title} 뒤로`} disabled={i === d.widgets.length - 1} onClick={() => step(w, i, 1)} />

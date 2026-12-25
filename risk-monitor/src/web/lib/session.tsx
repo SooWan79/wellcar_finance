@@ -24,6 +24,8 @@ export interface SessionValue {
   allLabel: string;
   /** 지금 고른 범위. allLabel 또는 법인 이름 */
   scopeLabel: string;
+  /** 지금 고른 범위에서 진행 중인 알림 수. 알림 화면의 '진행 중'과 같다 */
+  openAlerts: number;
 }
 const Ctx = createContext<SessionValue | null>(null);
 export function useSession(): SessionValue {
@@ -48,6 +50,7 @@ export function SessionProvider({ q, children }: { q: Query<Session> & { data: S
       nameOf: (c) => (c ? byCode.get(c)?.short_name ?? c : '-'),
       scope, setScope: scopeStore.set,
       whole, allLabel, scopeLabel: scope === 'ALL' ? allLabel : byCode.get(scope)?.entity_name ?? scope,
+      openAlerts: s.entities.filter((e) => scope === 'ALL' || e.path.includes(scope)).reduce((n, e) => n + (s.openAlerts[e.entity_code] ?? 0), 0),
     };
   }, [q.data, q.reload, q.set, wanted]);
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

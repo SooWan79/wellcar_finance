@@ -121,6 +121,17 @@ describe('작은 자료에서 알림 처리', () => {
     assert.deepEqual([notices('admin').length, notices('risk').length], [1, 0], '담당자가 요청한 본인이면 볼 수 있는 다른 사람에게 간다');
   });
 
+  test('담당자가 이제 그 법인을 볼 수 없으면 소명을 청하는 소식도, 도착했다는 소식도 볼 수 있는 사람에게 간다', async () => {
+    // 베트남만 보는 담당자 앞으로 전자의 알림이 남아 있다
+    const id = put({ status: '확인중', assignee_id: 'vn11' });
+    assert.equal((await go(id, { status: '소명요청' })).status, 200);
+    assert.deepEqual([notices('vn11'), notices('kr10').map((x) => x.title)], [[], ['소명을 요청받았습니다']]);
+    // 요청한 사람을 이력에서 찾지 못하면 담당자에게 가던 소식도 마찬가지다
+    a.mart.run("UPDATE alert_events SET actor = '떠난 사람'");
+    assert.equal((await say(id, { kind: '소명', note: '계약서를 붙였습니다.' }, 'kr10')).status, 200);
+    assert.deepEqual([notices('vn11'), notices('risk').map((x) => x.title)], [[], ['소명이 도착했습니다']]);
+  });
+
   test('종결한 건에는 소명을 받지 않고, 빈 의견은 막는다', async () => {
     const id = put({ status: '종결', verdict: '정탐', closed_at: '2026-12-22 09:00:00' });
     assert.equal((await say(id, { note: '늦은 소명', kind: '소명' })).status, 409);
@@ -216,6 +227,27 @@ describe('작은 자료에서 알림 처리', () => {
   test('직접 등록한 심각한 건은 그 법인을 보는 사람들에게 알린다', async () => {
     await a.call('kr10', 'POST', '/api/alerts', { entity_code: 'KR10', process: 'P2P', severity: 4 satisfies Severity, title: '급한 제보', summary: '확인이 필요합니다.' });
     assert.deepEqual(['admin', 'risk', 'kr10', 'vn11', 'audit'].map((u) => notices(u).length), [1, 1, 0, 0, 0]);
+  });
+
+  test('함께 볼 알림은 같은 거래의 것을 먼저 모두 보이고, 자리가 모자라 뺀 것까지 모두 몇 건인지 말한다', async () => {
+    const id = put({ ref_id: 'PAY-1', party: '가람상사' });
+    // 같은 상대에게서 나온 더 급한 알림 여덟 건. 급한 순서로만 자르면 이것들이 자리를 다 차지한다
+    const others = Array.from({ length: 8 }, () => put({ party: '가람상사', severity: 4 }));
+    await go(others[0], { status: '종결', verdict: '정탐' });
+    // 같은 지급을 다른 지표가 잡은 것과, 그 지급이 나간 은행 출금에서 나온 것
+    a.add('bank_transactions', { txn_id: 'B-1', payment_id: 'PAY-1', amount_krw: -1000 });
+    const twins = [put({ ref_id: 'PAY-1', severity: 1 }), put({ ref_type: 'bank_transactions', ref_id: 'B-1', severity: 1 })];
+    const see = async (x: string) => (await a.call<Reply>('risk', 'GET', `/api/alerts/${x}`)).json;
+    const d = await see(id);
+    assert.deepEqual([d.related.map((r) => r.same), d.relatedTotal], [[true, true, false, false, false, false], { all: 10, open: 9 }]);
+    assert.deepEqual(d.related.slice(0, 2).map((r) => r.alert_id).sort(), twins);
+    assert.deepEqual((await see(twins[1])).related.map((r) => r.alert_id).sort(), [id, twins[0]].sort(), '출금에서 보아도 그 지급의 알림이 나온다');
+    const said = (await a.lines('risk', 'POST', `/api/alerts/${id}/explain`)).events.map((e) => e.delta ?? '').join('');
+    assert.match(said, /아직 끝나지 않은 것이 9건 더 있습니다/);
+    // 같은 거래의 알림이 여섯 건을 넘으면 그것을 모두 보이고 다른 거래는 수로만 말한다
+    for (let i = 0; i < 5; i += 1) put({ ref_id: 'PAY-1' });
+    const more = await see(id);
+    assert.deepEqual([more.related.length, more.related.every((r) => r.same), more.relatedTotal], [7, true, { all: 15, open: 14 }]);
   });
 
   test('본문이 없거나 깨져 있으면 400, 없는 알림이면 본문과 상관없이 404', async () => {

@@ -105,7 +105,7 @@ connectors.put('/:id/mappings', allow('connector.edit'), async (c) => {
   const r = target(c);
   const b = await readBody(c, z.object({ mappings: z.array(mapping).max(100) }));
   S.saveMappings(c.get('ctx'), r, b.mappings);
-  audit(c, '매핑 저장', r.name, { 연결: r.id, 표: b.mappings.filter((m) => m.enabled).map((m) => m.target) });
+  audit(c, '맞춘 표 저장', r.name, { 연결: r.id, 표: b.mappings.filter((m) => m.enabled).map((m) => m.target) });
   return c.json(S.detailOf(c.get('ctx'), r, c.get('tree')));
 });
 

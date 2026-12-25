@@ -35,9 +35,9 @@ const SENTENCE: Record<Reason, (t: Target) => string> = {
   denied: (t) => `사용자 '${t.user ?? ''}'에게 읽기 권한이 없습니다. DB 관리자에게 필요한 표의 조회(SELECT) 권한을 요청해 주세요.`,
   cert: () => '서버 인증서를 확인하지 못했습니다. 회사에서 만든 인증서라면 연결 설정에 붙여 넣어 주세요.',
   tls: () => '서버가 암호화 접속(TLS)을 받지 않습니다. 서버에서 TLS를 켜거나 연결 설정에서 암호화 접속을 꺼 주세요.',
-  missing: () => '원천에 있던 표나 열이 없어졌거나 읽을 수 없습니다. 표 목록을 다시 불러와 매핑을 확인해 주세요.',
+  missing: () => '원천에 있던 표나 열이 없어졌거나 읽을 수 없습니다. 맞춘 표에서 표와 열을 다시 골라 주세요.',
   readonly: () => '이 표를 읽으려면 원천에 쓰기가 필요해 멈췄습니다. 이 시스템은 원천을 읽기만 합니다. 다른 표나 뷰를 골라 주세요.',
-  type: () => '조건으로 건 값의 형식이 원천 열과 맞지 않습니다. 회사 코드나 증분 기준 열을 확인해 주세요.',
+  type: () => '조건으로 건 값의 형식이 원천 열과 맞지 않습니다. 회사 코드나 새것을 가려낼 열을 확인해 주세요.',
 };
 
 interface Raw { code?: unknown; number?: unknown; message?: unknown; originalError?: { info?: { number?: unknown }; code?: unknown }; cause?: unknown; errors?: unknown[] }

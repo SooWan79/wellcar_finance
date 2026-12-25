@@ -85,7 +85,7 @@ function Sources({ d }: { d: Dashboard }) {
   const { session } = useSession();
   const bad = d.sources.filter((s) => s.status !== '정상');
   const list = (bad.length ? bad : d.sources).slice(0, 5);
-  if (!d.sources.length) return <Sheet title="연결한 자료가 없습니다"><Empty title="ERP나 카드사 자료를 연결하면 점검을 시작합니다" action={<LinkBtn href={href('connect')} icon="plug">데이터 연결하기</LinkBtn>} /></Sheet>;
+  if (!d.sources.length) return <Sheet title="연결한 자료가 없습니다"><Empty title="ERP나 카드사 자료를 연결하면 점검할 수 있습니다" action={<LinkBtn href={href('connect')} icon="plug">데이터 연결하기</LinkBtn>} /></Sheet>;
   return (
     <Sheet title={bad.length ? `자료 연결 ${int(d.sources.length)}개 가운데 ${int(bad.length)}개를 살펴봐야 합니다` : `자료 연결 ${int(d.sources.length)}개가 모두 정상입니다`} actions={<a href={href('connect')}>연결 모두 보기</a>}>
       <ul className="bd-src">{list.map((s) => <li key={s.entity_code + s.name}><Health value={s.status} /><span><strong>{s.short_name} {s.name}</strong><small>{s.message ?? (s.last_sync_at ? `${dateTimeKo(s.last_sync_at, session.today)}에 받았습니다.` : '아직 받은 자료가 없습니다.')}</small></span></li>)}</ul>

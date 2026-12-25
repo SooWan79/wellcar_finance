@@ -95,6 +95,22 @@ test('멈추면 바로 끊기고, 범위를 줄이면 볼 수 없는 소식도 �
   assert.deepEqual(JSON.parse(logs(a)[0].detail!), { 직책: '없음에서 전자 준법팀으로', 역할: '리스크 관리자에서 법인 담당자로', '볼 수 있는 법인': '모든 법인에서 전자로', 아이디: 'risk' });
 });
 
+test('역할이나 범위를 바꾸고 멈추면, 이제 맡을 수 없는데 그 사람 앞으로 남은 알림과 리스크를 알려 준다', async () => {
+  const give = (a: TestApp) => {
+    a.mart.run(`INSERT INTO risk_alerts (alert_id, entity_code, status, assignee_id, dedupe_key) VALUES ('A-1', 'KR10', '신규', 'kr10', 'a'), ('A-2', 'VN11', '확인중', 'kr10', 'b'), ('A-3', 'KR10', '종결', 'kr10', 'c'), ('A-4', 'KR10', '신규', 'risk', 'd')`);
+    for (const [e, r, s, who] of [['KR10', 'R-P2P-01', '적용', 'kr10'], ['KR10', 'R-P2P-02', '적용', 'kr10'], ['VN11', 'R-P2P-01', '적용', 'kr10'], ['KR10', 'R-P2P-03', '제외', 'kr10'], ['KR10', 'R-P2P-04', '적용', 'risk']]) a.sys.run('INSERT INTO pool_items (entity_code, risk_id, status, owner_id) VALUES (:e, :r, :s, :who)', { e, r, s, who });
+  };
+  // 전자에서 베트남으로 좁히면 전자의 것만, 조회만 하게 하거나 멈추면 모두 남는다
+  for (const [body, left] of [[{ scope: ['VN11'] }, { alerts: 1, risks: 2 }], [{ scope: ['KR30'] }, { alerts: 2, risks: 3 }], [{ role: 'auditor' }, { alerts: 2, risks: 3 }], [{ active: false }, { alerts: 2, risks: 3 }], [{ scope: ['HQ01'] }, undefined], [{ name: '전자 새 담당' }, undefined]] as const) {
+    const a = testApp();
+    give(a);
+    const r = await a.call<UserRow>('admin', 'PUT', '/api/users/kr10', body);
+    assert.deepEqual([r.status, r.json.left], [200, left], JSON.stringify(body));
+    // 저절로 다른 사람에게 넘기지 않는다
+    assert.deepEqual(a.mart.all<{ w: string }>("SELECT assignee_id AS w FROM risk_alerts ORDER BY alert_id").map((x) => x.w), ['kr10', 'kr10', 'kr10', 'risk']);
+  }
+});
+
 test('지운 법인 코드가 범위에 남아 있어도 화면과 수정이 된다', async () => {
   const a = testApp();
   a.sys.run(`UPDATE users SET scope = '["KR30","ZZ99"]' WHERE id = 'kr10'`);
@@ -117,7 +133,8 @@ test('가상 자료에서는 처음 들어가는 관리자를 막지 못한다',
 test('설정: 일부만 바꾸고, 웹훅 주소는 맡은 사람에게만 보인다', async () => {
   const a = testApp();
   const first = (await a.call<Settings>('kr10', 'GET', '/api/settings')).json;
-  assert.deepEqual(first, { groupName: '우리 그룹', alertWindowDays: 90, detectAt: '06:30', notifySeverity: 4, webhookUrl: null, llm: { enabled: true, sendRows: true }, maskPii: true });
+  // 정한 시각이 지났는데 아직 점검하지 않은 새 서버라 다음 점검은 지금이다
+  assert.deepEqual(first, { groupName: '우리 그룹', alertWindowDays: 90, detectAt: '06:30', nextDetectAt: '2026-12-24 09:00:00', notifySeverity: 4, webhookUrl: null, llm: { enabled: true, sendRows: true }, maskPii: true });
   const hook = 'https://hooks.example.com/T0/secret-token';
   const r = await a.call<Settings>('admin', 'PUT', '/api/settings', { detectAt: '05:10', webhookUrl: ` ${hook} `, llm: { sendRows: false }, alertWindowDays: 120 });
   assert.deepEqual(r.json, { ...first, detectAt: '05:10', webhookUrl: hook, llm: { enabled: true, sendRows: false }, alertWindowDays: 120 });
@@ -128,7 +145,9 @@ test('설정: 일부만 바꾸고, 웹훅 주소는 맡은 사람에게만 보�
   }
   assert.ok(!JSON.stringify(logs(a)).includes('secret-token'));
   assert.deepEqual(JSON.parse(logs(a)[0].detail!), { '알림을 만드는 기간': '90일에서 120일로', '탐지 시각': '06:30에서 05:10으로', 웹훅: 'hooks.example.com 주소로 바꿈', '언어 모델에 자료 보내기': '켬에서 끔으로' });
-  assert.deepEqual((await a.call<Settings>('admin', 'PUT', '/api/settings', { detectAt: '', webhookUrl: '' })).json, { ...r.json, detectAt: null, webhookUrl: null });
+  const { nextDetectAt, ...rest } = r.json;
+  assert.equal(nextDetectAt, '2026-12-24 09:00:00');
+  assert.deepEqual((await a.call<Settings>('admin', 'PUT', '/api/settings', { detectAt: '', webhookUrl: '' })).json, { ...rest, detectAt: null, webhookUrl: null });
   assert.equal((await a.call('admin', 'PUT', '/api/settings', {})).status, 200);
   assert.equal(logs(a).length, 2);
 });

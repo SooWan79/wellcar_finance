@@ -17,6 +17,21 @@ export function Field({ label, hint, error, children, className, optional }: { l
     </div>
   );
 }
+/** 저장이 막혔을 때 첫 오류 칸으로 옮겨 가 초점을 준다. 오류 칸이 없으면 서버가 거절한 까닭을 적은 띠를 보인다.
+ *  오류 모양은 다음 그리기에 나온다. 서버가 거절한 뒤에는 그보다 늦게 나올 때가 있어 보일 때까지 몇 번 더 찾는다 */
+export function toFirstError(left = 10): void {
+  requestAnimationFrame(() => {
+    const root = [...document.querySelectorAll('dialog[open]')].pop() ?? document.querySelector('main');
+    const el = root?.querySelector<HTMLElement>('[aria-invalid=true], .field-bad :is(button, input, select, textarea):not(:disabled)') ?? root?.querySelector<HTMLElement>('.notice-bad');
+    if (!el) { if (left) toFirstError(left - 1); return; }
+    for (let d = el.closest('details'); d; d = d.parentElement?.closest('details') ?? null) d.open = true;
+    if (el.matches('.notice')) el.tabIndex = -1;
+    el.focus({ preventScroll: true });
+    el.scrollIntoView({ block: 'center' });
+  });
+}
+/** 저장 단추 옆에 몇 곳을 고쳐야 하는지 적는다. 저장 단추는 끄지 않고, 누르면 toFirstError로 그 칸에 데려간다 */
+export const ToFix = ({ n, to = '저장할' }: { n: number; to?: string }) => (n > 0 ? <span className="red small tofix">{n}곳을 고쳐야 {to} 수 있습니다.</span> : null);
 export const Input = ({ className, ...p }: InputHTMLAttributes<HTMLInputElement>) => <input autoComplete="off" {...p} className={cx('input', className)} />;
 export const Area = ({ className, ...p }: TextareaHTMLAttributes<HTMLTextAreaElement>) => <textarea rows={3} {...p} className={cx('input', className)} />;
 

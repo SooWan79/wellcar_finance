@@ -111,7 +111,7 @@ export function ToastHost() {
 }
 
 // ───────────── 펼침(메뉴, 고르는 칸) ─────────────
-/** 버튼 아래에 펼쳐지는 판. 바깥을 누르거나 Esc로 닫힌다 */
+/** 버튼 아래에 펼쳐지는 판. 바깥을 누르거나 초점이 밖으로 나가거나 Esc로 닫힌다 */
 export function Popover({ button, children, align = 'left', width, className }: { button: (p: { open: boolean; toggle: () => void }) => ReactNode; children: (close: () => void) => ReactNode; align?: 'left' | 'right'; width?: number; className?: string }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -137,7 +137,8 @@ export function Popover({ button, children, align = 'left', width, className }: 
     return () => { document.removeEventListener('pointerdown', out); document.removeEventListener('keydown', esc, true); };
   }, [open]);
   return (
-    <div className={cx('pop', className)} ref={ref}>
+    // 자판으로 지나가면 닫고 초점은 간 자리에 둔다. tabIndex가 없으면 판 안의 글을 눌러도 본문이 초점을 받아 판이 닫힌다
+    <div className={cx('pop', className)} ref={ref} tabIndex={-1} onBlur={(e) => { if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) setOpen(false); }}>
       {button({ open, toggle: () => setOpen((v) => !v) })}
       {open && <div ref={box} className={cx('pop-box', align === 'right' && 'pop-right')} style={width ? { width } : undefined}>{children(close)}</div>}
     </div>

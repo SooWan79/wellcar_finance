@@ -5,7 +5,9 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { deflateRawSync } from 'node:zlib';
+import { automap } from '../src/core/connect/automap.ts';
 import { openFiles, parseCsv, readFiles } from '../src/core/connect/files.ts';
+import { memorySource } from '../src/core/connect/memory.ts';
 import { openZip } from '../src/core/connect/zip.ts';
 import { writeXlsx } from '../src/core/connect/xlsx-write.ts';
 import { parseDate, parseDateTime, parseFlag, parseMonth, parseNumber, shiftDecimal, toText } from '../src/core/connect/parse.ts';
@@ -28,6 +30,24 @@ test('CSV: 구분자, 따옴표, 줄바꿈, BOM, 위에 있는 제목을 알아�
   assert.deepEqual(parseCsv('sep=|\na|b\n1|2'), [['a', 'b'], ['1', '2']]);
   const [dup] = await readFiles([{ name: 'x.csv', data: utf8('코드,금액,금액\nA,1,2') }]);
   assert.deepEqual(dup.rows, [{ 코드: 'A', 금액: '1', '금액 (2)': '2' }]);
+});
+
+test('칸을 합쳐 두 줄로 나눈 머리글은 한 줄로 합쳐 읽는다', async () => {
+  const read = async (text: string) => (await readFiles([{ name: '법인카드.csv', data: utf8(text) }]))[0];
+  const card = await read('법인카드 사용 내역\n\n승인번호,카드번호,사용자,,사용일시,가맹점,,,이용금액\n,,사번,성명,,가맹점명,사업자번호,업종,\nT1,C1,E1,김지후,2026-12-01 19:20,한밭식당,110-11-10001,일반음식점,"48,000"\nT2,C1,E1,김지후,2026-12-02 21:10,달빛주점,110-11-10002,유흥주점,"470,000"\n');
+  assert.deepEqual(card.columns.map((c) => c.name), ['승인번호', '카드번호', '사번', '성명', '사용일시', '가맹점명', '사업자번호', '업종', '이용금액']);
+  assert.deepEqual(card.columns.map((c) => c.label).filter(Boolean), ['사용자 사번', '사용자 성명', '가맹점 가맹점명', '가맹점 사업자번호', '가맹점 업종']);
+  assert.deepEqual(card.rows.map((r) => [r.승인번호, r.업종, r.이용금액]), [['T1', '일반음식점', '48,000'], ['T2', '유흥주점', '470,000']]);
+  const [m] = await automap(memorySource({ version: '시험', tables: async () => [card] }), { entity: { currency: 'KRW', country: 'KR' } });
+  assert.deepEqual([m.target, m.columns.merchant_category?.from, m.columns.merchant_name?.from, m.columns.emp_id?.from], ['card_transactions', ['업종'], ['가맹점명'], ['사번']]);
+
+  // 합친 칸이 많아 아랫줄이 더 차 있어도 윗줄까지 읽는다. 같은 이름은 윗줄 이름으로 가려낸다
+  const pay = await read('지급번호,보내는 계좌,,받는 계좌,,금액\n,은행,계좌번호,은행,계좌번호,\nP1,한빛은행,110-1,가람은행,220-2,"1,000"\n');
+  assert.deepEqual(pay.columns.map((c) => c.label ?? c.name), ['지급번호', '보내는 계좌 은행', '보내는 계좌 계좌번호', '받는 계좌 은행', '받는 계좌 계좌번호', '금액']);
+  assert.equal(pay.rows.length, 1);
+
+  // 머리글이 한 줄이면 글자뿐인 첫 자료를 머리글로 보지 않는다
+  for (const text of ['부서코드,부서명,본부\n재경,재경팀,\n구매,구매팀,경영본부\n', '이름,직급,부서\n김지후,과장,재경팀\n']) assert.equal((await read(text)).rows.length, text.split('\n').length - 2);
 });
 
 test('CP949로 저장한 CSV를 읽는다', async () => {

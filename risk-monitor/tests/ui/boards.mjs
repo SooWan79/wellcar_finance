@@ -136,6 +136,61 @@ export default {
       ui.ok(await ui.$('.bo-num strong').evaluateAll((l) => l.every((e) => e.scrollWidth <= e.clientWidth + 1)), '숫자가 칸을 넘습니다');
       await ui.goto(at);
     }],
+    ['위험도 격자는 상황판과 같은 차례와 단계 색이고, 자판으로 칸의 값을 읽는다', async (ui) => {
+      await ui.goto('#board');
+      // 상황판의 머리글은 줄여 적고 온 이름을 title에 둔다
+      const names = (sel) => ui.$(sel).evaluateAll((l) => l.map((e) => (e.getAttribute('aria-label') ?? (e.title.split(':')[0] || e.innerText)).trim()));
+      const [cols, rows] = [await names('.bd-heat thead th'), await names('.bd-heat tbody tr:not(.bd-group) > th')];
+      await ui.goto('#boards');
+      await ui.click('.bo-item:has-text("그룹 경영진 보기")');
+      const grid = '.bo-w:has(.heatgrid-box)';
+      await ui.$(`${grid} td button`).first().waitFor();
+      for (const [what, got, want] of [['업무', await names(`${grid} thead th`), cols], ['법인', await names(`${grid} tbody th`), rows]]) {
+        const at = got.map((n) => want.findIndex((w) => w.startsWith(n)));
+        ui.ok(got.length > 5 && at.every((i, k) => i >= 0 && (!k || i > at[k - 1])), `${what} 차례가 상황판과 다릅니다: ${got.join(', ')} / ${want.join(', ')}`);
+      }
+      // 20, 45, 70점에서 단계가 바뀐다. 칸에 점수를 적고, 색이 무엇인지 범례로 알린다
+      const cells = await ui.$(`${grid} td button`).evaluateAll((l) => l.map((e) => [e.innerText.trim(), /lv-(\d)/.exec(e.className)?.[1] ?? null, e.getAttribute('aria-label')]));
+      const odd = cells.filter(([n, lv]) => (n ? Number(lv) !== [20, 45, 70].filter((c) => Number(n) >= c).length : lv !== null));
+      ui.ok(cells.filter(([n]) => n).length > 20 && !odd.length, `점수와 단계 색이 다릅니다: ${JSON.stringify(odd.slice(0, 4))}`);
+      const key = await ui.text(`${grid} .hg-key`);
+      ui.ok(['위험', '경고', '주의', '정상'].every((w) => key.includes(w)), `범례가 없습니다: ${key}`);
+      // 탭 한 번에 들어와 화살표로 옮긴다
+      ui.ok(await ui.count(`${grid} td button[tabindex="0"]`) === 1, '탭 자리가 하나가 아닙니다');
+      await ui.$(`${grid} td button[tabindex="0"]`).focus();
+      const now = () => ui.page.evaluate(() => document.activeElement?.getAttribute('aria-label') ?? '');
+      const a = await now(); await ui.page.keyboard.press('ArrowRight'); const b = await now(); await ui.page.keyboard.press('ArrowDown'); const c = await now();
+      ui.ok(new Set([a, b, c]).size === 3 && [a, b, c].every((t) => /점 |없음/.test(t)), `화살표로 옮겨지지 않거나 값이 없습니다: ${[a, b, c].join(' / ')}`);
+      ui.ok(await ui.count('.tip') === 1, '초점이 간 칸의 값이 보이지 않습니다');
+      await ui.shot('board-heat');
+    }],
+    ['표의 알림 번호를 누르면 그 알림이 열리고, 돌아오면 보던 대시보드다', async (ui) => {
+      await ui.goto(`#boards-${mine}`);
+      await edit(ui);
+      await ui.click('button:has-text("위젯 더하기")');
+      await ui.fill('dialog[open] input', '먼저 볼 알림');
+      await ui.click('[aria-label="먼저 볼 알림 담기"]');
+      await ui.click('dialog[open] .dlg-foot .btn');
+      await save(ui);
+      const link = ui.$('.bo-w:has(h2:text-is("먼저 볼 알림")) a[href^="#alert-"]').first();
+      const id = (await link.innerText()).trim();
+      ui.ok(/^A-\d+$/.test(id), `번호가 아닙니다: ${id}`);
+      const { width, height } = await link.boundingBox();
+      ui.ok(width >= 24 && height >= 24, `누르는 자리가 ${width}x${height}px입니다`);
+      await link.click(); await ui.settle();
+      ui.ok(await ui.hash === `#alert-${id}` && await ui.count('.al-lead') === 1, `알림이 열리지 않습니다: ${await ui.hash}`);
+      await ui.page.goBack(); await ui.settle();
+      ui.ok((await ui.hash).startsWith(`#boards-${mine}`), '보던 대시보드로 돌아오지 않습니다');
+    }],
+    ['제목이 빈 위젯이 있으면 저장하지 않고 그 칸으로 데려간다', async (ui) => {
+      const was = await titles(ui);
+      await edit(ui);
+      await ui.$('.bo-tools > input').nth(2).fill('');
+      await ui.page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+      await ui.blocked('.bo-fix .btn-primary:has-text("저장")', '제목', 1);
+      await ui.click('.bo-fix .btn:has-text("그만두기")'); await ui.click('dialog[open] .btn-danger');
+      ui.ok((await titles(ui)).join() === was.join(), '빈 제목이 저장됐습니다');
+    }],
     ['공유하면 다른 사람에게 보이고, 그 사람은 고칠 수 없고 복사할 수 있다', async (ui) => {
       await edit(ui);
       await ui.click('.bo-set [role=switch]');

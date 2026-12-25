@@ -9,6 +9,7 @@ import { can } from '../auth/permissions.ts';
 import { allowedCodes } from '../scope.ts';
 import { DETECTOR, INDICATOR } from '../detect/catalog.ts';
 import { DetectConfig, fillLogic, paramText } from '../detect/config.ts';
+import { dealSql } from '../detect/deal.ts';
 import type { ParamValues } from '../detect/rules/types.ts';
 import { maskPii } from '../db/functions.ts';
 import { dec } from '../format.ts';
@@ -171,11 +172,16 @@ function personOf(ctx: AppContext, a: AlertItem): string | null {
 }
 
 const RELATED_DAYS = 180;
+/** 함께 보일 건수. 같은 거래의 알림이 이보다 많으면 모두 보인다 */
+const RELATED_MAX = 6;
 
-/** 같은 거래, 같은 상대, 같은 직원에서 최근에 나온 다른 알림. 비율형 지표는 같은 지표의 다른 달 */
-function relatedTo(ctx: AppContext, a: AlertItem, links: { ref_type: string; ref_id: string }[]): AlertItem[] {
+/**
+ * 같은 거래에서 나온 다른 알림을 먼저 모두 담고, 남는 자리를 같은 상대나 같은 직원에게서 최근에 나온 것으로 채운다. 비율형 지표는 같은 지표의 다른 달이다.
+ * 한데 묶어 앞에서부터 자르면 알림이 많은 사람이나 거래처에서는 정작 같은 거래의 알림이 밀려난다.
+ */
+function relatedTo(ctx: AppContext, a: AlertItem, links: { ref_type: string; ref_id: string }[]): Pick<AlertDetail, 'related' | 'relatedTotal'> {
   const where = ["a.ref_type || '|' || a.ref_id IN (SELECT value FROM json_each(:refs))"];
-  const params: Params = { self: a.alert_id, since: addDays(ctx.today(), -RELATED_DAYS), refs: JSON.stringify([`${a.ref_type}|${a.ref_id}`, ...links.map((l) => `${l.ref_type}|${l.ref_id}`)]) };
+  const params: Params = { self: a.alert_id, since: addDays(ctx.today(), -RELATED_DAYS), refs: JSON.stringify(links.map((l) => `${l.ref_type}|${l.ref_id}`)) };
   if (a.party) { where.push('a.party = :party'); params.party = a.party; }
   if (a.ref_type === 'kri') { where.push("(a.ref_type = 'kri' AND substr(a.ref_id, 1, length(:kri)) = :kri)"); params.kri = `${a.ref_id.split(':')[0]}:`; }
   const emp = personOf(ctx, a);
@@ -184,7 +190,16 @@ function relatedTo(ctx: AppContext, a: AlertItem, links: { ref_type: string; ref
     where.push("(a.ref_type = 'employees' AND a.ref_id = :emp)", "(a.ref_type = 'payroll' AND substr(a.ref_id, 9) = :emp)",
       ...OF_PERSON.map(([table, key]) => `(a.ref_type = '${table}' AND EXISTS (SELECT 1 FROM ${table} t WHERE t.entity_code = a.entity_code AND t.${key} = a.ref_id AND t.emp_id = :emp))`));
   }
-  return alertItems(ctx, { codes: [a.entity_code], where: `a.alert_id <> :self AND a.event_date >= :since AND (${where.join(' OR ')})`, params, limit: 6 });
+  const deal = `${dealSql('a')} = (SELECT ${dealSql('s')} FROM risk_alerts s WHERE s.alert_id = :self)`;
+  const all = `a.alert_id <> :self AND (${deal} OR (a.event_date >= :since AND (${where.join(' OR ')})))`;
+  const pick = (cond: string, limit: number) => alertItems(ctx, { codes: [a.entity_code], where: cond, params, limit });
+  const count = (cond: string): number => alertTotals(ctx, { codes: [a.entity_code], where: cond, params }).total;
+  const same = pick(`${all} AND ${deal}`, 100);
+  const rest = pick(`${all} AND NOT ${deal}`, Math.max(0, RELATED_MAX - same.length));
+  return {
+    related: [...same.map((x) => ({ ...x, same: true })), ...rest.map((x) => ({ ...x, same: false }))],
+    relatedTotal: { all: count(all), open: count(`${all} AND a.status <> '종결'`) },
+  };
 }
 
 /** pii를 false로 주면 볼 수 있는 사람에게도 가린다. 모델에게 보낼 때 쓴다 */
@@ -198,7 +213,7 @@ export function alertDetail(ctx: AppContext, tree: EntityNode[], user: User, id:
   const timeline = ctx.mart.all<Omit<AlertEvent, 'meta'> & { meta: string | null }>('SELECT event_id, at, actor, kind, note, meta FROM alert_events WHERE alert_id = :id ORDER BY at, event_id', { id })
     .map((e): AlertEvent => ({ ...e, meta: e.meta ? (JSON.parse(e.meta) as Record<string, unknown>) : null }));
   return {
-    alert: { ...a, evidence }, logic, why, params, records: blocks, timeline, related: relatedTo(ctx, a, links),
+    alert: { ...a, evidence }, logic, why, params, records: blocks, timeline, ...relatedTo(ctx, a, links),
     risks: risks.map((r): Ref => ({ id: r.id, name: r.name })), controls: controlsOf(risks), checklist: checklistFor(a).steps,
     transitions: NEXT[a.status], canAct: can(user.role, 'alert.act'), assignees: usersFor(ctx, a.entity_code).map((u): Ref => ({ id: u.id, name: u.name })),
   };

@@ -53,8 +53,8 @@ export interface ReadPlan { batch: number; limit?: number; since?: string | numb
 export const mainFilters = (m: TableMapping, since?: string | number | null): SourceFilter[] =>
   [...filters(m.filter), ...(since != null && m.watermarkColumn ? [{ column: m.watermarkColumn, op: '>=' as const, value: since }] : [])];
 
-/** 붙인 행을 묶음으로 돌려준다. limit을 주면(미리 보기) 붙일 표도 필요한 열쇠만 읽는다 */
-export async function* joinedRows(source: SourceConnection, m: TableMapping, plan: ReadPlan): AsyncGenerator<{ rows: Getter[]; read: number }> {
+/** 붙인 행을 묶음으로 돌려준다. limit을 주면(미리 보기) 붙일 표도 필요한 열쇠만 읽는다. mains는 주 표에서 읽은 그대로의 행이다 */
+export async function* joinedRows(source: SourceConnection, m: TableMapping, plan: ReadPlan): AsyncGenerator<{ rows: Getter[]; mains: SourceRow[]; read: number }> {
   const lookups = m.lookups ?? [];
   const need = columnsNeeded(m);
   const full = plan.limit ? null : await loadAll();
@@ -84,6 +84,6 @@ export async function* joinedRows(source: SourceConnection, m: TableMapping, pla
       for (const r of rows) r[i + 1] = index.get(refs.map((f) => keyText(get(r, f))).join('\u0001'));
       if (l.required) rows = rows.filter((r) => r[i + 1]);
     }
-    yield { rows: rows.map((r) => (name) => get(r, name)), read: main.length };
+    yield { rows: rows.map((r) => (name) => get(r, name)), mains: rows.map((r) => r[0]!), read: main.length };
   }
 }

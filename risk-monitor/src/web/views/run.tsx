@@ -15,6 +15,13 @@ const resultText = (s: RunSummary): string => {
   return parts.length ? `${parts.join(', ')}이 있습니다.` : '새로 생기거나 사라진 알림이 없습니다.';
 };
 
+const both = (n: { indicators: number; detectors: number }): string => [n.indicators && `지표 ${int(n.indicators)}개`, n.detectors && `AI 탐지기 ${int(n.detectors)}개`].filter(Boolean).join('와 ');
+/** 실제로 돈 지표와 걸린 시간. 켜 두었지만 자료가 없어 돌지 않은 것은 따로 말한다 */
+export function ranText(s: RunSummary): string {
+  const [ran, idle] = [both(s), both(s.idle)];
+  return [ran && `${ran}를 돌리는 데 ${dec(s.ms / 1000)}초 걸렸습니다.`, idle && `자료가 없어 돌지 않은 ${idle}가 있습니다.`].filter(Boolean).join(' ') || '켜 둔 지표가 없습니다.';
+}
+
 /** codes를 비우면 지금 고른 법인 범위에서 돌린다 */
 export function RunDialog({ open, onClose, codes, why }: { open: boolean; onClose: () => void; codes?: string[]; /** 무엇을 바꿔서 다시 점검하는지 */ why?: ReactNode }) {
   const { session, scope, scopeLabel, nameOf } = useSession();
@@ -47,7 +54,7 @@ export function RunDialog({ open, onClose, codes, why }: { open: boolean; onClos
       {fail && <Notice tone="bad">{fail}</Notice>}
       {end?.error && <Notice tone="warn">{end.error}</Notice>}
       {p ? <div className="run-now"><p>{p.label}</p><Progress value={p.done / Math.max(1, p.total)} /></div>
-        : end ? <p>{resultText(end)} 지표 {int(end.indicators)}개와 AI 탐지기 {int(end.detectors)}개를 돌리는 데 {dec(end.ms / 1000)}초 걸렸습니다.{waiting.length > 0 && ` 운영을 시작하지 않은 ${waiting.length > 1 ? `법인 ${int(waiting.length)}곳은` : josa(waiting[0].short_name, '은', '는')} 점검하지 않았습니다.`}</p>
+        : end ? <p>{resultText(end)} {ranText(end)}{waiting.length > 0 && ` 운영을 시작하지 않은 ${waiting.length > 1 ? `법인 ${int(waiting.length)}곳은` : josa(waiting[0].short_name, '은', '는')} 점검하지 않았습니다.`}</p>
         : <p className="dlg-text">{why ?? '리스크 Pool에 담긴 지표와 AI 탐지기를 지금 자료로 다시 돌립니다. 이미 처리한 알림은 그대로 둡니다.'}</p>}
     </Dialog>
   );

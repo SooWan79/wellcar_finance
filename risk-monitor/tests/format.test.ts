@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { dec, int, josa, pct, won, wonShort } from '../src/core/format.ts';
+import { dateTimeKo, dec, int, josa, pct, show, whenKo, won, wonShort } from '../src/core/format.ts';
 
 test('조사는 우리말, 숫자, 약자, 외국 이름의 받침을 따른다', () => {
   const is = (w: string, want: string, a = '이', b = '가') => assert.equal(josa(w, a, b), w + want);
@@ -8,6 +8,14 @@ test('조사는 우리말, 숫자, 약자, 외국 이름의 받침을 따른다'
   is('Lý Minh Trang', '이'); is('Đặng Hữu Vân', '이'); is('Jonas Tiedemann', '이'); is('Copper Basin Wholesale Inc.', '가'); is('Mosella Technik GmbH', '가'); is('Suzhou Haosheng Machinery Co., Ltd.', '가');
   is('IT', '가'); is('HR', '이'); is('ERP', '가'); is('Pool', '이'); is('100', '이'); is('24', '가');
   is('울산', '으로', '으로', '로'); is('서울', '로', '으로', '로'); is('Công ty TNHH Linh kiện Xuân Mai Phát', '으로', '으로', '로'); is('Pool', '로', '으로', '로');
+});
+
+test('원장의 0시 정각은 시각을 모르는 것이라 날짜만 적고, 예약한 때는 자정이라도 시각까지 적는다', () => {
+  assert.equal(dateTimeKo('2026-12-03 00:00:00', '2026-12-24'), '12월 3일');
+  assert.equal(show('2026-12-03 00:00:00', 'datetime'), '2026-12-03');
+  assert.equal(dateTimeKo('2026-12-03 00:30:00', '2026-12-24'), '12월 3일 00:30');
+  assert.equal(show('2026-12-03 23:41:05', 'datetime'), '2026-12-03 23:41');
+  assert.equal(whenKo('2026-12-25 00:00:00', '2026-12-24'), '12월 25일 00:00');
 });
 
 test('금액은 억과 만 단위로 읽힌다', () => {

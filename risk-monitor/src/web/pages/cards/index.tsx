@@ -78,8 +78,9 @@ function Hours({ d }: { d: CardSummary }) {
   const step = phone ? 3 : 1;
   const cols = Array.from({ length: 24 / step }, (_, i) => (phone ? `${i * step}~${i * step + step}시` : `${i}시`));
   const at = (w: number, c: number, key: 'count' | 'flagged'): number => d.hours[w].slice(c * step, c * step + step).reduce((s, x) => s + x[key], 0);
+  if (d.untimed === d.count) return <Sheet title="쓴 시각을 알 수 없습니다"><p className="none">받은 카드 자료에 날짜만 있어 요일과 시간대를 나누지 않았습니다. 원천에 승인 시각이 있으면 데이터 연결에서 이어 주세요.</p></Sheet>;
   return (
-    <Sheet title={night || weekend ? `밤 10시부터 새벽 6시 사이에 ${int(night)}건, 주말에 ${int(weekend)}건을 썼습니다` : '밤 10시 이후와 주말에는 쓰지 않았습니다'} sub={`색이 짙을수록 많이 썼고, 빨간 점은 알림이 있는 때입니다.${phone ? '' : ' 칸을 누르면 그때 쓴 건을 봅니다.'}`}>
+    <Sheet title={night || weekend ? `밤 10시부터 새벽 6시 사이에 ${int(night)}건, 주말에 ${int(weekend)}건을 썼습니다` : '밤 10시 이후와 주말에는 쓰지 않았습니다'} sub={`색이 짙을수록 많이 썼고, 빨간 점은 알림이 있는 때입니다.${phone ? '' : ' 칸을 누르면 그때 쓴 건을 봅니다.'}${d.untimed ? ` 시각이 없는 사용 ${int(d.untimed)}건은 뺐습니다.` : ''}`}>
       <HeatGrid label="요일과 시간별 카드 사용" rows={DAYS} cols={cols} unit="건" format="int" values={d.hours.map((_, w) => cols.map((__, c) => at(w, c, 'count')))} mark={(w, c) => at(w, c, 'flagged')}
         onPick={phone ? undefined : (w, h) => { if (!d.hours[w][h].count) return; narrow({ weekday: w, hour: h, flag: d.hours[w][h].flagged ? null : 'all' }); showList(); }} />
     </Sheet>
@@ -135,7 +136,7 @@ function Entities({ d }: { d: CardSummary }) {
       <Table label="법인별 카드 사용" rows={rows} rowKey={(r) => r.entity_code} onRow={(r) => { setScope(r.entity_code); window.scrollTo({ top: 0 }); }} cols={[
         { key: 'name', label: '법인', phone: 'title', render: (r) => <strong>{r.short_name}</strong>, sort: (r) => r.short_name },
         { key: 'flag', label: '알림', align: 'right', sort: (r) => r.flagged, render: (r) => (r.flagged ? <span className="red">{int(r.flagged)}건</span> : <span className="muted">없음</span>) },
-        { key: 'unsettled', label: '미정산', align: 'right', sort: (r) => r.unsettled, render: (r) => `${int(r.unsettled)}건` },
+        { key: 'unsettled', label: '미정산', align: 'right', sort: (r) => r.unsettled, render: (r) => (r.unsettled == null ? <span className="muted">알 수 없음</span> : `${int(r.unsettled)}건`) },
         { key: 'count', label: '사용', align: 'right', sort: (r) => r.count, render: (r) => `${int(r.count)}건` },
         { key: 'amount', label: '금액', align: 'right', phone: 'side', sort: (r) => r.amount, render: (r) => won(r.amount) },
       ]} />

@@ -10,6 +10,7 @@ import { useScoped, useSession } from '../../lib/session.tsx';
 import { useMedia, useSettled } from '../../lib/store.ts';
 import { Btn, Chips, Circle, Empty, LevelTag, LinkBtn, Load, PageHead, SearchBox, Segment, Select, Sheet, Spark, Table, Tag, cx } from '../../ui/index.ts';
 import type { Col } from '../../ui/index.ts';
+import { useNext } from '../entities/start.tsx';
 import { kriText, worstFirst } from './text.ts';
 
 /** 상세에 다녀와도 조건과 보던 자리가 그대로이게 기억한다 */
@@ -41,7 +42,7 @@ function Head({ all, picked }: { all: IndicatorCard[]; picked: string }) {
           : high ? <>{where}기준을 벗어난 지표 {int(over.length)}개 가운데 <Circle>{int(high)}개</Circle>가 위험 단계입니다</>
           : <>{where}기준을 벗어난 지표가 <Circle>{int(over.length)}개</Circle>입니다</>}</h1>
         {top?.worst && <p>가장 심한 것은 {top.total > 1 && `${top.worst.short_name}의 `}<a href={href('kri', {}, top.id)}>{top.name}</a>입니다. {top.kind === 'exception' ? `이번 달에 ${kriText(top, top.worst.value)} 나왔습니다.` : `${monthNo(top.month)} 값이 ${kriText(top, top.worst.value)}입니다.`}</p>}
-        {none.length > 0 && <p>{waiting === none.length ? `지표 ${int(waiting)}개는 자료는 있지만 아직 점검하지 않았습니다. 다음 점검이 끝나면 값이 나옵니다.` : `지표 ${int(none.length - waiting)}개는 바탕 자료가 들어오지 않아 재지 못했습니다.`}{waiting < none.length && can('connector.sync') && <> <a href={href('connect')}>데이터 연결에서 자료 받기</a></>}</p>}
+        {none.length > 0 && <p>{waiting === none.length ? `지표 ${int(waiting)}개는 자료는 있지만 아직 점검하지 않았습니다. 다음 점검이 끝나면 값이 나옵니다.` : `지표 ${int(none.length - waiting)}개는 필요한 자료가 들어오지 않아 재지 못했습니다.`}{waiting < none.length && can('connector.sync') && <> <a href={href('connect')}>데이터 연결에서 자료 받기</a></>}</p>}
       </div>
       <div className="kr-levels">
         <div className="kr-bar" aria-hidden="true">{LEVELS.filter((l) => count(l)).map((l) => <i key={l} className={`kr-l${l}`} style={{ flexGrow: count(l) }} />)}</div>
@@ -122,9 +123,10 @@ export function List() {
   const { q: query } = useRoute();
   const { entity, scope } = useSession();
   const e = entity(scope);
+  const next = useNext(scope);
   return (
     <Load q={q} lines={12}>{(all) => (all[0]?.total === 0
-      ? <><PageHead title="리스크 지표" /><Sheet><Empty icon="gauge" title={e?.status === '중단' ? '운영을 멈춘 법인입니다' : '아직 점검을 시작하지 않은 법인입니다'} action={e?.status === '중단' ? undefined : <LinkBtn href={href('pool', {}, scope)}>리스크 Pool 정하기</LinkBtn>}>{e?.status === '중단' ? '다른 법인을 골라 주세요.' : '리스크 Pool을 정하고 자료를 연결하면 이 법인의 지표가 돌기 시작합니다.'}</Empty></Sheet></>
+      ? <><PageHead title="리스크 지표" /><Sheet><Empty icon="gauge" title={e?.status === '중단' ? '운영을 멈춘 법인입니다' : '아직 점검을 시작하지 않은 법인입니다'} action={e?.status === '중단' ? undefined : <LinkBtn href={next?.href ?? href('entities')}>{next?.label ?? '남은 준비 보기'}</LinkBtn>}>{e?.status === '중단' ? '다른 법인을 골라 주세요.' : next?.text ?? '리스크 Pool을 정하고 자료를 연결한 뒤 운영을 시작하면 점검합니다.'}</Empty></Sheet></>
       : <div className="stack"><Head all={all} picked={query.get('level') ?? ''} /><Rows all={all} /></div>)}</Load>
   );
 }

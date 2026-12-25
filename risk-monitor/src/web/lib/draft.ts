@@ -2,9 +2,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import { goTo } from './router.ts';
 import { useSession } from './session.tsx';
-import { toast } from './store.ts';
+import { onStartOver, toast } from './store.ts';
 
 const kept = new Map<string, unknown>();
+onStartOver(() => kept.clear());
 export interface Draft<T> {
   value: T;
   put(v: T): void;
@@ -13,6 +14,13 @@ export interface Draft<T> {
   dirty: boolean;
   /** 전에 적다 만 것을 이어서 보이는 중인지. 저장하지 않았다고 알릴 때 쓴다 */
   back: boolean;
+}
+/** 목록에서 고른 것처럼 화면을 떠날 때의 값을 둔다. 떠날 때와 같은 자리(at)로 돌아오면 그대로 있고, 다른 자리면 처음부터 시작한다 */
+export function useKept<T>(key: string, at: string, first: T): [T, (v: T) => void] {
+  const id = `${useSession().session.user?.id} ${key}`;
+  const [value, set] = useState<T>(() => { const was = kept.get(id) as { at: string; value: T } | undefined; return was?.at === at ? was.value : first; });
+  useEffect(() => { kept.set(id, { at, value }); }, [id, at, value]);
+  return [value, set];
 }
 /** left를 넣으면 적던 채로 화면을 떠날 때 남아 있다고 알린다. first와 같아지면 남기지 않는다 */
 export function useDraft<T>(key: string, first: T, left?: string): Draft<T> {

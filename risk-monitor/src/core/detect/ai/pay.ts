@@ -2,7 +2,7 @@
 import type { AiContext, AiFinding, AiResult, DetectorImpl } from './types.ts';
 import type { Fact } from '../../types.ts';
 import { dateKo, dateTimeKo, dec, josa, won } from '../../format.ts';
-import { diffDays, weekday } from '../../time.ts';
+import { diffDays, hasTime, weekday } from '../../time.ts';
 import { ascending, isolationForest, mad, median, rareMass, tailFit } from './ml.ts';
 import { add, codesOf, employeeNames, evidenceScores, groupBy, toFactors, topReason, wonRange } from './util.ts';
 import type { Reason } from './util.ts';
@@ -70,7 +70,7 @@ function scoreEntity(list: Pay[], nameOf: ReturnType<typeof employeeNames>): AiF
   const byCategory = new Map<string, number[]>();
   list.forEach((r, i) => {
     add(weekdays, DAY[weekday(day(r))]);
-    add(hours, r.paid_at.slice(11, 13));
+    if (hasTime(r.paid_at)) add(hours, r.paid_at.slice(11, 13));
     add(all.approvers, r.approved_by ?? ''); add(all.creators, r.created_by ?? ''); add(all.methods, methodOf(r));
     const c = r.category ?? '';
     const g = byCategory.get(c);
@@ -129,7 +129,7 @@ function scoreEntity(list: Pay[], nameOf: ReturnType<typeof employeeNames>): AiF
       approver: person(v.approvers, all.approvers, r.approved_by ?? ''),
       creator: person(v.creators, all.creators, r.created_by ?? ''),
       method: person(v.methods, all.methods, methodOf(r)),
-      time: s(Math.min(rareMass(weekdays, DAY[weekday(day(r))]), rareMass(hours, r.paid_at.slice(11, 13)))),
+      time: s(Math.min(rareMass(weekdays, DAY[weekday(day(r))]), hasTime(r.paid_at) ? rareMass(hours, r.paid_at.slice(11, 13)) : 1)),
       due: s(zDue[i] > 0 ? pDue(zDue[i]) : 1),
     };
   });
@@ -165,8 +165,8 @@ function scoreEntity(list: Pay[], nameOf: ReturnType<typeof employeeNames>): AiF
       approver: ['승인자', nameOf(r.entity_code, r.approved_by), `이 거래처는 주로 ${nameOf(r.entity_code, most(v.approvers))}, 이 승인자는 다른 지급 ${seen(v.approvers, r.approved_by ?? '')}건`],
       creator: ['작성자', nameOf(r.entity_code, r.created_by), `이 거래처는 주로 ${nameOf(r.entity_code, most(v.creators))}, 이 작성자는 다른 지급 ${seen(v.creators, r.created_by ?? '')}건`],
       method: ['통화와 지급 방법', methodOf(r), `주로 ${most(v.methods)}`],
-      time: ['요일과 시각', `${DAY[weekday(day(r))]} ${r.paid_at.slice(11, 16)}`, `이 법인은 주로 ${most(weekdays)}, ${+most(hours)}시대`],
-      due: ['지급 기일 대비', lead == null ? '기일 없음' : lead >= 0 ? `${lead}일 일찍` : `${-lead}일 늦게`, v.lead == null ? '-' : v.lead >= 0 ? `보통 ${dec(v.lead, 0)}일 일찍` : `보통 ${dec(-v.lead, 0)}일 늦게`],
+      time: ['요일과 시각', `${DAY[weekday(day(r))]}${hasTime(r.paid_at) ? ` ${r.paid_at.slice(11, 16)}` : ''}`, `이 법인은 주로 ${most(weekdays)}${hours.size ? `, ${+most(hours)}시대` : ''}`],
+      due: ['지급 기일', lead == null ? '기일 없음' : lead >= 0 ? `${lead}일 일찍` : `${-lead}일 늦게`, v.lead == null ? '-' : v.lead >= 0 ? `보통 ${dec(v.lead, 0)}일 일찍` : `보통 ${dec(-v.lead, 0)}일 늦게`],
     };
     const reasons: Reason[] = KEYS.map((key, k) => ({ key, label: value[key][0], value: value[key][1], normal: value[key][2], size: parts[i][k] }));
     const top = topReason(reasons).key as Key;
@@ -174,7 +174,7 @@ function scoreEntity(list: Pay[], nameOf: ReturnType<typeof employeeNames>): AiF
       amount: `평소의 ${dec(ratio)}배를 지급`, gap: '평소보다 이른 간격으로 지급', approver: '평소와 다른 승인자가 지급', creator: '평소와 다른 작성자가 지급',
       method: '평소와 다른 방법으로 지급', time: '드문 요일이나 시각에 지급', due: '기일보다 훨씬 일찍 지급',
     };
-    const second = reasons.filter((x) => x.key !== top && x.size >= 0.7).sort((a, b) => b.size - a.size).map((x) => x.label);
+    const odd = [value[top][0], ...reasons.filter((x) => x.key !== top && x.size >= 0.7).sort((a, b) => b.size - a.size).map((x) => x.label)].slice(0, 3);
     const facts: Fact[] = [
       { label: '거래처', value: vendor },
       { label: '지급 일시', value: r.paid_at, format: 'datetime', flag: parts[i][5] >= 1 },
@@ -188,7 +188,7 @@ function scoreEntity(list: Pay[], nameOf: ReturnType<typeof employeeNames>): AiF
     out.push({
       entity_code: r.entity_code, ref_type: 'payments', ref_id: r.payment_id, event_date: day(r), score,
       title: `${vendor}에 ${short[top]}`,
-      summary: `${dateTimeKo(r.paid_at, list[n - 1].paid_at)}에 ${vendor}에 ${josa(won(r.amount_krw), '을', '를')} 지급했습니다. 이 거래처의 평소 지급과 견주면 ${[reasons.find((x) => x.key === top)?.label, ...second].slice(0, 3).join(', ')} ${second.length ? '쪽이 함께' : '쪽이'} 달라 확인이 필요합니다.`,
+      summary: `${dateTimeKo(r.paid_at, list[n - 1].paid_at)}에 ${vendor}에 ${josa(won(r.amount_krw), '을', '를')} 지급했습니다. ${josa(odd.join(', '), '이', '가')} ${odd.length > 1 ? '모두 ' : ''}평소와 달라 확인이 필요합니다.`,
       party: vendor, amount: r.amount_krw, facts, factors: toFactors(reasons), pattern: `vendor:${r.vendor_id}|${top}`,
     });
   });

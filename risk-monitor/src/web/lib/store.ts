@@ -3,20 +3,27 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExter
 import type { RefObject } from 'react';
 import { ApiFail, api } from './api.ts';
 
+/** 화면을 옮겨도 이어지게 화면 밖에 둔 것을 비우는 일. 가상 자료를 되돌린 뒤에 남으면 지워진 알림이나 대화를 가리킨다 */
+const clears: (() => void)[] = [];
+export const onStartOver = (clear: () => void): void => { clears.push(clear); };
+
 export interface Store<T> { get(): T; set(v: T): void; use(): T }
-export function store<T>(initial: T): Store<T> {
+/** keep은 처음부터 다시 시작해도 남길 값 */
+export function store<T>(initial: T, keep = false): Store<T> {
   let value = initial;
   const subs = new Set<() => void>();
   const get = () => value;
   const sub = (f: () => void) => { subs.add(f); return () => { subs.delete(f); }; };
-  return { get, set: (v) => { if (!Object.is(v, value)) { value = v; subs.forEach((f) => f()); } }, use: () => useSyncExternalStore(sub, get) };
+  const set = (v: T) => { if (!Object.is(v, value)) { value = v; subs.forEach((f) => f()); } };
+  if (!keep) onStartOver(() => set(initial));
+  return { get, set, use: () => useSyncExternalStore(sub, get) };
 }
 
 /** 브라우저에 남겨 두는 값. 저장소를 못 쓰는 곳에서도 화면은 돌아야 한다 */
 export function saved(key: string, fallback: string): Store<string> {
   let first = fallback;
   try { first = localStorage.getItem(`rm:${key}`) ?? fallback; } catch { /* 저장소 없음 */ }
-  const s = store(first);
+  const s = store(first, true);
   return { ...s, set: (v) => { s.set(v); try { localStorage.setItem(`rm:${key}`, v); } catch { /* 저장소 없음 */ } } };
 }
 
@@ -47,9 +54,14 @@ export interface Query<T> {
   set(v: T): void;
 }
 const cache = new Map<string, unknown>();
-const version = store(0);
+const version = store(0, true);
 /** 자료가 바뀌었으니 열려 있는 화면이 모두 다시 읽게 한다 */
 export const refreshAll = (): void => { cache.clear(); version.set(version.get() + 1); };
+
+/** 몇 번째 시작인지. 바뀌면 틀이 화면을 새로 그려 펼친 판과 고른 줄도 처음으로 돌아간다 */
+export const rounds = store(0, true);
+/** 자료를 처음 상태로 되돌렸거나 로그아웃했을 때 앞에서 하던 것을 모두 비운다. 밝기와 보던 법인은 남긴다 */
+export const startOver = (): void => { clears.forEach((f) => f()); refreshAll(); rounds.set(rounds.get() + 1); };
 
 /** path가 null이면 읽지 않는다. 주소가 바뀌면 앞 자료를 흐리게 두고 새로 읽는다 */
 export function useApi<T>(path: string | null): Query<T> {

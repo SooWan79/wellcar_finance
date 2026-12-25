@@ -8,11 +8,13 @@ import type { AlertStatus } from '../../../core/types.ts';
 import { go, href, patchQuery, useRoute } from '../../lib/router.ts';
 import { useScoped, useSession } from '../../lib/session.tsx';
 import { saveSheets } from '../../lib/sheet.ts';
+import { useKept } from '../../lib/draft.ts';
 import { toast, useAction, useMedia, usePhone } from '../../lib/store.ts';
 import { ageText } from '../../views/alerts.tsx';
 import { Btn, Circle, Empty, LinkBtn, Load, PageHead, Pager, Sev, Sheet, SourceTag, StatusTag, Table, Tabs } from '../../ui/index.ts';
 import type { Col } from '../../ui/index.ts';
 import { pickFirst } from '../entities/data.ts';
+import { useNext } from '../entities/start.tsx';
 import { BulkBar } from './bulk.tsx';
 import type { Picks } from './bulk.tsx';
 import { Create } from './create.tsx';
@@ -65,7 +67,7 @@ function useCols(): Col<AlertItem>[] {
   const under = tight && !single;
   return [
     { key: 'severity', label: '심각도', width: 66, render: (a) => <Sev value={a.severity} /> },
-    { key: 'title', label: '알림', wrap: true, render: (a) => <span className="al-two">{link(a)}<small>{a.source === 'RULE' ? `Rule 지표, ${a.indicator_name}` : <><SourceTag value={a.source} /> {a.source === 'AI' ? a.indicator_name : ''}</>}</small></span> },
+    { key: 'title', label: '알림', phone: 'title', wrap: true, render: (a) => <span className="al-two">{link(a)}<small>{a.source === 'RULE' ? `Rule 지표, ${a.indicator_name}` : <><SourceTag value={a.source} /> {a.source === 'AI' ? a.indicator_name : ''}</>}</small></span> },
     ...(single ? [] : [{ key: 'entity', label: '법인', render: (a: AlertItem) => (under ? <span className="al-two al-under"><span>{a.short_name}</span><small title={a.assignee_name ?? undefined}>{a.assignee_name ?? '담당자 없음'}</small></span> : a.short_name) }]),
     { key: 'amount', label: '금액', align: 'right', render: (a) => (a.amount_krw == null ? <span className="muted">-</span> : <strong>{won(a.amount_krw)}</strong>) },
     { key: 'status', label: '상태', render: (a) => <StatusTag value={a.status} verdict={a.verdict} /> },
@@ -77,9 +79,10 @@ function useCols(): Col<AlertItem>[] {
 /** 아직 점검을 시작하지 않은 범위. 알림이 없는 까닭과 다음 할 일을 말한다 */
 function Idle({ ready, actions }: { ready?: EntityNode; actions: ReactNode }) {
   const { scope, scopeLabel, can } = useSession();
+  const next = useNext(ready?.entity_code ?? '');
   if (!ready) return <><PageHead title="아직 점검할 회사가 없습니다" /><Sheet><Empty icon="tree" title="회사를 먼저 등록해 주세요" action={can('entity.edit') && <LinkBtn kind="primary" href={href('entities', { new: 1 })}>법인 등록하기</LinkBtn>}>법인을 등록하고 리스크와 자료를 정한 뒤 운영을 시작하면 확인할 알림이 여기에 쌓입니다.</Empty></Sheet></>;
   const who = scope === 'ALL' ? '아직 운영을 시작한 법인이 없습니다' : `${josa(scopeLabel, '은', '는')} 아직 점검을 시작하지 않았습니다`;
-  return <><PageHead title={who} actions={actions} /><Sheet><Empty icon="pool" title="리스크 Pool을 정하고 자료를 연결한 뒤 운영을 시작하면 알림이 생깁니다" action={<div className="row"><LinkBtn kind="primary" href={href('entities', {}, ready.entity_code)}>{ready.short_name}의 남은 준비 보기</LinkBtn><LinkBtn href={href('pool', {}, ready.entity_code)}>리스크 Pool 정하기</LinkBtn></div>} /></Sheet></>;
+  return <><PageHead title={who} actions={actions} /><Sheet><Empty icon="pool" title={next?.text ?? '리스크 Pool을 정하고 자료를 연결한 뒤 운영을 시작하면 점검합니다.'} action={<div className="row"><LinkBtn kind="primary" href={href('entities', {}, ready.entity_code)}>{ready.short_name}의 남은 준비 보기</LinkBtn>{next && next.href !== href('entities', {}, ready.entity_code) && <LinkBtn href={next.href}>{next.label}</LinkBtn>}</div>} /></Sheet></>;
 }
 
 export function List() {
@@ -91,13 +94,16 @@ export function List() {
   const whole = useWhole(q.data, c.params, raw);
   const cols = useCols();
   const box = useRef<HTMLDivElement>(null);
-  const [picks, setPicks] = useState<Picks>(new Map());
-  const [picking, setPicking] = useState(false);
+  // 고른 건은 상세에 다녀와도 남는다. 조건이 바뀌면 보이지 않는 건이 골라진 채 남지 않게 한다(쪽을 넘길 때는 그대로)
+  const key = JSON.stringify(c.params);
+  const [picks, setPicks] = useKept<Picks>('alerts', `${key} ${c.page}`, new Map());
+  const [picking, setPicking] = useState(picks.size > 0);
+  const was = useRef(key);
+  useEffect(() => { if (was.current !== key) { was.current = key; setPicks(new Map()); } }, [key]);
+  // 다녀오는 사이에 처리해 이 목록에서 빠진 건은 고른 것에서도 뺀다
+  useEffect(() => { if (whole && picks.size) setPicks(new Map(whole.filter((a) => picks.has(a.alert_id)).map((a) => [a.alert_id, a]))); }, [whole]);
   const act = can('alert.act');
   const pick = act && (!phone || picking);
-  // 조건이 바뀌면 보이지 않는 건이 골라진 채 남지 않게 한다(쪽을 넘길 때는 그대로)
-  const key = JSON.stringify(c.params);
-  useEffect(() => { setPicks(new Map()); }, [key]);
 
   // 상세에서 돌아오면 보던 줄로 간다. 틀이 맨 위로 올린 다음에 옮긴다
   const back = useRef(trail.get()?.hash === raw ? trail.get()?.last ?? null : null);
@@ -139,11 +145,11 @@ export function List() {
               <FilterBar f={f} c={c} total={d.total} />
               {act && phone && d.total > 0 && <div className="al-tools">{picking && whole && picks.size < d.total && <Btn size="sm" kind="quiet" onClick={() => all(whole)}>{int(whole.length)}건 모두 고르기</Btn>}<Btn size="sm" kind="quiet" onClick={() => { setPicking(!picking); setPicks(new Map()); }}>{picking ? '고르기 끝내기' : '여러 건 고르기'}</Btn></div>}
               {pick && !phone && whole && pageAll && picks.size < d.total && <p className="al-all">이 쪽의 {int(d.rows.length)}건을 골랐습니다. <button type="button" onClick={() => all(whole)}>조건에 맞는 {int(whole.length)}건 모두 고르기</button></p>}
-              <Table<AlertItem> label="알림 목록" rows={d.rows} rowKey={(a) => a.alert_id} cols={cols} onRow={(a) => openOne(a.alert_id)} active={trail.get()?.last ?? null}
-                {...(pick ? { picked: new Set(picks.keys()), onPick: (s: Set<string>) => onPick(s, d.rows), pickLabel: (a: AlertItem) => a.title } : {})}
+              <Table<AlertItem> label="알림 목록" rows={d.rows} rowKey={(a) => a.alert_id} cols={cols} name={(a) => `${a.title}, ${a.alert_id}`} onRow={(a) => openOne(a.alert_id)} active={trail.get()?.last ?? null}
+                {...(pick ? { picked: new Set(picks.keys()), onPick: (s: Set<string>) => onPick(s, d.rows) } : {})}
                 empty={<Empty title={filtered ? '조건에 맞는 알림이 없습니다' : never ? '점검에서 찾은 알림이 아직 없습니다' : c.status === 'open' ? '확인할 알림을 모두 처리했습니다' : '이 상태의 알림이 없습니다'} action={filtered ? <Btn onClick={clearAll}>조건 모두 지우기</Btn> : never ? undefined : c.status !== 'all' ? <Btn onClick={() => narrow({ status: 'all' })}>종결한 알림까지 보기</Btn> : undefined} />} />
               <Pager page={d.page} size={d.size} total={d.total} onPage={(p) => { patchQuery({ page: p === 1 ? null : p }); window.scrollTo(0, 0); }} />
-              {picks.size > 0 && <BulkBar picks={picks} clear={() => { setPicks(new Map()); setPicking(false); }} />}
+              {act && picks.size > 0 && <BulkBar picks={picks} clear={() => { setPicks(new Map()); setPicking(false); }} />}
             </Sheet>
           </>
         );

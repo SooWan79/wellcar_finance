@@ -5,6 +5,8 @@ import { testApp } from './helpers/app.ts';
 import { demoApp } from './helpers/demo.ts';
 import type { DemoApp } from './helpers/demo.ts';
 import { seedPools } from '../src/core/demo/pools.ts';
+import { INDICATORS } from '../src/core/detect/catalog.ts';
+import { TABLE } from '../src/core/dict/tables.ts';
 import type { IndicatorCard, IndicatorDetail, IndicatorEntityRow, IndicatorPreview } from '../src/core/api/contract.ts';
 import { stopwatch } from './helpers/clock.ts';
 
@@ -70,6 +72,38 @@ describe('지표 목록과 상세', () => {
     assert.deepEqual(mine.entities.map((e) => e.entity_code), ['VN11']);
     assert.equal(mine.canEdit, false);
     assert.ok(mine.recent.every((x) => x.entity_code === 'VN11'));
+  });
+
+  it('꼭 있어야 한다고 적은 열은 그 지표가 읽는 표에 있고, 가상 자료에서 도는 지표에는 그런 열이 모두 차 있다', async () => {
+    for (const m of INDICATORS) {
+      for (const one of (m.needs ?? []).flatMap((x) => x.split('|'))) {
+        const [t, c, time] = one.split(/[.@]/);
+        assert.ok(m.tables.includes(t) && TABLE[t].columns.some((k) => k.name === c && (!time || k.type === 'datetime')), `${m.id} ${one}`);
+      }
+      const { entities } = (await a.call<IndicatorDetail>('admin', 'GET', `/api/indicators/${m.id}`)).json;
+      assert.deepEqual(entities.filter((e) => e.enabled && e.inPool && e.status === '운영' && e.blank.length).map((e) => [e.entity_code, e.blank]), [], m.id);
+    }
+  });
+
+  it('꼭 있어야 하는 열을 한 건도 받지 않은 법인은 정상이 아니라 자료 없음이고, 어느 열인지 말한다', async () => {
+    const t = testApp();
+    seedPools(t.sys, t.mart, { now: '2026-12-01 09:00:00' });
+    t.add('ap_invoices', ...['A1', 'A2'].map((invoice_id) => ({ invoice_id, vendor_id: 'V1', posting_date: '2026-12-10', amount_krw: 9_000_000 })));
+    t.add('ar_invoices', { ar_id: 'S1', customer_id: 'C1', due_date: '2026-01-31', amount_krw: 90_000_000 });
+    t.add('customers', { customer_id: 'C1', customer_name: '가람상사' });
+    t.add('card_transactions', { txn_id: 'T1', used_at: '2026-12-10 00:00:00', emp_id: 'E1', card_id: 'C1', merchant_name: '한밭식당', merchant_category: '일반음식점', amount_krw: 90_000 });
+    await t.lines('risk', 'POST', '/api/runs', {});
+    const see = async (id: string) => { const d = (await t.call<IndicatorDetail>('risk', 'GET', `/api/indicators/${id}`)).json; const r = row(d, 'KR10'); return [r.enabled && r.inPool, r.missing, r.blank, d.card.value]; };
+    assert.deepEqual(await see('P2P-02'), [true, [], ['매입 송장의 발주번호'], null]);
+    assert.deepEqual(await see('O2C-02'), [true, [], ['매출과 채권의 수금 상태나 수금액(원)'], null]);
+    assert.deepEqual(await see('CRD-02'), [true, [], ['법인카드 사용의 사용 시각'], null]);
+    assert.deepEqual(await see('CRD-08'), [true, [], ['법인카드 사용의 정산 상태나 영수증 첨부'], null]);
+    // 표를 아예 받지 않았으면 열을 하나하나 말하지 않는다
+    assert.deepEqual(await see('P2P-06'), [true, ['지급'], [], null]);
+    // 한 건이라도 채워지면 다시 점검한다
+    t.mart.run("UPDATE ap_invoices SET po_no = 'PO-1' WHERE invoice_id = 'A1'");
+    await t.lines('risk', 'POST', '/api/runs', {});
+    assert.deepEqual(await see('P2P-02'), [true, [], [], 1]);
   });
 
   it('없는 지표와 볼 수 없는 법인을 막는다', async () => {
@@ -247,6 +281,7 @@ describe('질문에서 만든 지표', () => {
     const id = made.json.meta.id;
     assert.match(id, /^USR-\d\d$/);
     assert.equal(made.json.matched, truth);
+    assert.equal(made.json.meta.why, '질문하기에서 "13억 원 넘게 지급한 건"이라고 물은 결과로 만든 지표입니다.');
     assert.equal(made.json.card.value, null);
     await a.lines('risk', 'POST', '/api/runs', { only: [id] });
     const alerts = a.mart.all<{ alert_id: string }>('SELECT alert_id FROM risk_alerts WHERE indicator_id = :id', { id });
@@ -288,7 +323,9 @@ describe('질문에서 만든 지표', () => {
       assert.match(r.json.error.message, why, sql);
     }
     for (const b of [{ name: '가' }, { name: '가'.repeat(61) }, { process: 'ZZZ' }, { severity: 9 }, { entities: [] }, { logic: '' }, { sql: `SELECT ${'1,'.repeat(20_000)}1` }]) assert.equal((await a.call('admin', 'POST', '/api/indicators', { ...NEW, ...b })).status, 400, JSON.stringify(b).slice(0, 60));
-    assert.equal((await a.call('admin', 'POST', '/api/indicators', { ...NEW, name: '전결 한도를 피한  분할 발주' })).status, 409);
+    const twin = await a.call('admin', 'POST', '/api/indicators', { ...NEW, name: '전결 한도를 피한  분할 발주' });
+    assert.equal(twin.status, 409);
+    assert.match(twin.json.error.message, /^'전결 한도를 피한 +분할 발주'라는 지표가 이미 있습니다/);
     assert.equal(n(), was);
     assert.ok(a.mart.all('SELECT 1 FROM payments LIMIT 1').length);
     a.close();

@@ -9,6 +9,8 @@ import { go, href } from '../../lib/router.ts';
 import { useSession } from '../../lib/session.tsx';
 import { useEdges, usePhone } from '../../lib/store.ts';
 import { LinkBtn, Sheet } from '../../ui/index.ts';
+import { nextOf } from '../entities/data.ts';
+import { useNext, useWaiting } from '../entities/start.tsx';
 
 /** 한 주 사이에 이만큼 오르면 칸 모서리에 표시한다 */
 const JUMP = 10;
@@ -51,7 +53,9 @@ function One({ row }: { row: HeatRow }) {
 }
 
 export function Heat({ rows }: { rows: HeatRow[] }) {
-  const { setScope } = useSession();
+  const { setScope, can } = useSession();
+  const waiting = useWaiting(rows.map((r) => r.entity.entity_code));
+  const next = (code: string) => { const e = waiting.find((x) => x.entity_code === code); const n = e && nextOf(e, can); return n && <a href={n.href}>{n.label}</a>; };
   const [tip, setTip] = useState<At | null>(null);
   const box = useRef<HTMLDivElement>(null);
   const scroll = useRef<HTMLDivElement>(null);
@@ -75,7 +79,7 @@ export function Heat({ rows }: { rows: HeatRow[] }) {
                     <th scope="row"><button type="button" onClick={() => setScope(r.entity.entity_code)} title={`${r.entity.entity_name}만 보기`}>{r.entity.short_name}</button></th>
                     {r.entity.status === '운영'
                       ? <>{PROCESSES.map((p) => <Cell key={p.code} row={r} code={p.code} name={p.name} cell={r.cells[p.code]} over={setTip} />)}<Cell row={r} code={null} name="전체" cell={r.total} over={setTip} /></>
-                      : <td colSpan={PROCESSES.length + 1} className="bd-ready"><span>{phone ? (r.entity.status === '준비' ? '준비 중' : '운영을 멈춤') : r.entity.status === '준비' ? '점검을 준비하고 있습니다.' : '운영을 멈춘 법인입니다.'} {r.entity.status === '준비' && <a href={href('pool', {}, r.entity.entity_code)}>리스크 Pool 정하기</a>}</span></td>}
+                      : <td colSpan={PROCESSES.length + 1} className="bd-ready"><span>{phone ? (r.entity.status === '준비' ? '준비 중' : '운영을 멈춤') : r.entity.status === '준비' ? '점검을 준비하고 있습니다.' : '운영을 멈춘 법인입니다.'} {next(r.entity.entity_code)}</span></td>}
                   </tr>
                 ))}
               </Fragment>
@@ -96,5 +100,6 @@ export function Heat({ rows }: { rows: HeatRow[] }) {
   );
 }
 function Waiting({ row }: { row: HeatRow }) {
-  return <div className="empty"><strong>{row.entity.status === '준비' ? '아직 점검을 시작하지 않은 법인입니다' : '운영을 멈춘 법인입니다'}</strong>{row.entity.status === '준비' && <><p>리스크 Pool을 정하고 자료를 연결하면 점검을 시작합니다.</p><LinkBtn href={href('pool', {}, row.entity.entity_code)}>리스크 Pool 정하기</LinkBtn></>}</div>;
+  const next = useNext(row.entity.entity_code);
+  return <div className="empty"><strong>{row.entity.status === '준비' ? '아직 점검을 시작하지 않은 법인입니다' : '운영을 멈춘 법인입니다'}</strong>{next && <><p>{next.text}</p><LinkBtn href={next.href}>{next.label}</LinkBtn></>}</div>;
 }

@@ -9,7 +9,7 @@ import { api } from '../../lib/api.ts';
 import { go } from '../../lib/router.ts';
 import { useSession } from '../../lib/session.tsx';
 import { refreshAll, toast, useAction } from '../../lib/store.ts';
-import { Area, Btn, Dialog, Field, Input, NumberInput, Segment, Select } from '../../ui/index.ts';
+import { Area, Btn, Dialog, Field, Input, NumberInput, Segment, Select, ToFix, toFirstError } from '../../ui/index.ts';
 import { processShort } from './text.ts';
 
 interface Form { entity: string; process: ProcessCode | ''; severity: Severity; title: string; summary: string; amount: number | null; party: string }
@@ -24,9 +24,10 @@ export function Create({ open, onClose }: { open: boolean; onClose: () => void }
   const put = (p: Partial<Form>) => setF((x) => ({ ...x, ...p }));
   const need = { entity: f.entity ? null : '법인을 골라 주세요.', process: f.process ? null : '업무를 골라 주세요.', title: f.title.trim() ? null : '무슨 일인지 한 줄로 적어 주세요.', summary: f.summary.trim() ? null : '알게 된 내용을 적어 주세요.', amount: f.amount != null && f.amount < 0 ? '금액은 0 이상으로 적어 주세요.' : null };
   const err = (k: keyof typeof need) => (tried ? need[k] : null);
+  const wrong = Object.values(need).filter(Boolean).length;
   const [save, busy] = useAction(async () => {
     setTried(true);
-    if (Object.values(need).some(Boolean)) return;
+    if (wrong) { toFirstError(); return; }
     const d = await api.post<AlertDetail>('/api/alerts', { entity_code: f.entity, process: f.process, severity: f.severity, title: f.title.trim(), summary: f.summary.trim(), amount_krw: f.amount, party: f.party.trim() || null });
     refreshAll();
     toast('알림을 등록했습니다.');
@@ -34,7 +35,7 @@ export function Create({ open, onClose }: { open: boolean; onClose: () => void }
     go('alert', {}, d.alert.alert_id);
   });
   return (
-    <Dialog open={open} onClose={onClose} busy={busy} title="알림 직접 등록하기" sub="지표가 찾지 못했지만 살펴볼 일이 있으면 적어 주세요." foot={<><Btn disabled={busy} onClick={onClose}>그만두기</Btn><Btn kind="primary" busy={busy} onClick={() => void save()}>알림 등록</Btn></>}>
+    <Dialog open={open} onClose={onClose} busy={busy} title="알림 직접 등록하기" sub="지표가 찾지 못했지만 살펴볼 일이 있으면 적어 주세요." foot={<><ToFix n={tried ? wrong : 0} to="등록할" /><Btn disabled={busy} onClick={onClose}>그만두기</Btn><Btn kind="primary" busy={busy} onClick={() => void save()}>알림 등록</Btn></>}>
       <div className="cols-2 al-form">
         <Field label="법인" error={err('entity')}><Select value={f.entity} onPick={(v) => put({ entity: v })} options={[{ value: '', label: '법인을 고르세요' }, ...session.entities.map((e) => ({ value: e.entity_code, label: e.short_name }))]} /></Field>
         <Field label="업무" error={err('process')}><Select value={f.process} onPick={(v) => put({ process: v as ProcessCode })} options={[{ value: '', label: '업무를 고르세요' }, ...PROCESSES.map((p) => ({ value: p.code, label: `${processShort(p.code)} (${p.desc})` }))]} /></Field>

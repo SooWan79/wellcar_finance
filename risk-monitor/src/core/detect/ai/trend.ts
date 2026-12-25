@@ -44,18 +44,20 @@ function run(ctx: AiContext): AiResult {
   if (monthEnd(last) >= ctx.today) last = addMonths(last, -1);
   const { series, revenue } = load(ctx.db, codesOf(ctx), last);
   const findings: AiFinding[] = [];
+  const seen = new Map<string, number>();
   let scored = 0;
   for (const e of ctx.entities) {
     for (const m of METRICS) {
       const values = series.get(`${e.entity_code}|${m.id}`);
       if (!values) continue;
+      for (const [month, v] of values) seen.set(`${e.entity_code}|${m.id}:${month}`, v);
       const cut = Number(ctx.params(e.entity_code).cut ?? 80);
       const r = check(e, m, values, revenue.get(e.entity_code) ?? new Map(), last, cut);
       scored += r.scored;
       if (r.finding) findings.push(r.finding);
     }
   }
-  return { findings, scored };
+  return { findings, scored, values: seen };
 }
 
 function load(db: Db, codes: string, last: string): { series: Series; revenue: Map<string, Map<string, number>> } {

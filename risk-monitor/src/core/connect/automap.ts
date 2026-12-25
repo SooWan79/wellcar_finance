@@ -5,7 +5,7 @@ import { SOURCE_TABLES, TABLE } from '../dict/tables.ts';
 import type { ColumnMapping, Lookup, RowFilter, SourceColumn, SourceConnection, SourceTable, TableMapping } from './types.ts';
 import { FAMILIES, listOf } from './presets.ts';
 import type { Candidate, Preset, PresetFamily } from './presets.ts';
-import { aliasesOf, valueOf } from './aliases.ts';
+import { aliasesOf, companyColumn, ofCompany, valueOf } from './aliases.ts';
 import { PER_HUNDRED, currencyUnit, likelyRate, saysWon, scaleOf } from './fx.ts';
 import { plainName, similarity } from './names.ts';
 import { parseNumber, toText } from './parse.ts';
@@ -28,9 +28,11 @@ export const baseName = (name: string): string => name.split(/[./]/).pop() ?? na
 const MAX_SCAN = 150;
 
 export async function automap(source: SourceConnection, o: AutomapOptions): Promise<TableMapping[]> {
-  const tables = (await source.tables()).filter((t) => !o.only?.length || o.only.includes(t.name));
+  // 표 하나만 골라 맞출 때도 회사 코드나 전표 줄은 다른 표에 있을 수 있어, 함께 읽을 표는 모두에서 찾는다
+  const all = await source.tables();
+  const tables = all.filter((t) => !o.only?.length || o.only.includes(t.name));
   const byBase = new Map<string, SourceTable>();
-  for (const t of tables) if (!byBase.has(baseName(t.name).toUpperCase())) byBase.set(baseName(t.name).toUpperCase(), t);
+  for (const t of [...tables, ...all]) if (!byBase.has(baseName(t.name).toUpperCase())) byBase.set(baseName(t.name).toUpperCase(), t);
   const loaded = new Map<string, Loaded>();
   const load = async (t: SourceTable): Promise<Loaded> => {
     let hit = loaded.get(t.name);
@@ -41,7 +43,7 @@ export async function automap(source: SourceConnection, o: AutomapOptions): Prom
   const out = new Map<string, TableMapping>();
   for (const family of FAMILIES) {
     // 이름이 우연히 하나 겹친 것과 구분하려고, 주 표가 둘 이상 보이거나 고른 표일 때만 그 ERP로 본다
-    const mains = family.presets.filter((p) => byBase.has(p.source));
+    const mains = family.presets.filter((p) => tables.includes(byBase.get(p.source)!));
     if (mains.length < 2 && !o.only?.length) continue;
     for (const p of mains) {
       if (out.has(p.target)) continue;
@@ -85,7 +87,7 @@ export async function automap(source: SourceConnection, o: AutomapOptions): Prom
     const more = [...loaded.values()].filter((t) => !used.has(t.name) && heads(t) === heads(main)).map((t) => t.name).sort();
     if (more.length) { m.more = more; for (const n of more) used.add(n); }
   }
-  await joinLines(source, out, rest, load, used, o);
+  await joinLines(source, out, all, load, used, o);
   for (const m of out.values()) if (m.origin === BY_NAME) await tune(source, m, loaded.get(m.source)!);
   evenZeros(out, loaded);
   return SOURCE_TABLES.flatMap((t) => out.get(t.name) ?? []);
@@ -157,6 +159,8 @@ function addKrw(def: TableDef, columns: Record<string, ColumnMapping>): void {
 }
 
 function finish(def: TableDef, m: TableMapping): TableMapping {
+  // 송장 목록은 날짜가 하나뿐일 때가 많다. 전기일이 따로 없으면 송장일을 전기일로도 읽어 기간을 볼 수 있게 하고, 맞는지 확인받는다
+  if (m.target === 'ap_invoices' && !m.columns.posting_date && m.columns.invoice_date) m.columns.posting_date = { ...m.columns.invoice_date, confidence: 60 };
   const mark = def.dateColumn ? m.columns[def.dateColumn]?.from?.[0] : undefined;
   const own = mark && !(m.lookups ?? []).some((l) => mark.startsWith(`${l.as ?? l.source}.`));
   return own ? { ...m, watermarkColumn: mark } : m;
@@ -172,8 +176,6 @@ function tableNameScore(t: SourceTable, target: TableDef): number {
   for (const a of theirs) for (const [i, b] of mine.entries()) best = Math.max(best, similarity(a.replace(/^(tb|tbl|zt|z|t|mst|v|vw)_/i, ''), b) * (i < 2 ? 1 : 0.9));
   return best;
 }
-
-const COMPANY = /^(bukrs|cd_company|company_?(code|cd|id)?|comp_?cd|entity_?(code|cd|id)|corp_?(code|cd)|회사(코드)?|법인(코드)?)$/i;
 
 function columnScore(def: TableDef, c: ColumnDef, s: SourceColumn): number {
   const theirs = [s.name, s.label ?? ''].filter(Boolean);
@@ -242,12 +244,12 @@ const SIDE = /^(차대(변)?(구분)?|차변대변(구분)?|dr_?cr(_?(cd|gb|flag
 const SIDES: [string, string][] = [['S', 'H'], ['D', 'C'], ['DR', 'CR'], ['차변', '대변'], ['차', '대'], ['1', '2']];
 
 /** 전표가 머리와 줄로 나뉘어 있으면 전표번호로 이어 차변과 대변 계정을 읽는다 */
-async function joinLines(source: SourceConnection, out: Map<string, TableMapping>, rest: SourceTable[], load: (t: SourceTable) => Promise<Loaded>, used: Set<string>, o: AutomapOptions): Promise<void> {
+async function joinLines(source: SourceConnection, out: Map<string, TableMapping>, tables: SourceTable[], load: (t: SourceTable) => Promise<Loaded>, used: Set<string>, o: AutomapOptions): Promise<void> {
   const m = out.get('journal_entries');
   if (m?.origin !== BY_NAME || m.columns.account_debit || m.columns.account_credit) return;
   const key = m.columns.je_no?.from?.[0];
   const def = TABLE.journal_entries;
-  for (const t of rest.filter((x) => key && !used.has(x.name)).sort((a, b) => tableNameScore(b, def) - tableNameScore(a, def)).slice(0, 20)) {
+  for (const t of tables.filter((x) => key && !used.has(x.name)).sort((a, b) => tableNameScore(b, def) - tableNameScore(a, def)).slice(0, 20)) {
     const l = await load(t);
     const find = (f: (c: SourceColumn) => boolean) => l.columns.find(f)?.name;
     const names = (c: SourceColumn) => [c.name, c.label ?? ''].map((x) => x.replace(/\s/g, ''));
@@ -257,8 +259,8 @@ async function joinLines(source: SourceConnection, out: Map<string, TableMapping
     const amount = l.columns.find((c) => names(c).some((x) => /금액$|^amt$|amount/i.test(x)));
     const pair = SIDES.find((p) => side?.sample?.length && side.sample.every((v) => p.includes(v)));
     if (!no || !side || !account || !amount || !pair) continue;
-    const company = l.columns.find((c) => COMPANY.test(c.name));
-    const only: RowFilter[] = company && o.company ? [{ column: company.name, values: [o.company] }] : [];
+    const company = companyColumn(l.columns);
+    const only: RowFilter[] = company && o.company ? [{ column: company, values: [o.company] }] : [];
     m.lookups = [['차변', pair[0]], ['대변', pair[1]]].map(([as, v]): Lookup => ({ source: t.name, as, on: { [no]: key! }, filter: [{ column: side.name, values: [v] }, ...only], sum: [amount.name] }));
     const won = o.entity.currency === 'KRW' || saysWon(amount.name, amount.label);
     Object.assign(m.columns, {
@@ -352,10 +354,8 @@ function byName(def: TableDef, t: Loaded, o: AutomapOptions): TableMapping | nul
   addKrw(def, columns);
   if (def.key.some((k) => k !== 'entity_code' && !columns[k])) return null;
 
-  const company = t.columns.find((c) => COMPANY.test(c.name) || COMPANY.test((c.label ?? '').replace(/\s/g, '')));
-  if (company && def.columns.some((c) => c.name === 'entity_code')) columns.entity_code = { from: [company.name], transform: 'trim', confidence: 90 };
-  return finish(def, {
-    target: def.name, source: t.name, ...(company && o.company ? { filter: [{ column: company.name, values: [o.company] }] } : {}),
+  return finish(def, ofCompany({
+    target: def.name, source: t.name,
     columns: Object.fromEntries(def.columns.flatMap((c) => (columns[c.name] ? [[c.name, columns[c.name]]] : []))), mode: 'replace', enabled: true, origin: BY_NAME,
-  });
+  }, t.columns, o.company));
 }

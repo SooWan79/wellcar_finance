@@ -3,6 +3,7 @@ import type { AppContext } from '../context.ts';
 import { badRequest, conflict, forbidden, notFound } from '../context.ts';
 import type { EntityNode, LibraryItem } from '../api/contract.ts';
 import type { LibraryRisk, RiskType } from '../types.ts';
+import { HOLIDAY_COUNTRIES } from '../calendar/holidays.ts';
 import { DETECTOR, INDICATOR } from '../detect/catalog.ts';
 import { customIndicators } from '../detect/config.ts';
 import { josa } from '../format.ts';
@@ -12,6 +13,8 @@ import { getSetting, setSetting } from '../sys/schema.ts';
 
 export type RiskInput = Omit<LibraryRisk, 'id' | 'custom'>;
 const RISK_TYPES: RiskType[] = ['부정', '재무보고', '운영', '준법', '전략'];
+/** 해외 리스크에 적을 수 있는 나라. 법인을 등록할 때 고를 수 있는 나라와 같다 */
+const ABROAD = HOLIDAY_COUNTRIES.filter((c) => c !== 'KR').map((code) => ({ code }));
 /** 한 항목에 이을 수 있는 지표와 탐지기의 수 */
 const MAX_LINKS = 20;
 
@@ -65,6 +68,7 @@ function clean(ctx: AppContext, r: RiskInput): RiskInput {
   const customs = new Set(customIndicators(ctx.sys).map((c) => c.id));
   if (!RISK_TYPES.includes(r.type)) throw badRequest(`리스크 유형은 ${RISK_TYPES.join(', ')} 가운데 하나여야 합니다.`);
   if (r.overseas && r.domestic) throw badRequest('해외법인 전용과 국내 법인 전용을 함께 고를 수 없습니다.');
+  if (r.countries?.length && !r.overseas) throw badRequest('해당하는 나라는 해외법인에 특히 중요한 리스크에만 적을 수 있습니다.');
   return {
     name: line('리스크 이름', r.name, 2, 60), statement: line('리스크 설명', r.statement, 10, 300), type: r.type,
     industries: codes('산업', r.industries, INDUSTRIES), chains: codes('밸류체인', r.chains, CHAINS), process: codes('업무 프로세스', [r.process], LIB_PROCESSES)[0], subprocess: line('세부 업무', r.subprocess, 0, 40),
@@ -73,7 +77,7 @@ function clean(ctx: AppContext, r: RiskInput): RiskInput {
     controls: r.controls.map((c) => ({ name: line('통제 내용', c.name, 1, 200), type: c.type, method: c.method })),
     indicators: links('지표', r.indicators, (id) => Object.hasOwn(INDICATOR, id) || customs.has(id)), detectors: links('탐지기', r.detectors, (id) => Object.hasOwn(DETECTOR, id)),
     regulations: lines('근거 규정', r.regulations, 10, 100),
-    ...(r.overseas ? { overseas: true } : {}), ...(r.domestic ? { domestic: true } : {}),
+    ...(r.overseas ? { overseas: true } : {}), ...(r.countries?.length ? { countries: codes('나라', r.countries, ABROAD) } : {}), ...(r.domestic ? { domestic: true } : {}),
   };
 }
 

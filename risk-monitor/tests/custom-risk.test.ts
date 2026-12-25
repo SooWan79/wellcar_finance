@@ -3,8 +3,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { testApp } from './helpers/app.ts';
 import type { TestApp } from './helpers/app.ts';
+import type { LibraryItem, Recommendation } from '../src/core/api/contract.ts';
 import { BASE_RISKS } from '../src/core/library/index.ts';
 import type { LibraryRisk } from '../src/core/types.ts';
+import { toBody, toForm } from '../src/web/pages/library/draft.ts';
+import { matches, readFilter } from '../src/web/pages/library/filter.ts';
 
 const BODY = {
   name: '설 명절 선물 구매의 개인 유용', statement: '명절 선물을 대량으로 사면서 받는 사람 명단을 남기지 않으면, 일부를 개인이 가져가도 알기 어렵습니다.', type: '부정', industries: ['COMMON'], chains: ['PROC'], process: 'P2P', subprocess: '구매 요청',
@@ -37,7 +40,8 @@ test('잘못된 값은 무엇이 틀렸는지 알려 주고 저장하지 않는�
     [{ industries: ['SPACE'] }, /산업 목록에 없는 값입니다: SPACE/], [{ industries: [] }, /산업을 하나 이상/], [{ chains: ['XX'] }, /밸류체인/], [{ process: 'ZZZ' }, /업무 프로세스/],
     [{ indicators: ['P2P-99'] }, /없는 지표입니다: P2P-99/], [{ indicators: ['AI-PAY'] }, /없는 지표/], [{ indicators: ['constructor'] }, /없는 지표/], [{ detectors: ['P2P-01'] }, /없는 탐지기/],
     [{ likelihood: 0 }, /발생가능성은 1부터 5/], [{ impact: 5.5 }, /영향은 1부터 5/], [{ impact: '3' }, /1부터 5/], [{ causes: [] }, /원인을 하나 이상/], [{ causes: Array.from({ length: 11 }, (_, i) => `원인 ${i}`) }, /10개까지/],
-    [{ controls: [{ name: 'x', type: '교정', method: '수동' }] }, /예방이나 적발/], [{ controls: [{ name: '', type: '예방', method: '수동' }] }, /통제 내용을/], [{ overseas: true, domestic: true }, /함께 고를 수 없습니다/], [{ name: undefined }, /글자로/],
+    [{ controls: [{ name: 'x', type: '교정', method: '수동' }] }, /예방이나 적발/], [{ controls: [{ name: '', type: '예방', method: '수동' }] }, /통제 내용을/], [{ overseas: true, domestic: true }, /함께 고를 수 없습니다/],
+    [{ countries: ['VN'] }, /해외법인에 특히 중요한 리스크에만/], [{ overseas: true, countries: ['VN', 'ZZ'] }, /나라 목록에 없는 값입니다: ZZ/], [{ overseas: true, countries: ['KR'] }, /나라 목록에 없는 값입니다: KR/], [{ name: undefined }, /글자로/],
   ];
   for (const [over, message] of bad) {
     const r = await make(a, over);
@@ -101,6 +105,27 @@ test('직접 만든 리스크를 담으면 이어 둔 지표가 그 법인에서
   const x = (await a.call('risk', 'GET', '/api/pool/KR10')).json.items[0];
   // 발생가능성 3, 영향 2에 경고 알림 하나
   assert.deepEqual([x.open, x.current, x.risk.custom], [1, 8, true]);
+});
+
+test('나라를 적어 만든 리스크는 그 나라의 법인에만 권한다', async () => {
+  const a = testApp();
+  const law = (await make(a, { name: '현지 노동허가가 끝난 직원의 근무', overseas: true, countries: ['VN', 'VN'], likelihood: 4, impact: 4 })).json;
+  const any = (await make(a, { name: '해외 주재원의 이중 급여', overseas: true, likelihood: 4, impact: 4 })).json;
+  assert.deepEqual([law.countries, any.countries], [['VN'], undefined]);
+  assert.equal((await a.call('risk', 'POST', '/api/entities', { entity_code: 'US77', entity_name: '누리벨전자 미국', short_name: '전자 미국', entity_type: 'OVERSEAS', parent_code: 'KR10', country: 'US', currency: 'USD', industry: 'MFG', erp_system: '', ownership_pct: 100, timezone: 'America/New_York', approval_limit_krw: 50_000_000, materiality_krw: 100_000_000 })).status, 200);
+  const rec = async (e: string) => new Map((await a.call<Recommendation[]>('risk', 'GET', `/api/pool/${e}/recommend`)).json.map((r) => [r.risk.id, r]));
+  const [vn, us] = [await rec('VN11'), await rec('US77')];
+  assert.deepEqual([vn.get(law.id)?.mandatory, vn.get(law.id)?.reasons.includes('베트남 법인에서 특히 살펴볼 유형')], [true, true]);
+  assert.equal(us.get(law.id), undefined);
+  for (const m of [vn, us]) assert.ok(m.get(any.id)?.reasons.includes('해외법인에서 함께 살펴볼 유형'));
+  // 라이브러리의 '새로 담을 만한 것'도 같은 기준으로 거른다
+  const list = (await a.call<LibraryItem[]>('risk', 'GET', '/api/library')).json;
+  const fresh = (to: string, abroad: string | false) => new Set(list.filter((r) => matches(r, { ...readFilter(new URLSearchParams({ to, is: 'new' })), abroad })).map((r) => r.id));
+  assert.deepEqual([fresh('VN11', 'VN').has(law.id), fresh('US77', 'US').has(law.id), fresh('KR10', false).has(law.id)], [true, false, false]);
+  assert.deepEqual([fresh('VN11', 'VN').has('R-TRY-09'), fresh('US77', 'US').has('R-TRY-09')], [true, false]);
+  // 기본 항목을 복사해 고칠 때도 나라가 따라오고, 모든 법인으로 바꾸면 빠진다
+  const form = toForm(BASE_RISKS.find((r) => r.id === 'R-TRY-09'), true);
+  assert.deepEqual([toBody(form, () => false).countries, toBody({ ...form, where: 'all' }, () => false).countries], [BASE_RISKS.find((r) => r.id === 'R-TRY-09')!.countries, undefined]);
 });
 
 test('직접 만든 지표도 리스크에 이을 수 있고, 필요한 표를 SQL에서 알아낸다', async () => {

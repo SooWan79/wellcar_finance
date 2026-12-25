@@ -31,12 +31,16 @@ export interface AiFinding {
   /** 오탐으로 닫으면 같은 pattern의 점수를 낮춘다. 예: 'vendor:V1003|amount' */
   pattern: string;
   severity?: Severity;
+  /** 짝이나 묶음을 이룬 다른 자료. 표마다 번호를 적는다. 이 가운데 하나가 바뀌어도 알림을 다시 판단한다 */
+  also?: Record<string, string[]>;
 }
 
 export interface AiResult {
   findings: AiFinding[];
   /** 점수를 매긴 건수 */
   scored: number;
+  /** 달마다 보는 비율(ref_type이 'kri')의 이번 값. 열쇠는 '법인|ref_id'. 알림을 만든 뒤에 그 달의 자료가 바뀌었는지 볼 때 쓴다 */
+  values?: Map<string, number>;
 }
 
 export interface DetectorImpl {

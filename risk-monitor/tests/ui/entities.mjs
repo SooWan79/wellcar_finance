@@ -62,6 +62,11 @@ export default {
       await field(ui, '나라').selectOption('VN');
       ui.ok(await field(ui, '통화').inputValue() === 'VND', '나라를 골라도 통화가 바뀌지 않습니다');
       await ui.shot('entities-new');
+      await field(ui, '통화').fill('ABC');
+      await ui.click('dialog[open] button:has-text("법인 등록")');
+      const said = () => { const [n, f] = ['.notice-bad', '.dlg-foot'].map((s) => document.querySelector(`dialog[open] ${s}`)?.getBoundingClientRect()); return !!n && n.top > 0 && n.bottom <= f.top; };
+      ui.ok(await ui.page.waitForFunction(said, undefined, { timeout: 5000 }).then(() => true, () => false) && (await ui.text('dialog[open] .notice-bad')).includes("'ABC'"), '없는 통화라는 말이 보이는 자리에 없습니다');
+      await field(ui, '통화').fill('VND');
       await ui.click('dialog[open] button:has-text("법인 등록")');
       await ui.page.waitForFunction((c) => location.hash.startsWith(`#entities-${c}`), code);
       await ui.settle();

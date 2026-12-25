@@ -5,8 +5,9 @@ import type { CardBasis, CardPerson, CardSummary, CardTxn, EntityNode, Page } fr
 import type { AlertSource, AlertStatus, Severity } from '../types.ts';
 import type { Params } from '../db/types.ts';
 import { DETECTOR, INDICATOR, INDICATORS } from '../detect/catalog.ts';
+import { readyIn } from '../detect/ready.ts';
 import { getSetting } from '../sys/schema.ts';
-import { addDays, addMonths, monthEnd, monthOf, monthStart, monthsBetween, weekday } from '../time.ts';
+import { addDays, addMonths, hasTime, monthEnd, monthOf, monthStart, monthsBetween, weekday } from '../time.ts';
 import { alertItems } from './alert-items.ts';
 
 const MONTHS = 13;
@@ -29,8 +30,12 @@ const WHO = `LEFT JOIN employees p ON p.entity_code = t.entity_code AND p.emp_id
 /** 오탐으로 닫았거나 조건이 사라져 저절로 닫힌 알림은 '알림 있는 건'으로 보지 않는다 */
 const LIVE_ALERT = "a.ref_type = 'card_transactions' AND coalesce(a.verdict, '') NOT IN ('오탐', '조건해소')";
 
-/** 정산이 끝나지 않은 건(반려 포함) */
+/** 정산이 끝나지 않은 건(반려 포함). 정산 상태를 한 건도 받지 않은 법인은 알 수 없어 세지 않는다 */
 const UNSETTLED = "t.settlement_status IS NOT '정산완료'";
+/** 쓴 시각까지 아는 건 */
+const TIMED = "substr(t.used_at, 12) > '00:00:00'";
+/** 이 법인이 카드 자료의 그 열을 한 건이라도 받았는지 */
+const received = (ctx: AppContext, column: string): ((entity: string) => boolean) => { const ready = readyIn(ctx, [`card_transactions.${column}`]); return (e) => ready(`card_transactions.${column}`, e); };
 
 /** 고를 수 있는 달. 최근 것부터 */
 const monthList = (ctx: AppContext): string[] => { const now = monthOf(ctx.today()); return monthsBetween(addMonths(now, 1 - MONTHS), now).reverse(); };
@@ -116,14 +121,13 @@ export function cardSummary(ctx: AppContext, nodes: EntityNode[], month: string)
   const at = span(ctx, month);
   const one: Used = { sql: year.sql, params: { ...year.params, ...at } };
   const all = <T>(select: string, tail = ''): T[] => mart.all<T & Record<string, never>>(`SELECT ${select} FROM card_transactions t WHERE ${one.sql} ${tail}`, one.params);
-  const total = all<{ n: number; amount: number | null; people: number; un: number | null; un_amount: number | null }>(`count(*) AS n, sum(t.amount_krw) AS amount, count(DISTINCT t.entity_code || '|' || t.emp_id) AS people,
-    sum(${UNSETTLED}) AS un, sum(CASE WHEN ${UNSETTLED} THEN t.amount_krw END) AS un_amount`)[0];
+  const total = all<{ n: number; amount: number | null; people: number; timed: number | null }>(`count(*) AS n, sum(t.amount_krw) AS amount, count(DISTINCT t.entity_code || '|' || t.emp_id) AS people, sum(${TIMED}) AS timed`)[0];
 
   // 이번 달은 들어온 자료의 끝과 같은 날 같은 시각까지, 지난 달은 그 앞 달 전체와 견준다.
   // 날짜만 맞추면 아직 끝나지 않은 오늘 하루 때문에 지난달이 늘 더 많아 보인다
   const prev = addMonths(month, -1);
   const newest = month === monthOf(today) ? mart.get<{ at: string | null }>('SELECT max(used_at) AS at FROM card_transactions WHERE used_at >= :from AND used_at < :until', at)?.at : null;
-  const same = `${prev}${newest?.slice(7) ?? ''}`;
+  const same = `${prev}${newest?.slice(7, hasTime(newest) ? 19 : 10) ?? ''}`;
   const until = !newest || same.slice(0, 10) > monthEnd(prev) ? monthStart(month) : same.length > 10 ? `${same} ` : addDays(same, 1);
   const before = prev >= months[MONTHS - 1] ? year : usedCards(ctx, codes, monthStart(prev), monthStart(month));
   const prevAmount = month === monthOf(today) && !newest ? null : mart.get<{ s: number | null }>(`SELECT sum(t.amount_krw) AS s FROM card_transactions t WHERE ${before.sql}`, { ...before.params, from: monthStart(prev), until })?.s ?? null;
@@ -152,9 +156,9 @@ export function cardSummary(ctx: AppContext, nodes: EntityNode[], month: string)
   const categories = all<{ category: string; amount: number; count: number }>(`${CATEGORY} AS category, sum(t.amount_krw) AS amount, count(*) AS count`, 'GROUP BY 1 ORDER BY 2 DESC, 1').map((r) => ({ ...r, flagged: byCategory.get(r.category) ?? 0 }));
 
   const hours = Array.from({ length: 7 }, () => Array.from({ length: 24 }, () => ({ count: 0, flagged: 0 })));
-  // 시각 없이 날짜만 온 건은 0시에 쓴 것으로 보이지 않게 뺀다
-  for (const r of all<{ d: number; h: number; n: number }>("CAST(strftime('%w', t.used_at) AS INTEGER) AS d, CAST(substr(t.used_at, 12, 2) AS INTEGER) AS h, count(*) AS n", 'AND length(t.used_at) > 10 GROUP BY 1, 2')) hours[(r.d + 6) % 7][r.h].count = r.n;
-  for (const f of hit) if (f.at.length > 10) hours[(weekday(f.at) + 6) % 7][+f.at.slice(11, 13)].flagged += 1;
+  // 시각을 모르는 건은 0시에 쓴 것으로 보이지 않게 뺀다
+  for (const r of all<{ d: number; h: number; n: number }>("CAST(strftime('%w', t.used_at) AS INTEGER) AS d, CAST(substr(t.used_at, 12, 2) AS INTEGER) AS h, count(*) AS n", `AND ${TIMED} GROUP BY 1, 2`)) hours[(r.d + 6) % 7][r.h].count = r.n;
+  for (const f of hit) if (hasTime(f.at)) hours[(weekday(f.at) + 6) % 7][+f.at.slice(11, 13)].flagged += 1;
 
   const who = (f: Flag): string => `${f.ent}|${f.emp}`;
   const [flaggedOf, openOf, flaggedAt] = [tally(hit, who), tally(mine.filter((f) => f.status !== '종결'), who), tally(hit, (f) => f.merchant)];
@@ -169,17 +173,23 @@ export function cardSummary(ctx: AppContext, nodes: EntityNode[], month: string)
   const waiting = distinctTxns(mine.filter((f) => f.status !== '종결'));
   const [flaggedIn, openIn] = [tally(hit, (f) => f.ent), tally(waiting, (f) => f.ent)];
   const nameOf = new Map(nodes.map((e) => [e.entity_code, e.short_name]));
-  const entities = all<{ entity_code: string; amount: number; count: number; people: number; unsettled: number }>(`t.entity_code, sum(t.amount_krw) AS amount, count(*) AS count, count(DISTINCT t.emp_id) AS people, sum(${UNSETTLED}) AS unsettled`, 'GROUP BY 1 ORDER BY 2 DESC, 1')
-    .map((r) => ({ ...r, short_name: nameOf.get(r.entity_code) ?? r.entity_code, flagged: flaggedIn.get(r.entity_code) ?? 0, open: openIn.get(r.entity_code) ?? 0 }));
+  const settles = received(ctx, 'settlement_status');
+  const unsettled = { count: 0, amount: 0 };
+  const entities = all<{ entity_code: string; amount: number; count: number; people: number; un: number; un_amount: number }>(`t.entity_code, sum(t.amount_krw) AS amount, count(*) AS count, count(DISTINCT t.emp_id) AS people, sum(${UNSETTLED}) AS un, total(CASE WHEN ${UNSETTLED} THEN t.amount_krw END) AS un_amount`, 'GROUP BY 1 ORDER BY 2 DESC, 1')
+    .map(({ un, un_amount, ...r }) => {
+      const known = settles(r.entity_code);
+      if (known) { unsettled.count += un; unsettled.amount += un_amount; }
+      return { ...r, short_name: nameOf.get(r.entity_code) ?? r.entity_code, flagged: flaggedIn.get(r.entity_code) ?? 0, open: openIn.get(r.entity_code) ?? 0, unsettled: known ? un : null };
+    });
   const topMerchants = all<Omit<CardSummary['topMerchants'][number], 'flagged'>>(`${MERCHANT} AS merchant_name, max(${CATEGORY}) AS category, sum(t.amount_krw) AS amount, count(*) AS count, count(DISTINCT t.entity_code || '|' || t.emp_id) AS people`, `GROUP BY 1 ORDER BY 3 DESC, 1 LIMIT ${TOP}`)
     .map((r) => ({ ...r, flagged: flaggedAt.get(r.merchant_name) ?? 0 }));
 
   return {
     month, months, amount: total.amount ?? 0, prevAmount, count: total.n, people: total.people,
     flagged: now.basis === 'kri' ? { count: now.flagged, amount: sum(now.rules.map((r) => r.amount)), people: 0, open: 0 } : { count: hit.length, amount: sum(hit.map((f) => f.amount)), people: new Set(hit.filter((f) => f.emp).map(who)).size, open: waiting.length },
-    unsettled: { count: total.un ?? 0, amount: total.un_amount ?? 0 }, entities,
+    unsettled, entities,
     rules: (now.basis === 'kri' ? now.rules : [...rules.values()]).sort((a, b) => b.count - a.count || b.amount - a.amount || (a.id < b.id ? -1 : 1)),
-    categories: folded(categories), hours, topPeople, flaggedPeople, topMerchants,
+    categories: folded(categories), hours, untimed: total.n - (total.timed ?? 0), topPeople, flaggedPeople, topMerchants,
     trend: [...months].reverse().map((m) => { const c = counted(m); return { month: m, amount: spent.get(m) ?? 0, flagged: c.flagged, basis: c.basis }; }),
     basis: now.basis, alertsFrom: start,
   };
@@ -195,7 +205,7 @@ function folded<T extends { category: string }>(rows: T[]): T[] {
 
 const COLUMNS = `t.entity_code, e.short_name, t.txn_id, coalesce(t.card_id, '') AS card_id, coalesce(t.emp_id, '') AS emp_id, ${NAME} AS emp_name, coalesce(d.dept_name, '') AS dept_name, coalesce(p.position, '') AS position,
   t.used_at, ${MERCHANT} AS merchant_name, ${CATEGORY} AS merchant_category, coalesce(t.country, '') AS country, coalesce(t.city, '') AS city, coalesce(t.amount, t.amount_krw) AS amount, coalesce(t.currency, 'KRW') AS currency, t.amount_krw,
-  coalesce(t.approval_status, '') AS approval_status, t.purpose, t.memo, t.attendees, coalesce(t.receipt_attached, 0) AS receipt_attached, coalesce(t.settlement_status, '') AS settlement_status`;
+  coalesce(t.approval_status, '') AS approval_status, t.purpose, t.memo, t.attendees, t.receipt_attached, coalesce(t.settlement_status, '') AS settlement_status`;
 
 /** 원천이 카드번호를 가리지 않고 보냈으면 앞 여섯 자리와 뒤 네 자리만 남긴다 */
 export function maskCard(id: string): string {
@@ -210,7 +220,9 @@ function withFlags(ctx: AppContext, rows: Omit<CardTxn, 'flags'>[], pii: boolean
     const k = `${ent}|${txn}`;
     flags.set(k, [...(flags.get(k) ?? []), f]);
   }
-  return rows.map((r) => ({ ...r, card_id: pii ? r.card_id : maskCard(r.card_id), flags: flags.get(`${r.entity_code}|${r.txn_id}`) ?? [] }));
+  // 영수증 칸이 비었을 때, 그 열을 받는 법인이면 없는 것이고 받지 않는 법인이면 알 수 없는 것이다
+  const receipts = received(ctx, 'receipt_attached');
+  return rows.map((r) => ({ ...r, card_id: pii ? r.card_id : maskCard(r.card_id), receipt_attached: r.receipt_attached ?? (receipts(r.entity_code) ? 0 : null), flags: flags.get(`${r.entity_code}|${r.txn_id}`) ?? [] }));
 }
 
 export interface TxnQuery { month: string; q?: string; category?: string; flag?: string; emp?: string; merchant?: string; weekday?: number; hour?: number; sort: 'recent' | 'amount' | 'risk'; page: number; size: number; pii: boolean }
@@ -233,8 +245,8 @@ export function cardTransactions(ctx: AppContext, codes: string[], o: TxnQuery):
     const [ent, emp] = o.emp.includes('|') ? o.emp.split('|') : [null, o.emp];
     add(`t.emp_id = :emp${ent ? ' AND t.entity_code = :ent' : ''}`, { emp, ent });
   }
-  if (o.weekday != null) add("length(t.used_at) > 10 AND (CAST(strftime('%w', t.used_at) AS INTEGER) + 6) % 7 = :weekday", { weekday: o.weekday });
-  if (o.hour != null) add('length(t.used_at) > 10 AND CAST(substr(t.used_at, 12, 2) AS INTEGER) = :hour', { hour: o.hour });
+  if (o.weekday != null) add(`${TIMED} AND (CAST(strftime('%w', t.used_at) AS INTEGER) + 6) % 7 = :weekday`, { weekday: o.weekday });
+  if (o.hour != null) add(`${TIMED} AND CAST(substr(t.used_at, 12, 2) AS INTEGER) = :hour`, { hour: o.hour });
   if (o.flag) add(`EXISTS (SELECT 1 FROM risk_alerts a WHERE ${LIVE_ALERT} AND a.ref_id = t.txn_id AND a.entity_code = t.entity_code ${o.flag === 'any' ? '' : 'AND a.indicator_id = :flag'})`, { flag: o.flag });
 
   const from = `FROM card_transactions t WHERE ${where.join(' AND ')}`;

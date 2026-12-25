@@ -1,7 +1,8 @@
 // 월말 재고, 재고 조정, 생산, 품질 클레임
 import { addDays, monthEnd, monthOf } from '../../time.ts';
 import { PLACE } from './names.ts';
-import { at, clamp, isWorkday, nextBiz, prevBiz, roundTo } from './world.ts';
+import { Rng } from './rng.ts';
+import { at, bizDays, clamp, isWorkday, nearBiz, roundTo } from './world.ts';
 import type { Ctx, Rec } from './world.ts';
 
 const STOCKED = ['원자재', '부품', '반제품', '제품', '상품', '소모품'];
@@ -39,7 +40,7 @@ export function makeInventory(c: Ctx, cogs: number[]): void {
       const spread = places.length > 1 && (weight.get(it.code) ?? 0) / total > 0.05 ? [0.62, 0.38] : [1];
       spread.forEach((share, j) => {
         const qty = Math.max(1, Math.round((value * share) / it.spec.cost));
-        w.add('inventory_balances', { entity_code: c.code, month: m, item_code: it.code, warehouse: places[j], qty, value_krw: qty * it.spec.cost, last_movement_date: prevBiz(c, addDays(monthEnd(m), -rng.int(0, 16))) });
+        w.add('inventory_balances', { entity_code: c.code, month: m, item_code: it.code, warehouse: places[j], qty, value_krw: qty * it.spec.cost, last_movement_date: nearBiz(c, addDays(monthEnd(m), -rng.int(0, 16)), `${it.code}|${j}`, '', monthEnd(m)) });
       });
     });
   });
@@ -57,7 +58,7 @@ export function makeAdjustments(c: Ctx): void {
   if (!c.profile.inventoryDays) return;
   const items = c.items.filter((i) => STOCKED.includes(i.spec.group) && !i.spec.name.startsWith('단종') && i.spec.cost < 2_000_000);
   for (const m of [...w.months, monthOf(w.today)]) for (let i = Math.round(1.6 * e.volume + rng.range(0, 1.5)); i > 0; i -= 1) {
-    const d = nextBiz(c, addDays(`${m}-01`, rng.int(0, 27)));
+    const d = nearBiz(c, addDays(`${m}-01`, rng.int(0, 27)), String(i), `${m}-01`);
     const it = rng.pick(items);
     const value = clamp(1_900_000 * rng.factor(0.8), 2 * it.spec.cost, 14_000_000);
     if (d > c.until) continue;
@@ -96,7 +97,7 @@ export function makeClaims(c: Ctx): void {
   if (e.industry === 'HOLD') return;
   const pool = c.items.filter((i) => ['제품', '상품'].includes(i.spec.group) || (i.spec.group === '용역' && !i.spec.category));
   for (const m of [...w.months, monthOf(w.today)]) for (let i = rng.int(0, Math.ceil(e.volume)); i > 0; i -= 1) {
-    const d = nextBiz(c, addDays(`${m}-01`, rng.int(0, 27)));
+    const d = nearBiz(c, addDays(`${m}-01`, rng.int(0, 27)), String(i), `${m}-01`);
     if (d > c.until) continue;
     w.add('quality_claims', { entity_code: c.code, claim_date: d, customer_id: rng.pick(c.customers).id, item_code: rng.pick(pool).code, claim_amount_krw: roundTo(clamp(3_400_000 * rng.factor(0.7), 200_000, 40_000_000), 10_000), cause: rng.pick(['외관 흠집', '성능 미달', '수량 부족', '포장 파손', '납기 지연']), status: d > addDays(w.today, -25) ? rng.pick(['접수', '조사중']) : rng.weighted([['보상완료', 5], ['기각', 2]] as const) });
   }
@@ -109,14 +110,17 @@ export function makeSafety(c: Ctx): void {
   const risky = ['MFG', 'CHEM', 'CONST', 'PHARMA', 'LOGIS'].includes(e.industry) && !['US13', 'DE21'].includes(c.code);
   if (risky) for (const m of [...w.months, monthOf(w.today)]) {
     if (!rng.chance(e.industry === 'CONST' ? 0.75 : 0.45)) continue;
-    const d = nextBiz(c, addDays(`${m}-01`, rng.int(0, 27)));
+    const d = nearBiz(c, addDays(`${m}-01`, rng.int(0, 27)), '사고', `${m}-01`);
     if (d > c.until) continue;
     const near = rng.chance(0.6);
     addIncident(c, at(rng, d, 9, 18), rng.pick(sites), near ? '아차사고' : '경상', near ? 0 : rng.int(0, 2), rng.pick(['추락', '끼임', '충돌', '넘어짐', '전기']));
   }
   for (const site of sites) for (const m of [...w.months, monthOf(w.today)]) {
-    const planned = nextBiz(c, addDays(`${m}-01`, 4 + sites.indexOf(site) * 7));
-    const done = nextBiz(c, addDays(planned, rng.int(0, 3)));
+    // 사업장마다 점검하는 날이 다르다
+    const planned = nearBiz(c, addDays(`${m}-01`, new Rng(w.seed, `${c.code}|${site}`).int(3, 20)), site, `${m}-01`);
+    // 연휴가 끼어도 엿새 안에는 끝낸다. 이레를 넘기면 미뤄진 점검으로 걸린다
+    const days = bizDays(c, planned, addDays(planned, 6));
+    const done = days[Math.min(rng.int(0, 3), days.length - 1)];
     // 예정일이 지나면 며칠 안에 끝낸다. 아직 며칠 안 지난 점검만 남아 있다
     const finished = done <= c.until;
     w.add('safety_inspections', { entity_code: c.code, site, planned_date: planned, done_date: finished ? done : null, inspector_id: c.role.admin[0].id, findings: finished ? rng.weighted([[0, 4], [1, 3], [2, 2], [4, 1]] as const) : null });

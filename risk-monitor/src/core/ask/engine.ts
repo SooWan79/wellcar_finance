@@ -4,6 +4,7 @@ import type { ResultSet } from '../types.ts';
 import type { EntityNode, SqlResult } from '../api/contract.ts';
 import { INDICATOR } from '../detect/catalog.ts';
 import type { DetectConfig } from '../detect/config.ts';
+import type { Ready } from '../detect/ready.ts';
 import { int, josa } from '../format.ts';
 import { nextPlans, renderQuestion, writeAnswer } from './answer.ts';
 import type { AnswerEnv, Near, Total } from './answer.ts';
@@ -15,6 +16,7 @@ import type { ParseEnv } from './parse.ts';
 import { isTime } from './plan.ts';
 import type { Plan } from './plan.ts';
 import { describeResult } from './present.ts';
+import { received } from './received.ts';
 import { refuse } from './refuse.ts';
 import { DIMS, MEASURES } from './semantic.ts';
 import { GuardError } from './sqlguard.ts';
@@ -33,6 +35,8 @@ export interface EngineEnv {
   scope: string;
   users: Map<string, string>;
   cfg: () => DetectConfig;
+  /** 어느 법인이 어느 열을 받았는지 */
+  ready: (inputs: string[]) => Ready;
   /** 가드를 거쳐 실행한다 */
   query(sql: string, maxRows: number): Promise<ResultSet>;
 }
@@ -124,7 +128,7 @@ const fromAlerts = (p: Plan): Plan => {
 };
 
 async function run(asked: Plan, question: string, env: EngineEnv, on: Progress): Promise<Answer> {
-  let plan = asked;
+  let plan = received(asked, env);
   let c = compile(plan, compileEnv(env));
   on.status('자료를 조회하고 있습니다');
   if (plan.topPct && c.groups) {
@@ -153,8 +157,8 @@ async function run(asked: Plan, question: string, env: EngineEnv, on: Progress):
   // 찾은 것이 없으면 조건을 푼 질문을 권한다
   const none = !result.rows.length || (!plan.dims.length && result.rows[0].every((v) => !v)) || total?.n === 0;
   const from = none ? { ...plan, conds: [], limits: [], values: [], names: [], ...(plan.kind === 'list' ? { period: null } : {}) } : plan;
-  const not = [question, renderQuestion(plan, answerEnv(env))];
-  return { sql: c.sql, data, text, followups: fillUp(questions(nextPlans(from, env.codes), env, 3, not), env, 3, plan.base, not), plan };
+  const not = [question, renderQuestion({ ...plan, without: asked.without }, answerEnv(env))];
+  return { sql: c.sql, data, text, followups: fillUp(questions(nextPlans({ ...from, without: asked.without }, env.codes), env, 3, not), env, 3, plan.base, not), plan: { ...plan, without: asked.without } };
 }
 
 /** 기준에 맞는 것이 하나도 없을 때 기준에 가장 가까운 것 하나를 찾는다. '70점 넘는 곳은 없고, 가장 높은 곳은 62점' */

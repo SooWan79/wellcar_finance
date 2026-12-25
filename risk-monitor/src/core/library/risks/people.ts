@@ -2,6 +2,8 @@
 import type { LibraryRisk, RiskControl } from '../../types.ts';
 
 const ctl = (type: RiskControl['type'], method: RiskControl['method'], name: string): RiskControl => ({ name, type, method });
+/** 유럽연합의 규정이 그대로 적용되는 나라. 시스템이 아는 나라만 적는다 */
+const EU = ['DE', 'FR', 'NL', 'IT', 'ES', 'PL', 'HU', 'CZ', 'SK'];
 
 export const RISKS: LibraryRisk[] = [
   // ───────────── 인사와 급여 ─────────────
@@ -589,7 +591,8 @@ export const RISKS: LibraryRisk[] = [
       ctl('예방', '자동', '본사 화면에서는 현지 직원의 민감한 항목이 가려져 보입니다'),
       ctl('적발', '수동', '연 1회 법인별로 본사에 보내는 개인정보 항목과 동의서를 맞춰 봅니다'),
     ],
-    indicators: [], detectors: [], regulations: ['유럽연합 일반 개인정보보호 규정(GDPR)', '중국 개인정보보호법'], overseas: true,
+    // 개인정보를 나라 밖으로 보낼 때 지킬 조건을 법으로 정한 나라
+    indicators: [], detectors: [], regulations: ['유럽연합 일반 개인정보보호 규정(GDPR)', '중국 개인정보보호법'], overseas: true, countries: [...EU, 'GB', 'CN', 'VN', 'ID', 'JP', 'TH', 'MY', 'SG', 'AU', 'TR', 'BR', 'SA'],
   },
   {
     id: 'R-CMP-07', name: '내부신고 묵살과 신고자 노출', type: '준법', process: 'CMP', subprocess: '내부신고 처리',
@@ -660,7 +663,7 @@ export const RISKS: LibraryRisk[] = [
       ctl('예방', '수동', '배합이나 공정을 바꾸기 전에 본사 규제 담당자가 유럽 법인과 등록 범위를 확인합니다'),
       ctl('적발', '수동', '분기마다 유럽 법인이 통관 수량을 등록 톤수와 배출량 신고 자료에 맞춰 봅니다'),
     ],
-    indicators: [], detectors: [], regulations: ['유럽연합 화학물질 등록 및 평가 규정(REACH)', '유럽연합 탄소국경조정제도(CBAM)'], overseas: true,
+    indicators: [], detectors: [], regulations: ['유럽연합 화학물질 등록 및 평가 규정(REACH)', '유럽연합 탄소국경조정제도(CBAM)'], overseas: true, countries: EU,
   },
   {
     id: 'R-CMP-12', name: '하도급 단가 부당 결정과 연동 누락', type: '준법', process: 'CMP', subprocess: '하도급 단가 결정',

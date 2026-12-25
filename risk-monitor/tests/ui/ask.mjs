@@ -178,6 +178,20 @@ export default {
       await ui.click(`${e} .ak-data .notice button`);
       ui.ok(await ui.count(`${e} .ak-data .notice`) === 0 && await ui.$(box).inputValue() === was, 'SQL 칸이 처음 SQL로 돌아오지 않았습니다');
     }],
+    ['답의 표에서 알림 번호를 누르면 그 알림이 열리고, 돌아오면 답이 그대로다', async (ui) => {
+      await ui.goto('#ask?new=1');
+      await send(ui, '지금 열려 있는 알림 목록', 1);
+      const link = ui.$(`${LAST} .ak-data a[href^="#alert-"]`).first();
+      ui.ok(await link.count() === 1, `알림 번호가 링크가 아닙니다: ${(await ui.text('.ak-data')).slice(0, 80)}`);
+      const id = (await link.innerText()).trim();
+      const line = await link.evaluate((e) => getComputedStyle(e).textDecorationLine);
+      const { width, height } = await link.boundingBox();
+      ui.ok(line === 'underline' && width >= 24 && height >= 24, `밑줄이 없거나 누르는 자리가 좁습니다: ${line}, ${width}x${height}px`);
+      await link.click(); await ui.settle();
+      ui.ok(await ui.hash === `#alert-${id}` && await ui.count('.al-lead') === 1, `알림이 열리지 않습니다: ${await ui.hash}`);
+      await ui.page.goBack(); await ui.settle();
+      ui.ok(await ui.count('.ak-entry') === 1 && await ui.count(`${LAST} .ak-data a[href="#alert-${id}"]`) === 1, '돌아왔더니 답이 없습니다');
+    }],
     ['데이터 사전에서 찾은 이름이 질문 칸에 들어간다', async (ui) => {
       await ui.goto('#ask');
       await ui.fill(Q, '지난달');
@@ -202,7 +216,7 @@ export default {
       const name = `질문에서 ${ui.view}`;
       await ui.click('.ak-entry:first-child button:has-text("대시보드에 담기")');
       await ui.$('dialog[open] select').selectOption({ label: '새 대시보드 만들기' });
-      ui.ok(await ui.$('dialog[open] .btn-primary').isDisabled(), '이름 없이 담을 수 있습니다');
+      await ui.blocked('dialog[open] .btn-primary', '새 대시보드 이름', 1);
       await ui.fill('dialog[open] input >> nth=0', name);
       await ui.shot('ask-keep');
       await ui.click('dialog[open] .btn-primary');
@@ -237,7 +251,7 @@ export default {
       await ui.fill('dialog[open] input', name);
       await ui.shot('ask-rule');
       await ui.click('dialog[open] .seg button:has-text("골라서")');
-      ui.ok(await ui.$('dialog[open] .btn-primary').isDisabled(), '법인을 고르지 않고 만들 수 있습니다');
+      await ui.blocked('dialog[open] .btn-primary', '홀딩스', 1);
       await ui.click('dialog[open] .seg button:has-text("모든 법인")');
       await ui.click('dialog[open] .fold summary, dialog[open] .fold > button');
       const sql = await ui.$('dialog[open] .ak-sql textarea').inputValue();

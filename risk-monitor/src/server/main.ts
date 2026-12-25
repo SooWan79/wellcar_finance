@@ -13,12 +13,10 @@ import { openNodeDb } from '../core/db/node.ts';
 import { createMartSchema } from '../core/dict/ddl.ts';
 import { runDueSyncs } from '../core/services/connectors.ts';
 import { nothingToRun } from '../core/services/detectors.ts';
+import { announce } from '../core/services/notify.ts';
 import { seedBasics } from '../core/services/setup.ts';
 import { createSystemSchema, getSetting } from '../core/sys/schema.ts';
 import { demoToday } from '../core/time.ts';
-import { won } from '../core/format.ts';
-import { SEVERITY_LABEL } from '../core/types.ts';
-import type { AlertRow } from '../core/types.ts';
 import { serverAuth } from './auth.ts';
 import { backupFiles } from './backup.ts';
 import { QueryRunner, detectRunner, previewRunner, runDetect } from './children.ts';
@@ -31,6 +29,7 @@ import { fitImage } from './image.ts';
 import { tesseractOcr } from './ocr.ts';
 import { nodePdf } from './pdf.ts';
 import { startScheduler } from './scheduler.ts';
+import { postWebhook } from './webhook.ts';
 
 const cfg = loadConfig();
 const files = { mart: join(cfg.dataDir, 'mart.db'), sys: join(cfg.dataDir, 'system.db') };
@@ -60,7 +59,7 @@ const ctx: AppContext = {
     const idle = nothingToRun(ctx, opts);
     if (idle) return idle;
     const summary = await runDetect(ctx, detects, { opts, frozenDay: demoDay }, onEvent);
-    if (summary.created || summary.reopened) void announce(summary.started_at);
+    if (summary.created || summary.reopened) void announce(ctx, summary.started_at);
     return summary;
   },
   preview: (job) => previews.run({ job, frozenDay: demoDay }),
@@ -68,20 +67,9 @@ const ctx: AppContext = {
   drivers: nodeDrivers({ dataDir: cfg.dataDir }),
   async webhook(payload) {
     const url = getSetting<string | null>(sys, 'webhookUrl', null);
-    if (!url) return;
-    const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload), signal: AbortSignal.timeout(5000), redirect: 'error' });
-    if (!r.ok) throw new Error(`웹훅 응답 ${r.status}`);
+    if (url) await postWebhook(url, payload);
   },
 };
-
-/** 새로 생긴 심각한 알림을 사내 메신저 같은 곳으로 보낸다 */
-async function announce(since: string): Promise<void> {
-  const rows = mart.all<AlertRow & { short_name: string }>("SELECT a.*, e.short_name FROM risk_alerts a JOIN entities e ON e.entity_code = a.entity_code WHERE a.updated_at >= :since AND a.status = '신규' AND a.severity >= :min ORDER BY a.severity DESC, a.amount_krw DESC", { since, min: getSetting(sys, 'notifySeverity', 4) });
-  if (!rows.length) return;
-  const lines = rows.slice(0, 10).map((a) => `[${SEVERITY_LABEL[a.severity]}] ${a.short_name}: ${a.title}${a.amount_krw ? ` (${won(a.amount_krw)})` : ''}`);
-  const more = rows.length > 10 ? [`그 밖에 ${rows.length - 10}건이 더 있습니다.`] : [];
-  try { await ctx.webhook({ text: [`확인이 필요한 알림 ${rows.length}건이 새로 생겼습니다.`, ...lines, ...more].join('\n'), alerts: rows.slice(0, 10).map((a) => ({ id: a.alert_id, entity: a.entity_code, severity: a.severity, title: a.title, amount_krw: a.amount_krw })) }); } catch (e) { console.error('웹훅을 보내지 못했습니다.', e instanceof Error ? e.message : e); }
-}
 
 if (cfg.demo) {
   const { bootDemo } = await import('../core/demo/boot.ts');

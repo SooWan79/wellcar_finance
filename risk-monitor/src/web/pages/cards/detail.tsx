@@ -8,7 +8,7 @@ import { go, href } from '../../lib/router.ts';
 import { useSession } from '../../lib/session.tsx';
 import { refreshAll, toast, useAction } from '../../lib/store.ts';
 import { Area, Btn, Dialog, Field, Fold, Kv, LinkBtn, Sev, StatusTag } from '../../ui/index.ts';
-import { DAYS, openPerson, place, purposeOf, team, who } from './text.ts';
+import { DAYS, openPerson, place, purposeOf, receiptText, team, who } from './text.ts';
 
 /** 1인당 금액은 참석 인원을 적었을 때만 뜻이 있다 */
 const perHead = (t: CardTxn): string | null => (t.attendees ? `${int(t.attendees)}명, 한 사람에 ${int(t.amount_krw / t.attendees)}원` : null);
@@ -38,7 +38,7 @@ export function TxnDialog({ t, onClose }: { t: CardTxn | null; onClose: () => vo
   useEffect(() => { if (t) setLast(t); }, [t]);
   const x = t ?? last;
   if (!x) return null;
-  const off = x.settlement_status !== '정산완료';
+  const settled = x.settlement_status === '정산완료';
   return (
     <Dialog side open={!!t} onClose={onClose} title={`${x.merchant_name}에서 ${int(x.amount_krw)}원`} sub={`${dateTimeKo(x.used_at, session.today)} ${DAYS[(weekday(x.used_at) + 6) % 7]}요일, ${team(x)} ${who(x)}`}
       foot={<><LinkBtn href={href('docs')} icon="camera">영수증과 맞춰 보기</LinkBtn><Btn icon="user" onClick={() => { onClose(); openPerson(x.entity_code, x.emp_id); }}>이 사람의 사용 보기</Btn></>}>
@@ -52,10 +52,10 @@ export function TxnDialog({ t, onClose }: { t: CardTxn | null; onClose: () => vo
         { label: '업종', value: x.merchant_category },
         { label: '장소', value: place(x) || '적히지 않음' },
         ...(x.currency !== 'KRW' ? [{ label: '결제 통화 금액', value: `${x.currency} ${int(x.amount)}` }] : []),
-        { label: '용도', value: purposeOf(x) ?? '적지 않음', flag: !purposeOf(x) && !off },
+        { label: '용도', value: purposeOf(x) ?? '적지 않음', flag: !purposeOf(x) && settled },
         { label: '참석 인원', value: perHead(x) ?? '적지 않음' },
-        { label: '영수증', value: x.receipt_attached ? '있음' : '없음', flag: !x.receipt_attached },
-        { label: '정산', value: x.settlement_status || '알 수 없음', flag: off },
+        { label: '영수증', value: receiptText(x), flag: x.receipt_attached === 0 },
+        { label: '정산', value: x.settlement_status || '알 수 없음', flag: !!x.settlement_status && !settled },
         { label: '승인', value: x.approval_status || '알 수 없음' },
         { label: '카드', value: x.card_id || '알 수 없음' },
         ...(x.memo ? [{ label: '메모', value: x.memo }] : []),

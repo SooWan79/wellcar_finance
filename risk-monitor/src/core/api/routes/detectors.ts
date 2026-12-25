@@ -28,7 +28,7 @@ detectors.post('/detectors/:id/preview', allow('indicator.edit'), async (c) => {
   return c.json(await preview(c.get('ctx'), { kind: 'detector', tree: c.get('tree'), user: c.get('user'), id: c.req.param('id'), entity, patch }));
 });
 
-detectors.get('/runs', (c) => c.json(runSummaries(c.get('ctx'))));
+detectors.get('/runs', (c) => c.json(runSummaries(c.get('ctx'), c.get('tree'), c.get('user'))));
 
 detectors.post('/runs', allow('run'), async (c) => {
   const b = await readBody(c, z.object({ codes: z.array(z.string().max(40)).max(500).optional(), only: z.array(z.string().max(40)).max(500).optional() }));

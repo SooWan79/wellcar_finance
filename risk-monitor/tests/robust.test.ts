@@ -8,14 +8,16 @@ import { openSqlJsDb } from '../src/core/db/sqljs.ts';
 import { bootDemo } from '../src/core/demo/boot.ts';
 import { applyLive } from '../src/core/demo/live.ts';
 import { LIVE_EVENTS } from '../src/core/demo/scenarios.ts';
-import { CUSTOM_MAX, ownerFinder, refreshScores, runDetection } from '../src/core/detect/engine.ts';
+import { CUSTOM_MAX, markOf, ownerFinder, refreshScores, runDetection } from '../src/core/detect/engine.ts';
+import { TABLE } from '../src/core/dict/tables.ts';
+import { DETECTORS } from '../src/core/detect/catalog.ts';
 import { publicError, treeOf } from '../src/core/api/kit.ts';
 import { demoNow, demoToday } from '../src/core/time.ts';
 import { stopwatch } from './helpers/clock.ts';
 import { demoApp } from './helpers/demo.ts';
 import type { DemoApp } from './helpers/demo.ts';
 
-interface Alert { alert_id: string; indicator_id: string; entity_code: string; status: string; verdict: string | null; severity: number; score: number; ref_type: string; ref_id: string; evidence: string }
+interface Alert { alert_id: string; indicator_id: string; entity_code: string; status: string; verdict: string | null; severity: number; score: number; title: string; amount_krw: number | null; ref_type: string; ref_id: string; event_date: string; evidence: string }
 const alerts = (a: DemoApp, where = '1'): Alert[] => a.mart.all<Alert>(`SELECT * FROM risk_alerts WHERE ${where} ORDER BY alert_id`);
 const env = (a: DemoApp) => ({ mart: a.mart, sys: a.sys, now: a.ctx.now, today: a.ctx.today, newId: a.ctx.newId });
 const lastNote = (a: DemoApp, id: string): string => a.mart.get<{ note: string }>('SELECT note FROM alert_events WHERE alert_id = :id ORDER BY event_id DESC', { id })?.note ?? '';
@@ -82,12 +84,16 @@ async function withNew(): Promise<{ a: DemoApp; one: Alert }> {
   return { a, one };
 }
 
+/** 이번 계산에서 잡히지 않는 거래를 가리키게 한다. 지문도 그 거래의 것이라, 자료는 그대로인데 점수만 모자란 알림이 된다 */
+function wobble(a: DemoApp, x: Alert): void {
+  const other = a.mart.get<Record<string, string>>(`SELECT * FROM ${x.ref_type} WHERE entity_code = :e ORDER BY rowid`, { e: x.entity_code })!;
+  const id = String(Object.values(other)[1]);
+  a.mart.run("UPDATE risk_alerts SET ref_id = :id, dedupe_key = 'moved', evidence = json_set(evidence, '$.mark', :mark) WHERE alert_id = :alert", { id, mark: markOf(a.mart, new Map(), { ...x, ref_id: id })!, alert: x.alert_id });
+}
+
 test('점수가 흔들려 이번에 잡히지 않은 AI 알림은 앞의 점수로 남고, 거래가 없어지면 닫힌다', async () => {
   const { a, one } = await withNew();
-  // 이번 계산에서 잡히지 않는 거래를 가리키게 한다
-  const other = a.mart.get<Record<string, string>>(`SELECT * FROM ${one.ref_type} WHERE entity_code = :e ORDER BY rowid`, { e: one.entity_code })!;
-  const id = String(Object.values(other)[1]);
-  a.mart.run("UPDATE risk_alerts SET ref_id = :id, dedupe_key = 'moved' WHERE alert_id = :alert", { id, alert: one.alert_id });
+  wobble(a, one);
   await runDetection(env(a), { trigger: '직접 실행', codes: [one.entity_code] });
   const kept = alerts(a, `alert_id = '${one.alert_id}'`)[0];
   assert.deepEqual([kept.status, kept.score, kept.severity], ['신규', one.score, one.severity]);
@@ -96,6 +102,81 @@ test('점수가 흔들려 이번에 잡히지 않은 AI 알림은 앞의 점수�
   const gone = alerts(a, `alert_id = '${one.alert_id}'`)[0];
   assert.deepEqual([gone.status, gone.verdict], ['종결', '조건해소']);
   assert.match(lastNote(a, one.alert_id), /원장에서 없어져/);
+  a.close();
+});
+
+const CHANGED = '원장의 자료가 바뀌어 다시 계산해 보니 조건에 맞지 않아 닫았습니다.';
+/** 그 탐지기의 가장 최근 알림을 아직 아무도 보지 않은 것으로 둔다 */
+function unseen(a: DemoApp, detector: string, ref = '%'): Alert {
+  const x = alerts(a, `indicator_id = '${detector}' AND ref_id LIKE '${ref}'`).at(-1)!;
+  a.mart.run("UPDATE risk_alerts SET status = '신규', verdict = NULL, closed_at = NULL WHERE alert_id = :id", { id: x.alert_id });
+  return x;
+}
+/** 번호만 두고 나머지를 같은 법인의 평범한 거래와 같게 고친다 */
+function plain(a: DemoApp, x: Alert): void {
+  const { key, columns } = TABLE[x.ref_type];
+  const no = key.find((k) => k !== 'entity_code')!;
+  const row = a.mart.get<Record<string, string | number | null>>(`SELECT * FROM ${x.ref_type} WHERE entity_code = :e AND ${no} NOT IN (SELECT ref_id FROM risk_alerts WHERE entity_code = :e AND ref_type = :t) ORDER BY ${no} DESC`, { e: x.entity_code, t: x.ref_type })!;
+  const cols = columns.map((c) => c.name).filter((c) => !key.includes(c));
+  a.mart.run(`UPDATE ${x.ref_type} SET ${cols.map((c) => `${c} = :${c}`).join(', ')} WHERE entity_code = :e AND ${no} = :id`, { ...Object.fromEntries(cols.map((c) => [c, row[c]])), e: x.entity_code, id: x.ref_id });
+}
+const alsoOf = (x: Alert) => (JSON.parse(x.evidence) as { also: Record<string, string[]> }).also;
+/** 탐지기마다 판단의 바탕이 된 자료를 바로잡는 일. 알림이 가리키는 행이 아니라 짝이나 묶음, 그 달의 합계를 고치는 것도 있다 */
+const FIXES: [string, string, (a: DemoApp, x: Alert) => void][] = [
+  ['AI-PAY', '%', plain], ['AI-CRD', '%', plain], ['AI-JNL', '%', plain], ['AI-TXT', '%', plain],
+  ['AI-DUP', '%', (a, x) => a.mart.run("UPDATE ap_invoices SET vendor_invoice_no = 'Z-9' WHERE entity_code = :e AND invoice_id = :id", { e: x.entity_code, id: alsoOf(x).ap_invoices[0] })],
+  ['AI-NET', '%', (a, x) => { for (const id of alsoOf(x).employees) a.mart.run("UPDATE employees SET bank_account = '1-' || emp_id, phone = '2-' || emp_id WHERE entity_code = :e AND emp_id = :id", { e: x.entity_code, id }); for (const id of alsoOf(x).vendors) a.mart.run('UPDATE vendors SET bank_account = NULL, phone = NULL, address = NULL, ceo_name = NULL, account_holder = NULL WHERE entity_code = :e AND vendor_id = :id', { e: x.entity_code, id }); }],
+  ['AI-BEN', '%', (a, x) => a.mart.run('DELETE FROM ap_invoices WHERE entity_code = :e AND vendor_id = :id AND rowid % 2', { e: x.entity_code, id: x.ref_id })],
+  ['AI-PEER', 'entertainment_ratio:%', (a, x) => a.mart.run("UPDATE card_transactions SET purpose = '회의비' WHERE entity_code = :e AND purpose = '접대비'", { e: x.entity_code })],
+  ['AI-TRD', 'return_rate:%', (a, x) => a.mart.run('DELETE FROM sales_returns WHERE entity_code = :e AND substr(return_date, 1, 7) = :m', { e: x.entity_code, m: x.ref_id.split(':')[1] })],
+];
+
+test('판단의 바탕이 된 자료를 바로잡아 더는 잡히지 않으면 AI 알림을 닫고 자료가 바뀌었다고 적는다', { timeout: 90_000 }, async () => {
+  assert.deepEqual(FIXES.map((x) => x[0]).sort(), DETECTORS.map((d) => d.id).sort(), '탐지기를 더하면 여기에도 적는다');
+  for (const [id, ref, fix] of FIXES) {
+    const a = await demoApp();
+    const go = () => runDetection(env(a), { trigger: '직접 실행', only: [id] });
+    const x = unseen(a, id, ref);
+    assert.equal((await go()).resolved, 0, `${id}: 자료가 그대로면 남는다`);
+    fix(a, x);
+    const run = await go();
+    const now = alerts(a, `alert_id = '${x.alert_id}'`)[0];
+    assert.deepEqual([run.error, now.status, now.verdict, lastNote(a, x.alert_id)], [null, '종결', '조건해소', CHANGED], `${id} ${x.title}`);
+    a.close();
+  }
+});
+
+test('환율이 새로 고시되어 원화 금액만 달라진 것은 거래가 바뀐 것으로 보지 않는다', async () => {
+  const a = await demoApp();
+  const go = () => runDetection(env(a), { trigger: '직접 실행', only: ['AI-PAY', 'AI-JNL'] });
+  const abroad = "entity_code IN (SELECT entity_code FROM entities WHERE currency <> 'KRW')";
+  const x = alerts(a, `${NEW_AI} AND indicator_id = 'AI-PAY' AND ${abroad}`).at(-1)!;
+  wobble(a, x);
+  for (const t of ['payments', 'journal_entries']) a.mart.run(`UPDATE ${t} SET amount_krw = round(amount_krw * 1.004) WHERE ${abroad}`);
+  assert.equal((await go()).resolved, 0);
+  assert.equal(alerts(a, `alert_id = '${x.alert_id}'`)[0].status, '신규');
+  // 거래한 통화의 금액이 달라지면 바뀐 것이다
+  a.mart.run('UPDATE payments SET amount = amount + 1 WHERE entity_code = :e AND payment_id = (SELECT ref_id FROM risk_alerts WHERE alert_id = :id)', { e: x.entity_code, id: x.alert_id });
+  await go();
+  assert.deepEqual([alerts(a, `alert_id = '${x.alert_id}'`)[0].status, lastNote(a, x.alert_id)], ['종결', CHANGED]);
+  a.close();
+});
+
+test('자료가 바뀌어도 여전히 잡히면 새 값으로 고쳐 쓰고, 사람이 처리하는 AI 알림은 닫지 않고 이력에 적는다', async () => {
+  const a = await demoApp();
+  const go = () => runDetection(env(a), { trigger: '직접 실행', only: ['AI-JNL'] });
+  const x = unseen(a, 'AI-JNL');
+  a.mart.run('UPDATE journal_entries SET amount_krw = amount_krw * 3 WHERE entity_code = :e AND je_no = :id', { e: x.entity_code, id: x.ref_id });
+  assert.deepEqual([(await go()).resolved, alerts(a, `alert_id = '${x.alert_id}'`)[0].amount_krw], [0, x.amount_krw! * 3]);
+  // 고쳐 쓰면서 지문도 새로 남겼으므로 다시 점검해도 그대로다
+  assert.equal((await go()).resolved, 0);
+  a.mart.run("UPDATE risk_alerts SET status = '확인중' WHERE alert_id = :id", { id: x.alert_id });
+  plain(a, x);
+  await go();
+  await go();
+  assert.equal(alerts(a, `alert_id = '${x.alert_id}'`)[0].status, '확인중');
+  const notes = a.mart.all<{ note: string }>("SELECT note FROM alert_events WHERE alert_id = :id AND note LIKE '다시 점검해 보니%'", { id: x.alert_id });
+  assert.deepEqual(notes.map((r) => r.note), ['다시 점검해 보니 지금 자료로는 이 조건에 걸리지 않습니다.']);
   a.close();
 });
 
@@ -171,15 +252,21 @@ test('증빙 대사, 직접 만든 지표, 직접 등록한 알림도 담당자�
   assert.equal(a.mart.get<{ u: string }>("SELECT assignee_id AS u FROM risk_alerts WHERE title = '시험으로 등록한 알림'")?.u, 'vn11');
 
   // 그 업무를 가장 많이 맡은 사람, 그다음 그 법인을 가장 많이 맡은 사람, 아무도 없으면 비운다
-  a.sys.run("UPDATE pool_items SET owner_id = 'kr20' WHERE entity_code = 'KR10' AND risk_id LIKE 'R-P2P-%'");
+  const buyer = (id: string) => a.sys.run("UPDATE pool_items SET owner_id = :id WHERE entity_code = 'KR10' AND risk_id LIKE 'R-P2P-%'", { id });
+  buyer('risk');
   const o2c = a.sys.get<{ risk_id: string }>("SELECT risk_id FROM pool_items WHERE entity_code = 'KR10' AND risk_id LIKE 'R-O2C-%' AND status = '적용'")!.risk_id;
   a.sys.run("UPDATE pool_items SET owner_id = NULL WHERE entity_code = 'KR10' AND risk_id LIKE 'R-O2C-%' AND risk_id <> :id", { id: o2c });
   a.sys.run("UPDATE pool_items SET owner_id = NULL WHERE entity_code = 'KR10' AND risk_id = :id", { id: o2c });
   a.sys.run("UPDATE pool_items SET owner_id = NULL WHERE entity_code = 'KR20'");
-  const of = ownerFinder(a.sys);
-  assert.deepEqual([of('DOC-x', 'KR10', 'P2P'), of('DOC-x', 'KR10', 'O2C'), of('DOC-x', 'KR20', 'P2P'), of('DOC-x', 'IN14', 'P2P')], ['kr20', 'kr10', null, null]);
-  a.sys.run("UPDATE users SET active = 0 WHERE id = 'kr20'");
-  assert.equal(ownerFinder(a.sys)('DOC-x', 'KR10', 'P2P'), 'kr10', '쓰지 않는 계정에는 맡기지 않는다');
+  const of = ownerFinder(a);
+  assert.deepEqual([of('DOC-x', 'KR10', 'P2P'), of('DOC-x', 'KR10', 'O2C'), of('DOC-x', 'KR20', 'P2P'), of('DOC-x', 'IN14', 'P2P')], ['risk', 'kr10', null, null]);
+  // Pool에 이름이 있어도 다른 계열사 담당자, 조회만 하는 사람, 쓰지 않는 계정에는 맡기지 않는다
+  for (const id of ['kr20', 'audit']) { buyer(id); assert.equal(ownerFinder(a)('DOC-x', 'KR10', 'P2P'), 'kr10', id); }
+  buyer('risk');
+  a.sys.run("UPDATE users SET active = 0 WHERE id = 'risk'");
+  assert.equal(ownerFinder(a)('DOC-x', 'KR10', 'P2P'), 'kr10', '쓰지 않는 계정에는 맡기지 않는다');
+  // 다시 여는 알림은 지금 담당자가 맡을 수 있으면 그대로 둔다
+  assert.deepEqual([ownerFinder(a)('DOC-x', 'KR10', 'P2P', 'admin'), ownerFinder(a)('DOC-x', 'KR10', 'P2P', 'kr20')], ['admin', 'kr10']);
   a.close();
 });
 

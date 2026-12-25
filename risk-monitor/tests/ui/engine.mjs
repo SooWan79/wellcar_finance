@@ -107,7 +107,7 @@ export default {
       await ui.page.waitForSelector('dialog[open] >> text=점검을 마쳤습니다', { timeout: 60_000 });
       await ui.click('dialog[open] button:has-text("닫기")');
       const now = (await get(ui, '/api/runs'))[0];
-      ui.ok(now.id !== before && (await ui.text(line(ui, '.sheet-flush'))).includes('서민영님이 직접'), '새 기록이 맨 위에 없거나 누가 돌렸는지 없습니다');
+      ui.ok(now.id !== before && (await ui.text(line(ui, '.sheet-flush'))).includes('서민영 님이 직접'), '새 기록이 맨 위에 없거나 누가 돌렸는지 없습니다');
     }, 'wide'],
     ['법인 하나나 준비 중인 법인을 골라도 말이 맞다', async (ui) => {
       await ui.goto('#engine');

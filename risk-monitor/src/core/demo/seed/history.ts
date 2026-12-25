@@ -1,8 +1,10 @@
 // 석 달 동안 사람들이 알림을 처리해 온 이력. 이미 지난 알림은 대부분 끝나 있고, 최근 것은 진행 중이어야 실제 화면처럼 보인다.
 // 같은 거래를 여러 지표가 찾은 알림과 한 가지 일이 이어진 알림은 묶어서 함께 움직인다. 한쪽은 문제없다고 닫고 다른 쪽은 돈을 돌려받은 이력이 남지 않게 하기 위해서다.
-import type { AlertStatus, Severity, Verdict } from '../../types.ts';
+import type { AlertStatus, Evidence, Severity, Verdict } from '../../types.ts';
 import type { AlertItem } from '../../api/contract.ts';
 import type { Db } from '../../db/types.ts';
+import { INDICATOR } from '../../detect/catalog.ts';
+import { DUE_DAYS } from '../../detect/engine.ts';
 import { ANSWER_DAYS, STATUS_TEXT } from '../../services/flow.ts';
 import { pickHeadline } from '../../services/headline.ts';
 import { dealSql } from '../../detect/deal.ts';
@@ -39,6 +41,35 @@ function upTo(t: Talk, to: AlertStatus): Step[] {
   return to === '조치중' ? [all[0], all[3]] : all.slice(0, all.findIndex((s) => s.to === to) + 1);
 }
 
+/** 근거에 적힌 날짜. 아직 오지 않은 날은 '아직 마치지 않음'처럼 말로 적혀 있어 값이 없다 */
+function factDay(a: Pick<A, 'evidence'>, label: string): string | undefined {
+  const m = /(\d{4})(?:-|년 )(\d{1,2})(?:-|월 )(\d{1,2})/.exec(String((JSON.parse(a.evidence) as Evidence).facts.find((f) => f.label === label)?.value));
+  return m ? [m[1], m[2].padStart(2, '0'), m[3].padStart(2, '0')].join('-') : undefined;
+}
+
+/**
+ * 뒤의 날짜가 원장에 적혀야 걸리는 지표와 그 날짜. 엔진은 지난 알림의 찾은 날을 모두 거래일 다음 날로 적으므로(detect/engine.ts), 이 날의 다음 날 아침으로 옮긴다.
+ * 그대로 두면 아직 싣지 않은 물건을 두고 실은 날이 다른 까닭을 묻게 된다.
+ */
+const KNOWN: Record<string, (day: (label: string) => string | undefined) => string | undefined> = {
+  'O2C-05': (day) => day('출하일'),
+  'CTR-02': (day) => day('계약 체결일'),
+  // 아직 끝나지 않은 결산은 주의 기준만큼 늦어진 날 아침에 걸린다
+  'SUB-02': (day) => day('결산을 끝낸 날') ?? addDays(day('말일')!, INDICATOR['SUB-02'].thresholds.warn - 1),
+};
+function foundWhenKnown({ mart, now }: SeedEnv): void {
+  for (const a of mart.all<A>('SELECT * FROM risk_alerts WHERE indicator_id IN (SELECT value FROM json_each(:ids))', { ids: JSON.stringify(Object.keys(KNOWN)) })) {
+    const day = KNOWN[a.indicator_id]((label) => factDay(a, label));
+    const at = day && [`${addDays(day, 1)} 06:10:00`, now()].sort()[0];
+    if (at && at > a.detected_at) foundOn(mart, a, at);
+  }
+}
+/** 찾은 날을 옮긴다. 기한도 그날부터 다시 센다 */
+function foundOn(mart: Db, a: A, at: string): void {
+  mart.run('UPDATE risk_alerts SET detected_at = :at, updated_at = :at, due_date = :due WHERE alert_id = :id', { id: a.alert_id, at, due: addDays(at, DUE_DAYS[a.severity]) });
+  mart.run("UPDATE alert_events SET at = :at WHERE alert_id = :id AND kind = '탐지'", { id: a.alert_id, at });
+}
+
 /** 심각도마다 며칠까지 아무도 열어 보지 않았을 수 있는지. 위험 단계를 보름 넘게 손대지 않았다면 이야기가 아니라 사고다 */
 const UNSEEN: Record<Severity, number> = { 4: 14, 3: 21, 2: 45, 1: 60 };
 
@@ -54,8 +85,8 @@ function plan(a: A, t: Talk, rng: Rng, o: { planted: boolean; /** 심어 둔 거
   const [reply, act, done] = o.again ? t.bad[0] : rng.pick(t.bad);
   const fix: Step = { gap: [0, 2], to: '조치중', note: act };
   const excuse = t.ok && !o.again && (o.home || t.ok[2] !== '한국') ? [start, ask, answer(t.ok[0]), close('예외승인', t.ok[1], [0, 3])] : null;
-  // 끝맺음이 없는 지표는 원장이 그대로라 끝났다고 할 수 없다
-  if (!done) return excuse && rng.chance(0.2) ? excuse : a.ref_type === 'kri' && rng.chance(0.5) ? [{ ...start, note: '한 달 값만으로는 알기 어려워 다음 달 값까지 보고 정하겠습니다.', wait: true }] : [start, ask, answer(reply), fix];
+  // 끝맺음이 없는 지표는 원장이 그대로라 끝났다고 할 수 없다. 늦은 결산은 비율과 달리 한 달 값으로도 분명해 바로 묻는다
+  if (!done) return excuse && rng.chance(0.2) ? excuse : a.ref_type === 'kri' && a.indicator_id !== 'SUB-02' && rng.chance(0.5) ? [{ ...start, note: '한 달 값만으로는 알기 어려워 다음 달 값까지 보고 정하겠습니다.', wait: true }] : [start, ask, answer(reply), fix];
   const kind = o.planted ? rng.weighted([['정탐', 0.86], ['예외승인', excuse && !o.ai ? 0.14 : 0]] as const) : rng.weighted([['정탐', 0.2], ['오탐', t.no ? 0.5 : 0], ['예외승인', excuse ? 0.3 : 0]] as const);
   if (kind === '오탐') return [start, close('오탐', t.no!, [0, 3])];
   if (kind === '예외승인') return excuse!;
@@ -84,8 +115,11 @@ function workHours(mart: Db): { off: (day: string) => boolean; later: Later } {
   const off = (day: string): boolean => isWeekend(day) || days.has(day);
   const p = (n: number): string => String(n).padStart(2, '0');
   const later: Later = (rng, from, gap) => {
-    let day = addDays(from, rng.int(...gap));
+    const raw = addDays(from, rng.int(...gap));
+    let day = raw;
     while (off(day)) day = addDays(day, 1);
+    // 며칠 안에 하면 되는 일은 앞뒤 근무일로 나눈다. 모두 다음 근무일로 미루면 월요일에 몰린다
+    if (day !== raw && gap[1] > gap[0]) day = new Rng(4025, `${from}|${raw}`).pick([-3, -2, -1, 1, 2, 3].map((n) => addDays(raw, n)).filter((d) => d >= addDays(from, gap[0]) && !off(d))) ?? day;
     const since = Number(from.slice(11, 13)) * 60 + Number(from.slice(14, 16));
     const minute = day === from.slice(0, 10) ? Math.max(since + rng.int(12, 110), 9 * 60 + rng.int(4, 95)) : rng.int(9 * 60 + 4, 17 * 60 + 40);
     return `${day} ${p(Math.floor(minute / 60) % 24)}:${p(minute % 60)}:${p(rng.int(0, 59))}`;
@@ -93,25 +127,32 @@ function workHours(mart: Db): { off: (day: string) => boolean; later: Later } {
   return { off, later };
 }
 
-/** 새로 적는 기한. 소명은 답할 날, 조치는 담당자가 끝내기로 한 날이다. 끝내지 못한 조치는 날짜를 다시 잡지만, 몇 건은 기한이 지난 채로 있다 */
-function dueOf(a: A, s: Step, at: string, today: string): string | undefined {
+/** 새로 적는 기한. 소명은 답할 날, 조치는 담당자가 끝내기로 한 날이다 */
+function dueOf(a: A, s: Pick<Step, 'to' | 'wait'>, at: string): string | undefined {
   if (s.to === '소명요청') return addDays(at, ANSWER_DAYS);
   if (s.wait) return `${addDays(`${at.slice(0, 7)}-28`, 5).slice(0, 7)}-10`;
-  if (s.to !== '조치중') return undefined;
-  const rng = new Rng(4023, a.alert_id);
-  const due = addDays(at, rng.int(18, 45));
-  return due < today && rng.chance(0.75) ? addDays(today, rng.int(3, 24)) : due;
+  return s.to === '조치중' ? addDays(at, new Rng(4023, a.alert_id).int(18, 45)) : undefined;
 }
 
+/** 지급이나 입고가 원장에 적힌 다음 날 아침. 그 전에는 조치하거나 끝냈다고 적을 수 없다 */
+const readyAt = (a: A, hold: Talk['hold']): string => (hold ? `${addDays(factDay(a, hold.until) ?? '9998-12-30', 1)} 06:10:00` : '');
+
 /** 계획을 날짜에 앉힌다. 묶음은 마지막 알림까지 나온 뒤에 끝난다 */
-function walk(a: A, steps: Step[], rng: Rng, later: Later, o: { today: string; until: string; last: string }): Done[] {
+function walk(a: A, steps: Step[], rng: Rng, later: Later, o: { today: string; until: string; last: string; hold?: Talk['hold'] }): Done[] {
+  const ready = readyAt(a, o.hold);
   const out: Done[] = [];
   let at = a.detected_at;
   for (const s of steps) {
+    // 지급이나 입고가 원장에 적혀야 할 수 있는 조치와 끝맺음은 그 뒤로 미루고, 그때까지는 무엇을 기다리는지 적어 확인중으로 둔다
+    if (at < ready && (s.to === '조치중' || s.verdict === '정탐' || s.verdict === '오탐')) {
+      if (out.at(-1)?.to === '확인중') out.pop(); else at = later(rng, at, [0, 1]);
+      if (at > o.until) break;
+      if (at < ready) { out.push({ at, to: '확인중', note: o.hold!.note, due: dueOf(a, { to: '조치중' }, at) }); at = ready; }
+    }
     const from = [at, s.to === '종결' ? o.last : at, s.ago ? `${addDays(o.today, -s.ago)} 08:00:00` : at].sort().at(-1)!;
     at = later(rng, from, s.gap);
     if (at > o.until) break;
-    out.push({ at, to: s.to, note: s.note ?? STATUS_TEXT[s.to], reply: s.reply, verdict: s.verdict, due: dueOf(a, s, at, o.today) });
+    out.push({ at, to: s.to, note: s.note ?? STATUS_TEXT[s.to], reply: s.reply, verdict: s.verdict, due: dueOf(a, s, at) });
   }
   return out;
 }
@@ -126,22 +167,21 @@ function follow(head: Done[], a: A, rng: Rng, later: Later, until: string): Done
   if (first > until) return [];
   const past = head.filter((d) => d.at <= first);
   const now = past.at(-1);
-  const caught = (now ? WAY[now.to] : []).map((to) => ({ ...(past.findLast((d) => d.to === to) ?? { note: STATUS_TEXT[to] }), to, at: first }));
+  const caught = (now ? WAY[now.to] : []).map((to) => {
+    const d: Omit<Done, 'at' | 'to'> = past.findLast((x) => x.to === to) ?? { note: STATUS_TEXT[to] };
+    // 앞선 알림의 기한이 이 알림을 찾기도 전에 지났으면 따라잡은 날부터 다시 센다
+    return { ...d, to, at: first, due: d.due && d.due < a.detected_at ? dueOf(a, { to }, first) : d.due };
+  });
   return [...caught, ...head.slice(past.length)].map((d) => ({ ...d, note: d.to === '종결' ? `같은 일의 다른 알림과 함께 끝냅니다. ${d.note}` : ALONG[d.to] ?? d.note }));
 }
 
-export function seedHistory(o: SeedEnv): void {
-  const { mart, sys } = o;
+/** 오늘 화면을 여는 시각이 언제든 어긋나지 않게, 사람이 한 일은 어제 저녁까지만 만든다 */
+const lastEvening = (today: string): string => `${addDays(today, -1)} 18:30:00`;
+
+/** 처리 이력, 배운 판정, 감사 기록을 모아 두었다가 한 번에 적는다 */
+function pen({ mart, sys, today }: SeedEnv) {
   const names = new Map(DEMO_USERS.map((u) => [u.id, u.name]));
-  const { later } = workHours(mart);
-  const home = new Set(mart.all<{ c: string }>("SELECT entity_code AS c FROM entities WHERE country = 'KR'").map((r) => r.c));
-  // 같은 거래를 규칙과 AI가 함께 찾았을 때 한쪽만 심은 것으로 보지 않게, 거래로도 견준다
-  const truth = new Set(mart.all<{ k: string; d: string }>("SELECT entity_code || '|' || indicator_id || '|' || ref_type || '|' || ref_id AS k, entity_code || '|' || ref_type || '|' || ref_id AS d FROM _truth").flatMap((r) => [r.k, r.d]));
-  const spot = (a: A): string => `${a.ref_type}|${a.ref_id}`;
-  const own = (a: A): boolean => truth.has(`${a.entity_code}|${a.indicator_id}|${spot(a)}`);
-  // 오늘 화면을 여는 시각이 언제든 어긋나지 않게, 사람이 한 일은 어제 저녁까지만 만든다
-  const until = `${addDays(o.today, -1)} 18:30:00`;
-  const recent = `${addDays(o.today, -10)} 00:00:00`;
+  const recent = `${addDays(today, -10)} 00:00:00`;
   const events: (string | null)[][] = [];
   const feedback: (string | null)[][] = [];
   const audits: (string | null)[][] = [];
@@ -153,20 +193,59 @@ export function seedHistory(o: SeedEnv): void {
     log('상태변경', d.note, { from, to: d.to, ...(d.verdict ? { verdict: d.verdict } : {}) });
     if (d.at > recent) audits.push([d.at, who, name, '알림 처리', a.alert_id, JSON.stringify({ 상태: d.to, ...(d.verdict ? { 결과: d.verdict } : {}) }), '10.20.4.31']);
   };
+  /** 한 알림의 처리를 적고 지금 상태로 바꾼다 */
+  const settle = (a: A, track: Done[], redo: string | null): void => {
+    const end = track.at(-1);
+    if (!end) return;
+    track.forEach((d, i) => write(a, i ? track[i - 1].to : '신규', d));
+    const verdict = end.verdict ?? null;
+    const set = track.findLast((d) => d.due);
+    const due = redo && end.to === '조치중' && set?.to === '조치중' && set.due! < today ? redo : set?.due ?? null;
+    mart.run('UPDATE risk_alerts SET status = :status, verdict = :verdict, closed_at = :closed, updated_at = :at, due_date = coalesce(:due, due_date) WHERE alert_id = :id',
+      { id: a.alert_id, status: end.to, verdict, closed: end.to === '종결' ? end.at : null, at: end.at, due });
+    const pattern = (JSON.parse(a.evidence) as { pattern?: string }).pattern;
+    if (a.source === 'AI' && pattern && (verdict === '정탐' || verdict === '오탐')) feedback.push([a.indicator_id, a.entity_code, pattern, verdict, a.alert_id, end.at, a.assignee_id ?? 'risk']);
+  };
+  const save = (): void => {
+    let id = Number(mart.get<{ n: number }>('SELECT coalesce(max(event_id), 0) AS n FROM alert_events')?.n ?? 0);
+    mart.insertMany('alert_events', ['event_id', 'alert_id', 'entity_code', 'at', 'actor', 'kind', 'note', 'meta'], events.map((e) => { id += 1; return [id, ...e]; }));
+    sys.insertMany('detector_feedback', ['detector_id', 'entity_code', 'pattern', 'verdict', 'alert_id', 'at', 'user_id'], feedback);
+    audits.sort((x, y) => String(x[0]).localeCompare(String(y[0])));
+    sys.insertMany('audit_log', ['at', 'user_id', 'user_name', 'action', 'target', 'detail', 'ip'], audits);
+  };
+  return { write, settle, save };
+}
+
+/** 함께 움직인 알림 묶음. 나중에 찾은 알림도 앞장선 알림의 처리(head)를 따라간다 */
+export interface Bundle { list: A[]; /** 앞장선 알림 */ lead: A; head: Done[]; redo: string | null }
+
+/** 석 달 치 처리 이력을 적고, 알림마다 어느 묶음에 들었는지 돌려준다 */
+export function seedHistory(o: SeedEnv): Map<string, Bundle> {
+  const { mart } = o;
+  const { later } = workHours(mart);
+  const home = new Set(mart.all<{ c: string }>("SELECT entity_code AS c FROM entities WHERE country = 'KR'").map((r) => r.c));
+  // 같은 거래를 규칙과 AI가 함께 찾았을 때 한쪽만 심은 것으로 보지 않게, 거래로도 견준다
+  const truth = new Set(mart.all<{ k: string; d: string }>("SELECT entity_code || '|' || indicator_id || '|' || ref_type || '|' || ref_id AS k, entity_code || '|' || ref_type || '|' || ref_id AS d FROM _truth").flatMap((r) => [r.k, r.d]));
+  const spot = (a: A): string => `${a.ref_type}|${a.ref_id}`;
+  const own = (a: A): boolean => truth.has(`${a.entity_code}|${a.indicator_id}|${spot(a)}`);
+  const until = lastEvening(o.today);
+  const { write, settle, save } = pen(o);
   /** 손수 만든 지표는 정답표에 없어, 최근에 찾은 것이면 이야기의 주인공으로 본다 */
   const story = (a: A): string | null => {
     const k = `${a.entity_code}|${a.indicator_id}`;
     return (STORY[k] || LONG[k]) && (own(a) || (a.indicator_id.startsWith('USR-') && diffDays(a.detected_at, o.today) <= 14)) ? k : null;
   };
-  const together = new Map<string, A[]>();
+  const together = new Map<string, Bundle>();
   const met = new Set<string>();
 
   mart.tx(() => {
+    foundWhenKnown(o);
     const rows = mart.all<A>(`SELECT a.alert_id, a.entity_code, a.source, a.indicator_id, a.severity, a.ref_type, a.ref_id, a.party, a.detected_at, a.assignee_id, a.evidence, a.title, a.summary, ${dealSql('a')} AS deal
       FROM risk_alerts a ORDER BY a.detected_at, a.severity DESC, a.source = 'AI', a.alert_id`);
     for (const list of bundles(rows)) {
       const open = list.filter((a) => !talkOf(a.indicator_id, a).bad[0][2]);
-      const a = list.find((x) => story(x)) ?? open.find((x) => x.detected_at === list[0].detected_at) ?? list[0];
+      // 지급이나 입고를 기다려야 하는 알림이 있으면 그 알림이 앞장선다. 다른 알림이 앞장서면 기다릴 날을 모른 채 먼저 끝난다
+      const a = list.find((x) => story(x)) ?? list.find((x) => talkOf(x.indicator_id, x).hold) ?? open.find((x) => x.detected_at === list[0].detected_at) ?? list[0];
       const t = talkOf(a.indicator_id, a);
       const rng = new Rng(4021, a.alert_id);
       const key = story(a);
@@ -174,34 +253,53 @@ export function seedHistory(o: SeedEnv): void {
       const age = diffDays(a.detected_at, o.today);
       // 카드 알림의 상대는 가맹점이라 쓴 사람으로 본다
       const who = `${a.entity_code}|${a.indicator_id}|${/CRD/.test(a.indicator_id) ? a.title.split(/,| 님의| 카드/)[0] : a.party}`;
-      let steps = key ? LONG[key]?.(t) ?? upTo(t, STORY[key]) : plan(a, t, rng, { planted, ai: list.some((x) => x.source === 'AI' && own(x)), age, home: home.has(a.entity_code), again: met.has(who) || new Set(list.map((x) => x.deal)).size > 1 });
+      // 신규로 정해 둔 건도 날짜에 따라 찾은 지 오래됐으면 벌써 조치하고 있는 것으로 한다
+      let steps = key ? LONG[key]?.(t) ?? upTo(t, STORY[key] === '신규' && age > UNSEEN[a.severity] ? '조치중' : STORY[key]) : plan(a, t, rng, { planted, ai: list.some((x) => x.source === 'AI' && own(x)), age, home: home.has(a.entity_code), again: met.has(who) || new Set(list.map((x) => x.deal)).size > 1 });
       if (!planted && list.length === 1 && a.source === 'RULE' && a.severity === 1 && age > 14) steps = [{ gap: [2, 9], to: '종결', verdict: '예외승인', note: '금액이 작고 되풀이되지 않아 기록만 남깁니다.' }];
       // 묶음에 아직 이어지는 상태가 있으면 바로잡았다거나 문제가 없었다고 끝낼 수 없다
       if (open.length && steps.at(-1)?.verdict && steps.at(-1)!.verdict !== '예외승인') steps = steps.slice(0, -1);
       met.add(who);
-      const head = walk(a, steps, rng, later, { today: o.today, until, last: list.at(-1)!.detected_at });
+      const head = walk(a, steps, rng, later, { today: o.today, until, last: list.at(-1)!.detected_at, hold: t.hold });
+      // 아직 끝내지 못한 조치는 날짜를 다시 잡지만, 몇 건은 기한이 지난 채로 있다
+      const redo = rng.chance(0.75) ? addDays(o.today, rng.int(3, 24)) : null;
       for (const x of list) {
-        together.set(x.alert_id, list);
-        const track = x === a ? head : follow(head, x, new Rng(4024, x.alert_id), later, until);
-        const end = track.at(-1);
-        if (!end) continue;
-        track.forEach((d, i) => write(x, i ? track[i - 1].to : '신규', d));
-        const verdict = end.verdict ?? null;
-        mart.run('UPDATE risk_alerts SET status = :status, verdict = :verdict, closed_at = :closed, updated_at = :at, due_date = coalesce(:due, due_date) WHERE alert_id = :id',
-          { id: x.alert_id, status: end.to, verdict, closed: end.to === '종결' ? end.at : null, at: end.at, due: track.findLast((d) => d.due)?.due ?? null });
-        const pattern = (JSON.parse(x.evidence) as { pattern?: string }).pattern;
-        if (x.source === 'AI' && pattern && (verdict === '정탐' || verdict === '오탐')) feedback.push([x.indicator_id, x.entity_code, pattern, verdict, x.alert_id, end.at, x.assignee_id ?? 'risk']);
+        together.set(x.alert_id, { list, lead: a, head, redo });
+        settle(x, x === a ? head : follow(head, x, new Rng(4024, x.alert_id), later, until), redo);
       }
     }
-    leadWithStory(o, until, later, together, write);
-    let id = Number(mart.get<{ n: number }>('SELECT coalesce(max(event_id), 0) AS n FROM alert_events')?.n ?? 0);
-    mart.insertMany('alert_events', ['event_id', 'alert_id', 'entity_code', 'at', 'actor', 'kind', 'note', 'meta'], events.map((e) => { id += 1; return [id, ...e]; }));
+    leadWithStory(o, together, write);
   });
+  save();
+  return together;
+}
 
-  sys.insertMany('detector_feedback', ['detector_id', 'entity_code', 'pattern', 'verdict', 'alert_id', 'at', 'user_id'], feedback);
-  audits.sort((x, y) => String(x[0]).localeCompare(String(y[0])));
-  sys.insertMany('audit_log', ['at', 'user_id', 'user_name', 'action', 'target', 'detail', 'ip'], audits);
-  seedNotices(o);
+/**
+ * 지난 판정을 배워 오늘 아침에야 찾은 알림 가운데 이미 처리하던 거래의 것은, 그 유형을 처음 배운 다음 날 아침에 찾은 것으로 옮기고 앞선 알림을 따라가게 한다.
+ * 그대로 두면 두 달 전에 끝낸 거래가 오늘 새 알림으로 나온다. 옮긴 것이 있으면 그 판정도 배웠으니 다시 점검해야 한다.
+ */
+export function followLate(o: SeedEnv, together: Map<string, Bundle>): boolean {
+  const { mart, sys, today } = o;
+  const { later } = workHours(mart);
+  const { settle, save } = pen(o);
+  const deals = new Map([...together.values()].flatMap((b) => b.list.map((x) => [`${x.entity_code}|${x.deal}`, b] as const)));
+  let moved = false;
+  mart.tx(() => {
+    for (const a of mart.all<A & { event_date: string; pattern: string }>(`SELECT a.*, json_extract(a.evidence, '$.pattern') AS pattern, ${dealSql('a')} AS deal FROM risk_alerts a
+      WHERE a.source = 'AI' AND a.status = '신규' AND a.detected_at >= :today ORDER BY a.alert_id`, { today })) {
+      const b = deals.get(`${a.entity_code}|${a.deal}`);
+      const learned = sys.get<{ at: string | null }>("SELECT min(at) AS at FROM detector_feedback WHERE detector_id = :d AND entity_code = :e AND pattern = :p AND verdict = '정탐'", { d: a.indicator_id, e: a.entity_code, p: a.pattern })?.at;
+      if (!b || !learned) continue;
+      const detected_at = `${addDays([a.event_date, learned.slice(0, 10)].sort()[1], 1)} 06:10:00`;
+      if (detected_at >= today) continue;
+      const track = follow(b.head, { ...a, detected_at }, new Rng(4024, a.alert_id), later, lastEvening(today));
+      if (!track.length) continue;
+      foundOn(mart, a, detected_at);
+      settle(a, track, b.redo);
+      moved = true;
+    }
+  });
+  save();
+  return moved;
 }
 
 /**
@@ -236,21 +334,34 @@ export function seedLogins({ mart, sys, today }: SeedEnv): void {
 
 /**
  * 상황판의 첫 줄은 언제 데모를 열어도 베트남 송금 이야기다(README와 안내가 이 이야기로 시작한다).
- * 날짜에 따라 그보다 앞설 알림이 생기면, 담당자가 어제까지 그 건에 손을 댄 것으로 한 걸음 나아가게 한다. 같은 묶음의 알림도 함께 나아간다.
+ * 날짜에 따라 그보다 앞설 알림이 생기면, 담당자가 그 건에 손을 댄 것으로 한 걸음 나아가게 한다. 같은 묶음의 알림도 함께 나아간다.
  */
-function leadWithStory({ mart, sys, today }: SeedEnv, until: string, later: Later, together: Map<string, A[]>, write: (a: Pick<A, 'alert_id' | 'entity_code' | 'assignee_id'>, from: AlertStatus, d: Done) => void): void {
+function leadWithStory({ mart, sys, today }: SeedEnv, together: Map<string, Bundle>, write: (a: Pick<A, 'alert_id' | 'entity_code' | 'assignee_id'>, from: AlertStatus, d: Done) => void): void {
   const codes = mart.all<{ c: string }>('SELECT entity_code AS c FROM entities').map((x) => x.c);
+  const { off, later } = workHours(mart);
+  let worked = addDays(today, -1);
+  while (off(worked)) worked = addDays(worked, -1);
+  const evening = `${worked} 18:30:00`;
   for (let i = 0; i < 40; i += 1) {
     const top: AlertItem | null = pickHeadline({ mart, sys, today: () => today }, codes);
     if (!top || (top.entity_code === 'VN11' && top.indicator_id === 'P2P-07')) return;
-    const ids = JSON.stringify(together.get(top.alert_id)!.map((x) => x.alert_id));
+    const { list, lead, head } = together.get(top.alert_id)!;
+    const ids = JSON.stringify(list.map((x) => x.alert_id));
     const same = mart.all<A & { updated_at: string | null }>('SELECT * FROM risk_alerts WHERE status = :s AND alert_id IN (SELECT value FROM json_each(:ids))', { s: top.status, ids });
     const from = same.map((x) => x.updated_at ?? x.detected_at).sort().at(-1)!;
-    if (from >= until) return; // 오늘 아침에 처음 나온 건은 아직 아무도 손댈 수 없다
-    const to: AlertStatus = top.status === '소명완료' ? '조치중' : '확인중';
-    const at = [later(new Rng(4022, top.alert_id), from, [0, 1]), until].sort()[0];
-    for (const x of same) write(x, top.status, { at, to, note: to === '조치중' ? talkOf(x.indicator_id, x).bad[0][1] : STATUS_TEXT[to] });
-    mart.run('UPDATE risk_alerts SET status = :to, updated_at = :at WHERE status = :s AND alert_id IN (SELECT value FROM json_each(:ids))', { to, at, s: top.status, ids });
+    if (from >= today) return; // 오늘 아침에 처음 나온 건은 아직 아무도 손댈 수 없다
+    const rng = new Rng(4022, top.alert_id);
+    // 쉬는 날에 찾은 건은 오늘 출근하자마자 본 것으로 한다. 아홉 시 전에는 어제를 오늘로 보므로(demoToday) 앞날의 일이 되지 않는다
+    const at = [later(rng, from, [0, 1]), from < evening ? evening : `${today} 08:${rng.int(31, 56)}:${rng.int(10, 59)}`].sort()[0];
+    const { hold, bad } = talkOf(lead.indicator_id, lead);
+    const told = head.findLast((d) => d.reply)?.reply;
+    const act = bad.find((b) => b[0] === told)?.[1];
+    // 답을 받은 건은 그 답에 이어지는 조치로 나아간다. 지급이나 입고를 기다리는 건은 무엇을 기다리는지 적고, 까닭이 있었다는 답이면 살펴보는 것으로 적어 확인중으로 둔다
+    const [to, note]: [AlertStatus, string] = top.status !== '소명완료' ? ['확인중', STATUS_TEXT.확인중] : at < readyAt(lead, hold) ? ['확인중', hold!.note] : act ? ['조치중', act] : ['확인중', '보내온 답과 자료를 살펴보고 있습니다.'];
+    const due = top.status === '소명완료' ? dueOf(lead, { to: '조치중' }, at) : undefined;
+    for (const x of same) write(x, top.status, { at, to, note: x.alert_id === lead.alert_id ? note : ALONG[to]! });
+    head.push({ at, to, note, due });
+    mart.run('UPDATE risk_alerts SET status = :to, updated_at = :at, due_date = coalesce(:due, due_date) WHERE status = :s AND alert_id IN (SELECT value FROM json_each(:ids))', { to, at, due: due ?? null, s: top.status, ids });
   }
 }
 
@@ -274,7 +385,7 @@ export function seedRuns({ mart, sys, today, now }: SeedEnv): void {
 }
 
 /** 화면 위 종 모양에 보일 소식 */
-function seedNotices({ mart, sys, today, now }: SeedEnv): void {
+export function seedNotices({ mart, sys, today, now }: SeedEnv): void {
   const at = [`${today} 06:10:08`, now()].sort()[0];
   const tree = new Map(mart.all<{ entity_code: string; parent_code: string | null; entity_name: string }>('SELECT entity_code, parent_code, entity_name FROM entities').map((e) => [e.entity_code, e]));
   const under = (code: string, top: string): boolean => { for (let c: string | null = code; c; c = tree.get(c)?.parent_code ?? null) if (c === top) return true; return false; };

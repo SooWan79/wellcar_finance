@@ -6,8 +6,7 @@ import { api } from '../../lib/api.ts';
 import { useSession } from '../../lib/session.tsx';
 import { refreshAll, toast, useAction } from '../../lib/store.ts';
 import { Btn, Field, Input, NumberInput, Select, Sheet, askDiscard, useInline } from '../../ui/index.ts';
-import { isUnsure } from './compare.tsx';
-import { headline, plainHeadline } from './text.ts';
+import { headline, isUnsure, plainHeadline } from './text.ts';
 import { kindOptions } from './upload.tsx';
 
 type Value = string | number | null;
@@ -50,7 +49,7 @@ export function Edit({ d, onDone, onClose, onKind, onSaved }: { d: DocDetail; on
         <div className="dc-fields">
           <Field label="문서 종류" hint={d.kind === 'unknown' ? '종류를 고르면 그 문서에 맞는 칸이 나옵니다.' : undefined}><Select value={d.kind === 'unknown' ? '' : d.kind} disabled={changing || saving} onPick={(v) => { if (v) void pickKind(v); }} options={[...(d.kind === 'unknown' ? [{ value: '', label: '종류 고르기' }] : []), ...kindOptions]} /></Field>
           {session.entities.length > 1 && <Field label="법인"><Select value={entity} disabled={saving} onPick={setEntity} options={[...(d.entity_code ? [] : [{ value: '', label: '정하지 않음' }]), ...session.entities.map((e) => ({ value: e.entity_code, label: e.entity_name }))]} /></Field>}
-          {d.fields.map((f) => <Field key={`${d.kind}${f.key}`} className={isUnsure(f) ? 'dc-unsure' : undefined} label={f.label} hint={isUnsure(f) ? '글자가 흐려 잘못 읽었을 수 있습니다. 원본과 견줘 주세요.' : undefined}>{input(f)}</Field>)}
+          {d.fields.map((f) => <Field key={`${d.kind}${f.key}`} className={isUnsure(d, f.key) ? 'dc-unsure' : undefined} label={f.label} hint={isUnsure(d, f.key) ? '글자가 흐려 잘못 읽었을 수 있습니다. 원본과 견줘 주세요.' : undefined}>{input(f)}</Field>)}
         </div>
         <div className="dc-foot">{onClose && <Btn onClick={() => void close()} disabled={saving}>그만두기</Btn>}{d.fields.length > 0 && <Btn type="submit" kind="primary" busy={saving} disabled={changing || (!changed.length && !moved)}>저장하고 다시 견주기</Btn>}</div>
       </form>

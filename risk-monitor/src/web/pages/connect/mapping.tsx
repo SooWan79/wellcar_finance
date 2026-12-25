@@ -1,12 +1,13 @@
 // 표 맞추기. 자동으로 맞춘 결과를 보고 고칠 곳만 고친다. 저장하기 전에는 아무것도 바뀌지 않는다.
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { ConnectorDetail, MapReview, SourceTable, TableMapping } from '../../../core/api/contract.ts';
+import type { ConnectorDetail, MapReview, SourceColumn, SourceTable, TableMapping } from '../../../core/api/contract.ts';
+import { ofCompany } from '../../../core/connect/aliases.ts';
 import { int, josa } from '../../../core/format.ts';
 import { api } from '../../lib/api.ts';
 import { go, href, patchQuery, useRoute } from '../../lib/router.ts';
 import { useSession } from '../../lib/session.tsx';
-import { messageOf, refreshAll, toast, useAction, useApi } from '../../lib/store.ts';
-import { Btn, Dialog, Empty, Fail, Field, Fold, Load, PageHead, Select, Sheet, Skeleton, Switch, Table, Tag, ask } from '../../ui/index.ts';
+import { messageOf, onStartOver, refreshAll, toast, useAction, useApi } from '../../lib/store.ts';
+import { Btn, Dialog, Empty, Fail, Field, Fold, Load, PageHead, Select, Sheet, Skeleton, Switch, Table, Tag, ToFix, ask, toFirstError } from '../../ui/index.ts';
 import type { Col } from '../../ui/index.ts';
 import { ColumnDialog } from './columns.tsx';
 import { TARGETS, problems, review, targetOf } from './data.ts';
@@ -15,6 +16,7 @@ import { Steps } from './wizard.tsx';
 
 /** 저장하지 않고 다른 화면에 다녀와도 고치던 것이 남아 있게 한다 */
 const drafts = new Map<string, TableMapping[]>();
+onStartOver(() => drafts.clear());
 const byOrder = (list: TableMapping[]): TableMapping[] => { const at = new Map(TARGETS.map((t, i) => [t.name, i])); return [...list].sort((a, b) => at.get(a.target)! - at.get(b.target)!); };
 
 /** 번호 앞에 붙인 글자는 그 번호를 가리키는 다른 표의 열에도 똑같이 붙어야 서로 이어진다 */
@@ -41,14 +43,14 @@ function useReview(id: string, list: TableMapping[] | null, on: boolean): MapRev
   return seen;
 }
 
-function AddDialog({ id, used, first, from, onClose, onAdd }: { id: string; used: string[]; first: string; from?: string; onClose: () => void; onAdd: (m: TableMapping) => void }) {
+function AddDialog({ id, company, used, first, from, onClose, onAdd }: { id: string; /** 연결 설정에 적은 이 법인의 회사 코드 */ company?: string; used: string[]; first: string; from?: string; onClose: () => void; onAdd: (m: TableMapping) => void }) {
   const q = useApi<SourceTable[]>(`/api/connectors/${id}/tables`);
   const free = TARGETS.filter((t) => !used.includes(t.name));
   const [target, setTarget] = useState(first || free[0]?.name);
   const [source, setSource] = useState(from ?? '');
   const [add, busy] = useAction(async () => {
     const found = await api.post<TableMapping[]>(`/api/connectors/${id}/automap`, { tables: [source] });
-    onAdd(found.find((m) => m.target === target) ?? { target, source, columns: {}, mode: 'replace', enabled: true, origin: '직접 지정' });
+    onAdd(found.find((m) => m.target === target) ?? ofCompany({ target, source, columns: {}, mode: 'replace', enabled: true, origin: '직접 지정' }, await api.get<SourceColumn[]>(`/api/connectors/${id}/columns?table=${encodeURIComponent(source)}`), company));
   });
   return (
     <Dialog open onClose={onClose} busy={busy} title="받을 표 더하기" sub="원천 표를 고르면 이름이 비슷한 열을 먼저 이어 드립니다." foot={<><Btn onClick={onClose}>그만두기</Btn><Btn kind="primary" busy={busy} disabled={!source || !target} onClick={() => void add()}>열 맞추기</Btn></>}>
@@ -62,7 +64,7 @@ function AddDialog({ id, used, first, from, onClose, onAdd }: { id: string; used
 
 function Look({ m, r, known }: { m: TableMapping; r: Review; known: boolean }) {
   if (!m.enabled) return <span className="muted">받지 않음</span>;
-  const tag = r.missing.length ? <Tag tone="red">꼭 필요한 열 {r.missing.length}개 비어 있음</Tag> : r.weak.length ? <Tag tone="amber">{r.weak.slice(0, 2).map((x) => x.label).join(', ')}{r.weak.length > 2 && ` 외 ${r.weak.length - 2}개`} 확인</Tag> : null;
+  const tag = r.missing.length ? <Tag tone="red">꼭 필요한 열 {r.missing.length}개 비어 있음</Tag> : r.undated.length ? <Tag tone="amber">{r.undated[0].label} 비어 있음</Tag> : r.weak.length ? <Tag tone="amber">{r.weak.slice(0, 2).map((x) => x.label).join(', ')}{r.weak.length > 2 && ` 외 ${r.weak.length - 2}개`} 확인</Tag> : null;
   const blind = r.blind.length > 0 && <span className={tag ? 'cn-under muted' : undefined} title={`비어 있음: ${r.blind.map((x) => x.label).join(', ')}`}>지표가 쓰는 열 {r.blind.length}개 비어 있음</span>;
   return tag || blind ? <span>{tag}{blind}</span> : <span className="muted">{known ? '없음' : '이은 열은 모두 맞음'}</span>;
 }
@@ -73,6 +75,7 @@ export function MapPage({ d }: { d: ConnectorDetail }) {
   const { q } = useRoute();
   const edit = can('connector.edit');
   const first = !c.last_sync_at;
+  const company = c.config.company ? String(c.config.company) : undefined;
   const [list, setList] = useState<TableMapping[] | null>(() => drafts.get(c.id) ?? (d.mappings.length ? d.mappings : null));
   const [error, setError] = useState<Error | null>(null);
   const [adding, setAdding] = useState<{ target: string; source?: string } | null>(null);
@@ -106,7 +109,8 @@ export function MapPage({ d }: { d: ConnectorDetail }) {
   const on = list.filter((m) => m.enabled);
   const rows = list.map((m) => ({ m, r: review(m, seen) }));
   const todo = rows.filter((x) => x.m.enabled && problems(x.r) > 0);
-  const missing = todo.filter((x) => x.r.missing.length).length;
+  // 이대로는 저장할 수 없는 표. 꼭 필요한 열이 비었거나, 새것을 가려낼 열을 고르지 않았다
+  const stuck = rows.filter((x) => x.m.enabled && (x.r.missing.length > 0 || (x.m.mode === 'append' && !x.m.watermarkColumn)));
   const sorted = [...rows].sort((a, b) => Number(b.m.enabled && problems(b.r) > 0) - Number(a.m.enabled && problems(a.r) > 0));
   const rest = TARGETS.filter((t) => !list.some((m) => m.target === t.name));
   const put = (m: TableMapping) => change(byOrder([...spreadPrefix(list, list.find((x) => x.target === m.target), m).filter((x) => x.target !== m.target), m]));
@@ -126,7 +130,11 @@ export function MapPage({ d }: { d: ConnectorDetail }) {
   return (
     <>
       <PageHead back={back} title={title} sub={edit ? (dirty ? '아직 저장하지 않았습니다. 저장해야 다음 수집부터 이대로 받습니다.' : '줄을 누르면 열마다 무엇을 이었는지 보고 고칠 수 있습니다.') : '줄을 누르면 열마다 무엇을 이었는지 볼 수 있습니다.'}
-        actions={edit && <><Btn icon="refresh" busy={making} onClick={() => void again()}>다시 맞추기</Btn><Btn kind="primary" busy={saving} disabled={(!dirty && !first) || !on.length || missing > 0} title={missing ? '꼭 필요한 열을 먼저 이어 주세요.' : undefined} onClick={() => void save()}>{first ? '저장하고 첫 수집' : '맞춘 표 저장'}</Btn></>} />
+        actions={edit && <><ToFix n={stuck.length} /><Btn icon="refresh" busy={making} onClick={() => void again()}>다시 맞추기</Btn><Btn kind="primary" busy={saving} disabled={(!dirty && !first) || !on.length} onClick={() => {
+          if (!stuck.length) { void save(); return; }
+          // 원천의 열 목록을 받아 온 뒤에야 칸이 나온다
+          patchQuery({ table: stuck[0].m.target }); toFirstError(120);
+        }}>{first ? '저장하고 첫 수집' : '맞춘 표 저장'}</Btn></>} />
       <div className="stack">
         {edit && first && <Steps now={2} file={c.kind === 'file'} />}
         {list.length ? <Sheet flush><Table label="맞춘 표" rows={sorted} rowKey={({ m }) => m.target} cols={cols} active={open?.target} onRow={({ m }) => patchQuery({ table: m.target })} /></Sheet>
@@ -137,8 +145,8 @@ export function MapPage({ d }: { d: ConnectorDetail }) {
         </Sheet>}
         {edit && list.length > 0 && rest.length > 0 && <Sheet className="cn-rest"><Fold title="받지 않는 표" count={rest.length}><p className="hint cn-gap">이 자료를 쓰는 지표는 자료가 들어올 때까지 쉬거나 다른 연결의 자료로 돕니다. 원천에 있으면 골라 이어 주세요.</p><div className="chips">{rest.map((t) => <button key={t.name} type="button" className="chip" onClick={() => setAdding({ target: t.name })}>{t.label}</button>)}</div></Fold></Sheet>}
       </div>
-      {open && <ColumnDialog key={open.target} id={c.id} m={open} seen={seen} edit={edit} onChange={put} onDrop={() => { patchQuery({ table: null }); change(list.filter((x) => x.target !== open.target)); }} onClose={() => patchQuery({ table: null })} />}
-      {adding && <AddDialog id={c.id} first={adding.target} from={adding.source} used={list.map((m) => m.target)} onClose={() => setAdding(null)} onAdd={(m) => { put(m); setAdding(null); patchQuery({ table: m.target }); }} />}
+      {open && <ColumnDialog key={open.target} id={c.id} company={company} m={open} seen={seen} edit={edit} onChange={put} onDrop={() => { patchQuery({ table: null }); change(list.filter((x) => x.target !== open.target)); }} onClose={() => patchQuery({ table: null })} />}
+      {adding && <AddDialog id={c.id} company={company} first={adding.target} from={adding.source} used={list.map((m) => m.target)} onClose={() => setAdding(null)} onAdd={(m) => { put(m); setAdding(null); patchQuery({ table: m.target }); }} />}
     </>
   );
 }

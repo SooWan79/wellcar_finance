@@ -7,12 +7,13 @@ import { DETECTORS, INDICATORS } from '../src/core/detect/catalog.ts';
 import { dealSql } from '../src/core/detect/deal.ts';
 import { ANY, TALK, talkOf } from '../src/core/demo/seed/words.ts';
 import type { Talk } from '../src/core/demo/seed/words.ts';
+import { josa } from '../src/core/format.ts';
 import { NEXT, STATUS_TEXT } from '../src/core/services/flow.ts';
 import { addDays, isWeekend } from '../src/core/time.ts';
 import { demoApp } from './helpers/demo.ts';
 import type { DemoApp } from './helpers/demo.ts';
 
-const said = (t: Talk): string[] => [t.ask, ...t.bad.flat(), ...(t.ok ?? []).slice(0, 2), ...(t.no ? [t.no] : [])].filter((x): x is string => !!x);
+const said = (t: Talk): string[] => [t.ask, ...t.bad.flat(), ...(t.ok ?? []).slice(0, 2), ...(t.no ? [t.no] : []), ...(t.hold ? [t.hold.note] : [])].filter((x): x is string => !!x);
 
 test('지표와 탐지기마다 이력에 쓸 말이 있고, 화면 글 규칙을 따른다', () => {
   assert.deepEqual([...INDICATORS, ...DETECTORS].map((x) => x.id).filter((id) => !TALK[id]), []);
@@ -24,6 +25,10 @@ test('지표와 탐지기마다 이력에 쓸 말이 있고, 화면 글 규칙�
   for (const [id, t] of Object.entries(TALK)) for (const x of [t].flat()) for (const reply of [...x.bad.map((b) => b[0]), ...(x.ok ? [x.ok[0]] : [])]) assert.match(reply, /^[가-힣 ]+ 회신: |^본인 회신: /, `${id}: ${reply}`);
 });
 
+test('조치와 끝맺음은 소명을 받지 않고도 쓰이므로, 답에 적힌 것을 보고 한 말처럼 쓰지 않는다', () => {
+  for (const [id, t] of Object.entries(TALK)) for (const x of [t].flat()) for (const [, ...notes] of x.bad) for (const s of notes) assert.doesNotMatch(s ?? '', /(용도로|명단에|답에) 적[은힌]|회신/, `${id}: ${s}`);
+});
+
 /** 같은 열쇠끼리 모은다 */
 function group<T>(xs: T[], key: (x: T) => string): Map<string, T[]> {
   const m = new Map<string, T[]>();
@@ -31,16 +36,25 @@ function group<T>(xs: T[], key: (x: T) => string): Map<string, T[]> {
   return m;
 }
 
-interface Row { alert_id: string; entity_code: string; indicator_id: string; title: string; summary: string; severity: number; status: AlertStatus; verdict: string | null; detected_at: string; closed_at: string | null; due_date: string | null; deal: string }
+interface Row { alert_id: string; entity_code: string; indicator_id: string; ref_id: string; title: string; summary: string; severity: number; status: AlertStatus; verdict: string | null; detected_at: string; closed_at: string | null; due_date: string | null; deal: string }
 interface Step { alert_id: string; at: string; actor: string; kind: string; note: string; meta: string | null }
 
-for (const today of ['2026-12-25', '2027-04-01']) describe(`${today}에 만든 데모`, () => {
+/** 원장에 어느 날짜가 적힌 뒤에야 할 수 있는 일. 찾는 것부터 그날을 넘겨야 하는 지표와, 찾은 뒤의 조치와 끝맺음만 넘기면 되는 지표가 있다 */
+const LEDGER: Record<string, { needs: '찾기' | '조치'; sql: string }> = {
+  'O2C-05': { needs: '찾기', sql: 'SELECT ship_date AS d FROM ar_invoices WHERE entity_code = :e AND ar_id = :ref' },
+  'CTR-02': { needs: '찾기', sql: 'SELECT k.signed_date AS d FROM purchase_orders p JOIN contracts k USING (entity_code, contract_no) WHERE p.entity_code = :e AND p.po_no = :ref' },
+  'SUB-02': { needs: '찾기', sql: "SELECT closed_date AS d FROM monthly_financials WHERE entity_code = :e AND 'SUB-02:' || month = :ref" },
+  'CMP-01': { needs: '조치', sql: 'SELECT substr(max(paid_at), 1, 10) AS d FROM payments WHERE entity_code = :e AND invoice_id = :ref' },
+  'P2P-12': { needs: '조치', sql: 'SELECT min(g.gr_date) AS d FROM payments p JOIN ap_invoices i USING (entity_code, invoice_id) JOIN goods_receipts g ON g.entity_code = i.entity_code AND g.po_no = i.po_no WHERE p.entity_code = :e AND p.payment_id = :ref' },
+};
+
+for (const today of ['2026-12-25', '2027-01-05', '2027-02-08', '2027-03-05', '2027-04-01']) describe(`${today}에 만든 데모`, () => {
   let a: DemoApp;
   let rows: Row[];
   let steps: Map<string, Step[]>;
   before(async () => {
     a = await demoApp({ today });
-    rows = a.mart.all<Row>(`SELECT a.alert_id, a.entity_code, a.indicator_id, a.title, a.summary, a.severity, a.status, a.verdict, a.detected_at, a.closed_at, a.due_date, a.entity_code || '|' || ${dealSql('a')} AS deal FROM risk_alerts a WHERE a.source IN ('RULE', 'AI')`);
+    rows = a.mart.all<Row>(`SELECT a.alert_id, a.entity_code, a.indicator_id, a.ref_id, a.title, a.summary, a.severity, a.status, a.verdict, a.detected_at, a.closed_at, a.due_date, a.entity_code || '|' || ${dealSql('a')} AS deal FROM risk_alerts a WHERE a.source IN ('RULE', 'AI')`);
     steps = group(a.mart.all<Step>("SELECT alert_id, at, actor, kind, note, meta FROM alert_events WHERE kind IN ('소명', '상태변경') ORDER BY alert_id, at, event_id"), (s) => s.alert_id);
   });
   after(() => a.close());
@@ -54,10 +68,23 @@ for (const today of ['2026-12-25', '2027-04-01']) describe(`${today}에 만든 �
       const mine = (steps.get(r.alert_id) ?? []).map((s) => s.note).filter((n) => !plain.has(n) && said(t).includes(n));
       if (!mine.length) continue;
       told += 1;
-      const stories = [...t.bad.map((b) => [t.ask, ...b]), [t.ask, ...(t.ok ?? [])], [t.no ?? '']];
+      const stories = [...t.bad.map((b) => [t.ask, ...b]), [t.ask, ...(t.ok ?? [])], [t.no ?? '']].map((x) => [...x, t.hold?.note]);
       assert.ok(stories.some((s) => mine.every((n) => s.includes(n))), `${r.alert_id} ${r.title}: ${mine.join(' / ')}`);
     }
     assert.ok(told > 200, `${told}건`);
+  });
+
+  test('알림의 글에서 괄호와 따옴표 뒤의 조사가 앞말과 맞는다', () => {
+    const PAIR: Record<string, [string, string]> = { 이: ['이', '가'], 가: ['이', '가'], 을: ['을', '를'], 를: ['을', '를'], 은: ['은', '는'], 는: ['은', '는'], 과: ['과', '와'], 와: ['과', '와'], 이라고: ['이라고', '라고'], 라고: ['이라고', '라고'] };
+    const wrong: string[] = [];
+    let seen = 0;
+    for (const r of rows) for (const text of [r.title, r.summary]) for (const re of [/([^\s()"]+)\([^()]*\)([가-힣]+)(?=\s)/g, /"([^"]+)"([가-힣]+)(?=\s)/g]) for (const [all, word, particle] of text.matchAll(re)) {
+      if (!PAIR[particle]) continue;
+      seen += 1;
+      if (josa(word, ...PAIR[particle]) !== word + particle) wrong.push(`${r.alert_id} ${all}`);
+    }
+    assert.ok(seen >= 10, `${seen}곳`);
+    assert.deepEqual(wrong, []);
   });
 
   test('같은 거래의 알림은 상태와 결과가 같다', () => {
@@ -76,6 +103,46 @@ for (const today of ['2026-12-25', '2027-04-01']) describe(`${today}에 만든 �
       const day = s.at.slice(0, 10);
       if (day < today && s.actor !== '시스템') assert.ok(!isWeekend(day) && !off.has(day), `${id} ${s.at} ${s.note}`);
     }
+  });
+
+  test('아직 일어나지 않은 일을 말하지 않는다: 싣기 전에 찾거나, 지급하기 전에 지연이자를 계산한 이력이 없다', () => {
+    const wrong: string[] = [];
+    for (const [id, { needs, sql }] of Object.entries(LEDGER)) {
+      const mine = rows.filter((r) => r.indicator_id === id);
+      assert.ok(mine.length, id);
+      for (const r of mine) {
+        const day = a.mart.get<{ d: string | null }>(sql, { e: r.entity_code, ref: r.ref_id })?.d ?? null;
+        if (needs === '찾기' && day && r.detected_at.slice(0, 10) <= day) wrong.push(`${id} ${r.ref_id} ${day}에 적힌 일을 ${r.detected_at}에 찾음`);
+        if (needs === '조치') for (const s of steps.get(r.alert_id) ?? []) {
+          const to = s.meta ? JSON.parse(s.meta) as { to: AlertStatus; verdict?: string } : null;
+          // 아직 내보내지 않은 대금은 지연이자를 더해 지급할 날을 잡는 것이 조치다
+          const acted = to?.verdict === '정탐' || to?.verdict === '오탐' || (to?.to === '조치중' && (day || id !== 'CMP-01'));
+          if (acted && (!day || s.at.slice(0, 10) <= day)) wrong.push(`${id} ${r.ref_id} ${day ?? '아직 없는 날'}보다 앞선 ${s.at} ${s.note}`);
+        }
+      }
+    }
+    assert.deepEqual(wrong, []);
+  });
+
+  test('기한은 찾은 날보다 앞서지 않고, 끝난 알림에 두 달 뒤의 기한이 남지 않는다', () => {
+    assert.deepEqual(rows.filter((r) => r.due_date && r.due_date < r.detected_at.slice(0, 10)).map((r) => `${r.alert_id} 찾은 날 ${r.detected_at}, 기한 ${r.due_date}`), []);
+    assert.deepEqual(rows.filter((r) => r.closed_at && r.due_date && r.due_date > addDays(r.closed_at, 60)).map((r) => `${r.alert_id} 끝낸 날 ${r.closed_at}, 기한 ${r.due_date}`), []);
+  });
+
+  test('이미 끝낸 거래가 오늘 아침 새 알림으로 나오지 않고, 처리한 날이 어느 요일에도 몰리지 않는다', () => {
+    const again = [...group(rows, (r) => r.deal).values()].filter((g) => g.some((r) => r.status === '종결') && g.some((r) => r.status === '신규' && r.detected_at >= today));
+    assert.deepEqual(again.map((g) => g.map((r) => `${r.alert_id} ${r.indicator_id} ${r.status} ${r.detected_at}`)), []);
+    const days = [...steps.values()].flat().map((s) => new Date(`${s.at.slice(0, 10)}T00:00:00Z`).getUTCDay());
+    const share = [1, 2, 3, 4, 5].map((w) => Math.round((100 * days.filter((d) => d === w).length) / days.length));
+    assert.ok(share.every((x) => x >= 14 && x <= 26), `월요일부터 ${share}`);
+  });
+
+  test('종 모양에는 오늘 아침 소식이 남아 있다', () => {
+    const news = a.sys.all<{ user_id: string; link: string | null }>('SELECT user_id, link FROM notifications');
+    const lead = rows.find((r) => r.entity_code === 'VN11' && r.indicator_id === 'P2P-07' && r.status === '신규')!;
+    assert.ok(news.some((n) => n.user_id === 'vn11' && n.link === `#alert-${lead.alert_id}`));
+    const hot = new Set(rows.filter((r) => r.severity === 4 && r.status === '신규').map((r) => `#alert-${r.alert_id}`));
+    for (const id of ['admin', 'risk']) assert.ok(news.some((n) => n.user_id === id && hot.has(n.link!)), id);
   });
 
   test('이야기의 주인공은 정해 둔 자리에 있고, 위험 단계를 보름 넘게 손대지 않은 일은 없다', () => {

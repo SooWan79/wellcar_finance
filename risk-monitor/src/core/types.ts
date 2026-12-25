@@ -7,6 +7,8 @@ export const SEVERITY_LABEL: Record<Severity, string> = { 1: '참고', 2: '주�
 /** 점수·지표 상태. 0 정상, 1 주의, 2 경고, 3 위험 */
 export type Level = 0 | 1 | 2 | 3;
 export const LEVEL_LABEL: Record<Level, string> = { 0: '정상', 1: '주의', 2: '경고', 3: '위험' };
+/** 위험도 점수(0~100)에서 그 단계가 시작하는 점수 */
+export const SCORE_FROM: Record<Level, number> = { 0: 0, 1: 20, 2: 45, 3: 70 };
 
 /** 상시모니터링 대상 업무 프로세스(상황판 열, 지표 분류) */
 export type ProcessCode =
@@ -82,6 +84,8 @@ export interface LibraryRisk {
   regulations: string[];
   /** 해외법인에서 특히 중요한 리스크 */
   overseas?: boolean;
+  /** 해외 리스크 가운데 그 나라의 법이나 제도에서 생기는 것의 나라 코드. 이 나라의 법인에만 권한다 */
+  countries?: string[];
   /** 국내 법령 때문에 국내 법인에만 해당하는 리스크 */
   domestic?: boolean;
   /** 사용자가 추가한 리스크 */
@@ -130,6 +134,8 @@ export interface IndicatorMeta {
   unit: string;
   format: ValueFormat;
   tables: string[];
+  /** 한 건이라도 채워져 있어야 점검할 수 있는 열('표.열'). 통째로 비었으면 어긋난 것이 아니라 받지 않은 것이다. 하나만 있으면 되는 열은 |로 잇고, 시각까지 있어야 하면 뒤에 @time을 붙인다 */
+  needs?: string[];
   custom?: boolean;
 }
 
@@ -178,6 +184,8 @@ export interface Evidence {
   pattern?: string;
   /** 문서 대사에서 온 알림이면 문서 id */
   docId?: string;
+  /** 사람이 처리하는 사이에 자료가 고쳐져, 다시 점검했을 때 조건에 걸리지 않은 때 */
+  gone?: string;
 }
 
 export interface AlertRow {

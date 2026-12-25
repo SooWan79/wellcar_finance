@@ -2,34 +2,34 @@
 .split.ak { align-items: stretch; }
 
 /* 처음 화면 */
-.ak-hero { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); padding: 24px 24px 20px; } .ak-hero h1 { font-size: 27px; letter-spacing: -.036em; }
+.ak-hero { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); padding: 24px 24px 20px; } .ak-hero h1 { font-size: 1.6875rem; letter-spacing: -.036em; }
 .ak-try { padding: 18px 24px 8px; } .ak-groups { columns: 2; column-gap: 28px; } .ak-groups section { break-inside: avoid; padding-bottom: 14px; }
-.ak-try h3 { font-size: 13px; font-weight: 500; color: var(--ink3); padding-bottom: 2px; }
+.ak-try h3 { font-size: .8125rem; font-weight: 500; color: var(--ink3); padding-bottom: 2px; }
 .ak-try li button { width: calc(100% + 16px); margin: 0 -8px; padding: 6px 8px; min-height: 34px; border: 0; background: none; border-radius: 8px; text-align: left; color: var(--blue); } .ak-try li button:hover { background: var(--hover); }
 
 /* 질문 칸 */
 .ak-box { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 10px; align-items: end; }
-.ak-box textarea { resize: none; max-height: 168px; font-size: 15px; padding: 9px 13px; min-height: 42px; overflow-y: auto; } .ak-box > .btn { min-height: 42px; min-width: 92px; }
-.ak-big textarea { font-size: 17px; padding: 14px 16px; } .ak-big > .btn { min-height: 48px; min-width: 104px; font-size: 15px; }
-.ak-where { grid-column: 1 / -1; font-size: 13px; color: var(--ink3); } .ak-where strong { font-weight: 500; color: var(--ink2); }
+.ak-box textarea { resize: none; max-height: 168px; font-size: .9375rem; padding: 9px 13px; min-height: 42px; overflow-y: auto; } .ak-box > .btn { min-height: 42px; min-width: 92px; }
+.ak-big textarea { font-size: 1.0625rem; padding: 14px 16px; } .ak-big > .btn { min-height: 48px; min-width: 104px; font-size: .9375rem; }
+.ak-where { grid-column: 1 / -1; font-size: .8125rem; color: var(--ink3); } .ak-where strong { font-weight: 500; color: var(--ink2); }
 
 /* 노트. 답이 짧아도 질문 칸은 화면 아래에 있다 */
 .ak-main:has(.ak-foot) { display: flex; flex-direction: column; min-height: calc(100dvh - 108px); } .ak-main .ak-list { flex: 1; align-content: start; }
 .ak-tools { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 36px; } .ak-tools .back { margin: 0 0 0 -4px; }
-.ak-head h1 { font-size: 24px; margin-top: 4px; } .ak-head p { margin-top: 2px; }
+.ak-head h1 { font-size: 1.5rem; margin-top: 4px; } .ak-head p { margin-top: 2px; }
 .ak-list { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr); }
 .ak-entry { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr); align-content: start; scroll-margin-top: 72px; padding: 22px 24px 18px; } .ak-entry .notice { margin: 0; }
 /* 방금 물은 답은 처음이 화면 위에 오도록 자리를 넉넉히 둔다 */
 .ak-room { min-height: calc(100dvh - 200px); }
-.ak-q { font-size: 19px; }
-.ak-lead { font-size: 17px; line-height: 1.6; font-weight: 600; letter-spacing: -.022em; max-width: 44em; } .ak-answer { display: grid; gap: 6px; } .ak-answer .prose { color: var(--ink2); max-width: 56em; }
+.ak-q { font-size: 1.1875rem; }
+.ak-lead { font-size: 1.0625rem; line-height: 1.6; font-weight: 600; letter-spacing: -.022em; max-width: 44em; } .ak-answer { display: grid; gap: 6px; } .ak-answer .prose { color: var(--ink2); max-width: 56em; }
 .ak-now { display: grid; gap: 10px; justify-items: start; max-width: 420px; } .ak-now p { color: var(--ink2); } .ak-now .prog { width: 100%; }
 .ak-data { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); }
 .ak-entry > .fold { margin-top: -2px; } .ak-entry > .fold > div { padding-bottom: 6px; }
-.ak-sql { display: grid; gap: 10px; } .ak-sql textarea { font-family: var(--mono); font-size: 12.5px; line-height: 1.65; letter-spacing: 0; background: var(--inset); }
-.ak-next h3 { font-size: 13px; font-weight: 500; color: var(--ink3); margin-bottom: 4px; } .ak-next ul { display: grid; }
+.ak-sql { display: grid; gap: 10px; } .ak-sql textarea { font-family: var(--mono); font-size: .78125rem; line-height: 1.65; letter-spacing: 0; background: var(--inset); }
+.ak-next h3 { font-size: .8125rem; font-weight: 500; color: var(--ink3); margin-bottom: 4px; } .ak-next ul { display: grid; }
 .ak-next button { display: flex; align-items: center; gap: 9px; width: calc(100% + 16px); margin: 0 -8px; padding: 6px 8px; min-height: 36px; border: 0; background: none; border-radius: 8px; text-align: left; color: var(--blue); } .ak-next button:hover { background: var(--hover); }
-.ak-by { font-size: 12.5px; color: var(--ink3); }
+.ak-by { font-size: .78125rem; color: var(--ink3); }
 .ak-foot { position: sticky; bottom: 0; z-index: 20; margin: 0 -10px -48px; padding: 12px 10px 16px; background: var(--desk); }
 .ak-new { position: absolute; left: 50%; bottom: calc(100% + 6px); translate: -50% 0; box-shadow: var(--shadow); color: var(--blue); }
 
@@ -39,25 +39,25 @@
 .ak-past > li { border-radius: 9px; margin: 0 -6px; } .ak-past > li.on { background: var(--blue-wash); }
 .ak-past > li > div { display: flex; align-items: center; } .ak-past a { flex: 1; min-width: 0; display: grid; padding: 7px 4px 7px 8px; color: var(--ink); border-radius: 8px; } .ak-past a:hover { text-decoration: none; } .ak-past > li:not(.on):hover { background: var(--hover); } .ak-past a span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
 .ak-past .btn { color: var(--ink3); opacity: 0; } .ak-past li:hover > div .btn, .ak-past .btn:focus-visible, .ak-past .on .btn { opacity: 1; }
-.ak-past ol { padding: 0 8px 8px; display: grid; } .ak-past ol button { width: 100%; border: 0; background: none; padding: 4px 0 4px 11px; min-height: 30px; border-left: 2px solid var(--line2); text-align: left; font-size: 13px; color: var(--ink2); } .ak-past ol button:hover { color: var(--blue); }
-.ak-words { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); } .ak-words h3 { font-size: 13px; font-weight: 500; color: var(--ink3); padding: 10px 0 3px; }
+.ak-past ol { padding: 0 8px 8px; display: grid; } .ak-past ol button { width: 100%; border: 0; background: none; padding: 4px 0 4px 11px; min-height: 30px; border-left: 2px solid var(--line2); text-align: left; font-size: .8125rem; color: var(--ink2); } .ak-past ol button:hover { color: var(--blue); }
+.ak-words { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); } .ak-words h3 { font-size: .8125rem; font-weight: 500; color: var(--ink3); padding: 10px 0 3px; }
 .ak-table { display: flex; align-items: flex-start; gap: 7px; width: calc(100% + 12px); margin: 0 -6px; padding: 7px 6px; border: 0; background: none; border-radius: 8px; text-align: left; } .ak-table:hover { background: var(--hover); } .ak-table > .icon { margin-top: 3px; color: var(--ink3); } .ak-table > span { flex: 1; min-width: 0; display: grid; } .ak-table strong { font-weight: 500; }
 .ak-cols { padding: 2px 0 12px 21px; display: grid; gap: 6px; justify-items: start; grid-template-columns: minmax(0, 1fr); } .ak-cols ul { width: 100%; }
-.ak-cols li button { display: grid; gap: 1px; width: 100%; padding: 6px 8px; border: 0; background: none; text-align: left; border-radius: 7px; font-size: 13px; } .ak-cols li button:hover { background: var(--hover); } .ak-cols li strong { font-weight: 500; } .ak-cols code { font-size: 12px; background: none; padding: 0; color: var(--ink3); } .ak-cols .tag { margin-left: 6px; } .ak-desc { color: var(--ink2); font-size: 12.5px; }
+.ak-cols li button { display: grid; gap: 1px; width: 100%; padding: 6px 8px; border: 0; background: none; text-align: left; border-radius: 7px; font-size: .8125rem; } .ak-cols li button:hover { background: var(--hover); } .ak-cols li strong { font-weight: 500; } .ak-cols code { font-size: .75rem; background: none; padding: 0; color: var(--ink3); } .ak-cols .tag { margin-left: 6px; } .ak-desc { color: var(--ink2); font-size: .78125rem; }
 
 /* 창 */
-.ak-set { display: grid; gap: 6px; justify-items: start; } .ak-set > span { font-size: 13px; font-weight: 500; color: var(--ink2); }
+.ak-set { display: grid; gap: 6px; justify-items: start; } .ak-set > span { font-size: .8125rem; font-weight: 500; color: var(--ink2); }
 
 @media (max-width: 1080px) { .ak-main:has(.ak-foot) { min-height: calc(100dvh - 100px); } .ak-foot { margin-bottom: -40px; } }
 @media (max-width: 960px) { .ak-groups { column-gap: 20px; } }
 @media (max-width: 760px) {
-  .ak-hero { padding: 20px 16px 16px; gap: 14px; } .ak-hero h1 { font-size: 23px; } .ak-hero .row .btn { flex: 1; }
+  .ak-hero { padding: 20px 16px 16px; gap: 14px; } .ak-hero h1 { font-size: 1.4375rem; } .ak-hero .row .btn { flex: 1; }
   .ak-try .tabs { margin: 0 -16px 8px; padding: 0 16px; } .ak-try li button, .ak-next button { min-height: 42px; } .ak-try li + li, .ak-next li + li { border-top: 1px solid var(--line); }
-  .ak-box textarea { font-size: 16px; min-height: 44px; } .ak-box > .btn { min-height: 44px; min-width: 0; } .ak-big { grid-template-columns: minmax(0, 1fr); } .ak-big > .btn { min-height: 46px; }
+  .ak-box textarea { font-size: 1rem; min-height: 44px; } .ak-box > .btn { min-height: 44px; min-width: 0; } .ak-big { grid-template-columns: minmax(0, 1fr); } .ak-big > .btn { min-height: 46px; }
   .ak-main:has(.ak-foot) { min-height: calc(100dvh - 138px - env(safe-area-inset-bottom)); } .ak-main .empty .row { justify-content: center; }
   .ak-data .result-acts { margin: 0 -8px; gap: 0; } .ak-data .result-acts .btn { padding: 6px 8px; } .ak-data .result-acts .icon { display: none; }
-  .ak-head h1 { font-size: 21px; } .ak-list { gap: 10px; } .ak-entry { padding: 18px 16px 14px; scroll-margin-top: 62px; } .ak-q { font-size: 17px; } .ak-lead { font-size: 16px; }
-  .ak-sql textarea { font-size: 16px; } .ak-room { min-height: calc(100dvh - 250px); }
+  .ak-head h1 { font-size: 1.3125rem; } .ak-list { gap: 10px; } .ak-entry { padding: 18px 16px 14px; scroll-margin-top: 62px; } .ak-q { font-size: 1.0625rem; } .ak-lead { font-size: 1rem; }
+  .ak-sql textarea { font-size: 1rem; } .ak-room { min-height: calc(100dvh - 250px); }
   .ak-foot { bottom: calc(61px + env(safe-area-inset-bottom)); margin: 0 -12px -22px; padding: 8px 12px 10px; border-top: 1px solid var(--line); } .ak-foot .ak-where { display: none; }
   .ak-past .btn { opacity: 1; } .ak-past a { padding: 9px 4px 9px 8px; } .ak-past ol button { min-height: 40px; } .ak-table, .ak-cols li button { min-height: 44px; }
 }

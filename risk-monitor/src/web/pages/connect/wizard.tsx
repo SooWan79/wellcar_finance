@@ -8,7 +8,7 @@ import { go, href, patchQuery, useRoute } from '../../lib/router.ts';
 import { useSession } from '../../lib/session.tsx';
 import { refreshAll, toast, useAction } from '../../lib/store.ts';
 import { entityOptions } from '../../shell/scope.tsx';
-import { Btn, Empty, Field, Icon, Input, LinkBtn, Notice, PageHead, Select, Sheet, Tag, cx } from '../../ui/index.ts';
+import { Btn, Empty, Field, Icon, Input, LinkBtn, Notice, PageHead, Select, Sheet, Tag, ToFix, cx, toFirstError } from '../../ui/index.ts';
 import { emptyTest } from './data.ts';
 import { ConnFields, ScheduleField, TestResult, firstDraft, missingOf, useTest } from './fields.tsx';
 import type { ConnDraft } from './fields.tsx';
@@ -47,7 +47,8 @@ function Setup({ kind, entity }: { kind: ConnectorKindMeta; entity: string }) {
   const up = useUpload({ entity_code: entity, name: name.trim() });
   const test = useTest(() => ({ entity_code: entity, kind: kind.kind, config: d.config, secret: d.secret || null }));
   const noName = tried && !name.trim() ? '나중에 알아볼 이름을 적어 주세요. 예: 회계와 구매' : null;
-  const ready = () => { setTried(true); return !!name.trim() && !missingOf(kind, d).length; };
+  const wrong = (name.trim() ? 0 : 1) + missingOf(kind, d).length;
+  const ready = () => { setTried(true); if (wrong) toFirstError(); return !wrong; };
   const next = (c: ConnectorView) => { refreshAll(); go('connect', { view: 'map', first: 1 }, c.id); };
   const [save, saving] = useAction(async () => {
     if (!ready()) return;
@@ -76,6 +77,7 @@ function Setup({ kind, entity }: { kind: ConnectorKindMeta; entity: string }) {
         {!file && <ScheduleField value={schedule} onChange={setSchedule} />}
         {test.result && <TestResult r={test.result} />}
         <div className="row cn-go">
+          <ToFix n={tried ? wrong : 0} to={file ? '올릴' : good ? '저장할' : '접속해 볼'} />
           {file ? <Btn kind="primary" type="submit" busy={sending} disabled={!up.files.length}>올리고 표 맞추기</Btn>
             : good ? <><Btn kind="primary" type="submit" busy={saving} disabled={emptyTest(test.result!.message) && kind.kind === 'sample'}>저장하고 표 맞추기</Btn><Btn busy={test.busy} onClick={() => void test.run()}>다시 시험</Btn></>
             : <><Btn kind="primary" type="submit" busy={test.busy}>{test.result ? '다시 시험' : '접속 시험'}</Btn>{test.result && <Btn busy={saving} onClick={() => void save()}>접속은 나중에 하고 저장</Btn>}</>}

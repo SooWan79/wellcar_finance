@@ -1,7 +1,7 @@
 // 리스크 알림 목록: 조건, 묶음별 건수, 금액, 권한. 숫자는 여기서 따로 쓴 SQL로 대조한다.
 import assert from 'node:assert/strict';
 import { after, before, describe, test } from 'node:test';
-import type { AlertList } from '../src/core/api/contract.ts';
+import type { AlertList, Session } from '../src/core/api/contract.ts';
 import { testApp } from './helpers/app.ts';
 import { dealAmount } from './helpers/deals.ts';
 import { demoApp } from './helpers/demo.ts';
@@ -72,6 +72,24 @@ describe('데모 자료의 알림 목록', () => {
     assert.deepEqual([no.status, no.json], [none.status, none.json]);
     assert.equal((await list('?scope=KR10')).total, n(KR10));
     assert.equal((await a.call(null, 'GET', '/api/alerts')).status, 401);
+  });
+
+  test('메뉴에 적는 건수는 어느 법인을 골라도 눌러 들어간 화면의 진행 중 건수와 같다', async () => {
+    const session = async (user: string): Promise<Session> => (await a.call<Session>(user, 'GET', '/api/session')).json;
+    for (const user of ['admin', 'kr10', 'vn11', 'audit']) {
+      const s = await session(user);
+      for (const at of ['ALL', ...s.entities.map((e) => e.entity_code)]) {
+        const menu = s.entities.filter((e) => at === 'ALL' || e.path.includes(at)).reduce((t, e) => t + (s.openAlerts[e.entity_code] ?? 0), 0);
+        assert.equal(menu, (await list(`?status=open&scope=${at}&size=1`, user)).total, `${user} ${at}`);
+      }
+      assert.deepEqual(Object.keys(s.openAlerts).filter((c) => !s.entities.some((e) => e.entity_code === c)), []);
+    }
+    // 끝낸 건은 바로 빠진다
+    const { alert_id: id, entity_code: at, status } = (await list('?status=open&size=1')).rows[0];
+    const before = (await session('admin')).openAlerts[at];
+    a.mart.run("UPDATE risk_alerts SET status = '종결' WHERE alert_id = :id", { id });
+    assert.equal((await session('admin')).openAlerts[at], before - 1);
+    a.mart.run('UPDATE risk_alerts SET status = :status WHERE alert_id = :id', { id, status });
   });
 
   test('검색은 번호, 원장 번호, 상대, 지표 이름을 찾고 %와 _는 글자 그대로 본다', async () => {

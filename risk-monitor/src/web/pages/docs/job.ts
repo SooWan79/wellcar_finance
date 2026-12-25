@@ -3,7 +3,7 @@ import type { DocDetail, DocEvent, DocKind, DocSample } from '../../../core/api/
 import { int } from '../../../core/format.ts';
 import { api } from '../../lib/api.ts';
 import { currentRoute, go } from '../../lib/router.ts';
-import { messageOf, refreshAll, store, toast } from '../../lib/store.ts';
+import { messageOf, onStartOver, refreshAll, store, toast } from '../../lib/store.ts';
 import { paperBlob } from './paper.ts';
 import { headline, plainHeadline } from './text.ts';
 
@@ -22,6 +22,7 @@ export const job = store<Job | null>(null);
 /** 방금 올린 문서. 상세로 넘어갈 때 그림과 결과를 다시 받지 않게 한다 */
 export const fresh = new Map<string, DocDetail>();
 export const pictures = new Map<string, string>();
+onStartOver(() => { fresh.clear(); pictures.clear(); });
 
 interface Source { name: string; blob: () => Promise<Blob>; sampleId?: string; kind?: DocKind; entity?: string }
 const LIMIT = 20 * 1024 * 1024;

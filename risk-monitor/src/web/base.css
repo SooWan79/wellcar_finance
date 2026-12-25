@@ -2,23 +2,23 @@
 html { -webkit-text-size-adjust: 100%; scrollbar-gutter: stable; }
 /* 창이 열리면 뒤쪽을 멈춘다. 스크롤 막대가 있던 자리도 창 뒤의 어두운 색으로 맞춘다 */
 html:has(dialog[open]) { overflow: hidden; background: var(--desk-dim); } html:has(dialog[open]) body { min-height: 100dvh; }
-body { margin: 0; background: var(--desk); color: var(--ink); font: 14px/1.55 var(--sans); letter-spacing: -.01em; word-break: keep-all; overflow-wrap: anywhere; -webkit-font-smoothing: antialiased; }
+body { margin: 0; background: var(--desk); color: var(--ink); font: .875rem/1.55 var(--sans); letter-spacing: -.01em; word-break: keep-all; overflow-wrap: anywhere; -webkit-font-smoothing: antialiased; }
 h1, h2, h3, h4, p, ul, ol, dl, dd, figure { margin: 0; padding: 0; }
 ul, ol { list-style: none; }
-h1 { font-size: 22px; line-height: 1.35; font-weight: 600; letter-spacing: -.03em; }
-h2 { font-size: 16px; line-height: 1.4; font-weight: 600; letter-spacing: -.02em; }
-h3 { font-size: 14px; line-height: 1.45; font-weight: 600; }
-h4 { font-size: 14px; font-weight: 600; }
+h1 { font-size: 1.375rem; line-height: 1.35; font-weight: 600; letter-spacing: -.03em; }
+h2 { font-size: 1rem; line-height: 1.4; font-weight: 600; letter-spacing: -.02em; }
+h3 { font-size: .875rem; line-height: 1.45; font-weight: 600; }
+h4 { font-size: .875rem; font-weight: 600; }
 strong, b { font-weight: 600; }
-small { font-size: 12px; color: var(--ink3); }
+small { font-size: .75rem; color: var(--ink3); }
 a { color: var(--blue); text-decoration: none; }
 a:hover { text-decoration: underline; text-underline-offset: 3px; }
-/* 글 속에 든 링크는 색만으로 알아보게 하지 않는다 */
-p > a:not([class]) { text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 40%, transparent); text-underline-offset: 3px; } p > a:not([class]):hover { text-decoration-color: currentColor; }
+/* 글과 표 속에 든 링크는 색만으로 알아보게 하지 않는다 */
+:is(p, td, dd, .card-title) > a:not([class]) { text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 40%, transparent); text-underline-offset: 3px; } :is(p, td, dd, .card-title) > a:not([class]):hover { text-decoration-color: currentColor; }
 button, input, select, textarea { font: inherit; letter-spacing: inherit; color: inherit; }
 button { cursor: pointer; }
 button:disabled { cursor: not-allowed; }
-code { font: 12.5px/1.5 var(--mono); letter-spacing: 0; background: var(--inset); border-radius: 4px; padding: 1px 5px; }
+code { font: .78125rem/1.5 var(--mono); letter-spacing: 0; background: var(--inset); border-radius: 4px; padding: 1px 5px; }
 :focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; border-radius: 4px; }
 main:focus-visible { outline: none; }
 [hidden] { display: none !important; }
@@ -36,17 +36,17 @@ main:focus-visible { outline: none; }
 .split { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr) 340px; align-items: start; }
 .num { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .muted { color: var(--ink2); }
-.small { font-size: 13px; }
+.small { font-size: .8125rem; }
 .nowrap { white-space: nowrap; }
 .clip { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; min-width: 0; }
 .red { color: var(--red); }
-.hint { font-size: 12.5px; color: var(--ink3); }
+.hint { font-size: .78125rem; color: var(--ink3); }
 .none { padding: 18px 0; color: var(--ink3); }
 .only-phone { display: none; }
 @media (max-width: 1240px) { .split { grid-template-columns: minmax(0, 1fr) 300px; } .cols-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 960px) { .split, .cols-2, .cols-3 { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 760px) {
-  h1 { font-size: 20px; }
+  h1 { font-size: 1.25rem; }
   .stack, .cols-2, .cols-3, .split { gap: 10px; }
   .only-phone { display: revert; }
   .only-wide { display: none !important; }

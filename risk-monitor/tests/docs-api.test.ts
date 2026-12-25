@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import type { DocDetail } from '../src/core/api/contract.ts';
 import { LlmError } from '../src/core/llm/types.ts';
 import type { LlmProvider, LlmRequest } from '../src/core/llm/types.ts';
+import { headline, isUnsure, plainHeadline } from '../src/web/pages/docs/text.ts';
 import { testApp } from './helpers/app.ts';
 import type { AppOptions, TestApp } from './helpers/app.ts';
 
@@ -47,6 +48,103 @@ test('맞는 영수증과 금액이 다른 영수증', async () => {
   assert.equal(bad.status, '불일치');
   assert.equal(verdict(bad).total, '불일치');
   assert.match(bad.findings.map((f) => f.text).join(), /순서가 바뀐/);
+});
+
+/** 이름표 있는 줄만 골라 적은 영수증 */
+const SLIP = (o: Record<string, string>, title = '신용카드 영수증') => [title, ...Object.entries(o).map(([k, v]) => `${k}: ${v}`)].join('\n');
+const LUNCH = { 사업자번호: '123-45-67891', 거래일시: '2026-12-10 12:30', 카드번호: '5214-54**-****-0012' };
+
+test('가맹점을 못 읽고 금액이 달라도 다른 것이 맞으면 그 거래와 이어 불일치로 보인다', async () => {
+  const a = app();
+  const { 사업자번호, 거래일시, 카드번호 } = LUNCH;
+  const seen: [string, Record<string, string>][] = [['사업자번호, 카드, 시각', LUNCH], ['사업자번호, 시각', { 사업자번호, 거래일시 }], ['카드, 시각', { 거래일시, 카드번호 }], ['승인번호, 시각', { 거래일시, 승인번호: '26120001' }]];
+  for (const [what, o] of seen) {
+    const d = await done(a, 'kr10', SLIP({ ...o, 합계: '61,900원' }));
+    assert.deepEqual([d.status, d.match?.ref_id, verdict(d).total, verdict(d).merchant], ['불일치', 'CT2612-0001', '불일치', '문서에 없음'], what);
+    assert.match(d.findings.map((f) => f.text).join(), /문서의 합계는 61,900원인데 원장에는 45,200원으로 올라 있습니다/, what);
+  }
+  // 승인번호는 법인마다 따로 매긴다. 번호와 날짜만 같으면 후보로만 보여 준다
+  const maybe = await done(a, 'kr10', SLIP({ 거래일시: '2026-12-10', 승인번호: '26120001', 합계: '61,900원' }));
+  assert.deepEqual([maybe.status, maybe.candidates[0].ref_id], ['원장 없음', 'CT2612-0001']);
+  // 가맹점은 읽었고 숫자 두 자리의 순서만 바뀌었다
+  const swap = await done(a, 'kr10', SLIP({ 상호: '가온식당', 거래일시: '2026-12-10 12:30', 합계: '42,500원' }));
+  assert.deepEqual([swap.status, swap.match?.ref_id], ['불일치', 'CT2612-0001']);
+});
+
+test('흐리게 읽은 값도 원장과 똑같으면 다시 보라고 하지 않는다', async () => {
+  // 이름표 없이 위에 적힌 상호는 짐작한 것이라 확신이 낮다
+  const read = async (shop: string) => done(app({ ocr: { label: '내장 글자 인식', read: async () => ({ text: `영수증\n${shop}\n사업자번호: 123-45-67891\n거래일시: 2026-12-10 12:30\n합계: 45,200원`, confidence: 85 }) } }), 'kr10', PNG(), 'a.png');
+  const [same, other] = [await read('가온식당'), await read('가온식딩')];
+  for (const d of [same, other]) assert.deepEqual([d.match?.ref_id, d.fields.find((f) => f.key === 'merchant')?.confidence], ['CT2612-0001', 55]);
+  assert.deepEqual([verdict(same).merchant, isUnsure(same, 'merchant'), isUnsure(same, 'total')], ['일치', false, false]);
+  assert.deepEqual([verdict(other).merchant, isUnsure(other, 'merchant')], ['비슷함', true]);
+});
+
+test('원장에 없는 영수증을 같은 가게의 다른 거래와 잇지 않는다', async () => {
+  const a = app();
+  const other = async (what: string, o: Record<string, string>) => {
+    const d = await done(a, 'kr10', SLIP(o));
+    assert.deepEqual([d.status, d.match], ['원장 없음', null], what);
+    return d;
+  };
+  // 같은 사람이 같은 가게에서 이틀 뒤 같은 금액을 썼다. 비슷한 거래로만 보여 준다
+  const again = await other('다른 날', { ...LUNCH, 상호: '가온식당', 거래일시: '2026-12-12 12:31', 합계: '45,200원' });
+  assert.deepEqual(again.candidates[0].ref_id, 'CT2612-0001');
+  assert.match(again.candidates[0].reasons.join(), /쓴 날이 2일 차이입니다/);
+  await other('같은 날 저녁', { 상호: '가온식당', 거래일시: '2026-12-10 19:40', 합계: '51,000원' });
+  await other('같은 때 옆자리에서 다른 카드로', { ...LUNCH, 카드번호: '5214-54**-****-3478', 합계: '12,000원' });
+  await other('같은 때 다른 가게에서', { 상호: '느티나무커피', 사업자번호: '218-04-55120', 거래일시: '2026-12-10 12:30', 합계: '9,800원' });
+});
+
+test('며칠 사이 거래가 수백 건인 법인에서도 찾는다', async () => {
+  const a = app();
+  const at = (i: number) => `2026-12-${9 + (i % 3)} ${String(8 + (i % 12)).padStart(2, '0')}:${String(i % 60).padStart(2, '0')}:00`;
+  a.add('card_transactions', ...Array.from({ length: 900 }, (_, i) => ({ txn_id: `CT2612-1${String(i).padStart(3, '0')}`, card_id: `5214-54**-****-${1000 + i}`, emp_id: 'E1', used_at: at(i), merchant_name: `모퉁이마트 ${i % 40}호점`, merchant_biz_no: '218-04-55120', amount: 60000 + i * 10, amount_krw: 60000 + i * 10, currency: 'KRW', approval_status: '승인' })));
+  const d = await done(a, 'kr10', SLIP({ ...LUNCH, 합계: '61,900원' }));
+  assert.deepEqual([d.status, d.match?.ref_id], ['불일치', 'CT2612-0001']);
+});
+
+test('원장이 시각을 모르면 날짜로 견주고 밤늦게 썼다고 하지 않는다', async () => {
+  const a = app();
+  a.add('card_transactions', { txn_id: 'CT2612-0003', card_id: '5214-54**-****-0012', emp_id: 'E1', used_at: '2026-12-15 00:00:00', merchant_name: '바른참치', merchant_biz_no: '120-81-47521', merchant_category: '일반음식점', amount: 152000, amount_krw: 152000, currency: 'KRW', approval_status: '승인' });
+  const d = await done(a, 'kr10', SLIP({ 상호: '바른참치', 거래일시: '2026-12-15 12:40', 합계: '152,000원' }));
+  assert.deepEqual([d.status, d.match?.ref_id, verdict(d).used_at], ['일치', 'CT2612-0003', '일치']);
+  assert.doesNotMatch(d.findings.map((f) => f.text).join(), /밤늦은/);
+});
+
+test('취소 전표는 원래 거래와 잇고, 원장이 취소로 바뀌지 않았으면 알려 준다', async () => {
+  const a = app();
+  const first = await done(a, 'kr10', RECEIPT());
+  assert.equal(first.status, '일치');
+  const slip = SLIP({ 가맹점명: '가온식당', ...LUNCH, 거래일시: '2026-12-11 10:05', 승인번호: '26120001', 합계: '45,200원' }, '신용카드 매출전표(취소)');
+  const d = await done(a, 'kr10', slip);
+  assert.deepEqual([d.fields.find((f) => f.key === 'total')?.value, d.match?.ref_id, d.status, verdict(d).total, verdict(d).used_at], [-45200, 'CT2612-0001', '확인 필요', '일치', '비슷함']);
+  assert.match(d.findings.map((f) => f.text).join(), /취소 전표인데 원장에는 취소하지 않은 거래로 올라 있습니다/);
+  assert.doesNotMatch(d.findings.map((f) => f.text).join(), /같은 증빙을 두 번/, '원래 영수증과 취소 전표는 다른 증빙이다');
+  // 같은 취소 전표를 또 올리면 겹친 증빙이다
+  assert.match((await done(a, 'kr10', `${slip}\n고객용`)).findings.map((f) => f.text).join(), /같은 증빙을 두 번/);
+  a.mart.run("UPDATE card_transactions SET approval_status = '취소' WHERE txn_id = 'CT2612-0002'");
+  const ok = await done(a, 'kr10', SLIP({ 가맹점명: '가온식당', ...LUNCH, 거래일시: '2026-12-13 18:20', 합계: '88,000원' }, '신용카드 매출전표(취소)'));
+  assert.deepEqual([ok.status, ok.match?.ref_id, ok.findings], ['일치', 'CT2612-0002', []]);
+});
+
+test('취소한 금액이 원장과 다르면 부호를 뺀 크기로 차이를 말하고 위험도를 정한다', async () => {
+  const a = app();
+  a.mart.run("UPDATE entities SET materiality_krw = 50000 WHERE entity_code = 'KR10'");
+  const d = await done(a, 'kr10', SLIP({ 가맹점명: '가온식당', ...LUNCH, 합계: '42,500원' }, '신용카드 매출전표(취소)'));
+  assert.deepEqual([d.fields.find((f) => f.key === 'total')?.value, d.status, d.match?.ref_id], [-42500, '불일치', 'CT2612-0001']);
+  assert.equal(plainHeadline(headline(d)), '합계가 원장보다 2,700원 적습니다');
+  const { alert_id } = (await a.call('risk', 'POST', `/api/docs/${d.id}/alert`)).json;
+  assert.equal(a.mart.get<{ severity: number }>('SELECT severity FROM risk_alerts WHERE alert_id = :id', { id: alert_id })?.severity, 2, '2,700원 차이는 중요 금액보다 작다');
+});
+
+test('상호를 못 읽었어도 원장과 이어진 문서는 원장의 이름으로 부른다', async () => {
+  const a = app();
+  const d = await done(a, 'kr10', SLIP({ ...LUNCH, 합계: '61,900원' }));
+  assert.deepEqual([d.party, verdict(d).merchant], ['가온식당', '문서에 없음']);
+  const { rows } = (await a.call('kr10', 'GET', '/api/docs')).json;
+  assert.equal(rows[0].party, '가온식당');
+  assert.equal((await done(a, 'kr10', SLIP({ 거래일시: '2026-12-03 09:10', 합계: '3,300원' }))).party, null, '이어진 거래가 없으면 비워 둔다');
 });
 
 test('세금계산서, 명세서, 계약서, 통장', async () => {
@@ -232,6 +330,29 @@ test('알림은 한 번만 만들고, 계좌가 다르면 위험으로 남긴다
   const y = (await a.call('risk', 'POST', `/api/docs/${none.id}/alert`)).json;
   assert.ok(x.alert_id); assert.equal(x.alert_id, y.alert_id);
   assert.equal(a.mart.get<{ n: number }>("SELECT count(*) AS n FROM risk_alerts WHERE source = 'DOC'")?.n, 2);
+});
+
+test('증빙이 달라지면 그 증빙으로 만든 알림의 이력에 남기고, 알림은 사람이 닫을 때까지 그대로 둔다', async () => {
+  const a = app();
+  const d = await done(a, 'kr10', RECEIPT({ total: '42,500' }));
+  const at = `/api/docs/${d.id}`;
+  const id = (await a.call('risk', 'POST', `${at}/alert`)).json.alert_id;
+  const before = a.mart.get('SELECT * FROM risk_alerts WHERE alert_id = :id', { id });
+  let seen = 1; // 알림을 만들 때 적은 한 줄
+  /** 마지막으로 본 뒤에 이력에 더해진 말 */
+  const told = (): unknown[] => { const all = a.mart.all<{ actor: string; kind: string; note: string }>('SELECT actor, kind, note FROM alert_events WHERE alert_id = :id ORDER BY event_id', { id }).map((e) => [e.actor, e.kind, e.note]); const out = all.slice(seen); seen = all.length; return out; };
+  const put = (fields: object) => a.call('kr10', 'PUT', `${at}/fields`, { fields });
+  assert.equal((await put({ total: 42600 })).json.status, '불일치');
+  assert.deepEqual(told(), [], '상태가 그대로면 적지 않는다');
+  assert.equal((await put({ total: 45200 })).json.status, '일치');
+  assert.deepEqual(told(), [['전자 담당', '첨부', '증빙을 고쳐 이제 원장과 일치합니다.']]);
+  await a.call('kr10', 'POST', `${at}/confirm`);
+  assert.deepEqual(told(), [['전자 담당', '첨부', '증빙 확인을 마쳤습니다.']]);
+  await a.call('risk', 'POST', `${at}/match`, { ref_type: 'card_transactions', ref_id: 'CT2612-0002' });
+  assert.deepEqual(told(), [['리스크팀', '첨부', '증빙과 견줄 거래를 바꿔 이제 원장과 다른 점이 있습니다.']]);
+  await a.call('kr10', 'POST', `${at}/confirm`, { note: '두 건으로 나누어 결제했습니다.' });
+  assert.deepEqual(told(), [['전자 담당', '첨부', '증빙 확인을 마쳤습니다. 적은 이유: 두 건으로 나누어 결제했습니다.']]);
+  assert.deepEqual(a.mart.get('SELECT * FROM risk_alerts WHERE alert_id = :id', { id }), before);
 });
 
 test('올린 사람과 관리자만 지운다', async () => {

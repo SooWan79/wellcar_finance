@@ -5,17 +5,17 @@ import { href } from '../../lib/router.ts';
 import { useSession } from '../../lib/session.tsx';
 import { Fold, Health, LinkBtn, Notice, Sheet, Table } from '../../ui/index.ts';
 import type { Col } from '../../ui/index.ts';
-import { running } from './shared.tsx';
 
 type Row = PoolView['readiness'][number];
-export const lacking = (v: PoolView): Row[] => v.readiness.filter((r) => !(r.ready ?? r.rows > 0));
+const lacking = (v: PoolView): Row[] => v.readiness.filter((r) => !(r.ready ?? r.rows > 0));
 
 /** 자료가 빠져 있을 때만 화면 위에 보인다 */
 export function ReadyNotice({ v }: { v: PoolView }) {
+  const { can } = useSession();
   const none = lacking(v);
   if (!none.length || !v.summary.total) return null;
   const list = none.slice(0, 4).map((r) => r.label).join(', ') + (none.length > 4 ? ` 외 ${none.length - 4}가지` : '');
-  return <Notice tone="warn" action={<LinkBtn size="sm" href={href('connect')} icon="plug">데이터 연결하기</LinkBtn>}>{none.length === v.readiness.length ? `점검에 필요한 자료 ${int(none.length)}가지가 아직 하나도 들어오지 않았습니다. 자료를 연결해야 지표가 돌기 시작합니다.` : `점검에 필요한 자료 ${int(none.length)}가지가 아직 없어 ${v.items.some((x) => x.indicators.some(running)) ? '일부 지표가 돌지 않습니다' : '지표가 하나도 돌지 않습니다'}. ${list}입니다.`}</Notice>;
+  return <Notice tone="warn" action={<LinkBtn size="sm" href={href('connect')} icon="plug">{can('connector.edit') ? '데이터 연결하기' : '데이터 연결 보기'}</LinkBtn>}>{none.length === v.readiness.length ? `점검에 필요한 자료 ${int(none.length)}가지가 아직 하나도 들어오지 않았습니다. 자료를 연결해야 지표가 돌기 시작합니다.` : `점검에 필요한 자료 ${int(none.length)}가지가 아직 없어 ${v.items.some((x) => x.indicators.some((i) => i.ready && i.enabled)) ? '일부 지표가 돌지 않습니다' : '지표가 하나도 돌지 않습니다'}. ${list}입니다.`}</Notice>;
 }
 export function Ready({ v }: { v: PoolView }) {
   const { session } = useSession();

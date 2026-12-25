@@ -1,12 +1,15 @@
 // 내 대시보드: 준비된 위젯이 모두 도는지, 볼 때마다 보는 사람의 범위로 도는지, 남의 것을 바꾸지 못하는지 본다.
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
-import type { AgentEvent, Board, SqlResult, Widget } from '../src/core/api/contract.ts';
+import type { AgentEvent, AlertList, Board, Dashboard, SqlResult, Widget } from '../src/core/api/contract.ts';
 import type { LlmProvider } from '../src/core/llm/types.ts';
 import { LlmError } from '../src/core/llm/types.ts';
 import { setSetting } from '../src/core/sys/schema.ts';
 import { TOPICS, topicsFor } from '../src/core/agent/widgets.ts';
 import { fitChart } from '../src/core/agent/chart.ts';
+import { dealSql } from '../src/core/detect/deal.ts';
+import { scoreLevel } from '../src/core/detect/engine.ts';
+import { SCORE_FROM } from '../src/core/types.ts';
 import { entityTree } from '../src/core/scope.ts';
 import { MAX_WIDGETS, fillToday, tryWidget } from '../src/core/services/boards.ts';
 import { demoApp } from './helpers/demo.ts';
@@ -55,6 +58,39 @@ test('준비된 위젯은 모두 돌고, 차트가 자료와 맞고, 제목이 �
     if (x.chart.type === 'line' && x.chart.series) assert.ok(new Set(d.result.rows.map((r) => r[d.result.columns.indexOf(x.chart.series!)])).size <= 6, x.title);
   }
   for (const type of ['number', 'bar', 'hbar', 'line', 'heat', 'scatter', 'table']) assert.ok(all.some((x) => x.chart.type === type), type);
+});
+
+test('먼저 볼 알림 위젯은 알림 화면의 먼저 볼 순서와 차례가 같다', async () => {
+  const x = TOPICS.flatMap((t) => t.widgets).find((w) => w.title === '먼저 볼 알림')!;
+  // 점수와 날짜가 같은 건이 여럿이어도 차례가 갈리지 않아야 한다. 알림을 바꾸므로 따로 연 자료로 본다
+  const tied = await demoApp();
+  tied.mart.run("UPDATE risk_alerts SET event_date = '2026-12-20', amount_krw = 1000, status = '신규' WHERE severity = 4 AND ref_type <> 'kri' AND status <> '종결'");
+  const page = (await tied.call('admin', 'GET', '/api/alerts?status=open&sort=priority&size=200')).json as AlertList;
+  const { result: r } = await tryWidget(tied.ctx, x.sql, CODES, false, x.chart);
+  const [no, shown] = [r.columns.indexOf('알림번호'), page.rows.filter((y) => y.severity >= 3).map((y) => y.alert_id)];
+  const at = r.rows.map((y) => shown.indexOf(y[no] as string));
+  assert.equal(at[0], 0);
+  assert.deepEqual(at, [...at].sort((p, q) => p - q));
+  assert.equal(at.includes(-1), false);
+  // 건너뛴 알림은 앞에 이미 나온 거래의 다른 알림뿐이다
+  const deal = (id: string) => tied.mart.get<{ d: string }>(`SELECT entity_code || ${dealSql('a')} AS d FROM risk_alerts a WHERE alert_id = :id`, { id })!.d;
+  const seen = new Set<string>();
+  for (const [i, id] of shown.slice(0, at.at(-1)! + 1).entries()) { assert.equal(at.includes(i), !seen.has(deal(id)), id); seen.add(deal(id)); }
+  tied.close();
+});
+
+test('위험도 격자의 법인은 상황판과 같은 순서로 나온다', async () => {
+  const x = TOPICS.flatMap((t) => t.widgets).find((w) => w.title === '법인과 업무별 위험도')!;
+  const { result: r } = await tryWidget(a.ctx, x.sql, CODES, false, x.chart);
+  const order = [...new Set(r.rows.map((y) => y[r.columns.indexOf('법인')] as string))];
+  // 상황판은 지주회사와 국내 계열사를 먼저, 해외법인을 그 아래에 적는다
+  const { heat } = (await a.call('admin', 'GET', '/api/dashboard')).json as Dashboard;
+  const board = [false, true].flatMap((away) => heat.filter((h) => (h.entity.entity_type === 'OVERSEAS') === away)).map((h) => h.entity.short_name);
+  assert.ok(order.length > 5);
+  assert.deepEqual(order, board.filter((n) => order.includes(n)));
+  // 점수의 단계도 상황판과 한 기준으로 나눈다
+  assert.deepEqual([0, 19, 20, 44, 45, 69, 70, 100].map(scoreLevel), [0, 0, 1, 1, 2, 2, 3, 3]);
+  assert.deepEqual(SCORE_FROM, { 0: 0, 1: 20, 2: 45, 3: 70 });
 });
 
 test('준비된 위젯은 자료가 적은 법인에서도 틀리지 않는다', async () => {

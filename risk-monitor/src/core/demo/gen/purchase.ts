@@ -4,8 +4,9 @@ import { AC } from './accounts.ts';
 import type { AccountName } from './accounts.ts';
 import { accountNo } from './master.ts';
 import { personName } from './names.ts';
+import { Rng } from './rng.ts';
 import { DIRECT_TEXT } from './texts.ts';
-import { at, clamp, isWorkday, money, nextBiz, plusMinutes, roundTo } from './world.ts';
+import { at, bizAfter, bizDays, clamp, isWorkday, money, nearBiz, nextBiz, plusMinutes, roundTo } from './world.ts';
 import type { Chain, Ctx, Rec, Staff, Vendor, VendorItem } from './world.ts';
 
 const DEBIT: Record<string, AccountName> = { 원자재: '원재료', 부품: '원재료', 물류: '운반비', 설비: '수선비', 공사: '외주비', 용역: '지급수수료', MRO: '소모품비', 광고: '광고선전비', IT: '지급수수료' };
@@ -20,6 +21,8 @@ export interface BuyOptions {
   lead?: number; terms?: number;
   /** 이날 지급한다(지급 요일을 따르지 않는다) */
   payOn?: string;
+  /** 정기 발주. 받는 날과 송장 날을 근무일로 세고(달력으로 세고 쉬는 날을 미루면 월요일에 몰린다), 가까운 날의 지급과 함께 낸다 */
+  even?: boolean;
 }
 
 const contractFor = (v: Vendor, d: string): Rec | null => v.contracts.find((k) => String(k.start_date) <= d && d <= String(k.end_date)) ?? null;
@@ -29,6 +32,11 @@ const avoidLimit = (n: number, limit: number): number => (n >= limit * 0.94 && n
 function payDay(c: Ctx, due: string): string {
   for (let i = 0; i < 7; i += 1) { const d = addDays(due, i); const w = weekday(d); if ((w === 2 || w === 4) && isWorkday(c, d)) return d; }
   return nextBiz(c, due);
+}
+/** 한 거래처에는 한 주에 한 번만 보낸다. 가까운 날에 나간 지급이 있으면 그날 함께 낸다. 화요일과 목요일에 잇달아 보내면 서둘러 보낸 돈으로 보인다 */
+function payWith(c: Ctx, v: Vendor, due: string, posted: string): string {
+  const d = payDay(c, due);
+  return v.chains.map((x) => String(x.pay?.paid_at ?? '').slice(0, 10)).find((p) => p >= posted && Math.abs(diffDays(p, d)) <= 5) ?? d;
 }
 const accountAt = (c: Ctx, v: Vendor, d: string): string => {
   // 계좌를 바꾼 거래처는 그날 쓰던 계좌로 보낸다
@@ -72,19 +80,20 @@ export function buy(c: Ctx, v: Vendor, date: string, o: BuyOptions = {}): Chain 
   const buyer = o.buyer ?? v.buyer;
   const approver = krw >= e.approval_limit_krw ? c.role.exec[v.id.charCodeAt(4) % 2] : v.approver;
   const lead = o.lead ?? (item.spec.group === '용역' ? rng.int(8, 18) : rng.int(4, 13));
-  const due = nextBiz(c, addDays(date, lead));
+  const after = (d: string, n: number) => (o.even ? bizAfter(c, d, n) : nextBiz(c, addDays(d, n)));
+  const due = o.even ? nearBiz(c, addDays(date, lead), v.id, addDays(date, 2)) : nextBiz(c, addDays(date, lead));
   const po = w.add('purchase_orders', {
     entity_code: c.code, po_date: date, vendor_id: v.id, item_code: item.code, qty, unit_price: price, amount, currency: v.currency, amount_krw: krw, dept_code: buyer.dept, requester_id: buyer.id, approver_id: approver.id, approved_at: at(rng, date, 13, 18),
     contract_method: method, bid_count: method === '경쟁입찰' ? o.bids ?? rng.int(2, 6) : method === '수의계약' ? 1 : null, contract_no: contract?.contract_no ?? null, delivery_due: due, status: '발주',
   });
   const ch: Chain = { v, po, gr: null, inv: null, pay: null, bank: null, invJe: null, payJe: null, used: false };
   v.chains.push(ch);
-  const grDate = nextBiz(c, addDays(due, rng.weighted([[0, 6], [1, 2], [2, 1]] as const)));
+  const grDate = after(due, rng.weighted([[0, 6], [1, 2], [2, 1]] as const));
   if (o.orderOnly || grDate > c.until) return ch;
   po.status = '입고완료';
   ch.gr = w.add('goods_receipts', { entity_code: c.code, po_no: po.po_no, vendor_id: v.id, gr_date: grDate, item_code: item.code, qty, inspected_by: c.role.store[0].id, result: rng.chance(0.96) ? '합격' : '조건부', defect_qty: rng.chance(0.12) ? Math.floor(qty * rng.range(0, 0.004)) : 0 });
-  const invDate = nextBiz(c, addDays(grDate, rng.int(0, 2)));
-  const posting = nextBiz(c, addDays(invDate, rng.int(0, 1)));
+  const invDate = after(grDate, rng.int(0, 2));
+  const posting = after(invDate, rng.int(0, 1));
   if (posting > c.until) return ch;
   const terms = o.terms ?? v.terms;
   ch.inv = w.add('ap_invoices', {
@@ -93,7 +102,7 @@ export function buy(c: Ctx, v: Vendor, date: string, o: BuyOptions = {}): Chain 
   });
   ch.invJe = journal(c, { date: posting, dr: DEBIT[v.category], cr: '외상매입금', amount: 0, text: `${v.name} ${item.spec.name}`, by: v.payer.id, ok: c.role.finHead[0].id, ref: String(ch.inv.invoice_id) });
   settle(c, ch);
-  pay(c, ch, o.payOn ?? payDay(c, addDays(invDate, terms)), o.payApprover);
+  pay(c, ch, o.payOn ?? (o.even ? payWith(c, v, addDays(invDate, terms), posting) : payDay(c, addDays(invDate, terms))), o.payApprover);
   return ch;
 }
 
@@ -141,14 +150,14 @@ export function unpay(c: Ctx, ch: Chain): void {
   if (ch.inv) ch.inv.status = '미지급';
 }
 
-/** 정해진 간격으로 이어지는 정기 발주 */
+/** 정해진 간격으로 이어지는 정기 발주. 쉬는 날을 피해 당기더라도 가장 짧은 간격보다 붙이지 않는다. 붙으면 나눠 낸 발주로 보인다 */
 export function flow(c: Ctx, v: Vendor, from: string, to: string, o: BuyOptions = {}): void {
   const { rng } = c;
-  let d = nextBiz(c, addDays(from, rng.int(0, v.cadence)));
-  let prev = '';
+  const gap = (x: number) => Math.max(8, Math.round(v.cadence * x));
+  let d = nearBiz(c, addDays(from, rng.int(0, v.cadence)), v.id, from);
   while (d <= to) {
-    if (!prev || diffDays(prev, d) >= Math.min(8, v.cadence)) { buy(c, v, d, o); prev = d; }
-    d = nextBiz(c, addDays(prev, Math.max(8, Math.round(v.cadence * rng.range(0.82, 1.18)))));
+    buy(c, v, d, { ...o, even: true });
+    d = nearBiz(c, addDays(d, gap(rng.range(0.82, 1.18))), v.id, addDays(d, gap(0.82)));
   }
 }
 
@@ -160,7 +169,7 @@ export function direct(c: Ctx, v: Vendor, date: string, supply: number, text: st
   const ch: Chain = { v, po: null, gr: null, inv, pay: null, bank: null, invJe: null, payJe: null, used: false };
   ch.invJe = journal(c, { date, dr: DEBIT[v.category], cr: '외상매입금', amount: 0, text: `${v.name} ${text}`, by: v.payer.id, ok: c.role.finHead[0].id, ref: String(inv.invoice_id) });
   settle(c, ch);
-  pay(c, ch, payDay(c, addDays(date, v.terms)));
+  pay(c, ch, payWith(c, v, addDays(date, v.terms), date));
   v.chains.push(ch);
   return ch;
 }
@@ -173,7 +182,7 @@ export function makePurchases(c: Ctx): void {
   for (const m of [...w.months, monthOf(w.today)]) {
     const n = Math.round(2.6 * e.volume + 1);
     for (let i = 0; i < n; i += 1) {
-      const d = nextBiz(c, addDays(`${m}-01`, rng.int(0, 27)));
+      const d = nearBiz(c, addDays(`${m}-01`, rng.int(0, 27)), String(i), `${m}-01`);
       if (d <= c.until) { const v = rng.pick(small); direct(c, v, d, clamp(roundTo(650_000 * rng.factor(0.75), 1000), 60_000, 3_900_000), rng.pick(DIRECT_TEXT)); }
     }
   }
@@ -185,7 +194,7 @@ export function makeVendorChanges(c: Ctx): void {
   const pool = rng.shuffle(c.vendors.filter((v) => !v.reserved && !v.row.related_party));
   const base = (v: Vendor, field: string, oldValue: string, newValue: string, d: string) => w.add('vendor_changes', { entity_code: c.code, vendor_id: v.id, changed_at: at(rng, d, 9, 18), field, old_value: oldValue, new_value: newValue, changed_by: c.role.buyer[0].id, approved_by: c.role.buyHead[0].id });
   pool.slice(0, Math.max(2, Math.round(pool.length * 0.3))).forEach((v, i) => {
-    const d = nextBiz(c, addDays(w.start, rng.int(20, Math.max(30, diffDays(w.start, w.today) - 20))));
+    const d = nearBiz(c, addDays(w.start, rng.int(20, Math.max(30, diffDays(w.start, w.today) - 20))), v.id);
     if (d > c.until) return;
     if (i % 3 === 0) base(v, '전화번호', String(v.row.phone).replace(/\d$/, (x) => String((+x + 5) % 10)), String(v.row.phone), d);
     else if (i % 3 === 1) base(v, '주소', `${String(v.row.address)} 별관`, String(v.row.address), d);
@@ -198,8 +207,10 @@ export function makeVendorChanges(c: Ctx): void {
     // 지급과 다음 지급 사이가 18일 넘게 비는 곳에서 바꾼다
     const gap = paid.findIndex((p, i) => i > 3 && i < paid.length - 1 && diffDays(String(p.paid_at), String(paid[i + 1].paid_at)) >= 19);
     if (gap < 0) continue;
-    const d = nextBiz(c, addDays(String(paid[gap].paid_at).slice(0, 10), 1));
-    if (diffDays(d, String(paid[gap + 1].paid_at)) <= 15) continue;
+    const [a, b] = [paid[gap], paid[gap + 1]].map((p) => String(p.paid_at).slice(0, 10));
+    const days = bizDays(c, addDays(a, 1), addDays(b, -16));
+    if (!days.length) continue;
+    const d = new Rng(w.seed, `${c.code}|${v.id}|${a}`).pick(days);
     const before = accountNo(c);
     base(v, '계좌번호', before, String(v.row.bank_account), d);
     for (const ch of v.chains) if (ch.pay && String(ch.pay.paid_at).slice(0, 10) < d) { ch.pay.payee_account = before; if (ch.bank) ch.bank.counterparty_account = before; }
@@ -225,5 +236,5 @@ export function setPrivateShare(c: Ctx, targets: number[]): void {
   });
 }
 
-/** 발주 예정 간격. 이야기에서 앞뒤 발주와 겹치지 않는지 볼 때 쓴다 */
-export const apart = (v: Vendor, d: string, except: Rec | null, min = 9): boolean => v.chains.every((x) => !x.po || x.po === except || Math.abs(diffDays(String(x.po.po_date), d)) >= min);
+/** 앞뒤 발주와 충분히 떨어진 날인지. 건설은 열흘 안의 발주를 나눠 낸 것으로 묶으므로 그보다 멀어야 한다 */
+export const apart = (v: Vendor, d: string, except: Rec | null): boolean => v.chains.every((x) => !x.po || x.po === except || Math.abs(diffDays(String(x.po.po_date), d)) > 10);

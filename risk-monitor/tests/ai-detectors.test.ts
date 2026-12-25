@@ -12,6 +12,7 @@ import { matchNumbers } from '../src/core/detect/ai/dup.ts';
 import { rng } from '../src/core/detect/ai/ml.ts';
 import type { AiContext, AiFinding, AiResult } from '../src/core/detect/ai/types.ts';
 import type { Entity } from '../src/core/types.ts';
+import { josa } from '../src/core/format.ts';
 import { addDays, addMonths, diffDays, isWeekend, monthsBetween } from '../src/core/time.ts';
 import { stopwatch } from './helpers/clock.ts';
 
@@ -305,6 +306,42 @@ test('빈 칸이 많은 자료에서도 오류 없이 돌고 점수가 숫자다
   }
   const { db } = b.save();
   for (const id of IDS) for (const f of detect(id, db).findings) checkShape(id, f);
+});
+
+test('원천에 날짜만 있는 거래는 0시에 한 일로 보지 않는다', () => {
+  const b = normalBook(23, 0.5);
+  plant(b);
+  const dated = new Set<string>();
+  for (const [table, at, key] of [['payments', 'paid_at', 'payment_id'], ['card_transactions', 'used_at', 'txn_id'], ['journal_entries', 'entry_at', 'je_no']]) {
+    b.rows.get(table)!.forEach((x, i) => { if (i % 3 === 0 && x[at]) { x[at] = `${String(x[at]).slice(0, 10)} 00:00:00`; dated.add(`${x.entity_code}|${x[key]}`); } });
+  }
+  const { db } = b.save();
+  const why = (id: string) => detect(id, db).findings.filter((f) => dated.has(`${f.entity_code}|${f.ref_id}`)).flatMap((f) => { checkShape(id, f); return f.factors; });
+  // 낯선 시각이라고 하지도, 다른 거래가 보통 0시에 있다고 하지도 않는다
+  for (const [id, label] of [['AI-PAY', '요일과 시각'], ['AI-CRD', '사용 시간대'], ['AI-JNL', '입력 시각']]) {
+    const said = why(id);
+    assert.ok(said.length > 0, id);
+    assert.deepEqual(said.filter((x) => x.label === label && /\b0?0[시:]|자정/.test(`${x.value} ${x.normal}`)), [], id);
+  }
+  assert.ok([...why('AI-CRD'), ...why('AI-JNL')].every((x) => x.label !== '사용 시간대' && x.label !== '입력 시각'));
+});
+
+test('요약의 조사는 괄호 앞말을 따르고, 없던 일은 없었다고 적는다', () => {
+  const b = normalBook(23, 0.5);
+  plant(b);
+  // 괄호 안의 마지막 이름에는 받침이 없지만 '3곳'에는 있다
+  const names: Record<string, string> = { V1012: '한결운수', V1021: '맑은청소', V1034: '든든경비' };
+  for (const v of b.rows.get('vendors')!) if (v.entity_code === 'KR20' && names[String(v.vendor_id)]) v.vendor_name = names[String(v.vendor_id)];
+  // 앞서 한 번도 쓰지 않던 업종을 한 달에 여섯 번 썼다
+  ['2026-11-26', '2026-11-30', '2026-12-04', '2026-12-09', '2026-12-14', '2026-12-18'].forEach((d, i) => b.add('card_transactions', { entity_code: 'KR20', txn_id: `X-SPA${i}`, emp_id: 'E2', used_at: `${d} 13:20:00`, merchant_name: '맑은샘사우나', merchant_category: '사우나와 마사지', city: '서울', amount_krw: 90_000, approval_status: '승인', purpose: '복리후생비', receipt_attached: 1 }));
+  const { db } = b.save();
+  const said = (id: string, ref: string) => detect(id, db).findings.find((f) => f.ref_id === ref)!.summary;
+  assert.match(said('AI-NET', 'V1012'), /^거래처 3곳\(한결운수, 맑은청소, 든든경비\)이 (전화번호, 주소|주소, 전화번호)를 함께 씁니다\. 전화번호가 \S.+의 것과 같습니다\. /);
+  assert.match(said('AI-CRD', 'X-SPA3'), /42일 안에 사우나와 마사지 업종에서 6번 결제했는데, 다른 때에는 같은 기간에 1건도 없었습니다\./);
+  const pay = detect('AI-PAY', db).findings.map((f) => f.summary);
+  assert.ok(pay.some((x) => x.includes('모두 평소와 달라')));
+  for (const x of pay) assert.match(x, /지급했습니다\. (([^.,]+, )+[^.,]+[이가] 모두|[^.,]+[이가]) 평소와 달라 확인이 필요합니다\.$/);
+  for (const f of detect('AI-TXT', db).findings) { const [, note, particle] = /"([^"]+)"(이라고|라고) 적혀/.exec(f.summary)!; assert.equal(josa(note, '이라고', '라고'), note + particle, f.summary); }
 });
 
 test('같은 자료면 늘 같은 결과이고, 한 법인만 돌려도 점수가 그대로다', () => {

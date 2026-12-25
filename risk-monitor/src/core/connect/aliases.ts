@@ -1,5 +1,7 @@
 // 원천에서 자주 보는 열 이름. 질문하기가 쓰는 동의어와 섞이지 않게 연결에서만 쓴다.
 // 사전의 이름과 낱말만 견줘서는 알아볼 수 없거나 다른 열과 헷갈리는 이름만 적는다.
+import { TABLE, hasEntity } from '../dict/tables.ts';
+import type { SourceColumn, TableMapping } from './types.ts';
 
 /** 표준 열 이름 → 원천의 이름. '표.열'로 적으면 그 표에서만 쓴다 */
 export const ALIASES: Record<string, string[]> = {
@@ -32,7 +34,7 @@ export const ALIASES: Record<string, string[]> = {
   subcontract: ['하도급', '하도급여부', '하도급대상'],
   payment_terms_days: ['지급조건', '결제조건', '결제일수', '지급조건일수', '회수조건'],
   'vendor_changes.change_id': ['변경순번', '변경번호', '이력번호', '일련번호'],
-  'vendor_changes.changed_at': ['변경일시', '변경일자', '변경일', '수정일시'],
+  'vendor_changes.changed_at': ['변경일시', '변경일자', '변경일', '수정일시', '수정일자', '수정일', 'change date'],
   'vendor_changes.field': ['변경항목', '변경 항목', '항목', '변경필드', '변경컬럼', 'field name'],
   old_value: ['변경전', '변경 전', '변경전값', '이전값', '변경전내용', 'before', 'old'],
   new_value: ['변경후', '변경 후', '변경후값', '이후값', '변경후내용', 'after', 'new'],
@@ -42,6 +44,7 @@ export const ALIASES: Record<string, string[]> = {
   item_code: ['품번', '품목코드', '자재코드', '자재번호', '제품코드', '품목번호', 'part no', 'part number', 'sku'],
   item_name: ['품명', '품목명', '자재명', '제품명', 'part name'],
   std_cost_krw: ['표준원가', '표준단가'],
+  po_date: ['주문일자', '주문일', '구매일자', '구매일', 'order date', 'purchase date'],
   'purchase_orders.requester_id': ['기안자', '요청자', '구매요청자', '발주자', '구매담당자', '작성자', '등록자'],
   'purchase_orders.approver_id': ['결재자', '승인자', '최종결재자'],
   approved_by: ['결재자', '승인자', '최종결재자', '승인사번'],
@@ -53,14 +56,15 @@ export const ALIASES: Record<string, string[]> = {
   bid_count: ['참여업체수', '입찰업체수', '견적업체수'],
   delivery_due: ['납기일자', '납기일', '납기'],
   'purchase_orders.status': ['진행상태', '발주상태', '진행구분'],
+  gr_date: ['납품일자', '납품일', '인수일자', '인수일', 'receipt date', 'received date', 'delivery date'],
   'goods_receipts.qty': ['입고수량', '입고량'],
   inspected_by: ['검사자', '검수자', '입고자', '검사사번', '입고담당자'],
   'goods_receipts.result': ['판정', '검사결과', '검수결과', '합부판정', '합격여부'],
   defect_qty: ['불량수량', '불합격수량'],
   vendor_invoice_no: ['거래처송장번호', '세금계산서번호', '승인번호', '계산서번호'],
   'ap_invoices.invoice_id': ['송장번호', '매입전표번호', '매입번호', '전표번호'],
-  invoice_date: ['작성일자', '세금계산서일자', '계산서일자', '증빙일자'],
-  posting_date: ['전기일자', '전기일', '회계일자', '전표일자', '기표일자'],
+  invoice_date: ['작성일자', '세금계산서일자', '계산서일자', '증빙일자', '발행일자', '발행일', '계산서일', '증빙일', '송장일자', '송장일', 'bill date', 'document date'],
+  posting_date: ['전기일자', '전기일', '회계일자', '전표일자', '기표일자', '회계일', '전표일', '기표일', '기장일자', '기장일', '매입일자', '매입일', 'gl date', 'accounting date', 'voucher date'],
   due_date: ['지급기일', '만기일', '만기일자', '지급예정일', '결제예정일'],
   supply_amount: ['공급가액', '공급가'],
   vat_amount: ['세액', '부가세', '부가세액', '부가가치세'],
@@ -72,33 +76,41 @@ export const ALIASES: Record<string, string[]> = {
   'ap_invoices.status': ['지급상태', '지급여부', '지급구분'],
   'payments.payment_id': ['지급번호', '이체번호', '지급전표번호', '출금번호'],
   'payments.invoice_id': ['송장번호', '매입전표번호', '원전표번호'],
-  'payments.paid_at': ['지급일자', '지급일시', '지급일', '이체일자', '이체일시', '출금일자', '송금일자'],
+  'payments.paid_at': ['지급일자', '지급일시', '지급일', '이체일자', '이체일시', '출금일자', '송금일자', '이체일', '출금일시', '출금일', '송금일', '결제일자', '결제일시', '결제일', 'payment date', 'pay date'],
   'payments.amount': ['지급금액', '지급액', '이체금액', '송금액', '출금액'],
   payee_name: ['예금주', '예금주명', '받는분', '수취인', '수취인명', '받는사람'],
-  payee_bank: ['입금은행', '받는은행', '수취은행', '은행'],
+  payee_bank: ['입금은행', '받는은행', '수취은행', '은행명', '은행', '거래은행'],
   payee_account: ['입금계좌', '입금계좌번호', '받는계좌', '받는계좌번호', '수취계좌', '수취계좌번호', '계좌번호'],
   'payments.method': ['지급방법', '지급수단', '결제방법', '지급구분', '결제수단'],
   memo: ['비고', '메모', '적요', '정산메모'],
+  so_date: ['주문일자', '주문일', 'order date'],
   'sales_orders.salesperson_id': ['영업담당', '영업담당자', '영업사원', '담당자'],
   'sales_orders.amount': ['수주금액', '주문금액', '판매금액'],
   'sales_orders.list_price': ['정가', '기준단가', '표준단가'],
   'sales_orders.unit_price': ['판매단가', '수주단가', '단가'],
   discount_pct: ['할인율', 'discount rate'],
-  revenue_date: ['매출일자', '매출일', '매출인식일'],
+  ship_date: ['출하일자', '출고일자', '출고일', '선적일자', '납품일자', '납품일', '인도일자', '인도일', 'shipping date', 'delivery date'],
+  revenue_date: ['매출일자', '매출일', '매출인식일', '전기일자', '회계일자', '전표일자', '회계일', '전표일', '세금계산서일자', '계산서일자', '작성일자', '발행일자', '발행일', 'posting date', 'invoice date', 'billing date'],
   'ar_invoices.ar_id': ['매출번호', '매출전표번호', '전표번호'],
   'ar_invoices.amount': ['매출금액', '매출액', '합계금액'],
-  'ar_invoices.due_date': ['수금예정일', '회수예정일', '만기일자', '회수기일'],
+  'ar_invoices.due_date': ['수금예정일', '회수예정일', '만기일자', '회수기일', '만기일', '입금예정일'],
   collected_krw: ['수금액', '수금금액', '입금액', '회수액'],
-  collected_date: ['수금일자', '수금일', '입금일자'],
+  collected_date: ['수금일자', '수금일', '입금일자', '입금일', '회수일자', '회수일'],
   'ar_invoices.status': ['수금상태', '수금여부', '미수구분'],
   'journal_entries.je_no': ['전표번호', '전표 번호'],
-  entry_at: ['입력일시', '입력일자', '등록일시', '기표일시', '생성일시'],
+  entry_at: ['입력일시', '입력일자', '등록일시', '기표일시', '생성일시', '입력일', '등록일자', '등록일', '작성일시', '작성일자', '작성일', 'entry date', 'created date'],
   account_debit: ['차변계정', '차변계정코드', '차변'],
   account_credit: ['대변계정', '대변계정코드', '대변'],
   'journal_entries.amount_krw': ['전표금액', '금액', '차변금액'],
   'journal_entries.source': ['입력구분', '입력방식', '전표구분', '전표유형', '생성구분'],
   is_reversal: ['역분개', '역분개여부', '취소전표여부'],
   cleared_date: ['정리일자', '반제일자', '반제일'],
+  acquired_date: ['취득일자', '취득년월일', '자본화일자', '자본화일', 'acquisition date'],
+  adj_date: ['조정일자', '실사일자', '실사일', 'adjustment date'],
+  prod_date: ['생산일자', '작업일자', '작업일', '생산완료일', 'production date'],
+  claim_date: ['접수일자', '클레임일자', '클레임접수일', '발생일자', '발생일'],
+  accessed_at: ['접속일자', '접속일', '로그인일시', '로그인시각', '사용일시', 'access time', 'login time'],
+  occurred_at: ['발생일자', '발생일', '사고일시', '사고일자', '사고발생일'],
   'cards.emp_id': ['소지자사번', '소지자', '사용자사번', '카드소지자', '사번', '보유자사번'],
   'cards.card_type': ['카드구분', '카드종류', '사용구분'],
   monthly_limit_krw: ['월한도', '한도', '월한도금액', '사용한도', '이용한도'],
@@ -106,7 +118,7 @@ export const ALIASES: Record<string, string[]> = {
   'cards.status': ['상태', '카드상태', '사용상태'],
   'card_transactions.txn_id': ['승인번호', '거래번호', '매입번호'],
   'card_transactions.emp_id': ['사용자사번', '사용자', '사번', '소지자사번'],
-  'card_transactions.used_at': ['승인일시', '사용일시', '승인일자', '사용일자', '이용일시', '이용일자', '이용일', '거래일시'],
+  'card_transactions.used_at': ['승인일시', '사용일시', '승인일자', '사용일자', '이용일시', '이용일자', '이용일', '거래일시', '사용일', '승인일', '거래일자', '거래일', '결제일시', '결제일자', '결제일', 'transaction date', 'purchase date'],
   merchant_name: ['가맹점명', '가맹점', '이용가맹점', '사용처', '상호'],
   merchant_biz_no: ['가맹점사업자번호', '가맹점사업자등록번호'],
   merchant_category: ['업종', '업종명', '가맹점업종', '가맹점업종명'],
@@ -122,7 +134,7 @@ export const ALIASES: Record<string, string[]> = {
   'departments.dept_name': ['부서명', '부서', '조직명'],
   account_code: ['계정코드', '계정과목코드', '계정번호'],
   account_name: ['계정명', '계정과목명', '계정과목'],
-  'bank_transactions.txn_at': ['거래일시', '거래일자', '거래일'],
+  'bank_transactions.txn_at': ['거래일시', '거래일자', '거래일', '입출금일시', '입출금일자', '이체일시', '이체일자', 'transaction date'],
   'bank_transactions.account_no': ['계좌번호', '법인계좌', '당사계좌'],
   'bank_transactions.direction': ['입출금구분', '입출금', '거래구분'],
   'bank_transactions.amount_krw': ['거래금액', '금액'],
@@ -133,7 +145,7 @@ export const ALIASES: Record<string, string[]> = {
   base_pay_krw: ['기본급', '본봉'],
   overtime_hours: ['연장시간', '연장근로시간', '초과근무시간', '시간외시간'],
   overtime_pay_krw: ['연장수당', '연장근로수당', '시간외수당'],
-  pay_date: ['지급일', '급여지급일'],
+  pay_date: ['지급일', '급여지급일', '지급일자', '급여일'],
   leave_type: ['휴가구분', '근태구분', '휴가종류', '휴가유형'],
   start_date: ['시작일자', '시작일', '개시일'],
   end_date: ['종료일자', '종료일', '만료일', '만료일자'],
@@ -171,4 +183,26 @@ export function valueOf(table: string, c: { name: string; enum?: string[] }, raw
   return same ?? Object.entries(VALUES[`${table}.${c.name}`] ?? {}).find(([, list]) => list.includes(v))?.[0] ?? null;
 }
 
-export const aliasesOf = (table: string, column: string): string[] => ALIASES[`${table}.${column}`] ?? ALIASES[column] ?? [];
+/** 표의 기준 날짜는 '일자'라고만 적는 일이 많다 */
+export const aliasesOf = (table: string, column: string): string[] => [...(ALIASES[`${table}.${column}`] ?? ALIASES[column] ?? []), ...(TABLE[table].dateColumn === column ? ['일자', '날짜'] : [])];
+
+// ───────────── 회사 코드 ─────────────
+
+const COMPANY = /^(z{0,2}bukrs(_vf)?|cd_company|co_?cd|company_?(code|cd|id|seq)?|comp_?(code|cd)|entity_?(code|cd|id)|corp_?(code|cd)|회사(코드)?|법인(코드)?)$/i;
+/** 회사 코드가 적힌 원천 열 */
+export const companyColumn = (columns: SourceColumn[]): string | undefined => columns.find((c) => [c.name, c.label ?? ''].some((x) => COMPANY.test(x.replace(/\s/g, ''))))?.name;
+
+/** 회사 코드 열을 잇고, 이 법인의 코드를 알면 그 회사의 행만 읽게 한다. 저절로 맞출 때와 사람이 직접 이을 때 함께 쓴다 */
+export function ofCompany(m: TableMapping, columns: SourceColumn[], company?: string): TableMapping {
+  const name = companyColumn(columns);
+  if (!name) return m;
+  return {
+    ...m, ...(company ? { filter: [...(m.filter ?? []), { column: name, values: [company] }] } : {}),
+    columns: { ...(hasEntity(TABLE[m.target]) ? { entity_code: { from: [name], transform: 'trim' as const, confidence: 90 } } : {}), ...m.columns },
+  };
+}
+
+/** 이 법인의 회사 코드로 거르고 있는지. 붙인 표로 거르는 것도 본다 */
+export const readsOnly = (m: TableMapping, company: string): boolean => [...(m.filter ?? []), ...(m.lookups ?? []).flatMap((l) => (l.required ? l.filter ?? [] : []))].some((f) => f.values.includes(company));
+/** 회사 코드 열이 있는데 거르지 않을 때 하는 말. 미리 보기와 적재 점검이 함께 쓴다 */
+export const looseCompany = (column: string, company: string): string => `회사 코드 열(${column})로 거르지 않아 다른 회사의 자료도 함께 들어올 수 있습니다. 이 표를 빼고 다시 이으면 회사 코드 ${company}인 자료만 읽습니다.`;

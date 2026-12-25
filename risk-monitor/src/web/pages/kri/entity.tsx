@@ -64,7 +64,7 @@ export function Entities({ d, title, rows, picked, onPick, onEdit }: { d: Indica
 function chartTitle(d: IndicatorDetail, r: IndicatorEntityRow): string {
   const [v, m] = [now(r), d.meta];
   const who = r.short_name;
-  if (v == null) return r.missing.length ? `${who}에는 이 지표를 잴 자료가 없습니다` : `${who}에는 아직 계산한 값이 없습니다`;
+  if (v == null) return r.missing.length || r.blank.length ? `${who}에는 이 지표를 잴 자료가 없습니다` : `${who}에는 아직 계산한 값이 없습니다`;
   if (isWiped(m.id, v)) return `${josa(who, '은', '는')} 자본잠식 상태입니다`;
   if (m.kind === 'exception') return v ? `${who}에서 이번 달 ${kriText(m, v)}이 나왔습니다` : `${who}에서는 이번 달에 나온 건이 없습니다`;
   return r.level ? `${josa(who, '은', '는')} ${josa(kriText(m, v), '으로', '로')} ${LEVEL_LABEL[r.level]} 단계입니다` : `${josa(who, '은', '는')} ${josa(kriText(m, v), '으로', '로')} 기준 안에 있습니다`;
@@ -89,14 +89,18 @@ export function One({ d, row: r, onEdit }: { d: IndicatorDetail; row: IndicatorE
     note: (i: number) => { const v = r.values[i]; return isWiped(meta.id, v.value) ? '자본잠식' : v.value == null ? '자료 없음' : LEVEL_LABEL[v.level]; },
   };
   const has = r.values.some((v) => v.value != null);
+  const lack = [
+    r.missing.length > 0 && `${josa(`${quoted(r.missing)} 자료`, '이', '가')} 아직 들어오지 않았습니다. ${has ? '이 자료가 있어야 찾을 수 있는 건은 빠져 있습니다.' : '자료를 받고 점검하면 값이 나옵니다.'}`,
+    r.blank.length > 0 && `${josa(r.blank.join(', '), '이', '가')} 한 건도 없어 점검하지 않습니다. 원천에 있는 값이면 데이터 연결에서 그 열을 이어 주세요.`,
+  ].filter(Boolean).join(' ');
   // 차트가 그리지 않는 기준선을 있다고 하지 않는다
   const top = Math.max(0, ...chart.series[0].values.map((v) => v ?? 0));
   const lines = refs.some((x) => refInView(x.value, top)) ? '점선이 단계 기준입니다.' : `${refs[0].label} 단계의 기준은 ${kriText(meta, refs[0].value)}이고, 값보다 훨씬 높아 차트에는 그리지 않았습니다.`;
   return (
     <Sheet className="kr-one" title={chartTitle(d, r)} sub={meta.kind === 'exception' ? `한 달 건수입니다. 이번 달은 ${+session.today.slice(8)}일까지 셌습니다.` : `한 달 값입니다. ${meta.format === 'num' ? `단위는 ${meta.unit}입니다. ` : ''}${lines}`}>
-      {has ? (meta.kind === 'exception' ? <Columns {...chart} partial /> : <Lines {...chart} />) : r.missing.length ? null : <p className="none">다음 점검이 끝나면 값이 채워집니다.</p>}
+      {has ? (meta.kind === 'exception' ? <Columns {...chart} partial /> : <Lines {...chart} />) : lack ? null : <p className="none">다음 점검이 끝나면 값이 채워집니다.</p>}
       {older(r) && <p className="hint">{monthNo(r.values[r.values.length - 1].month)} 자료가 아직 없어 {monthNo(r.month!)} 값을 지금 값으로 봅니다.</p>}
-      {r.missing.length > 0 && <Notice tone="warn" action={can('connector.sync') ? <LinkBtn size="sm" href={href('connect', { entity: r.entity_code })}>데이터 연결로 가기</LinkBtn> : undefined}>{josa(`${quoted(r.missing)} 자료`, '이', '가')} 아직 들어오지 않았습니다. {has ? '이 자료가 있어야 찾을 수 있는 건은 빠져 있습니다.' : '자료를 받고 점검하면 값이 나옵니다.'}</Notice>}
+      {lack && <Notice tone="warn" action={can('connector.sync') ? <LinkBtn size="sm" href={href('connect', { entity: r.entity_code })}>데이터 연결로 가기</LinkBtn> : undefined}>{lack}</Notice>}
       {wiped && <p className="hint">자본잠식인 달은 비율을 낼 수 없어 선에서 뺐습니다.</p>}
       <div className="kr-now">
         <div className="kr-now-head"><h3>지금 쓰는 기준</h3>{r.overridden ? <Tag tone="blue">이 법인만 따로 둠</Tag> : <span className="muted small">물려받은 기준</span>}<span className="push">{own}</span></div>

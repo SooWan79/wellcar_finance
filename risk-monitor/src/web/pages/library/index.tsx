@@ -4,6 +4,7 @@ import type { LibraryItem } from '../../../core/api/contract.ts';
 import { INDUSTRIES, CHAINS, LIB_PROCESSES } from '../../../core/library/axes.ts';
 import { int } from '../../../core/format.ts';
 import type { LibraryRisk } from '../../../core/types.ts';
+import { useKept } from '../../lib/draft.ts';
 import { goTo, href, patchQuery, useRoute } from '../../lib/router.ts';
 import { useSession } from '../../lib/session.tsx';
 import { useApi, useSettled } from '../../lib/store.ts';
@@ -72,7 +73,7 @@ function List({ all, f, picked, setPicked, onOpen, active }: { all: LibraryItem[
   return (
     <div className="lb-list"><Sheet flush title={`조건에 맞는 리스크 ${int(found.length)}개`} sub={f.chain || f.process ? [f.chain && chainName(f.chain as LibraryRisk['chains'][number]), f.process && processName(f.process as LibraryRisk['process'])].filter(Boolean).join(' 단계의 ') + (f.process ? ' 업무' : ' 단계') : undefined}
       actions={<Select aria-label="늘어놓는 순서" value={f.sort} onPick={(v) => patchQuery({ sort: v === 'score' ? null : v, page: null })} options={[{ value: 'score', label: '고유위험 높은 순' }, { value: 'used', label: '담은 회사 많은 순' }, { value: 'name', label: '이름 순' }]} />}>
-      <Table label="리스크 목록" rows={found.slice((page - 1) * SIZE, page * SIZE)} rowKey={(r) => r.id} cols={cols} onRow={(r) => onOpen(r.id)} active={active} {...(can('pool.edit') ? { picked, onPick: setPicked, pickLabel: (r: LibraryItem) => r.name } : {})}
+      <Table label="리스크 목록" rows={found.slice((page - 1) * SIZE, page * SIZE)} rowKey={(r) => r.id} name={(r) => r.name} cols={cols} onRow={(r) => onOpen(r.id)} active={active} {...(can('pool.edit') ? { picked, onPick: setPicked } : {})}
         empty={<Empty title="조건에 맞는 리스크가 없습니다" action={<Btn onClick={() => patchQuery(reset)}>조건 모두 풀기</Btn>}>조건을 줄이거나 다른 말로 찾아 보세요.</Empty>} />
       <Pager page={page} size={SIZE} total={found.length} onPage={(p) => { patchQuery({ page: p }); document.querySelector('.lb-list')?.scrollIntoView({ block: 'start' }); }} unit="개" />
     </Sheet></div>
@@ -83,8 +84,9 @@ export default function Library() {
   const q = useApi<LibraryItem[]>('/api/library');
   const route = useRoute();
   const { can, session, scope } = useSession();
-  const f = useMemo(() => { const x = readFilter(route.q); const e = session.entities.find((y) => y.entity_code === x.to); return e ? { ...x, abroad: e.entity_type === 'HQ' ? null : e.entity_type === 'OVERSEAS' } : { ...x, to: '', is: x.is.filter((m) => m !== 'new') }; }, [route.q, session.entities]);
-  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const f = useMemo(() => { const x = readFilter(route.q); const e = session.entities.find((y) => y.entity_code === x.to); return e ? { ...x, abroad: e.entity_type === 'HQ' ? null : e.entity_type === 'OVERSEAS' && e.country } : { ...x, to: '', is: x.is.filter((m) => m !== 'new') }; }, [route.q, session.entities]);
+  // 여러 조건을 오가며 고르므로 담을 회사가 같으면 다른 화면에 다녀와도 그대로 둔다
+  const [picked, setPicked] = useKept<Set<string>>('library', f.to, new Set());
   const [draft, setDraft] = useState<Draft | null>(null);
   const panel = usePanel();
   const at = panel.value ?? route.id;

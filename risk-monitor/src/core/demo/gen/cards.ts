@@ -4,7 +4,7 @@ import { CARD_MEMO, PLACE, PLACE_MEMO, merchantsOf } from './names.ts';
 import type { MerchantCategory } from './names.ts';
 import { journal } from './purchase.ts';
 import { Rng } from './rng.ts';
-import { at, clamp, digits, money, nextBiz, roundTo } from './world.ts';
+import { at, clamp, digits, money, nearBiz, nextBiz, roundTo } from './world.ts';
 import type { Ctx, Rec, Staff } from './world.ts';
 import type { AccountName } from './accounts.ts';
 
@@ -49,7 +49,7 @@ export function swipe(c: Ctx, s: Staff, o: Swipe): Rec {
   const rate = w.fx.of(cur, day);
   const amount = cur === 'KRW' ? o.amount : money(cur === 'VND' || cur === 'IDR' ? roundTo(o.amount / rate, 1000) : o.amount / rate, cur);
   const online = o.category === '온라인쇼핑' || o.category === '소프트웨어' || o.category === '통신';
-  const settled = o.open ? null : o.settled ?? addDays(day, rng.int(2, 16));
+  const settled = o.open ? null : o.settled ?? nearBiz(c, addDays(day, rng.int(2, 16)), s.id, addDays(day, 1));
   const done = settled != null && settled <= c.until;
   return w.add('card_transactions', {
     entity_code: c.code, card_id: s.card?.card_id ?? null, emp_id: s.id, used_at: o.at, merchant_name: merchant, merchant_biz_no: merchantNo(country, merchant), merchant_category: o.category, country, city: online ? '온라인' : o.city ?? PLACE[c.code].city,
@@ -62,6 +62,7 @@ const merchantNo = (country: string, name: string): string => { const r = new Rn
 function issueCard(c: Ctx, s: Staff): void {
   const row = c.w.add('cards', { entity_code: c.code, card_id: `${c.rng.int(5200, 5599)}-${digits(c.rng, 2)}**-****-${String(c.w.list('cards', c.code).length + 1).padStart(4, '0')}`, emp_id: s.id, card_type: '개인형', issued_date: String(s.row.hire_date) < c.w.start ? addDays(c.w.start, -c.rng.int(30, 900)) : addDays(String(s.row.hire_date), 10), monthly_limit_krw: 0, status: s.resign ? '해지' : s.row.status === '휴직' ? '정지' : '사용' });
   if (String(row.issued_date) < String(s.row.hire_date)) row.issued_date = addDays(String(s.row.hire_date), 10);
+  row.issued_date = nearBiz(c, String(row.issued_date), s.id, String(s.row.hire_date));
   s.card = row;
 }
 /** 그날 쓸 수 있는 금액과 시각으로 평소 사용 한 건을 만든다 */
@@ -110,7 +111,7 @@ export function makeCards(c: Ctx, must: Staff[]): void {
     const place = { country: String(t.country), city: String(t.city) };
     const [a, b] = [String(t.start_date), String(t.end_date)];
     if (a < String(s.card?.issued_date)) continue;
-    if (place.country !== c.country) { const d = nextBiz(c, addDays(a, -rng.int(4, 9))); if (d >= w.start && d < a && !s.busy.has(d) && !c.spent.has(`${s.id}|${d}`) && d >= String(s.card?.issued_date)) usual(c, s, '항공', d, undefined); }
+    if (place.country !== c.country) { const d = nearBiz(c, addDays(a, -rng.int(4, 9)), s.id); if (d >= w.start && d < a && !s.busy.has(d) && !c.spent.has(`${s.id}|${d}`) && d >= String(s.card?.issued_date)) usual(c, s, '항공', d, undefined); }
     // 숙박비는 떠나는 날 아침에 한 번에 낸다
     if (b > a) swipe(c, s, { category: '숙박', at: at(rng, b, 7, 10), amount: roundTo(diffDays(a, b) * 118_000 * PRICE[place.country] * rng.range(0.85, 1.2), 100), purpose: '여비교통비', ...place });
     for (let d = a; d <= b; d = addDays(d, 1)) {
@@ -125,7 +126,7 @@ export function makeCards(c: Ctx, must: Staff[]): void {
     let budget = (e.monthly_revenue * c.profile.entertain) / 100 * rng.range(0.85, 1.15) * (m === monthOf(w.today) ? Math.min(1, +c.until.slice(8, 10) / 30) : 1);
     for (let guard = 0; budget > 30_000 && guard < 200; guard += 1) {
       const s = rng.pick(hosts);
-      const day = nextBiz(c, addDays(`${m}-01`, rng.int(0, +monthEnd(m).slice(8, 10) - 1)));
+      const day = nearBiz(c, addDays(`${m}-01`, rng.int(0, +monthEnd(m).slice(8, 10) - 1)), s.id, `${m}-01`, monthEnd(m));
       if (day > c.until || s.busy.has(day)) continue;
       const merchant = pickMerchant(c, s, day, merchantsOf(c.country, '일반음식점'));
       const key = `${s.id}|${day}|${merchant}`;

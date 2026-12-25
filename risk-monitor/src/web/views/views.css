@@ -2,7 +2,7 @@
 .al-lines > li { border-top: 1px solid var(--line); } .al-lines > li:first-child { border-top: 0; }
 .al-line { display: flex; align-items: flex-start; gap: 10px; padding: 9px 8px; margin: 0 -8px; border-radius: 8px; color: var(--ink); } .al-line:hover { background: var(--hover); text-decoration: none; }
 .al-line > .sev { margin-top: 1px; } .al-line-main { display: grid; gap: 1px; min-width: 0; } .al-line-main > strong { font-weight: 500; line-height: 1.45; }
-.al-line-main > span { display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; font-size: 13px; color: var(--ink3); }
+.al-line-main > span { display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; font-size: .8125rem; color: var(--ink3); }
 .run-now { display: grid; gap: 10px; } .run-now p { color: var(--ink2); }
 .result { display: grid; gap: 10px; min-width: 0; } .result > * { min-width: 0; } .result-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; } .result-acts { margin-left: auto; display: flex; flex-wrap: wrap; gap: 6px; } .result .fold { margin-top: 2px; }
-.sqltext { position: relative; } .sqltext pre { margin: 0; padding: 12px 14px; border-radius: 8px; background: var(--inset); overflow: auto; max-height: 340px; white-space: pre-wrap; word-break: break-word; } .sqltext code { background: none; padding: 0; font-size: 12.5px; line-height: 1.65; } .sqltext .btn { position: absolute; right: 6px; top: 6px; background: var(--sheet); }
+.sqltext { position: relative; } .sqltext pre { margin: 0; padding: 12px 14px; border-radius: 8px; background: var(--inset); overflow: auto; max-height: 340px; white-space: pre-wrap; word-break: break-word; } .sqltext code { background: none; padding: 0; font-size: .78125rem; line-height: 1.65; } .sqltext .btn { position: absolute; right: 6px; top: 6px; background: var(--sheet); }

@@ -8,7 +8,7 @@ import { api } from '../../lib/api.ts';
 import { href } from '../../lib/router.ts';
 import { useSession } from '../../lib/session.tsx';
 import { refreshAll, toast, useAction } from '../../lib/store.ts';
-import { Area, Btn, Dialog, Empty, Field, Fold, Kv, LevelTag, Menu, Notice, Select, Sev, Tag, ask, askDiscard } from '../../ui/index.ts';
+import { Area, Btn, Dialog, Empty, Field, Fold, Kv, LevelTag, Menu, Notice, Select, Sev, Tag, ToFix, ask, askDiscard, toFirstError } from '../../ui/index.ts';
 import { Controls, Lines, Part, ScorePick, ScoreTag, Stopped, running, signalHref, tellChange } from './shared.tsx';
 
 const NOTE_MAX = 500;
@@ -54,9 +54,10 @@ function Panel({ v, x, onClose }: { v: PoolView; x: PoolItem; onClose: () => voi
     <>
       <Dialog side open onClose={() => void close()} busy={saving} title={x.risk.name} sub={<>{v.entity.short_name}의 {PROCESS_SHORT[x.risk.process]} 업무{x.risk.subprocess && `, ${x.risk.subprocess}`}</>}
         foot={v.canEdit ? <div className="pl-foot">
+          <ToFix n={long ? 1 : 0} />
           {off ? <Btn busy={returning} onClick={() => void back()}>다시 적용하기</Btn> : <Btn onClick={() => setOut(true)}>제외하기</Btn>}
           <Menu label="더 보기" align="left" items={[{ label: 'Pool에서 빼기', sub: '잘못 담았을 때 기록까지 지웁니다', icon: 'trash', danger: true, run: () => void drop() }]} />
-          <Btn kind="primary" busy={saving} disabled={!dirty || !!long} onClick={() => void save()}>바꾼 내용 저장</Btn>
+          <Btn kind="primary" busy={saving} disabled={!dirty} onClick={() => { if (long) toFirstError(); else void save(); }}>바꾼 내용 저장</Btn>
         </div> : undefined}>
         {off && <Notice action={undefined}><strong>이 회사에서는 보지 않기로 한 리스크입니다.</strong><br />{x.note}</Notice>}
         <div className="pl-now">
@@ -67,9 +68,9 @@ function Panel({ v, x, onClose }: { v: PoolView; x: PoolItem; onClose: () => voi
         <Part title={x.indicators.length ? `이어진 지표 ${int(x.indicators.length)}개의 지금 상태` : '이어진 지표'}>
           {x.indicators.length ? <ul className="pl-inds">{x.indicators.map((d) => (
             <li key={d.id}>
-              {running(d) ? <LevelTag value={d.level} /> : <Stopped i={d} />}
+              {running(x, d) ? <LevelTag value={d.level} /> : <Stopped i={d} />}
               <span><a href={signalHref(d.id, d.kind)}>{d.name}</a>
-                <small>{!d.enabled ? '이 회사에서 꺼져 있습니다.' : !d.ready ? '필요한 자료가 아직 없습니다.' : d.kind === 'AI' ? 'AI가 평소와 다른 거래를 찾습니다.' : d.value == null ? '아직 점검한 값이 없습니다.' : `최근 값 ${kriText(d, d.value)}`}</small></span>
+                <small>{!d.enabled ? '이 회사에서 꺼져 있습니다.' : !d.ready ? '필요한 자료가 아직 없습니다.' : !running(x, d) ? '이 회사의 운영을 시작하면 점검합니다.' : d.kind === 'AI' ? 'AI가 평소와 다른 거래를 찾습니다.' : d.value == null ? '아직 점검한 값이 없습니다.' : `최근 값 ${kriText(d, d.value)}`}</small></span>
               {d.open > 0 && <span className="pl-toalert">{d.worst && <Sev value={d.worst} />}<a href={href('alerts', { status: 'open', entity: code, indicator: d.id })}>알림 {int(d.open)}건 보기</a></span>}
             </li>
           ))}{alarmed.length > 1 && <li className="pl-all"><a href={href('alerts', { status: 'open', entity: code, indicator: alarmed.map((d) => d.id).join(',') })}>이 리스크의 알림 {int(alarmed.reduce((n, d) => n + d.open, 0))}건을 한꺼번에 보기</a></li>}</ul> : <p className="muted">지표가 없어 담당자가 직접 평가해야 합니다. 아래 점수를 상황에 맞게 고쳐 주세요.</p>}
@@ -99,7 +100,7 @@ function OutDialog({ name, who, onClose, run }: { name: string; who: string; onC
   const n = why.trim().length;
   const error = n > NOTE_MAX ? `${NOTE_MAX}자까지 적을 수 있습니다. ${n - NOTE_MAX}자를 줄여 주세요.` : tried && !n ? '제외하는 까닭을 적어 주세요.' : null;
   return (
-    <Dialog open size="sm" busy={busy} onClose={onClose} title={`${who}에서 이 리스크를 제외합니다`} sub={name} foot={<><Btn disabled={busy} onClick={onClose}>그만두기</Btn><Btn kind="primary" busy={busy} onClick={() => { setTried(true); if (n && n <= NOTE_MAX) void go(why.trim()); }}>제외하기</Btn></>}>
+    <Dialog open size="sm" busy={busy} onClose={onClose} title={`${who}에서 이 리스크를 제외합니다`} sub={name} foot={<><Btn disabled={busy} onClick={onClose}>그만두기</Btn><Btn kind="primary" busy={busy} onClick={() => { setTried(true); if (n && n <= NOTE_MAX) void go(why.trim()); else toFirstError(); }}>제외하기</Btn></>}>
       <Field label="제외하는 까닭" hint="감사 때 근거가 됩니다. 언제든 다시 적용할 수 있습니다." error={error}><Area autoFocus rows={4} value={why} onChange={(e) => setWhy(e.target.value)} placeholder="예: 이 회사는 정부 과제를 수행하지 않습니다" /></Field>
     </Dialog>
   );

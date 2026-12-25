@@ -18,6 +18,9 @@ const NOT_THEIRS: Partial<Record<IndustryCode, LibProcessCode[]>> = {
   LOGIS: ['RND', 'CSV'],
 };
 
+/** 이 나라의 법인에 생길 수 있는 리스크인지. 한 나라의 법이나 제도에서 생기는 리스크는 다른 나라 법인에 권하지 않는다 */
+export const fitsCountry = (r: Pick<LibraryRisk, 'domestic' | 'countries'>, country: string): boolean => (r.domestic ? country === 'KR' : !r.countries || r.countries.includes(country));
+
 export function scoreRisk(e: Pick<Entity, 'industry' | 'entity_type' | 'country' | 'country_name'>, r: LibraryRisk): Scored {
   const reasons: string[] = [];
   let score = 0;
@@ -26,12 +29,12 @@ export function scoreRisk(e: Pick<Entity, 'industry' | 'entity_type' | 'country'
   if (fit) { score += 40; reasons.push(`${INDUSTRY_NAME[e.industry]} 업종의 주요 리스크`); }
   else if (common) { score += 28; reasons.push('업종과 관계없이 점검하는 리스크'); }
   const overseas = e.entity_type === 'OVERSEAS';
-  if (r.domestic && e.country !== 'KR') return { risk: r, score: 0, reasons: ['국내 법인에만 해당'], mandatory: false };
-  if (!fit && NOT_THEIRS[e.industry]?.includes(r.process)) return { risk: r, score: 0, reasons: [`${INDUSTRY_NAME[e.industry]} 업종에 드문 업무`], mandatory: false };
   // 본사는 해외법인을 관리하는 쪽이라 자회사 관리 리스크를 함께 봐야 한다
   const supervises = e.entity_type === 'HQ' && r.process === 'SUB';
+  if (!fitsCountry(r, e.country) && (r.domestic || !supervises)) return { risk: r, score: 0, reasons: [r.domestic ? '국내 법인에만 해당' : '다른 나라의 제도에서 생기는 리스크'], mandatory: false };
+  if (!fit && NOT_THEIRS[e.industry]?.includes(r.process)) return { risk: r, score: 0, reasons: [`${INDUSTRY_NAME[e.industry]} 업종에 드문 업무`], mandatory: false };
   if (r.overseas) {
-    if (overseas) { score += 25; reasons.push(`해외법인(${e.country_name})에서 자주 생기는 유형`); }
+    if (overseas) { score += 25; reasons.push(r.countries ? `${e.country_name} 법인에서 특히 살펴볼 유형` : '해외법인에서 함께 살펴볼 유형'); }
     else if (supervises) { score += 10; reasons.push('해외법인을 관리하는 본사가 함께 볼 리스크'); }
     else score -= 25;
   }

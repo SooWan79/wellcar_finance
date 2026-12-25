@@ -11,21 +11,19 @@ import { useAction, useApi, usePhone, useSettled } from '../../lib/store.ts';
 import { saveSheets } from '../../lib/sheet.ts';
 import { Btn, Circle, Empty, HBars, LevelTag, Load, Menu, Notice, PageHead, Pager, SearchBox, Select, Sheet, Table, Tabs, Tag } from '../../ui/index.ts';
 import type { Col } from '../../ui/index.ts';
-import { SIZE, matches, readFilter, sorted } from './filter.ts';
+import { SIZE, canStart, matches, readFilter, sorted, waysText } from './filter.ts';
 import type { Filter } from './filter.ts';
 import { CopyDialog } from './copy.tsx';
 import { ExcelDialog } from './excel.tsx';
 import { ItemPanel } from './item.tsx';
 import { RiskMap } from './map.tsx';
 import { StartButton } from '../entities/start.tsx';
-import { Ready, ReadyNotice, lacking } from './ready.tsx';
+import { Ready, ReadyNotice } from './ready.tsx';
 import { Recommend } from './recommend.tsx';
 import { ScoreTag, Stopped, processName, running, usePanel } from './shared.tsx';
 
-const WAY: Record<PoolItem['coverage'], string> = { auto: '지표로 점검', partial: '일부만 점검', manual: '사람이 평가' };
+const WAY: Record<PoolItem['coverage'], string> = { auto: '지표로 점검', partial: '일부만 점검', start: '운영을 시작하면 점검', data: '자료를 연결하면 점검', manual: '사람이 평가' };
 type Add = 'recommend' | 'copy' | 'excel';
-/** 자료가 하나라도 들어온 준비 법인. 일부가 빠졌어도 들어온 만큼은 점검할 수 있다 */
-const canStart = (v: PoolView): boolean => v.entity.status === '준비' && v.summary.total > 0 && lacking(v).length < v.readiness.length;
 
 function Lead({ v, alone, add }: { v: PoolView; alone: boolean; add: (a: Add) => void }) {
   const { entity: e, summary: s, items } = v;
@@ -38,7 +36,7 @@ function Lead({ v, alone, add }: { v: PoolView; alone: boolean; add: (a: Add) =>
   const title = !s.total ? `${josa(e.entity_name, '은', '는')} 아직 담은 리스크가 없습니다`
     : s.high && top ? <>{e.short_name}에 담은 리스크 {int(s.total)}개 가운데 <Circle>{int(s.high)}개</Circle>가 위험 단계입니다</> : `${e.short_name}에 담은 리스크 ${int(s.total)}개 가운데 위험 단계인 것은 없습니다`;
   const sub = !s.total ? (e.status === '준비' ? '점검을 준비하고 있는 법인입니다. 리스크를 담고 자료를 연결하면 점검을 시작할 수 있습니다.' : '리스크를 담아야 이 법인의 지표가 돌기 시작합니다.')
-    : [top && s.high ? same > 1 ? `가장 높은 ${top.current}점이 ${int(same)}개 있습니다.` : `가장 높은 것은 '${top.risk.name}'(${top.current}점)입니다.` : '', s.manual ? `${int(s.manual)}개는 사람이 직접 평가해야 합니다.` : '모두 지표로 날마다 점검합니다.'].filter(Boolean).join(' ');
+    : [top && s.high ? same > 1 ? `가장 높은 ${top.current}점이 ${int(same)}개 있습니다.` : `가장 높은 것은 '${top.risk.name}'(${top.current}점)입니다.` : '', waysText(items)].filter(Boolean).join(' ');
   return (
     <PageHead back={alone ? undefined : { href: href('pool'), label: '회사별 Pool' }} title={title} sub={sub} actions={<>
       {items.length > 0 && <Btn icon="download" busy={busy} onClick={() => void excel()}>엑셀로 받기</Btn>}
@@ -68,9 +66,9 @@ function Start({ v, add }: { v: PoolView; add: (a: Add) => void }) {
 /** 이어진 지표를 한 칸에 줄여 보인다. 가장 나쁜 단계를 앞에 둔다 */
 function Signals({ x }: { x: PoolItem }) {
   if (!x.indicators.length) return <span className="muted">지표 없음</span>;
-  const on = x.indicators.filter(running);
+  const on = x.indicators.filter((i) => running(x, i));
   const idle = x.indicators.length - on.length;
-  if (!on.length) return <span className="pl-signals"><Stopped i={x.indicators.find((i) => !i.ready) ?? x.indicators[0]} /><span className="muted">{x.indicators.length}개</span></span>;
+  if (!on.length) return <span className="pl-signals"><Stopped i={x.indicators.find((i) => i.enabled && i.ready) ?? x.indicators.find((i) => i.enabled) ?? x.indicators[0]} /><span className="muted">{x.indicators.length}개</span></span>;
   const level = Math.max(...on.map((i) => i.level)) as Level;
   return <span className="pl-signals"><LevelTag value={level} /><span className="muted">{x.indicators.length}개</span>{idle > 0 && <Tag tone="amber">{idle}개 멈춤</Tag>}</span>;
 }
@@ -88,7 +86,7 @@ function Narrow({ v, f }: { v: PoolView; f: Filter }) {
       <SearchBox value={text} onChange={setText} placeholder="리스크나 지표 이름" />
       <Select aria-label="단계" value={f.level} onPick={(x) => set({ level: x })} options={[{ value: '', label: '모든 단계' }, ...([3, 2, 1, 0] as Level[]).map((l) => ({ value: String(l), label: LEVEL_LABEL[l] }))]} />
       <Select aria-label="업무" value={f.process} onPick={(x) => set({ process: x })} options={[{ value: '', label: '모든 업무' }, ...LIB_PROCESSES.filter((p) => mine.some((x) => x.risk.process === p.code)).map((p) => ({ value: p.code, label: processName(p.code) }))]} />
-      <Select aria-label="점검 방식" value={f.way} onPick={(x) => set({ way: x })} options={[{ value: '', label: '모든 점검 방식' }, { value: 'auto', label: '지표로 점검' }, { value: 'partial', label: '일부만 점검' }, { value: 'manual', label: '사람이 평가' }]} />
+      {!f.off && <Select aria-label="점검 방식" value={f.way} onPick={(x) => set({ way: x })} options={[{ value: '', label: '모든 점검 방식' }, { value: 'auto', label: '지표로 점검' }, { value: 'partial', label: '일부만 점검' }, { value: 'waiting', label: '점검 대기' }, { value: 'manual', label: '사람이 평가' }]} />}
       <Select aria-label="담당자" value={f.owner} onPick={(x) => set({ owner: x })} options={[{ value: '', label: '모든 담당자' }, ...owners.map(([value, label]) => ({ value, label }))]} />
     </div>
   );
@@ -106,7 +104,7 @@ function List({ v, f, onOpen, active }: { v: PoolView; f: Filter; onOpen: (id: s
     { key: 'process', label: '업무', render: (x) => processName(x.risk.process) },
     { key: 'inherent', label: '고유위험', align: 'right', phone: 'hide', render: (x) => <span className="muted">{x.inherent}점</span> },
     { key: 'current', label: '현재 위험', align: 'right', phone: 'side', render: (x) => <ScoreTag score={x.current} /> },
-    { key: 'way', label: '점검 방식', render: (x) => WAY[x.coverage] },
+    ...(f.off ? [] : [{ key: 'way', label: '점검 방식', render: (x: PoolItem) => WAY[x.coverage] }]),
     { key: 'signals', label: '지표 상태', phone: 'hide', render: (x) => <Signals x={x} /> },
     { key: 'open', label: '열린 알림', align: 'right', render: (x) => (x.open ? <strong>{int(x.open)}건</strong> : <span className="muted">없음</span>) },
     { key: 'owner', label: '담당자', render: (x) => x.owner_name ?? <span className="muted">없음</span> },
@@ -160,7 +158,7 @@ export function Company({ code, alone }: { code: string; alone: boolean }) {
         <>
           <Lead v={v} alone={alone} add={adding.open} />
           <div className="stack">
-            {canStart(v) && <Notice action={can('entity.edit') ? <StartButton e={v.entity} /> : <a href={href('entities', {}, code)}>법인 관리에서 보기</a>}>리스크와 자료를 갖췄지만 아직 준비 중인 법인이라 점검하지 않습니다. 운영을 시작하면 점검합니다.</Notice>}
+            {canStart(v) && <Notice action={can('entity.edit') ? <StartButton e={v.entity} /> : <a href={href('entities', {}, code)}>법인 관리에서 보기</a>}>아직 준비 중인 법인이라 점검하지 않습니다. 운영을 시작하면 들어온 자료로 점검합니다.</Notice>}
             <ReadyNotice v={v} />
             {filled ? (
               <>

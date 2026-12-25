@@ -141,13 +141,12 @@ function finding(vendors: Vendor[], ties: Tie[], countInside: (t: Tie) => number
     { label: '가장 최근 발주일', value: last || null, format: 'date' },
     { label: '거래처 유형', value: [...new Set(vendors.map((v) => v.category).filter(Boolean))].join(', ') || '-' },
   ];
-  const subject = vendors.length > 1 ? `거래처 ${int(vendors.length)}곳(${names.slice(0, 3).join(', ')}${names.length > 3 ? ' 등' : ''})` : names[0];
   const staffTies = [...new Set(ties.filter((t) => t.staff.length).map((t) => LABEL[t.kind]))];
   return {
     entity_code: first.entity_code, ref_type: 'vendors', ref_id: first.id, event_date: last, score,
     title: who.length ? `임직원과 이어진 거래처 ${vendors.length > 1 ? `${vendors.length}곳` : first.name}` : `서로 이어진 거래처 ${vendors.length}곳`,
-    summary: `${vendors.length > 1 ? `${josa(subject, '이', '가')} ${josa(shared, '을', '를')} 함께 씁니다.` : `${first.name}의 등록 정보를 살폈습니다.`} ${who.length ? `${staffTies.join(', ')} 정보가 ${who[0]}의 것과 같습니다. ` : ''}${total ? `지금까지 발주한 금액은 ${won(total)}입니다. ` : ''}서로 아는 사이인지, 신고된 관계인지 확인이 필요합니다.`,
+    summary: `${vendors.length > 1 ? `거래처 ${int(vendors.length)}곳(${names.slice(0, 3).join(', ')}${names.length > 3 ? ' 등' : ''})이 ${josa(shared, '을', '를')} 함께 씁니다.` : `${first.name}의 등록 정보를 살폈습니다.`} ${who.length ? `${josa(staffTies.join(', '), '이', '가')} ${who[0]}${who.length > 1 ? ` 등 임직원 ${who.length}명` : ''}의 것과 같습니다. ` : ''}${total ? `지금까지 발주한 금액은 ${won(total)}입니다. ` : ''}서로 아는 사이인지, 신고된 관계인지 확인이 필요합니다.`,
     party: names[0], amount: total || null, facts, factors: toFactors(reasons), pattern: `vendor:${first.id}|${topReason(reasons).key}`,
-    severity: staff.size ? 3 : undefined,
+    severity: staff.size ? 3 : undefined, also: { vendors: vendors.slice(1).map((v) => v.id), employees: [...staff.keys()] },
   };
 }

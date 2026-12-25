@@ -6,6 +6,7 @@ import { href } from '../../lib/router.ts';
 import { useSession } from '../../lib/session.tsx';
 import { Icon, LinkBtn, cx } from '../../ui/index.ts';
 import { RunButton } from '../../views/run.tsx';
+import { nextOf } from '../entities/data.ts';
 import { StartButton } from '../entities/start.tsx';
 
 interface Step { name: string; title: string; done: boolean; text: string; /** 지금 할 일일 때의 단추. 할 수 없는 사람에게는 없다 */ act?: ReactNode; /** 마친 뒤에도 더 할 수 있는 길 */ more?: { label: string; href: string } }
@@ -21,8 +22,9 @@ export function useGuide(list: EntityRow[]): { steps: Step[]; next: number } {
   /** 그 일을 마친 법인. 하나면 이름을, 여럿이면 몇 곳인지 말한다 */
   const where = (f: (e: EntityRow) => boolean): string => { const on = use.filter(f); return on.length === 1 ? on[0].short_name : on.length === use.length ? `법인 ${int(on.length)}곳 모두` : `법인 ${int(use.length)}곳 가운데 ${int(on.length)}곳`; };
   const code = lead?.entity_code ?? '';
-  const pool = !!lead?.risks;
-  const data = pool && !!lead?.rows;
+  const todo = lead ? nextOf(lead, can).step : 'pool';
+  const pool = todo !== 'pool';
+  const data = todo === 'start';
   const live = data && lead?.status === '운영';
   const steps: Step[] = [
     { name: '법인 등록', title: '회사를 먼저 등록해 주세요', done: use.length > 0, text: n ? `법인 ${int(n)}곳을 등록했습니다.` : '지주회사나 본사부터 등록하고 그 아래에 계열사를 더합니다.',

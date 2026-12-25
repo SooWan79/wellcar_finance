@@ -13,7 +13,7 @@ import type { CustomIndicator } from '../detect/config.ts';
 import { CUSTOM_MAX, displaySql, endedMonth, metricValues, prepareTemp, refreshScores, runRule } from '../detect/engine.ts';
 import { RULE } from '../detect/rules/index.ts';
 import type { ParamValues, RuleRow } from '../detect/rules/types.ts';
-import { readyIn, sqlTables } from '../detect/ready.ts';
+import { inputsOf, lacking, readyIn, sqlTables } from '../detect/ready.ts';
 import type { Ready } from '../detect/ready.ts';
 import { isState } from '../detect/refs.ts';
 import { kriText } from '../detect/kri.ts';
@@ -83,7 +83,6 @@ function readKri(ctx: AppContext, codes: string[], id?: string): Kri {
 
 /** 비율형은 지난달 자료가 아직 없으면 그 앞 달 값을 지금 값으로 본다. 알림을 만드는 엔진과 같다 */
 const recentOf = (kind: IndicatorMeta['kind'], months: string[]): string[] => months.slice(kind === 'metric' ? -2 : -1).reverse();
-const missingOf = (meta: IndicatorMeta, ready: Ready, entity: string): string[] => meta.tables.filter((t) => TABLE[t] && !ready(t, entity)).map((t) => TABLE[t].label);
 
 type Open = Map<string, { n: number; amount: number }>;
 function readOpen(ctx: AppContext, codes: string[], id?: string): Open {
@@ -114,7 +113,7 @@ function toCard(meta: IndicatorMeta, nodes: EntityNode[], cfg: DetectConfig, kri
   const now = meta.kind === 'metric' && top ? { month: top.month, value: top.value, level: top.level } : spark[MONTHS - 1];
   return {
     id: meta.id, name: meta.name, process: meta.process, kind: meta.kind, unit: meta.unit, format: meta.format, direction: meta.direction, custom: meta.custom ?? false,
-    enabled: on.length, total: live.length, ready: on.filter((e) => !missingOf(meta, ready, e.entity_code).length || recent.some((m) => at(e, m))).length,
+    enabled: on.length, total: live.length, ready: on.filter((e) => inputsOf(meta).every((x) => ready(x, e.entity_code)) || recent.some((m) => at(e, m))).length,
     value: now.value, prev: spark[months.indexOf(now.month) - 1].value, month: now.value == null ? null : now.month, level: now.level,
     open: sum.n, amount: sum.amount, spark, worst,
   };
@@ -125,7 +124,7 @@ export function listIndicators(ctx: AppContext, tree: EntityNode[], user: User, 
   const cfg = new DetectConfig(ctx.sys, tree);
   const [kri, open] = [readKri(ctx, codes), readOpen(ctx, codes)];
   const metas = [...INDICATORS, ...visibleCustoms(ctx, tree, user).map(customMeta)];
-  const ready = readyIn(ctx, metas.flatMap((m) => m.tables), codes);
+  const ready = readyIn(ctx, metas.flatMap(inputsOf));
   return metas.map((m) => toCard(m, nodes, cfg, kri, open, ready, ctx.today()));
 }
 
@@ -138,7 +137,7 @@ export function indicatorDetail(ctx: AppContext, tree: EntityNode[], user: User,
   const names = userNames(ctx.sys);
   const saved = new Map(ctx.sys.all<{ entity_code: string; updated_by: string | null; updated_at: string | null }>('SELECT entity_code, updated_by, updated_at FROM indicator_config WHERE indicator_id = :id', { id }).map((r) => [r.entity_code, r]));
   const months = monthsOf(meta.kind, today);
-  const ready = readyIn(ctx, meta.tables, codes);
+  const ready = readyIn(ctx, inputsOf(meta));
 
   const entities = nodes.map((e): IndicatorEntityRow => {
     const c = cfg.get(id, e.entity_code);
@@ -146,9 +145,10 @@ export function indicatorDetail(ctx: AppContext, tree: EntityNode[], user: User,
     const values = months.map((month): SparkPoint => { const v = on ? kri.get(`${id}|${e.entity_code}|${month}`) : undefined; return { month, value: v?.value ?? null, level: v?.level ?? 0 }; });
     const by = saved.get(e.entity_code);
     const now = recentOf(meta.kind, months).map((m) => values[months.indexOf(m)]).find((v) => v.value != null);
+    const none = lacking(inputsOf(meta), ready, e.entity_code);
     return {
       entity_code: e.entity_code, short_name: e.short_name, enabled: c.enabled, inPool: cfg.inPool(id, e.entity_code), overridden: c.overridden, params: c.params, thresholds: c.thresholds, severity: c.severity,
-      values, level: now?.level ?? 0, month: now?.month ?? null, missing: missingOf(meta, ready, e.entity_code), open: open.get(`${id}|${e.entity_code}`)?.n ?? 0,
+      values, level: now?.level ?? 0, month: now?.month ?? null, missing: none.tables, blank: none.columns, open: open.get(`${id}|${e.entity_code}`)?.n ?? 0,
       inherited: inheritedSetting(cfg, tree, targetOf(meta), e.entity_code), status: e.status, changed_by: by?.updated_by ? names.get(by.updated_by) ?? null : null, changed_at: by?.updated_at ?? null,
     };
   });
@@ -298,8 +298,10 @@ function hitsOf(ctx: AppContext, meta: IndicatorMeta, cfg: DetectConfig, codes: 
   const oldest = monthStart(addMonths(monthOf(today), 1 - MONTHS));
   const state = isState(meta.id);
   const rule = RULE.get(meta.id);
+  const needs = meta.needs ?? [];
+  const ready = readyIn(ctx, needs);
   const groups = new Map<string, string[]>();
-  for (const c of codes) if (cfg.active(meta.id, c)) { const k = json(cfg.get(meta.id, c).params); groups.set(k, [...(groups.get(k) ?? []), c]); }
+  for (const c of codes) if (cfg.active(meta.id, c) && needs.every((x) => ready(x, c))) { const k = json(cfg.get(meta.id, c).params); groups.set(k, [...(groups.get(k) ?? []), c]); }
   const out = new Map<string, Hit>();
   for (const [k, list] of groups) {
     const params = JSON.parse(k) as ParamValues;
@@ -430,7 +432,7 @@ export interface NewIndicator { name: string; process: ProcessCode; severity: Se
 
 const plain = (s: string): string => s.normalize('NFC').replace(/\s+/g, '').toLowerCase();
 function assertNewName(ctx: AppContext, tree: EntityNode[], user: User, name: string): void {
-  if ([...INDICATORS, ...DETECTORS, ...visibleCustoms(ctx, tree, user)].some((x) => plain(x.name) === plain(name))) throw conflict(`'${name}'이라는 지표가 이미 있습니다. 다른 이름을 적어 주세요.`);
+  if ([...INDICATORS, ...DETECTORS, ...visibleCustoms(ctx, tree, user)].some((x) => plain(x.name) === plain(name))) throw conflict(`${josa(`'${name}'`, '이라는', '라는')} 지표가 이미 있습니다. 다른 이름을 적어 주세요.`);
 }
 
 /** 시험 삼아 돌려 본 뒤 저장한다. entities는 부르는 쪽에서 볼 수 있는 법인인지 확인한 값이다 */
@@ -444,7 +446,7 @@ export async function createIndicator(ctx: AppContext, tree: EntityNode[], user:
   const used = [...ctx.sys.all<{ id: string }>('SELECT id FROM custom_indicators'), ...ctx.mart.all<{ id: string }>("SELECT DISTINCT indicator_id AS id FROM risk_alerts WHERE indicator_id LIKE 'USR-%'")].map((r) => Number(r.id.slice(4)) || 0);
   const id = `USR-${String(Math.max(0, ...used) + 1).padStart(2, '0')}`;
   ctx.sys.run(`INSERT INTO custom_indicators (id, name, process, logic, why, sql, severity, entities, question, created_by, created_at) VALUES (:id, :name, :process, :logic, :why, :sql, :severity, :entities, :question, :by, :at)`, {
-    id, name: b.name, process: b.process, logic: b.logic, why: b.question ? `질문하기에서 "${b.question}"라고 물은 결과로 만든 지표입니다.` : '직접 만든 지표입니다.', sql, severity: b.severity, entities: json([...new Set(b.entities)]), question: b.question ?? null, by: user.id, at: ctx.now(),
+    id, name: b.name, process: b.process, logic: b.logic, why: b.question ? `질문하기에서 ${josa(`"${b.question}"`, '이라고', '라고')} 물은 결과로 만든 지표입니다.` : '직접 만든 지표입니다.', sql, severity: b.severity, entities: json([...new Set(b.entities)]), question: b.question ?? null, by: user.id, at: ctx.now(),
   });
   const cfg = new DetectConfig(ctx.sys, tree);
   return { id, matched: hitsOf(ctx, customMeta({ ...b, id, why: '', sql, question: null, created_by: user.id, created_at: null }), cfg, codes, (list) => rows.filter((r) => list.includes(r.entity_code))).size };
@@ -452,7 +454,7 @@ export async function createIndicator(ctx: AppContext, tree: EntityNode[], user:
 
 /** 직접 만든 지표를 지운다. 아직 아무도 보지 않은 알림은 닫고, 처리 중인 알림은 맡은 사람이 끝내도록 남긴다 */
 export function removeIndicator(ctx: AppContext, tree: EntityNode[], user: User, id: string): { name: string; closed: number; kept: number } {
-  if (Object.hasOwn(INDICATOR, id)) throw badRequest('기본 지표는 지울 수 없습니다. 쓰지 않으려면 법인별 설정에서 꺼 주세요.');
+  if (Object.hasOwn(INDICATOR, id)) throw badRequest("기본 지표는 지울 수 없습니다. 쓰지 않으려면 '기준 바꾸기'에서 꺼 주세요.");
   const { meta } = findMeta(ctx, tree, user, id);
   const out = ctx.mart.tx(() => {
     const open = ctx.mart.all<{ alert_id: string; entity_code: string; status: string }>("SELECT alert_id, entity_code, status FROM risk_alerts WHERE indicator_id = :id AND status <> '종결'", { id });

@@ -11,7 +11,7 @@ export const RULES: Rule[] = [
   {
     // 상대 계좌가 비어 있는 출금(은행 간 자금 이동, 급여, 세금)과 우리 법인의 다른 계좌로 옮긴 돈은 걸지 않는다.
     // 거래처 변경 기록에 남은 예전 계좌도 등록됐던 계좌로 본다. 지급에 적힌 계좌라고 해서 빼지는 않는다. 등록하지 않은 계좌를 지급에 바로 적어 보낸 돈이 바로 찾으려는 것이다.
-    // 변경 기록을 아직 연결하지 않은 법인은 예전 계좌를 알 수 없으므로, 같은 거래처에 석 달 넘게 써 온 계좌를 예전 계좌로 본다.
+    // 변경 기록을 아직 연결하지 않았거나 기록에 예전 계좌가 적히지 않은 법인은 예전 계좌를 알 수 없으므로, 같은 거래처에 석 달 넘게 써 온 계좌를 예전 계좌로 본다.
     id: 'TRY-01', kind: 'exception',
     sql: `
 WITH known AS (
@@ -35,7 +35,7 @@ LEFT JOIN employees a ON a.entity_code = b.entity_code AND a.emp_id = b.approved
 WHERE {scope:b} AND b.direction = '출금' AND b.txn_at IS NOT NULL AND b.amount_krw >= :min_krw
   AND digits(b.counterparty_account) <> ''
   AND NOT EXISTS (SELECT 1 FROM known k WHERE k.entity_code = b.entity_code AND k.account = digits(b.counterparty_account))
-  AND (EXISTS (SELECT 1 FROM vendor_changes c WHERE c.entity_code = b.entity_code AND c.field = '계좌번호')
+  AND (EXISTS (SELECT 1 FROM vendor_changes c WHERE c.entity_code = b.entity_code AND c.field = '계좌번호' AND digits(c.old_value) <> '')
     OR NOT EXISTS (SELECT 1 FROM payments q WHERE q.entity_code = p.entity_code AND q.vendor_id = p.vendor_id
       AND digits(q.payee_account) = digits(b.counterparty_account) AND q.paid_at < date(b.txn_at, '-90 days')))`,
     hit: (r, p) => ({
@@ -50,12 +50,12 @@ WHERE {scope:b} AND b.direction = '출금' AND b.txn_at IS NOT NULL AND b.amount
     }),
   },
   {
-    // 심야는 시작 시각부터 끝 시각 직전까지다(22시~6시면 22:00~05:59). 시각은 그 법인의 현지 시각이다.
+    // 심야는 시작 시각부터 끝 시각 직전까지다(22시~6시면 22:00~05:59). 시각은 그 법인의 현지 시각이다. 0시 0분 0초 정각은 날짜만 들어온 거래라 휴일인지만 본다.
     id: 'TRY-02', kind: 'exception',
     sql: `
 WITH outgoing AS (
   SELECT b.*, substr(b.txn_at, 1, 10) AS txn_date, strftime('%w', substr(b.txn_at, 1, 10)) AS weekday,
-         CAST(nullif(substr(b.txn_at, 12, 2), '') AS INTEGER) AS txn_hour
+         CASE WHEN substr(b.txn_at, 12) > '00:00:00' THEN CAST(substr(b.txn_at, 12, 2) AS INTEGER) END AS txn_hour
   FROM bank_transactions b
   WHERE {scope:b} AND b.direction = '출금' AND b.amount_krw >= :min_krw
 ), timed AS (

@@ -5,7 +5,7 @@ import { scoreLevel } from '../../detect/engine.ts';
 import type { Row } from '../../db/types.ts';
 import { int, josa, monthKo, won } from '../../format.ts';
 import { addDays, addMonths, diffDays, monthOf, weekStart } from '../../time.ts';
-import { LEAD, PENDING, PRIORITY } from '../../services/alert-items.ts';
+import { LEAD, PRIORITY } from '../../services/alert-items.ts';
 import { finding, inList, lit } from '../inquiry.ts';
 import type { Draft, Inquiry, Look, Period } from '../inquiry.ts';
 import { METRIC_IDS, METRIC_SQL, PROCESS_NAME, PROCESS_SQL, SEVERITY_SQL, VALUE_SQL, firstAction, maxBy, names, quote, sum, valued } from '../say.ts';
@@ -16,7 +16,7 @@ const ofWhich = (all: number, heavy: number): string => (!heavy ? '경고 이상
 const HOT = `SELECT a.entity_code, a.process, a.severity, a.indicator_id, a.ref_id, a.alert_id AS 알림번호, e.short_name AS 법인, ${SEVERITY_SQL('a.severity')} AS 심각도, a.indicator_name AS 지표, a.title AS 제목, a.summary AS 설명, a.party AS 상대, a.amount_krw AS 관련금액, a.event_date AS 발생일, a.status AS 처리상태
 FROM risk_alerts a JOIN entities e ON e.entity_code = a.entity_code`;
 const HOT_KEYS = ['entity_code', 'process', 'severity', 'indicator_id', 'ref_id'];
-/** 알림 화면의 '먼저 확인할 순서'와 같은 순서 */
+/** 알림 화면의 '먼저 볼 순서'와 같은 순서 */
 const rank = (q: Inquiry): string => `${PRIORITY.replaceAll(':today', lit(q.today))} DESC, a.severity DESC, a.event_date DESC, a.alert_id`;
 const LABELS = { 새알림: { label: '새 알림', format: 'int' as const }, 무거운알림: { label: '경고와 위험', format: 'int' as const }, 앞기간: { label: '바로 앞 기간', format: 'int' as const } };
 
@@ -126,7 +126,7 @@ WHERE n.process = 'ALL' AND n.score_date = (SELECT max(score_date) FROM risk_sco
     const hot = await q.look<Hot>({
       tool: 'get_alerts', as: '먼저 볼 새 알림', keys: HOT_KEYS, title: `새 알림 가운데 ${heavy ? '경고 이상인 것을' : '금액이 큰 것을'} 추립니다`,
       // 상황판 첫 줄과 같은 건이 나오게, 아직 아무도 손대지 않은 것부터 본다
-      sql: `${HOT} WHERE ${q.within('a.detected_at', p)}${heavy ? ' AND a.severity >= 3' : ''} ORDER BY ${PENDING} DESC, ${LEAD.replaceAll(':today', lit(q.today))} LIMIT 40`, chart: { type: 'table' },
+      sql: `${HOT} WHERE ${q.within('a.detected_at', p)}${heavy ? ' AND a.severity >= 3' : ''} ORDER BY ${LEAD.replaceAll(':today', lit(q.today))} LIMIT 40`, chart: { type: 'table' },
       tell: (r) => (r.length ? `${['신규', '소명완료'].includes(r[0].처리상태) ? '아직 처리를 시작하지 않은 것 가운데 ' : ''}${r[0].법인}의 ${quote(r[0].제목, '이', '가')} 가장 무겁습니다.` : '추릴 알림이 없습니다.'),
     });
     const top = hot.rows[0];

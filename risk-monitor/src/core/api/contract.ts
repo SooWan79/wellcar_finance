@@ -40,8 +40,8 @@ export interface Session {
   entities: EntityNode[];
   llm: { ready: boolean; label: string };
   unread: number;
-  /** 아직 종결되지 않은 위험과 경고 알림 수 */
-  urgent: number;
+  /** 법인마다 진행 중인(아직 종결하지 않은) 알림 수 */
+  openAlerts: Record<string, number>;
   lastRun: RunSummary | null;
 }
 
@@ -119,8 +119,10 @@ export interface AlertDetail {
   params: { label: string; value: string }[];
   records: RecordBlock[];
   timeline: AlertEvent[];
-  /** 같은 거래나 같은 상대에서 나온 다른 알림 */
-  related: AlertItem[];
+  /** 함께 볼 알림. 같은 거래에서 나온 것(same)이 먼저 모두 오고, 남는 자리를 같은 상대나 같은 직원의 것으로 채운다 */
+  related: (AlertItem & { same: boolean })[];
+  /** 함께 볼 알림을 모두 센 수와 그 가운데 끝나지 않은 수. related에 다 담지 못했으면 더 크다 */
+  relatedTotal: { all: number; open: number };
   risks: Ref[];
   controls: { name: string; type: string; method: string }[];
   /** 확인할 때 볼 것(지표별 점검 순서) */
@@ -161,6 +163,8 @@ export interface IndicatorEntityRow {
   values: SparkPoint[]; level: Level; month: string | null; open: number;
   /** 아직 받지 않은 바탕 자료의 이름 */
   missing: string[];
+  /** 자료는 받았지만 한 건도 채워지지 않은 열. '매입 송장의 발주번호'처럼 적는다. 하나라도 있으면 점검하지 않는다 */
+  blank: string[];
   /** 직접 바꾸지 않았을 때 물려받는 값(그룹 공통이나 상위 법인) */
   inherited?: IndicatorSetting;
   /** 법인 상태. '운영'이 아니면 탐지하지 않는다 */
@@ -226,7 +230,11 @@ export interface Performance {
 export interface RunSummary {
   /** by_name은 직접 실행한 사람. 예약으로 돌았으면 null */
   id: string; started_at: string; finished_at: string | null; trigger: string; by_name: string | null; status: '실행중' | '완료' | '실패'; error: string | null;
-  indicators: number; detectors: number; created: number; reopened: number; resolved: number; open: number; ms: number;
+  /** 고른 법인에서 실제로 돈 수. 켜 두었지만 바탕 자료가 없어 돌지 않은 것은 idle에 따로 센다 */
+  indicators: number; detectors: number; idle: { indicators: number; detectors: number };
+  /** 점검 기록에만 있다. 일부 법인만 점검한 것이면 그 법인의 이름이고, 운영 중인 법인을 모두 점검한 것이면 없다 */
+  where?: string;
+  created: number; reopened: number; resolved: number; open: number; ms: number;
 }
 export type RunEvent =
   | { t: 'progress'; done: number; total: number; label: string }
@@ -242,13 +250,16 @@ export interface CardSummary {
   amount: number; prevAmount: number | null; count: number; people: number;
   /** open은 아직 닫지 않은 알림이 남은 사용 건수 */
   flagged: { count: number; amount: number; people: number; open: number };
+  /** 정산이 끝나지 않은 사용. 정산 상태를 받은 법인만 센다 */
   unsettled: { count: number; amount: number };
-  /** 법인별. 금액이 큰 순서 */
-  entities: { entity_code: string; short_name: string; amount: number; count: number; people: number; flagged: number; open: number; unsettled: number }[];
+  /** 법인별. 금액이 큰 순서. 정산 상태를 한 건도 받지 않은 법인은 unsettled가 null이다 */
+  entities: { entity_code: string; short_name: string; amount: number; count: number; people: number; flagged: number; open: number; unsettled: number | null }[];
   rules: { id: string; name: string; count: number; amount: number; source: AlertSource }[];
   categories: { category: string; amount: number; count: number; flagged: number }[];
   /** [요일 0~6(월~일)][시 0~23] 사용 건수와 알림 건수 */
   hours: { count: number; flagged: number }[][];
+  /** 시각 없이 날짜만 있어 hours에 넣지 않은 사용 건수 */
+  untimed: number;
   topPeople: { entity_code: string; short_name: string; emp_id: string; emp_name: string; dept_name: string; position: string; amount: number; count: number; flagged: number; open: number }[];
   /** 알림이 있는 사용이 많은 사람. 모양은 topPeople과 같다 */
   flaggedPeople: CardSummary['topPeople'];
@@ -264,7 +275,7 @@ export type CardBasis = 'alert' | 'kri';
 export interface CardTxn {
   entity_code: string; short_name: string; txn_id: string; card_id: string; emp_id: string; emp_name: string; dept_name: string; position: string;
   used_at: string; merchant_name: string; merchant_category: string; country: string; city: string; amount: number; currency: string; amount_krw: number;
-  approval_status: string; purpose: string | null; memo: string | null; attendees: number | null; receipt_attached: number; settlement_status: string;
+  approval_status: string; purpose: string | null; memo: string | null; attendees: number | null; /** 영수증 칸을 받지 않는 법인이면 null */ receipt_attached: number | null; settlement_status: string;
   flags: { alert_id: string; indicator_id: string; name: string; severity: Severity; status: AlertStatus; source: AlertSource }[];
 }
 export interface CardPerson {
@@ -386,10 +397,10 @@ export interface PoolItem {
   current_reason?: string;
   owner_id: string | null; owner_name: string | null; note: string | null; source: string; reason: string | null; added_at: string;
   indicators: PoolIndicator[]; open: number;
-  /** auto 지표로 상시 점검, partial 일부 자료 없음, manual 수기 평가 */
-  coverage: 'auto' | 'partial' | 'manual';
+  /** auto 이어진 지표가 모두 돈다, partial 일부만 돈다, start 자료는 있고 운영을 시작하면 돈다, data 자료를 연결하면 돈다, manual 이어진 지표가 없거나 모두 꺼 두어 사람이 평가한다 */
+  coverage: 'auto' | 'partial' | 'start' | 'data' | 'manual';
 }
-export interface PoolSummary { entity_code: string; short_name: string; entity_type: string; industry: string; status: string; total: number; auto: number; manual: number; high: number; /** 그 법인의 닫지 않은 알림 모두. 알림 화면의 수와 같다 */ open: number; updated_at: string | null }
+export interface PoolSummary { entity_code: string; short_name: string; entity_type: string; industry: string; status: string; total: number; /** 지금 지표로 점검하는 것. auto, waiting, manual을 더하면 total이다 */ auto: number; /** 지표가 이어져 있고 자료나 운영 시작만 기다리는 것 */ waiting: number; manual: number; high: number; /** 그 법인의 닫지 않은 알림 모두. 알림 화면의 수와 같다 */ open: number; updated_at: string | null }
 export interface PoolView { entity: EntityNode; items: PoolItem[]; summary: PoolSummary; readiness: { table: string; label: string; rows: number; last: string | null; needed: number; /** 행이 없어도 수집을 마친 표면 true */ ready?: boolean }[]; owners: Ref[]; canEdit: boolean; /** 현재 점수를 매기는 규칙 설명 */ scoring?: string; /** 바꾸는 요청의 답에만 있다 */ change?: PoolChange }
 /** 이번 요청으로 바뀐 것. on과 off는 다음 탐지부터 새로 켜지거나 꺼지는 지표와 탐지기 */
 export interface PoolChange { added: number; updated: number; removed: number; on: Ref[]; off: Ref[] }
@@ -397,7 +408,7 @@ export interface PoolChange { added: number; updated: number; removed: number; o
 export interface PoolImportRow { risk_id: string; likelihood?: number | string | null; impact?: number | string | null; note?: string | null; status?: string | null }
 /** row는 보낸 rows의 1부터 센 차례 */
 export interface PoolImportResult { view: PoolView; added: number; updated: number; unknown: string[]; unchanged?: number; errors?: { row: number; risk_id: string; message: string }[] }
-export interface Recommendation { risk: LibraryRisk; score: number; reasons: string[]; inPool: boolean; mandatory: boolean; /** 담았다가 이 법인에 맞지 않아 제외한 항목 */ excluded?: boolean }
+export interface Recommendation { risk: LibraryRisk; score: number; reasons: string[]; inPool: boolean; /** 담으면 켜지는 지표나 탐지기가 있는지. 없으면 사람이 평가한다 */ auto: boolean; mandatory: boolean; /** 담았다가 이 법인에 맞지 않아 제외한 항목 */ excluded?: boolean }
 
 // ───────────── 법인 관리 ─────────────
 // GET /api/entities?scope → EntityRow[]
@@ -452,7 +463,11 @@ export type { ConnectorKindMeta, SourceColumn, SourceTable, TableMapping };
 // GET /api/notifications → Notice[], POST /api/notifications/read {ids?}
 export interface AuditItem { id: number; at: string; user_name: string; action: string; target: string | null; detail: string | null; ip: string | null; /** 누가 무엇을 했는지 한 문장으로 */ text?: string; /** detail을 읽을 수 있게 푼 글 */ detail_text?: string | null }
 /** 사용자 목록의 한 줄. 비밀번호는 정해 두었는지만 알린다 */
-export interface UserRow extends User { scope_label?: string; last_login_at?: string | null; has_password?: boolean }
+export interface UserRow extends User {
+  scope_label?: string; last_login_at?: string | null; has_password?: boolean;
+  /** 역할, 볼 수 있는 법인, 사용 상태를 고친 답에만 온다. 이제 맡을 수 없는데 이 사람 앞으로 남은 열린 알림과 Pool 리스크의 수. 남은 것이 없으면 오지 않는다 */
+  left?: { alerts: number; risks: number };
+}
 export interface Notice { id: number; at: string; kind: string; title: string; body: string | null; link: string | null; read: boolean }
 export interface Settings {
   groupName: string;
@@ -460,6 +475,8 @@ export interface Settings {
   alertWindowDays: number;
   /** 매일 탐지하는 시각 '06:30'. 비우면 끈다 */
   detectAt: string | null;
+  /** 다음 자동 점검 일시. 점검할 법인이 없으면 null이고, 자동 점검을 껐거나 예약이 없는 곳(브라우저 데모)에서는 없다 */
+  nextDetectAt?: string | null;
   /** 이 심각도 이상이면 담당자에게 알린다 */
   notifySeverity: Severity;
   webhookUrl: string | null;

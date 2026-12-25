@@ -20,18 +20,11 @@ export function findDetector(id: string): DetectorMeta {
   return DETECTOR[id];
 }
 
-/** 탐지기마다 마지막으로 돈 때와 그때 점수를 매긴 건수. 일부 법인만 돌린 기록은 건수가 적어 전체를 돌린 기록을 먼저 쓴다 */
+/** 탐지기마다 그룹 전체를 마지막으로 돌린 때와 그때 점수를 매긴 건수. 일부 법인만 돌린 기록은 건수가 적어 쓰지 않는다 */
 function lastRuns(ctx: AppContext): Map<string, { at: string; scored: number }> {
-  const runs = ctx.sys.all<{ at: string; scope: string; stats: string }>("SELECT coalesce(finished_at, started_at) AS at, scope, stats FROM detect_runs WHERE status = '완료' AND stats LIKE '%\"scored\"%' ORDER BY started_at DESC, rowid DESC LIMIT 50");
-  const out = new Map<string, { at: string; scored: number; full: boolean }>();
-  for (const r of runs) {
-    const full = r.scope.includes('"*"');
-    for (const [id, n] of Object.entries((JSON.parse(r.stats) as { scored?: Record<string, number> }).scored ?? {})) {
-      const v = out.get(id);
-      if (!v) out.set(id, { at: r.at, scored: n, full });
-      else if (full && !v.full) out.set(id, { ...v, scored: n, full });
-    }
-  }
+  const runs = ctx.sys.all<{ at: string; stats: string }>("SELECT coalesce(finished_at, started_at) AS at, stats FROM detect_runs WHERE status = '완료' AND scope = '[\"*\"]' AND stats LIKE '%\"scored\"%' ORDER BY started_at DESC, rowid DESC LIMIT 50");
+  const out = new Map<string, { at: string; scored: number }>();
+  for (const r of runs) for (const [id, scored] of Object.entries((JSON.parse(r.stats) as { scored: Record<string, number> }).scored)) if (!out.has(id)) out.set(id, { at: r.at, scored });
   return out;
 }
 
@@ -109,7 +102,24 @@ function idleText(nodes: EntityNode[]): string {
 export function nothingToRun(ctx: Pick<AppContext, 'mart' | 'now'>, o: { trigger: string; codes?: string[] }): RunSummary | null {
   if (entityTree(ctx.mart).some((e) => e.status === '운영' && (!o.codes || o.codes.includes(e.entity_code)))) return null;
   const at = ctx.now();
-  return { id: '', started_at: at, finished_at: at, trigger: o.trigger, by_name: null, status: '완료', error: null, indicators: 0, detectors: 0, created: 0, reopened: 0, resolved: 0, open: 0, ms: 0 };
+  return { id: '', started_at: at, finished_at: at, trigger: o.trigger, by_name: null, status: '완료', error: null, indicators: 0, detectors: 0, idle: { indicators: 0, detectors: 0 }, created: 0, reopened: 0, resolved: 0, open: 0, ms: 0 };
+}
+
+/**
+ * 다음 자동 점검이 언제인지. 예약은 서버(server/scheduler.ts)가 돌리고 여기서는 그 기록을 읽어 말해 줄 뿐이다.
+ * 점검할 법인이 없으면 null, 자동 점검을 꺼 두었거나 예약이 없는 곳(브라우저 데모)이면 undefined다.
+ */
+export function nextDetect(ctx: AppContext): string | null | undefined {
+  const at = getSetting<string | null>(ctx.sys, 'detectAt', '06:30');
+  if (!at || ctx.mode !== 'server') return undefined;
+  if (nothingToRun(ctx, { trigger: '예약' })) return null;
+  const now = ctx.now();
+  const slot = `${now.slice(0, 10)} ${at}`;
+  if (getSetting(ctx.sys, 'job:detect', '') >= slot) return `${addDays(now, 1)} ${at}`;
+  const t = getSetting<{ at: string; failed: boolean } | null>(ctx.sys, 'job:detect:try', null);
+  // 실패했으면 한 시간 뒤에 다시 한다. 때가 지났는데 아직이면 곧 시작한다
+  if (t?.failed && t.at >= slot) return new Date(Date.parse(`${t.at.replace(' ', 'T')}Z`) + 3_600_000).toISOString().slice(0, 19).replace('T', ' ');
+  return slot > now ? slot : now;
 }
 
 /** 겹쳐 돌리지 않게 확인한다. 돌려준 함수를 부르면 탐지가 시작된다 */

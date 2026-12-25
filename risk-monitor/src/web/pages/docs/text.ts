@@ -32,11 +32,14 @@ function gapText(d: DocDetail, r: DocCompare, gap: number): string {
   if (r.format === 'krw') return gap % 10_000 === 0 || gap >= 1_000_000 ? won(gap) : `${int(gap)}원`;
   return r.key === 'qty' ? `${dec(gap, 2)}개` : `${currencyOf(d)} ${dec(gap, 2)}`;
 }
+/** 문서가 원장보다 얼마나 많은지. 취소 전표의 금액은 음수라 크기로 견준다 */
+const gapOf = (doc: number, erp: number): number => (doc < 0 ? Math.abs(doc) - Math.abs(erp) : doc - erp);
 function mismatchHeadline(d: DocDetail, r: DocCompare): Headline {
   if (typeof r.doc === 'number' && typeof r.erp === 'number') {
-    const more = r.doc > r.erp;
+    const gap = gapOf(r.doc, r.erp);
+    const more = gap > 0;
     const verb = r.key === 'unit_price' ? (more ? ' 높습니다' : ' 낮습니다') : more ? ' 많습니다' : ' 적습니다';
-    return { before: `${josa(r.label, '이', '가')} 원장보다 `, mark: gapText(d, r, Math.abs(r.doc - r.erp)), after: verb };
+    return { before: `${josa(r.label, '이', '가')} 원장보다 `, mark: gapText(d, r, Math.abs(gap)), after: verb };
   }
   return { before: '', mark: r.label, after: `${subject(r.label)} 원장과 다릅니다` };
 }
@@ -72,8 +75,9 @@ export function reasonOf(r: DocCompare): string {
   if (r.verdict === '원장에 없음') return '원장이 비어 있어 견주지 않았습니다.';
   if (r.verdict !== '불일치') return '';
   if (typeof r.doc === 'number' && typeof r.erp === 'number') {
-    const gap = Math.abs(r.doc - r.erp);
-    return `문서가 ${r.format === 'krw' ? `${int(gap)}원` : dec(gap, 2)} ${r.doc > r.erp ? '많습니다' : '적습니다'}.`;
+    const gap = gapOf(r.doc, r.erp);
+    const size = Math.abs(gap);
+    return `문서가 ${r.format === 'krw' ? `${int(size)}원` : dec(size, 2)} ${gap > 0 ? '많습니다' : '적습니다'}.`;
   }
   return '';
 }
@@ -86,5 +90,8 @@ export function diffParts(a: string, b: string): { text: string; off: boolean }[
   return out.filter((x) => x.off).length > 3 ? [{ text: a, off: true }] : out;
 }
 export const valueText = (v: string | number | null, format: DocCompare['format']): string => (v == null || v === '' ? '없음' : show(v, format));
-/** 이보다 낮으면 사람이 원본과 견줘 보게 한다(서버도 같은 기준으로 까닭을 붙인다) */
-export const UNSURE = 60;
+/** 사람이 원본과 견줘 볼 값. 확신이 60보다 낮고(서버도 같은 기준으로 까닭을 붙인다), 원장과 똑같아 저절로 확인된 것은 뺀다 */
+export function isUnsure(d: DocDetail, key: string): boolean {
+  const f = d.fields.find((x) => x.key === key);
+  return !!f && f.value != null && !f.edited && f.confidence < 60 && d.match?.rows.find((r) => r.key === key)?.verdict !== '일치';
+}

@@ -5,13 +5,15 @@ import { riskScore, runDetection } from '../src/core/detect/engine.ts';
 import { recommendFor } from '../src/core/pool/recommend.ts';
 import { INDICATORS } from '../src/core/detect/catalog.ts';
 import { REFS, parseRef, refKey } from '../src/core/detect/refs.ts';
-import type { LibraryRisk } from '../src/core/types.ts';
+import { setSetting } from '../src/core/sys/schema.ts';
+import type { Evidence, LibraryRisk } from '../src/core/types.ts';
 
 const risk = (id: string, indicators: string[]): LibraryRisk => ({ id, name: id, statement: '', type: '부정', industries: ['COMMON'], chains: ['PROC'], process: 'P2P', subprocess: '', causes: [], impacts: [], likelihood: 4, impact: 4, controls: [], indicators, detectors: [], regulations: [] });
 
 function setup() {
   const f = fixture();
   f.sys.run("INSERT INTO custom_risks (id, data, created_at) VALUES ('R-T-01', :d, '2026-01-01')", { d: JSON.stringify(risk('R-T-01', ['P2P-06', 'P2P-15'])) });
+  f.sys.run("INSERT INTO users (id, login, name, role, scope, active) VALUES ('u-1', 'u-1', '전자 담당', 'entity', '[\"KR10\"]', 1)");
   for (const e of ['KR10', 'VN11']) f.sys.run("INSERT INTO pool_items (entity_code, risk_id, owner_id) VALUES (:e, 'R-T-01', 'u-1')", { e });
   f.add('vendors', { vendor_id: 'V1', vendor_name: '가람테크' });
   f.add('employees', { emp_id: 'E1', emp_name: '김지후' }, { emp_id: 'E2', emp_name: '박서윤' });
@@ -36,6 +38,16 @@ test('Pool에 든 지표만, 최근 90일 건만 알림이 되고 큰 금액은 
   assert.ok(Number(f.mart.get<{ score: number }>("SELECT score FROM risk_scores WHERE entity_code = 'KR10' AND process = 'P2P' AND score_date = '2026-12-24'")?.score) > 0);
 });
 
+test('새 알림이 많아 묶어 알릴 때는 받기로 한 등급의 이름으로 적는다', async () => {
+  for (const [min, title] of [[4, '위험 등급 알림 6건이 새로 생겼습니다'], [3, '경고 이상 등급 알림 7건이 새로 생겼습니다']] as const) {
+    const f = setup();
+    setSetting(f.sys, 'notifySeverity', min);
+    f.add('payments', ...[1, 2, 3, 4, 5].map((i) => ({ payment_id: `Q${i}`, vendor_id: 'V1', paid_at: `2026-12-1${i} 10:00:00`, amount_krw: 300_000_000 + i, created_by: 'E1', approved_by: 'E1' })));
+    await runDetection(f.env, { trigger: '직접 실행' });
+    assert.deepEqual(f.sys.all("SELECT title, link FROM notifications WHERE user_id = 'u-1'").map((r) => [r.title, r.link]), [[title, '#alerts']]);
+  }
+});
+
 test('다시 돌려도 겹치지 않고, 조건이 사라지면 닫히고, 다시 생기면 열린다', async () => {
   const f = setup();
   await runDetection(f.env, { trigger: '직접 실행' });
@@ -53,13 +65,95 @@ test('다시 돌려도 겹치지 않고, 조건이 사라지면 닫히고, 다�
   assert.deepEqual([kept.reopened, kept.created], [0, 0]);
 });
 
-test('확인 중인 건은 조건이 사라져도 사람이 닫을 때까지 남는다', async () => {
+const GONE = '다시 점검해 보니 지금 자료로는 이 조건에 걸리지 않습니다.';
+const BACK = '다시 점검해 보니 이 조건에 또 걸립니다.';
+/** 처음 찾았다는 줄 뒤에 점검이 남긴 말과, 근거에 남은 표시 */
+const told = (f: ReturnType<typeof setup>, ref: string) => ({
+  notes: f.mart.all<{ note: string }>("SELECT e.note FROM alert_events e JOIN risk_alerts a USING (alert_id) WHERE a.ref_id = :ref ORDER BY e.event_id", { ref }).slice(1).map((r) => r.note),
+  gone: (JSON.parse(f.mart.get<{ evidence: string }>('SELECT evidence FROM risk_alerts WHERE ref_id = :ref', { ref })!.evidence) as Evidence).gone,
+});
+
+test('확인 중인 건은 조건이 사라져도 사람이 닫을 때까지 남고, 그 사실을 이력에 한 번만 적는다', async () => {
   const f = setup();
-  await runDetection(f.env, { trigger: '직접 실행' });
+  const go = () => runDetection(f.env, { trigger: '직접 실행' });
+  const approve = (by: string) => f.mart.run("UPDATE payments SET approved_by = :by WHERE payment_id = 'P1'", { by });
+  await go();
   f.mart.run("UPDATE risk_alerts SET status = '확인중' WHERE ref_id = 'P1'");
-  f.mart.run("UPDATE payments SET approved_by = 'E2' WHERE payment_id = 'P1'");
-  await runDetection(f.env, { trigger: '직접 실행' });
+  await go();
+  assert.deepEqual(told(f, 'P1'), { notes: [], gone: undefined });
+  approve('E2'); await go(); await go();
   assert.equal(alerts(f)[0].status, '확인중');
+  assert.deepEqual(told(f, 'P1'), { notes: [GONE], gone: '2026-12-24 09:00:00' });
+  // 다시 걸리면 표시를 지우고, 또 사라지면 다시 적는다
+  approve('E1'); await go(); await go();
+  assert.deepEqual(told(f, 'P1'), { notes: [GONE, BACK], gone: undefined });
+  approve('E2'); await go();
+  assert.deepEqual(told(f, 'P1').notes, [GONE, BACK, GONE]);
+  // 지표를 꺼서 보지 않은 것은 사라진 것이 아니다
+  f.mart.run("UPDATE risk_alerts SET status = '조치중' WHERE ref_id = 'P2'");
+  f.sys.run("INSERT INTO indicator_config (indicator_id, entity_code, enabled) VALUES ('P2P-06', '*', 0)");
+  await go();
+  assert.deepEqual(told(f, 'P2').notes, []);
+});
+
+test('처리하고 있는 비율 알림은 새 달이 되었다고 사라졌다고 하지 않고, 그 달의 값이 정상이 되었을 때만 적는다', async () => {
+  const f = setup();
+  const go = () => runDetection(f.env, { trigger: '직접 실행', only: ['P2P-15'] });
+  f.add('purchase_orders', { po_no: 'A', po_date: '2026-11-03', contract_method: '수의계약', amount_krw: 50, status: '발주' }, { po_no: 'B', po_date: '2026-11-03', contract_method: '경쟁입찰', amount_krw: 50, status: '발주' },
+    { po_no: 'C', po_date: '2026-12-03', contract_method: '경쟁입찰', amount_krw: 50, status: '발주' });
+  await go();
+  f.mart.run("UPDATE risk_alerts SET status = '소명요청' WHERE ref_id = 'P2P-15:2026-11'");
+  f.env.today = () => '2027-01-05'; f.env.now = () => '2027-01-05 09:00:00';
+  await go();
+  assert.deepEqual(told(f, 'P2P-15:2026-11').notes, []);
+  f.mart.run("UPDATE purchase_orders SET contract_method = '경쟁입찰'");
+  await go();
+  assert.deepEqual(told(f, 'P2P-15:2026-11'), { notes: [GONE], gone: '2027-01-05 09:00:00' });
+});
+
+test('점검 결과의 지표 수는 고른 법인에서 실제로 돈 것만 세고, 자료가 없어 돌지 않은 것은 따로 말한다', async () => {
+  const f = setup();
+  const count = async (codes?: string[]) => { const s = await runDetection(f.env, { trigger: '직접 실행', codes }); return [s.indicators, s.idle.indicators]; };
+  // 두 지표를 켰지만 발주 자료가 없어 수의계약 비율은 돌지 않는다. 베트남에는 지급 자료도 없다
+  assert.deepEqual([await count(), await count(['KR10']), await count(['VN11']), await count(['KR30'])], [[1, 1], [1, 1], [0, 2], [0, 0]]);
+  f.add('purchase_orders', { po_no: 'A', po_date: '2026-11-03', contract_method: '경쟁입찰', amount_krw: 50, status: '발주' });
+  assert.deepEqual(await count(), [2, 0]);
+  // 계산하다 실패한 지표는 돌았다고 하지 않는다
+  f.sys.run("INSERT INTO custom_indicators (id, name, process, sql, severity, entities) VALUES ('U-02', '고장 난 지표', 'P2P', 'SELECT payment_id FROM payments', 2, '[\"*\"]')");
+  assert.deepEqual(await count(['KR10']), [2, 0]);
+});
+
+test('원천에 없는 열은 비어 있다고 알리지 않고, 한 건이라도 채워지면 그때부터 빈 건을 찾는다', async () => {
+  const f = setup();
+  f.sys.run('UPDATE custom_risks SET data = :d', { d: JSON.stringify(risk('R-T-01', ['P2P-02'])) });
+  f.add('ap_invoices', ...['A1', 'A2', 'A3'].map((invoice_id) => ({ invoice_id, vendor_id: 'V1', posting_date: '2026-12-10', amount_krw: 9_000_000 })));
+  const go = async () => { const s = await runDetection(f.env, { trigger: '직접 실행', codes: ['KR10'] }); return [s.indicators, s.idle.indicators, s.created, s.resolved]; };
+  assert.deepEqual(await go(), [0, 1, 0, 0]);
+  assert.equal(f.mart.get<{ n: number }>("SELECT count(*) AS n FROM kri_values WHERE indicator_id = 'P2P-02'")!.n, 0, '값이 없어야 화면이 정상이라고 하지 않는다');
+  f.mart.run("UPDATE ap_invoices SET po_no = 'PO-1' WHERE invoice_id = 'A1'");
+  assert.deepEqual(await go(), [1, 0, 2, 0]);
+  assert.deepEqual(alerts(f).map((a) => [a.ref_id, a.status]), [['A2', '신규'], ['A3', '신규']]);
+  // 다음 자료에서 그 열이 통째로 빠지면 판단할 수 없으니 앞의 알림을 그대로 둔다
+  f.mart.run('UPDATE ap_invoices SET po_no = NULL');
+  assert.deepEqual(await go(), [0, 1, 0, 0]);
+  assert.deepEqual(alerts(f).map((a) => a.status), ['신규', '신규']);
+});
+
+test('Pool 담당자라도 이제 그 법인을 볼 수 없거나 알림을 처리할 수 없으면 새 알림을 맡기지 않는다', async () => {
+  for (const change of ["scope = '[\"KR30\"]'", "role = 'auditor'", 'active = 0']) {
+    const f = setup();
+    f.sys.run(`UPDATE users SET ${change} WHERE id = 'u-1'`);
+    await runDetection(f.env, { trigger: '직접 실행' });
+    assert.deepEqual(alerts(f).map((a) => a.assignee_id), [null, null], change);
+  }
+  // 닫혔다가 다시 열리는 알림도 앞의 담당자가 맡을 수 없으면 비워 둔다
+  const f = setup();
+  const approve = (by: string) => { f.mart.run("UPDATE payments SET approved_by = :by WHERE payment_id = 'P1'", { by }); return runDetection(f.env, { trigger: '직접 실행' }); };
+  await approve('E1');
+  await approve('E2');
+  f.sys.run("UPDATE users SET scope = '[\"KR30\"]' WHERE id = 'u-1'");
+  assert.equal((await approve('E1')).reopened, 1);
+  assert.deepEqual(alerts(f).map((a) => [a.ref_id, a.status, a.assignee_id]), [['P1', '신규', null], ['P2', '신규', 'u-1']]);
 });
 
 test('법인별 기준값이 적용되고 상위 법인 설정을 물려받는다', async () => {

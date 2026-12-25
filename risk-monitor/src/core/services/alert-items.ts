@@ -1,6 +1,7 @@
 // 알림을 화면에 보일 모양으로 꺼낸다. 알림 목록, 상황판, 지표, 법인카드, 심층 분석이 함께 쓴다.
 import type { AppContext } from '../context.ts';
 import type { AlertItem } from '../api/contract.ts';
+import type { AlertStatus } from '../types.ts';
 import type { Params } from '../db/types.ts';
 import { DETECTORS, INDICATORS } from '../detect/catalog.ts';
 import { dealSql } from '../detect/deal.ts';
@@ -12,7 +13,7 @@ import { userNames } from './users.ts';
 const COLUMNS = TABLE.risk_alerts.columns.filter((c) => c.name !== 'evidence' && c.name !== 'dedupe_key').map((c) => `a.${c.name}`).join(', ');
 
 /**
- * 먼저 확인할 순서(0~100). 심각도를 바탕으로 최근에 생겼는지, 금액이 그 법인에 비해 큰지,
+ * 먼저 볼 순서(0~100). 심각도를 바탕으로 최근에 생겼는지, 금액이 그 법인에 비해 큰지,
  * 같은 거래를 다른 지표도 잡았는지, 이미 누가 처리하고 있는지를 곱한다. 화면의 설명도 이 순서로 적는다.
  */
 export const PRIORITY = `round(min(100, 2 * (CASE a.severity WHEN 4 THEN 15 WHEN 3 THEN 7 WHEN 2 THEN 3 ELSE 1 END)
@@ -24,20 +25,28 @@ export const PRIORITY = `round(min(100, 2 * (CASE a.severity WHEN 4 THEN 15 WHEN
 const listed = (names: string[]): string => names.map((x) => `'${x}'`).join(', ');
 const LASTING = [...INDICATORS, ...DETECTORS].map((x) => x.id).filter(isState);
 const UNDATED = Object.values(TABLE).filter((t) => !t.dateColumn && !t.name.startsWith('_')).map((t) => t.name);
-/** 아직 아무도 처리를 시작하지 않은 건 */
-export const PENDING = "a.status IN ('신규', '소명완료')";
+const dealOf = (a: string): string => `${a}.entity_code || '|' || ${dealSql(a)}`;
+const dealsIn = (...s: AlertStatus[]): string => `(SELECT ${dealOf('o')} FROM risk_alerts o WHERE o.status IN (${listed(s)}))`;
 /**
- * 하나만 꼽을 때의 순서. 상황판 첫 줄과 주간 브리핑이 함께 쓴다. 방금 일어난 거래는 늦을수록 되돌리기 어려우므로
- * 우선순위를 그대로 두고, 거래처나 계정의 이어지는 상태는 0.75, 달마다 재는 비율은 0.5를 곱한다. 같으면 까닭이 뚜렷한
- * 규칙 지표가 AI 탐지기보다 먼저이고, 그다음은 먼저 찾은 것부터다.
+ * 사람의 손을 기다리는 건. 신규와, 소명이 도착해 판단만 남은 것이다. 같은 거래의 다른 알림을 누가 맡고 있으면 그 거래는
+ * 이미 보고 있는 것이라 뺀다. 그러지 않으면 방금 맡은 송금이 다른 지표의 이름으로 다시 첫 줄에 나온다.
  */
-export const LEAD = `${PRIORITY} * (CASE WHEN a.ref_type = 'kri' THEN 0.5 WHEN a.source IN ('DOC', 'MANUAL') THEN 1
+const PENDING = `(a.status = '신규' AND ${dealOf('a')} NOT IN ${dealsIn('확인중', '소명요청', '소명완료', '조치중')}
+  OR a.status = '소명완료' AND ${dealOf('a')} NOT IN ${dealsIn('확인중', '소명요청', '조치중')})`;
+/**
+ * 하나만 꼽을 때의 순서. 상황판 첫 줄과 주간 브리핑이 함께 쓴다. 손을 기다리는 건이 먼저이고, 없으면 처리하고 있는 건이다.
+ * 그 안에서는 방금 일어난 거래는 늦을수록 되돌리기 어려우므로 우선순위를 그대로 두고, 거래처나 계정의 이어지는 상태는 0.75,
+ * 달마다 재는 비율은 0.5를 곱한다. 같으면 까닭이 뚜렷한 규칙 지표가 AI 탐지기보다 먼저이고, 그다음은 먼저 찾은 것부터다.
+ */
+export const LEAD = `CASE WHEN ${PENDING} THEN 0 WHEN a.status = '종결' THEN 3 WHEN a.status = '신규' THEN 2 ELSE 1 END,
+  ${PRIORITY} * (CASE WHEN a.ref_type = 'kri' THEN 0.5 WHEN a.source IN ('DOC', 'MANUAL') THEN 1
   WHEN a.indicator_id IN (${listed(LASTING)}) OR a.ref_type IN (${listed([...UNDATED, 'custom'])}) THEN 0.75 ELSE 1 END) DESC, a.source = 'AI', a.detected_at, a.alert_id`;
 
+/** 점수와 날짜가 같으면 늦게 점검한 것부터, 한 번의 점검 안에서는 번호순이다. 같은 거래를 여러 지표가 잡았을 때 '휴일에 나간 돈'보다 '다시 나간 돈'이 앞에 온다 */
+export const PRIORITY_THEN = "a.event_date DESC, a.source = 'AI', a.detected_at DESC, a.alert_id";
 const ORDER = {
   lead: LEAD,
-  // 점수와 날짜가 같으면 늦게 점검한 것부터, 한 번의 점검 안에서는 번호순이다. 같은 거래를 여러 지표가 잡았을 때 '휴일에 나간 돈'보다 '다시 나간 돈'이 앞에 온다
-  priority: "priority DESC, a.event_date DESC, a.source = 'AI', a.detected_at DESC, a.alert_id",
+  priority: `priority DESC, ${PRIORITY_THEN}`,
   recent: 'a.detected_at DESC, a.alert_id DESC',
   amount: 'abs(coalesce(a.amount_krw, 0)) DESC, a.alert_id DESC',
 } as const;

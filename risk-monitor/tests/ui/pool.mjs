@@ -132,8 +132,13 @@ export default {
       ui.ok(await shown(ui) === must, '담은 수가 다릅니다');
       ui.ok((await ui.text('.notice')).includes('자료'), '자료를 연결하라는 안내가 없습니다');
       ui.ok(await ui.count('.notice a[href="#connect"]') === 1, '데이터 연결로 가는 링크가 없습니다');
+      const go = (await get(ui, '/api/pool/IN14')).items.some((x) => x.status === '적용' && x.coverage === 'start');
+      ui.ok((await ui.count('.notice button:has-text("운영 시작")') > 0) === go, go ? '바로 도는 지표가 있는데 운영을 시작하라고 하지 않습니다' : '바로 도는 지표가 없는데 운영을 시작하라고 합니다');
+      ui.ok(/자료를 (더 )?연결하면 저절로 점검/.test(await ui.text('.page-head')), '지표가 이어진 리스크를 사람이 평가할 것으로 말합니다');
       ui.ok((await ui.text('.pl-list')).includes('자료 없음') && await ui.count('.pl-signals .lv-0') === 0, '돌지 않는 지표를 정상으로 보입니다');
       await ui.shot('pool-ready');
+      await ui.goto('#board');
+      ui.ok(!(await ui.text('.bd-ready')).includes('리스크 Pool 정하기'), '리스크를 담은 법인에 상황판이 다시 Pool을 정하라고 합니다');
       await ui.goto('#pool-IN14?add=copy');
       await ui.$('dialog[open] select').selectOption('VN11');
       await ui.page.waitForSelector('dialog[open] .pl-plan strong');

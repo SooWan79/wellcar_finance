@@ -106,6 +106,52 @@ export default {
       await until(ui, () => !!document.activeElement?.closest('.al-list tr'));
       ui.ok(await ui.count('.al-list tr[tabindex]') === 0, '줄 자체가 탭 자리입니다');
     }, 'wide,dark'],
+    ['줄을 여는 단추의 이름은 그 줄의 제목이고 서로 겹치지 않는다', async (ui) => {
+      await ui.goto('#alerts');
+      const at = await ui.$(row(ui)).evaluateAll((l) => l.map((r) => { const b = r.querySelector('.row-open'); return [b.getAttribute('aria-label') ?? document.getElementById(b.getAttribute('aria-labelledby'))?.innerText, r.querySelector('.al-title').innerText]; }));
+      const odd = at.filter(([n, t], i) => !n?.replace(/\s/g, '').startsWith(t.replace(/\s/g, '')) || at.findIndex((x) => x[0] === n) !== i);
+      ui.ok(at.length > 5 && !odd.length, `제목이 아니거나 겹치는 이름: ${JSON.stringify(odd.slice(0, 3))}`);
+    }],
+    ['고르는 칸은 모서리를 눌러도 골라지고, 고른 것은 상세에 다녀와도 남는다', async (ui) => {
+      await ui.goto('#alerts');
+      const picked = async () => ((await ui.count('.al-bulk')) ? num(await ui.text('.al-bulk strong')) : 0);
+      if (ui.phone) await ui.click('.al-tools .btn');
+      else {
+        const cell = ui.$(`${row(ui)} td.pick`).nth(2);
+        const { width, height } = await cell.boundingBox();
+        ui.ok(width >= 24 && height >= 24, `누르는 자리가 ${width}x${height}px입니다`);
+        let on = 0;
+        for (const [x, y] of [[2, 2], [width - 2, 2], [2, height - 3], [width - 2, height - 3]]) {
+          await cell.click({ position: { x, y } }); on = 1 - on;
+          ui.ok(await ui.hash === '#alerts' && await picked() === on, `칸의 (${x}, ${y})를 눌렀더니 ${await ui.hash}, 고른 것 ${await picked()}건`);
+        }
+      }
+      for (const i of [0, 1]) await ui.$(`${row(ui)} .check`).nth(i).click();
+      await ui.$(`${row(ui)} .al-title`).nth(4).click(); await ui.settle();
+      ui.ok((await ui.hash).startsWith('#alert-'), '제목을 눌러도 열리지 않습니다');
+      await ui.click('.al-top .back');
+      ui.ok(await picked() === 2, `상세에 다녀왔더니 고른 것이 ${await picked()}건입니다`);
+      await ui.goto('#alerts?severity=4');
+      ui.ok(await picked() === 0, '거르기를 바꿨는데 보이지 않는 것이 골라져 있습니다');
+      await ui.goto('#alerts');
+    }],
+    ['메뉴의 알림 수는 눌러 들어간 화면의 진행 중과 같고, 종결하면 함께 줄어든다', async (ui) => {
+      const menu = async () => num(await ui.text(ui.phone ? '.bottom b' : '.side .nav-group b'));
+      const [code] = HOME[ui.view];
+      const id = http(ui) ? await make(ui, code, '메뉴의 수를 보는 알림') : null;
+      for (const at of ['ALL', code]) {
+        await ui.scope(at); await ui.goto('#alerts');
+        const [m, t] = [await menu(), await tab(ui, '진행 중')];
+        ui.ok(m === t, `${at}: 메뉴는 ${m}건, 화면은 ${t}건입니다`);
+      }
+      if (id) {
+        const was = await menu();
+        await ui.goto(`#alert-${id}`);
+        await move(ui, '종결하기'); await ui.click('.al-move label:has-text("정탐")'); await ui.click('.al-move .btn-primary'); await stateIs(ui, '종결'); await shut(ui);
+        ui.ok(await menu() === was - 1, `종결했는데 메뉴의 수가 ${was}에서 ${await menu()}입니다`);
+      }
+      await ui.scope('ALL');
+    }],
     ['엑셀로 받는다', async (ui) => {
       await ui.goto('#alerts?status=all');
       const [file] = await Promise.all([ui.page.waitForEvent('download'), ui.$('.page-head .btn:has-text("엑셀로 받기")').click()]);
@@ -116,7 +162,7 @@ export default {
       const [code] = HOME[ui.view];
       await ui.scope('ALL'); await ui.goto('#alerts');
       await ui.click('.page-head .btn:has-text("직접 등록")');
-      await ui.click('dialog[open] .btn-primary');
+      await ui.blocked('dialog[open] .btn-primary', '법인', 4);
       ui.ok((await ui.text('dialog[open]')).includes('법인을 골라 주세요.'), '빠진 칸을 알려 주지 않습니다');
       await ui.shot('alerts-new');
       await ui.$('dialog[open] select').nth(0).selectOption(code);

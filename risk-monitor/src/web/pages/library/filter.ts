@@ -1,11 +1,12 @@
 // 라이브러리의 조건. 모두 주소에 두고, 표와 매트릭스와 건수가 같은 함수로 걸러진다.
 import type { LibraryItem } from '../../../core/api/contract.ts';
+import { fitsCountry } from '../../../core/pool/recommend.ts';
 import type { LibraryRisk } from '../../../core/types.ts';
 
 export const SIZE = 20;
 export const MARKS = ['auto', 'manual', 'overseas', 'custom', 'new'] as const;
 export type Mark = (typeof MARKS)[number];
-export interface Filter { industry: string; only: boolean; chain: string; process: string; type: string; q: string; is: Mark[]; to: string; /** 담을 회사가 해외법인인지. 회사를 정하지 않았으면 null */ abroad: boolean | null; sort: string; page: number }
+export interface Filter { industry: string; only: boolean; chain: string; process: string; type: string; q: string; is: Mark[]; to: string; /** 담을 회사가 해외법인이면 그 나라, 국내 법인이면 false. 본사이거나 회사를 정하지 않았으면 null */ abroad: string | false | null; sort: string; page: number }
 
 export function readFilter(p: URLSearchParams): Filter {
   const s = (k: string) => p.get(k) ?? '';
@@ -30,7 +31,7 @@ export function matches(r: LibraryItem, f: Filter, skip: Key[] = []): boolean {
     if (f.is.includes('overseas') && !r.overseas) return false;
     if (f.is.includes('custom') && !r.custom) return false;
     // 담을 만한 것: 아직 없고, 국내 법령이나 해외 사정 때문에 맞지 않는 것이 아닌 것
-    if (f.is.includes('new') && f.to && (r.on.includes(f.to) || (f.abroad ? r.domestic : f.abroad === false && r.overseas))) return false;
+    if (f.is.includes('new') && f.to && (r.on.includes(f.to) || (f.abroad ? !fitsCountry(r, f.abroad) : f.abroad === false && r.overseas))) return false;
   }
   if (use('q') && f.q.trim()) {
     const text = [r.id, r.name, r.statement, r.subprocess, ...r.causes, ...r.impacts, ...r.regulations].join(' ').toLowerCase();

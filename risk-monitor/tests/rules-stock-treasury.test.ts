@@ -128,6 +128,9 @@ test('TRY-01 거래처의 예전 계좌는 걸지 않는다', () => {
   assert.deepEqual(refs(silent, 'TRY-01'), ['NEW']);
   silent.add('payments', pay('C', '2026-09-08'));
   assert.deepEqual(refs(silent, 'TRY-01'), []);
+  // 원천에 변경 전 값이 없어 새 계좌만 남은 기록도 예전 계좌를 알려 주지 못한다
+  silent.add('vendor_changes', { ...change({ change_id: 'C-NEW' }), old_value: null });
+  assert.deepEqual(refs(silent, 'TRY-01'), []);
   // 기록이 있는데 그 계좌가 없으면 오래 써 왔더라도 등록된 적이 없는 계좌다
   silent.add('vendor_changes', change({}));
   assert.deepEqual(refs(silent, 'TRY-01'), ['NEW']);
@@ -146,11 +149,13 @@ test('TRY-02 휴일과 심야에 나간 이체. 휴일은 법인 소재국 기�
   const f = setup();
   f.add('bank_transactions', bt('N22', { txn_at: '2026-12-08 22:00:00' }), bt('N21', { txn_at: '2026-12-08 21:59:59' }), bt('N05', { txn_at: '2026-12-08 05:59:59' }), bt('N06', { txn_at: '2026-12-08 06:00:00' }), bt('SUN', { txn_at: '2026-12-06 12:00:00', counterparty_name: null, initiated_by: null }),
     bt('HOL', { txn_at: '2026-10-09 12:00:00' }), bt('IN', { txn_at: '2026-12-06 12:00:00', direction: '입금' }), bt('SMALL', { txn_at: '2026-12-06 12:00:00', amount_krw: 9_999_999 }), bt('MIN', { txn_at: '2026-12-06 12:00:00', amount_krw: 10_000_000 }),
+    bt('DAY', { txn_at: '2026-12-08 00:00:00' }), bt('DAYSUN', { txn_at: '2026-12-13 00:00:00' }), // 0시 정각은 원천에 날짜만 있던 것이라 휴일인지만 본다
     { entity_code: 'VN11', ...bt('VKR', { txn_at: '2026-10-09 12:00:00' }) }, { entity_code: 'VN11', ...bt('VN', { txn_at: '2026-12-18 23:41:00', amount_krw: 382_000_000 }) });
   const got = run(f, 'TRY-02');
-  assert.deepEqual(got.map((x) => x.row.ref_id), ['HOL', 'MIN', 'N05', 'N22', 'SUN', 'VN']);
-  assert.equal(got[5].hit.title, '심야에 나간 3억 8,200만 원, 가람테크');
-  assert.deepEqual(refs(f, 'TRY-02', { night_from: 23 }), ['HOL', 'MIN', 'N05', 'SUN', 'VN']);
+  assert.deepEqual(got.map((x) => x.row.ref_id), ['DAYSUN', 'HOL', 'MIN', 'N05', 'N22', 'SUN', 'VN']);
+  assert.equal(got[6].hit.title, '심야에 나간 3억 8,200만 원, 가람테크');
+  assert.doesNotMatch(got[0].hit.summary + got[0].hit.title, /심야|0:00/);
+  assert.deepEqual(refs(f, 'TRY-02', { night_from: 23 }), ['DAYSUN', 'HOL', 'MIN', 'N05', 'SUN', 'VN']);
   assert.deepEqual(refs(f, 'TRY-02', { min_krw: 300_000_000 }), ['VN']);
 });
 

@@ -48,7 +48,7 @@ export function sqlSource(d: Dialect, target: Target): SourceConnection {
   // 이름은 원천 목록에 있는 것만 쓴다. 요청에 실려 온 글자를 그대로 SQL에 넣지 않는다
   const find = async (name: string): Promise<TableRef> => {
     const t = (await catalog()).get(name);
-    if (!t) throw sourceError(`원천에 '${name}' 표가 없거나 읽을 권한이 없습니다. 표 목록을 다시 불러와 주세요.`);
+    if (!t) throw sourceError(`원천에 '${name}' 표가 없거나 읽을 권한이 없습니다. 표 이름과 이 사용자의 조회 권한을 확인해 주세요.`);
     return t;
   };
   const columnsOf = async (name: string): Promise<ColumnRef[]> => {
@@ -59,7 +59,7 @@ export function sqlSource(d: Dialect, target: Target): SourceConnection {
   const from = (t: TableRef): string => (t.schema ? `${d.quote(t.schema)}.${d.quote(t.name)}` : d.quote(t.name));
   const pick = (all: ColumnRef[], table: string, name: string): ColumnRef => {
     const c = all.find((x) => x.name === name);
-    if (!c) throw sourceError(`원천의 '${table}' 표에 '${name}' 열이 없습니다. 매핑을 확인해 주세요.`);
+    if (!c) throw sourceError(`원천의 '${table}' 표에 '${name}' 열이 없습니다. 맞춘 표에서 열을 다시 골라 주세요.`);
     return c;
   };
   const where = (all: ColumnRef[], table: string, list_: SourceFilter[] | null | undefined): { sql: string; params: (string | number)[] } => {

@@ -1,7 +1,12 @@
 // 실시간 재생과 초기화
 import assert from 'node:assert/strict';
 import { after, before, describe, test } from 'node:test';
-import type { AlertItem, Dashboard, LiveItem } from '../src/core/api/contract.ts';
+import type { AlertItem, Dashboard, DocDetail, LiveItem } from '../src/core/api/contract.ts';
+import { bootDemo } from '../src/core/demo/boot.ts';
+import { rounds, scopeStore, startOver, themeStore, toasts } from '../src/web/lib/store.ts';
+import { draftStore as question, noteStore, openNote } from '../src/web/pages/ask/note.ts';
+import { draftStore as boardDraft, buildText } from '../src/web/pages/boards/store.ts';
+import { fresh, job, pictures } from '../src/web/pages/docs/job.ts';
 import { testApp } from './helpers/app.ts';
 import { demoApp } from './helpers/demo.ts';
 import type { DemoApp } from './helpers/demo.ts';
@@ -57,6 +62,8 @@ describe('새 거래 넣기', () => {
 test('휴일에 다시 나간 지급은 이어서 확인할 일에 휴일이 아니라 다시 나간 것으로 적는다', async () => {
   const a = await demoApp({ today: '2026-12-25' });
   await a.call('admin', 'POST', '/api/demo/live', { id: 'L1' });   // 첫 줄은 금액이 더 큰 이 건이 차지한다
+  // AI도 같은 지급을 찾으면 규칙 하나만 순위가 올라간다. 두 규칙의 순위가 같을 때를 보려고 꺼 둔다
+  assert.equal((await a.call('admin', 'PUT', '/api/detectors/AI-PAY/config', { entity_code: 'KR20', enabled: false })).status, 200);
   const made = (await a.call<{ alerts: AlertItem[] }>('admin', 'POST', '/api/demo/live', { id: 'L3' })).json.alerts;
   assert.deepEqual(made.map((x) => [x.indicator_id, x.priority]).sort(), [['P2P-01', made[0].priority], ['TRY-02', made[0].priority]]);
   const ids = new Set(made.map((x) => x.alert_id));
@@ -109,4 +116,39 @@ describe('겹쳐 누르기와 초기화', () => {
     assert.doesNotMatch(bad.events[0].message, /속사정/);
     assert.equal((await a.call('admin', 'POST', '/api/demo/live', { id: 'L3' })).status, 200);
   });
+
+  test('되돌리면 앞서 넣은 거래와 알림이 없어지고 여섯 가지를 모두 다시 넣을 수 있다', async () => {
+    const { mart, sys, now, today, newId, seal } = a.ctx;
+    a.ctx.resetDemo = () => bootDemo({ mart, sys, now, today: today(), newId, seal, hash: async (s) => s, password: null });
+    const put = (id: string) => a.call<{ alerts: AlertItem[] }>('admin', 'POST', '/api/demo/live', { id });
+    const items = async () => (await a.call<LiveItem[]>('admin', 'GET', '/api/demo/live')).json;
+    const [old] = (await put('L1')).json.alerts;
+    assert.ok((await items()).some((x) => x.done));
+    assert.deepEqual((await a.lines('admin', 'POST', '/api/demo/reset')).events.at(-1), { t: 'done' });
+    assert.deepEqual((await items()).map((x) => x.done), EXPECT.map(() => false));
+    assert.equal((await a.call('admin', 'GET', `/api/alerts/${old.alert_id}`)).status, 404);
+    for (const [id, , indicator] of EXPECT) assert.equal((await put(id)).json.alerts[0].indicator_id, indicator, id);
+    assert.ok((await items()).every((x) => x.done));
+  });
+});
+
+test('처음부터 다시 시작하면 화면 밖에 둔 대화, 적던 글, 올린 문서를 비우고, 밝기와 보던 법인은 남긴다', () => {
+  const kept = () => [noteStore, question, boardDraft, buildText, job, toasts].map((s) => s.get());
+  const first = kept();
+  const round = rounds.get();
+  openNote('admin', 'T1', '이번 달 지급액', []);
+  question.set('적던 질문');
+  boardDraft.set({ id: 'B1', user: 'admin', name: '고치던 대시보드', shared: false, widgets: [] });
+  buildText.set('만들어 달라던 대시보드');
+  job.set({ name: '영수증.jpg', at: 1, of: 1, picture: null, stages: [], error: null, hidden: false });
+  toasts.set([{ id: 1, text: '질문에 답했습니다.', tone: 'ok' }]);
+  fresh.set('D1', { id: 'D1' } as DocDetail);
+  pictures.set('D1', 'blob:1');
+  themeStore.set('dark');
+  scopeStore.set('VN11');
+  startOver();
+  assert.deepEqual(kept(), first);
+  assert.deepEqual([fresh.size, pictures.size], [0, 0]);
+  assert.deepEqual([themeStore.get(), scopeStore.get()], ['dark', 'VN11']);
+  assert.equal(rounds.get(), round + 1, '틀이 화면을 새로 그려 펼친 판과 고른 줄도 처음으로 돌아간다');
 });

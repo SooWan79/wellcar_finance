@@ -10,7 +10,7 @@ import { saveSheets } from '../../lib/sheet.ts';
 import { toast, useAction, useSettled } from '../../lib/store.ts';
 import { Btn, Empty, Icon, Load, Pager, SearchBox, Segment, Select, Sev, Sheet, Table, Tag } from '../../ui/index.ts';
 import { TxnDialog } from './detail.tsx';
-import { DAYS, dayText, narrow, place, purposeOf, team, who } from './text.ts';
+import { DAYS, clock, dayText, narrow, place, purposeOf, receiptText, team, who } from './text.ts';
 import type { Narrow } from './text.ts';
 
 const SIZE = 20;
@@ -62,7 +62,7 @@ export function List({ d }: { d: CardSummary }) {
       if (!r.rows.length || rows.length >= r.total) break;
     }
     await saveSheets(`법인카드 사용 ${d.month}`, [{ name: '카드 사용', columns: ['사용 일시', '법인', '부서', '사번', '이름', '직위', '가맹점', '업종', '나라', '도시', '금액(원)', '금액(결제 통화)', '통화', '용도', '메모', '참석 인원', '영수증', '정산', '알림', '심각도', '알림 번호'].map((header) => ({ header })),
-      rows: rows.map((t) => [t.used_at, t.short_name, t.dept_name, t.emp_id, t.emp_name, t.position, t.merchant_name, t.merchant_category, t.country, t.city, t.amount_krw, t.amount, t.currency, purposeOf(t), t.memo, t.attendees, t.receipt_attached ? '있음' : '없음', t.settlement_status, t.flags.map((f) => f.name).join(', ') || null, t.flags.length ? SEVERITY_LABEL[t.flags[0].severity] : null, t.flags.map((f) => f.alert_id).join(', ') || null]) }]);
+      rows: rows.map((t) => [t.used_at, t.short_name, t.dept_name, t.emp_id, t.emp_name, t.position, t.merchant_name, t.merchant_category, t.country, t.city, t.amount_krw, t.amount, t.currency, purposeOf(t), t.memo, t.attendees, receiptText(t), t.settlement_status || '알 수 없음', t.flags.map((f) => f.name).join(', ') || null, t.flags.length ? SEVERITY_LABEL[t.flags[0].severity] : null, t.flags.map((f) => f.alert_id).join(', ') || null]) }]);
     toast(rows.length >= MOST ? `앞의 ${int(MOST)}건을 엑셀로 저장했습니다. 조건을 좁히면 나머지도 받을 수 있습니다.` : `${int(rows.length)}건을 엑셀로 저장했습니다.`);
   });
 
@@ -80,13 +80,13 @@ export function List({ d }: { d: CardSummary }) {
       )}
       <Load q={list} lines={8}>{(r) => (r.rows.length ? (
         <>
-          <Table<CardTxn> label={kind} rows={r.rows} rowKey={(t) => `${t.entity_code}|${t.txn_id}`} onRow={setOpen} active={open && `${open.entity_code}|${open.txn_id}`} cols={[
-            { key: 'at', label: '쓴 때', render: (t) => <span className="cd-two"><span>{dayText(t.used_at, session.today)}</span><small>{t.used_at.length > 10 ? t.used_at.slice(11, 16) : '시각 없음'}</small></span> },
+          <Table<CardTxn> label={kind} rows={r.rows} rowKey={(t) => `${t.entity_code}|${t.txn_id}`} name={(t) => [t.merchant_name, who(t), `${dayText(t.used_at, session.today)} ${clock(t.used_at)}`.trim(), won(t.amount_krw)].filter(Boolean).join(', ')} onRow={setOpen} active={open && `${open.entity_code}|${open.txn_id}`} cols={[
+            { key: 'at', label: '쓴 때', render: (t) => <span className="cd-two"><span>{dayText(t.used_at, session.today)}</span><small>{clock(t.used_at) || '시각 없음'}</small></span> },
             { key: 'who', label: '쓴 사람', render: (t) => <span className="cd-two"><span>{who(t)}</span><small>{team(t)}</small></span> },
             { key: 'shop', label: '가맹점', phone: 'title', wrap: true, render: (t) => <span className="cd-two"><strong>{t.merchant_name}</strong><small>{[t.merchant_category, place(t)].filter(Boolean).join(', ')}</small></span> },
             { key: 'flags', label: flag === 'all' ? '알림' : '걸린 까닭', wrap: true, render: (t) => (t.flags.length ? <span className="cd-flags">{t.flags.map((f) => <span key={f.alert_id}><Sev value={f.severity} /><span>{f.name}{f.status === '종결' && <> <Tag>종결</Tag></>}</span></span>)}</span> : <span className="muted">없음</span>) },
             { key: 'amount', label: '금액', align: 'right', phone: 'side', render: (t) => <span className="cd-two"><strong className="num">{int(t.amount_krw)}원</strong>{t.currency !== 'KRW' && <small className="num">{t.currency} {int(t.amount)}</small>}</span> },
-            { key: 'settle', label: '정산', align: 'right', phone: 'hide', render: (t) => <span className="cd-two"><span className={t.settlement_status === '정산완료' ? 'muted' : undefined}>{t.settlement_status || '알 수 없음'}</span>{!t.receipt_attached && <small className="red">영수증 없음</small>}</span> },
+            { key: 'settle', label: '정산', align: 'right', phone: 'hide', render: (t) => <span className="cd-two"><span className={t.settlement_status === '정산완료' ? 'muted' : undefined}>{t.settlement_status || '알 수 없음'}</span>{t.receipt_attached === 0 && <small className="red">영수증 없음</small>}</span> },
           ]} />
           <Pager page={r.page} size={r.size} total={r.total} onPage={(p) => { patchQuery({ page: p === 1 ? null : p }); document.getElementById('cd-list')?.scrollIntoView({ block: 'start' }); }} />
         </>

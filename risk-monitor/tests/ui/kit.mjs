@@ -73,6 +73,20 @@ export class Ui {
   async click(sel) { await this.page.locator(sel).first().click(); await this.settle(); }
   async fill(sel, v) { await this.page.locator(sel).first().fill(v); }
   ok(cond, why) { if (!cond) throw new Error(why); }
+  /** 채우지 않은 채 저장을 누른다. 첫 오류 칸(at)으로 데려가 보이고, 고칠 곳이 몇 곳(n)인지 적어야 한다 */
+  async blocked(save, at, n) {
+    await this.page.locator(save).last().click();
+    await this.page.waitForFunction(() => document.activeElement?.matches('[aria-invalid=true], .field-bad *'), undefined, { timeout: 5000 }).catch(() => {});
+    const r = await this.page.evaluate(() => {
+      const e = document.activeElement;
+      const { top, bottom } = e.getBoundingClientRect();
+      const box = e.closest('.dlg-body')?.getBoundingClientRect() ?? { top: 0, bottom: innerHeight };
+      return { name: e.labels?.[0]?.innerText ?? e.getAttribute('aria-label') ?? e.innerText.slice(0, 40), bad: e.matches('[aria-invalid=true], .field-bad *'), seen: top >= box.top && bottom <= Math.min(box.bottom, innerHeight), say: document.querySelector('.tofix')?.innerText ?? '' };
+    });
+    this.ok(r.bad && r.name.includes(at), `첫 오류 칸(${at})이 아니라 '${r.name}'에 초점이 있습니다`);
+    this.ok(r.seen, `초점이 간 ${at} 칸이 화면 밖에 있습니다`);
+    this.ok(r.say.startsWith(`${n}곳을 고쳐야`), `고칠 곳이 ${n}곳이라고 적지 않습니다: ${r.say}`);
+  }
   async shot(name) {
     if (!this.shots) return;
     mkdirSync(this.shots, { recursive: true });

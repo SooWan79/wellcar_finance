@@ -16,6 +16,8 @@ export interface LoadStats {
   /** 다른 회사 자료라서 뺀 행 */
   dropped: number;
   skipped: Map<string, number>;
+  /** 소계나 합계 줄이라서 뺀 행 */
+  totals?: number;
   issues: Map<string, { n: number; example: string; noRate?: string }>;
   duplicates: number;
   /** 읽으면서 더한 원화 금액(건너뛴 행 포함) */
@@ -23,6 +25,8 @@ export interface LoadStats {
   staged: number;
   /** 원천에서 본 회사 코드 */
   companies: Set<string>;
+  /** 회사 코드 열이 있는데 이 법인의 코드로 거르지 않았다는 말 */
+  loose?: string;
   /** 바꾸기 전에 이 연결이 넣어 둔 행 */
   before: { n: number };
   /** 다른 연결이 넣어 둔 자료와 번호가 같은 행 */
@@ -46,6 +50,15 @@ const MAX_SKIP = 0.5;
 /** 이만큼 있던 자료가 이 비율 아래로 줄면 원천을 잘못 고른 것일 수 있어 멈추고 묻는다 */
 const DROP_FROM = 100;
 const DROP_TO = 0.1;
+/** 시각까지 보는 지표가 있는 열과, 날짜만 받았을 때 그 지표가 어떻게 하는지 */
+export const CLOCK: Record<string, { column: string; then: string }> = {
+  card_transactions: { column: 'used_at', then: '심야 사용이나 분할 결제처럼 시각을 보는 지표는 이 자료를 빼고 봅니다' },
+  bank_transactions: { column: 'txn_at', then: '심야 이체는 가려내지 못하고 휴일 이체만 찾습니다' },
+  journal_entries: { column: 'entry_at', then: '심야에 입력한 전표는 가려내지 못하고 휴일에 입력한 전표만 찾습니다' },
+};
+/** 이만큼은 있어야 하고, 이 비율이 0시 정각이면 원천에 시각이 없는 것으로 본다 */
+const CLOCK_FROM = 5;
+const CLOCK_SHARE = 0.9;
 const total = (m: Map<string, number>): number => [...m.values()].reduce((a, b) => a + b, 0);
 
 export function checkLoad(mart: Db, entity: string, s: LoadStats, today: string): LoadCheck[] {
@@ -70,10 +83,10 @@ export function checkLoad(mart: Db, entity: string, s: LoadStats, today: string)
   if (!s.read && s.mode === 'replace' && s.before.n) add('건수', '실패', `원천에서 한 건도 읽지 못했습니다. 지금 있는 ${int(s.before.n)}건을 지우지 않으려고 바꾸지 않았습니다. 조건과 회사 코드를 확인해 주세요.`);
   else if (s.expected != null && s.expected !== s.read) add('건수', '주의', `원천은 ${int(s.expected)}건이라고 했는데 ${int(s.read)}건을 읽었습니다. 읽는 동안 원천이 바뀌었을 수 있습니다.`);
   else if (s.read && s.read === s.dropped && s.mode === 'replace' && s.before.n) add('건수', '실패', `읽은 ${int(s.read)}건이 모두 다른 회사의 자료입니다. 회사 코드를 확인해 주세요.`);
-  else add('건수', '통과', `원천 ${int(s.read)}건 가운데 ${int(s.staged)}건을 넣었습니다.${s.dropped ? ` 다른 회사의 자료 ${int(s.dropped)}건은 뺐습니다.` : ''}`);
+  else add('건수', '통과', `원천 ${int(s.read)}건 가운데 ${int(s.staged)}건을 넣었습니다.${s.dropped ? ` 다른 회사의 자료 ${int(s.dropped)}건은 뺐습니다.` : ''}${s.totals ? ` 합계 줄 ${int(s.totals)}건은 뺐습니다.` : ''}`);
 
   // 필수 값
-  if (skipped) add('필수 값', skipped > (s.read - s.dropped) * MAX_SKIP ? '실패' : '주의', `꼭 있어야 하는 값이 비어 ${int(skipped)}건을 건너뛰었습니다(${why}).`);
+  if (skipped) add('필수 값', skipped > (s.read - s.dropped - (s.totals ?? 0)) * MAX_SKIP ? '실패' : '주의', `꼭 있어야 하는 값이 비어 ${int(skipped)}건을 건너뛰었습니다(${why}).`);
   else if (s.read) add('필수 값', '통과', '꼭 있어야 하는 값이 모두 채워져 있습니다.');
   // 정해진 값이 있는 열은 아래 '모르는 값'에서 값마다 몇 건인지 알린다
   const coded = t.columns.filter((c) => c.enum).map((c) => `${c.label}의 변환표`);
@@ -100,7 +113,8 @@ export function checkLoad(mart: Db, entity: string, s: LoadStats, today: string)
   }
 
   // 회사가 섞이면 다른 회사 자료가 이 법인 것으로 들어간다
-  if (s.companies.size > 1) add('회사 구분', '실패', `한 표에 회사 코드 ${[...s.companies].slice(0, 4).map((c) => `'${c}'`).join(', ')} 자료가 섞여 있습니다. 연결 설정에 이 법인의 회사 코드를 적고 매핑을 다시 만들어 주세요.`);
+  if (s.companies.size > 1) add('회사 구분', '실패', `한 표에 회사 코드 ${[...s.companies].slice(0, 4).map((c) => `'${c}'`).join(', ')} 자료가 섞여 있습니다. ${s.loose ?? "연결 설정에 이 법인의 회사 코드를 적고, '맞춘 표 고치기'에서 '다시 맞추기'를 눌러 주세요."}`);
+  else if (s.loose) add('회사 구분', '주의', s.loose);
 
   // 절반 넘게 겹치면 번호가 아닌 열을 번호로 이은 것이다
   if (s.duplicates > s.staged) add('열쇠 중복', '실패', `${josa(keyLabel(t), '이', '가')} 같은 자료가 많아 ${int(s.staged + s.duplicates)}건 가운데 ${int(s.staged)}건만 남습니다. ${keyLabel(t)}에 이은 원천 열이 맞는지 확인해 주세요.`);
@@ -135,8 +149,16 @@ export function checkLoad(mart: Db, entity: string, s: LoadStats, today: string)
     else add('이전 수집과 비교', '통과', `이전 ${int(s.before.n)}건과 크게 다르지 않습니다.`);
   }
 
-  // 미래 날짜
+  // 날짜와 시각. 날짜가 통째로 비면 지표가 말없이 0건이 되고, 시각이 없으면 모든 거래가 0시에 일어난 것처럼 들어온다
   const dc = t.columns.find((c) => c.name === t.dateColumn);
+  if (dc && !count(`x.${dc.name} <> ''`)) add('날짜', '주의', `${josa(dc.label, '이', '가')} 한 건도 없습니다. 날짜가 없어 기간을 보는 지표가 이 자료를 보지 못합니다. 원천에 날짜가 있으면 열 맞추기에서 이어 주세요.`);
+  const clock = CLOCK[t.name];
+  if (clock) {
+    const [all, bare] = [`x.${clock.column} <> ''`, `substr(x.${clock.column}, 12) <= '00:00:00'`].map(count);
+    if (all >= CLOCK_FROM && bare >= all * CLOCK_SHARE) add('시각', '주의', `시각이 없는 자료가 ${int(bare)}건입니다. ${clock.then}. 원천에 시각이 따로 있으면 열 맞추기에서 이어 주세요.`);
+  }
+
+  // 미래 날짜
   if (dc && t.name !== 'holidays') {
     const future = count(dc.type === 'month' ? `x.${dc.name} > substr(:today, 1, 7)` : `substr(x.${dc.name}, 1, 10) > :today`);
     if (future) add('미래 날짜', '주의', `${josa(dc.label, '이', '가')} 오늘보다 뒤인 자료가 ${int(future)}건 있습니다.`);

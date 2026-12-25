@@ -7,6 +7,7 @@ import { go, href, patchQuery, useRoute } from '../../lib/router.ts';
 import { useScoped, useSession } from '../../lib/session.tsx';
 import { refreshAll, toast, useAction } from '../../lib/store.ts';
 import { Btn, Empty, Input, LinkBtn, Menu, Notice, PageHead, Sheet, Tag, ask } from '../../ui/index.ts';
+import { useNext } from '../entities/start.tsx';
 import { Edit } from './edit.tsx';
 import { spans } from './pack.ts';
 import { MAX_NAME, draftStore } from './store.ts';
@@ -30,7 +31,8 @@ function NameIt({ b }: { b: Board }) {
 }
 
 export function BoardPage({ b, all }: { b: Board; all: Board[] }) {
-  const { session, scope, scopeLabel, entity } = useSession();
+  const { session, scope, scopeLabel } = useSession();
+  const next = useNext(scope);
   const { q } = useRoute();
   const user = session.user!;
   const data = useScoped<Data>(b.widgets.length ? `/api/boards/${b.id}/data` : null);
@@ -74,7 +76,7 @@ export function BoardPage({ b, all }: { b: Board; all: Board[] }) {
         </>} />
       {made && <NameIt b={b} />}
       {kept && <Notice tone="warn" action={<span className="row"><Btn size="sm" onClick={() => begin()}>이어서 고치기</Btn><Btn size="sm" kind="quiet" onClick={() => draftStore.set(null)}>버리기</Btn></span>}>저장하지 않은 고친 내용이 있습니다.</Notice>}
-      {entity(scope)?.status === '준비' && b.widgets.length > 0 && <Notice tone="warn" action={<LinkBtn size="sm" href={href('pool', {}, scope)}>리스크 Pool 정하기</LinkBtn>}>{josa(scopeLabel, '은', '는')} 아직 점검을 시작하지 않은 법인입니다. 자료가 들어오면 위젯이 채워집니다.</Notice>}
+      {next && b.widgets.length > 0 && <Notice tone="warn" action={<LinkBtn size="sm" href={next.href}>{next.label}</LinkBtn>}>{josa(scopeLabel, '은', '는')} 아직 점검을 시작하지 않은 법인이라 비어 있는 위젯이 있습니다. {next.text}</Notice>}
       {data.error && <Notice tone="bad" action={<Btn size="sm" onClick={data.reload}>다시 읽기</Btn>}>{data.error.message}</Notice>}
       {b.widgets.length === 0
         ? <Sheet><Empty icon="layout" title="아직 담은 위젯이 없습니다" action={b.mine ? <span className="row"><Btn kind="primary" icon="plus" onClick={() => begin(true)}>준비된 위젯 고르기</Btn><LinkBtn href={href('ask')} icon="ask">질문하기로 가기</LinkBtn></span> : undefined}>{b.mine ? '준비된 위젯에서 고르거나, 질문하기에서 얻은 결과를 담을 수 있습니다.' : '만든 분이 위젯을 담으면 여기에 보입니다.'}</Empty></Sheet>

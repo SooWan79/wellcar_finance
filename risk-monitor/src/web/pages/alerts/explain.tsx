@@ -3,11 +3,12 @@ import { useEffect, useRef, useState } from 'react';
 import type { ExplainEvent } from '../../../core/api/contract.ts';
 import { josa } from '../../../core/format.ts';
 import { api } from '../../lib/api.ts';
-import { messageOf } from '../../lib/store.ts';
+import { messageOf, onStartOver } from '../../lib/store.ts';
 import { Btn, Notice, Sheet } from '../../ui/index.ts';
 
 /** 이미 받은 설명은 앞뒤로 오가도 남겨 둔다 */
 const kept = new Map<string, { text: string; engine: string }>();
+onStartOver(() => kept.clear());
 
 export function Explain({ id }: { id: string }) {
   const [st, setSt] = useState<{ text: string; engine: string }>(() => kept.get(id) ?? { text: '', engine: '' });

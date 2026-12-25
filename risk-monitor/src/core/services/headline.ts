@@ -3,7 +3,7 @@ import type { AppContext } from '../context.ts';
 import type { AlertItem, Headline } from '../api/contract.ts';
 import type { Evidence, Fact } from '../types.ts';
 import { dateKo, dateTimeKo, int, josa, show, won } from '../format.ts';
-import { PENDING, alertItems } from './alert-items.ts';
+import { alertItems } from './alert-items.ts';
 
 /** 앞, 동그라미 칠 부분, 뒤. 이어 붙이면 한 문장이 된다 */
 type Parts = [before: string, mark: string, after: string];
@@ -100,7 +100,7 @@ const SENTENCE: Record<string, (f: Found) => Parts> = {
   'CRD-05': (f) => [`${f.e}의 법인카드 한 장이 월 한도를 `, f.money, ' 넘겼습니다.'],
   'CRD-06': spent((f) => `${f.e}에서 ${f.text('휴가 종류')} 중인 직원의 법인카드로 `),
   'CRD-07': spent((f) => `${f.e}의 법인카드로 해외 출장 기록 없이 ${f.text('사용 국가')}에서 `),
-  'CRD-08': (f) => [f.text('정산 상태') === '정산완료' ? `${f.e}에서 영수증을 붙이지 않은 법인카드 사용액이 ` : `${f.e}에서 ${f.text('지난 날수')}째 정산하지 않은 법인카드 사용액이 `, f.money, '입니다.'],
+  'CRD-08': (f) => [['정산완료', '알 수 없음'].includes(f.text('정산 상태')) ? `${f.e}에서 영수증을 붙이지 않은 법인카드 사용액이 ` : `${f.e}에서 ${f.text('지난 날수')}째 정산하지 않은 법인카드 사용액이 `, f.money, '입니다.'],
   'CRD-09': (f) => (f.has('1인당 금액') ? [`${f.e}에서 한 사람당 `, `${int(f.num('1인당 금액'))}원`, '을 쓴 접대가 있습니다.'] : [`${f.e}에서 참석자 수를 적지 않은 접대비가 `, f.money, '입니다.']),
   'CRD-10': (f) => [`${f.e}의 법인카드로 ${f.text('업종')} `, f.money, '어치를 샀습니다.'],
   'CRD-11': spent((f) => `${f.e}에서 ${f.has('퇴사일') ? '퇴사한' : '휴직 중인'} 직원의 법인카드로 `),
@@ -179,13 +179,9 @@ export function subOf(a: AlertItem, ev: Evidence): string {
   return first || `${dateKo(a.event_date)}에 찾은 건입니다.`;
 }
 
-/** 첫 줄에 올릴 알림. 이미 처리하고 있는 건은 뒤로 미루고 신규와 소명완료 가운데서 먼저 고른다 */
+/** 첫 줄에 올릴 알림. 이미 누가 맡은 거래는 뒤로 미루고 손을 기다리는 거래에서 먼저 고른다 */
 export function pickHeadline(ctx: Pick<AppContext, 'mart' | 'sys' | 'today'>, codes: string[]): AlertItem | null {
-  for (const where of [PENDING, "a.status <> '종결'"]) {
-    const [best] = alertItems(ctx, { codes, where, order: 'lead', limit: 1 });
-    if (best) return best;
-  }
-  return null;
+  return alertItems(ctx, { codes, where: "a.status <> '종결'", order: 'lead', limit: 1 })[0] ?? null;
 }
 
 export function headlineFor(ctx: AppContext, a: AlertItem): Headline {
@@ -198,7 +194,7 @@ export function headlineFor(ctx: AppContext, a: AlertItem): Headline {
 export function quietHeadline(ctx: AppContext, o: { codes: string[]; running: boolean; indicators: number; detectors: number; waiting: boolean }): Headline {
   const quiet = (before: string, sub: string): Headline => ({ alertId: null, before, mark: '', after: '', sub, action: '지난 알림 보기' });
   if (!o.codes.length) return quiet('회사를 먼저 등록해 주세요.', '법인을 등록하고 점검할 리스크와 자료를 정하면 운영을 시작할 수 있습니다.');
-  if (!o.running) return quiet('지금은 점검하지 않는 법인입니다.', '법인 상태를 운영으로 바꾸면 리스크 Pool에 담은 지표로 점검을 시작합니다.');
+  if (!o.running) return quiet('지금은 점검하지 않는 법인입니다.', '리스크 Pool과 자료를 갖추고 운영을 시작하면 날마다 점검합니다.');
   if (!o.indicators && !o.detectors && o.waiting) return quiet('점검할 자료가 아직 없습니다.', '데이터 연결에서 자료를 받으면 리스크 Pool에 담은 지표로 점검합니다.');
   if (!o.indicators && !o.detectors) return quiet('켜 둔 지표가 없습니다.', '리스크 Pool에 리스크를 담으면 연결된 지표로 점검을 시작합니다.');
   const run = ctx.sys.get<{ at: string }>(`SELECT finished_at AS at FROM detect_runs r WHERE status = '완료'

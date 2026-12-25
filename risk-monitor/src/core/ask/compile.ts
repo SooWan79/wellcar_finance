@@ -46,7 +46,7 @@ const ORDERED: DimKey[] = ['weekday', 'hour', 'severity', 'grade'];
 /** 값이 비어 있을 수 있는 기준에 보일 말 */
 const BLANK: Partial<Record<DimKey, string>> = { assignee: '담당자 없음', approver: '승인자 없음', item: '품목 정보 없음', item_group: '품목 정보 없음', contract_method: '발주 정보 없음', dept: '부서 정보 없음', verdict: '아직 끝나지 않음' };
 /** 카드 내역과 건수는 취소한 결제와 취소 전표를 모두 뺀다. 합계만 음수 전표를 더해 상쇄한다 */
-const LIST_WHERE: Record<string, string> = { card_transactions: "t.approval_status <> '취소' AND t.amount_krw > 0" };
+const LIST_WHERE: Record<string, string> = { card_transactions: "t.approval_status IS NOT '취소' AND t.amount_krw > 0" };
 /** 법인마다 따로 있지만 몇 곳뿐이라 열 개에서 자르지 않는 기준 */
 const FEW = new Set<DimKey>(['warehouse', 'line', 'site']);
 /** 법인마다 마지막으로 결산한 달이 다르다 */

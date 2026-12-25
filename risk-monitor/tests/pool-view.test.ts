@@ -6,6 +6,9 @@ import type { DemoApp } from './helpers/demo.ts';
 import { testApp } from './helpers/app.ts';
 import type { TestApp } from './helpers/app.ts';
 import { BASE_RISKS } from '../src/core/library/index.ts';
+import { rcmSheet } from '../src/core/pool/rcm.ts';
+import { fitsCountry } from '../src/core/pool/recommend.ts';
+import { canStart, matches, pickedText, readFilter, waysText } from '../src/web/pages/pool/filter.ts';
 import { DETECTORS, INDICATORS } from '../src/core/detect/catalog.ts';
 import type { PoolItem, PoolSummary, PoolView, Recommendation } from '../src/core/api/contract.ts';
 import { can } from '../src/core/auth/permissions.ts';
@@ -27,7 +30,7 @@ test('요약의 항목 수와 열린 알림 수가 DB에서 따로 센 값과 �
   for (const s of json) {
     const rows = d.sys.all<{ risk_id: string }>("SELECT risk_id FROM pool_items WHERE entity_code = :e AND status = '적용'", { e: s.entity_code });
     const alerts = d.mart.get<{ n: number }>("SELECT count(*) AS n FROM risk_alerts WHERE entity_code = :e AND status <> '종결'", { e: s.entity_code })!.n;
-    assert.deepEqual([s.total, s.open, s.auto + s.manual], [rows.length, alerts, rows.length], s.entity_code);
+    assert.deepEqual([s.total, s.open, s.auto + s.waiting + s.manual], [rows.length, alerts, rows.length], s.entity_code);
     const v = await view(d, s.entity_code);
     assert.deepEqual(v.summary, s);
     assert.equal(s.high, v.items.filter((x) => x.status === '적용' && x.current >= 16).length);
@@ -100,6 +103,20 @@ test('추천은 이미 담은 것과 제외한 것을 구분하고 까닭을 붙
   assert.ok(mfg.reasons.some((x) => x.includes('업종의 주요 리스크')) && mfg.reasons.some((x) => x.includes('이미 들어와 있음')));
 });
 
+test('까닭을 적고 제외한 것은 꼭 필요하다고 다시 권하지 않고, 그 나라에 없는 리스크를 제외했다고 적어 두지도 않는다', async () => {
+  let heavy = 0;
+  for (const e of d.mart.all<{ entity_code: string; country: string }>("SELECT entity_code, country FROM entities WHERE status = '운영'")) {
+    const rec = (await d.call<Recommendation[]>('risk', 'GET', `/api/pool/${e.entity_code}/recommend`)).json;
+    for (const m of d.sys.all<{ risk_id: string; note: string | null }>("SELECT risk_id, note FROM pool_items WHERE entity_code = :e AND status = '제외'", { e: e.entity_code })) {
+      const [risk, r] = [RISK.get(m.risk_id)!, rec.find((x) => x.risk.id === m.risk_id)];
+      assert.ok(m.note && fitsCountry(risk, e.country), `${e.entity_code} ${m.risk_id}`);
+      assert.ok(!r || (r.excluded && !r.mandatory), `${e.entity_code} ${m.risk_id}`);
+      if (r && risk.likelihood * risk.impact >= 16) heavy += 1;
+    }
+  }
+  assert.ok(heavy > 0, '고유위험이 높은데 제외한 항목이 있어야 이 시험이 뜻이 있다');
+});
+
 test('맡지 않은 법인의 Pool은 볼 수 없고, 없는 법인과 같은 답을 준다', async () => {
   assert.deepEqual((await d.call<PoolSummary[]>('kr20', 'GET', '/api/pool')).json.map((s) => s.entity_code), ['KR20', 'DE21']);
   for (const path of ['', '/recommend']) {
@@ -137,9 +154,13 @@ test('지표 상태가 바뀌면 현재 점수가 오르내린다', async () => 
   assert.equal((await a.call('kr10', 'POST', '/api/pool/KR10/add', { riskIds: [id] })).status, 200);
   const now = async () => { const x = item(await view(a, 'KR10', 'kr10'), id); return [x.coverage, x.current, x.level, x.open]; };
   const why = async () => item(await view(a, 'KR10', 'kr10'), id).current_reason!;
-  assert.deepEqual(await now(), ['manual', 16, 3, 0], '자료가 없으면 고유위험 그대로');
+  assert.deepEqual(await now(), ['data', 16, 3, 0], '자료가 없으면 고유위험 그대로');
   assert.match(await why(), /자료가 아직 없어/);
-  a.add('journal_entries', { je_no: 'J1', posting_date: '2026-12-01' });
+  // 승인자와 입력 일시가 한 건도 없는 전표로는 '승인 없는 수기 전표'를 볼 수 없다. 표가 아니라 열이 비었다고 말한다
+  a.add('journal_entries', { je_no: 'J1', posting_date: '2026-12-01', source: '수기', created_by: 'E1' });
+  assert.deepEqual(await now(), ['data', 16, 3, 0]);
+  assert.deepEqual((await view(a, 'KR10', 'kr10')).readiness.filter((r) => !r.ready).map((r) => [r.table, r.label, r.needed]), [['journal_entries.approved_by', '전표의 승인자', 1], ['journal_entries.entry_at', '전표의 입력 일시', 1]]);
+  a.add('journal_entries', { je_no: 'J2', posting_date: '2026-12-01', entry_at: '2026-12-01 10:00:00', source: '수기', created_by: 'E1', approved_by: 'E2' });
   assert.deepEqual(await now(), ['auto', 16, 3, 0]);
   assert.match(await why(), /아직 이 항목의 지표를 점검하지 않아/);
   put(a, 'R2R-04', '2026-12', 0, 0);
@@ -168,13 +189,63 @@ test('지표 상태가 바뀌면 현재 점수가 오르내린다', async () => 
   assert.match(await why(), /켜져 있지 않아/);
 });
 
+test('추천에서 저절로 점검한다고 한 수는 담은 뒤에도 이어지고, 자료와 운영 시작을 기다리는 것은 사람이 평가할 것으로 세지 않는다', async () => {
+  const a = testApp();
+  assert.equal((await a.call('risk', 'POST', '/api/entities', { entity_code: 'US77', entity_name: '누리벨리테일 미국', short_name: '리테일 미국', entity_type: 'OVERSEAS', parent_code: 'HQ01', country: 'US', currency: 'USD', industry: 'RETAIL', erp_system: '', ownership_pct: 100, timezone: 'America/New_York', approval_limit_krw: 50_000_000, materiality_krw: 100_000_000 })).status, 200);
+  // 추천 창이 미리 골라 주는 것을 그대로 담는다
+  const picked = (await a.call<Recommendation[]>('risk', 'GET', '/api/pool/US77/recommend')).json.filter((r) => r.mandatory || r.auto);
+  const auto = picked.filter((r) => r.auto).length;
+  const hand = picked.length - auto;
+  assert.ok(auto > 40 && hand > 0, `지표 ${auto}개, 사람 ${hand}개`);
+  assert.equal(pickedText(auto, hand), `${auto}개는 지표로 점검하고, ${hand}개는 사람이 평가합니다.`);
+  const { json: added } = await a.call<PoolView>('risk', 'POST', '/api/pool/US77/add', { riskIds: picked.map((r) => r.risk.id) });
+  assert.deepEqual([added.summary.total, added.summary.auto, added.summary.waiting, added.summary.manual], [picked.length, 0, auto, hand]);
+  assert.equal(waysText(added.items), `${auto}개는 자료를 연결하면 저절로 점검하고, ${hand}개는 사람이 직접 평가해야 합니다.`);
+  assert.ok(added.readiness.some((r) => r.ready ?? r.rows > 0) && !canStart(added), '휴일처럼 처음부터 든 자료뿐이면 운영을 시작하라고 하지 않는다');
+  const count = (v: PoolView, way: string) => v.items.filter((x) => matches(x, readFilter(new URLSearchParams({ way })))).length;
+  assert.deepEqual([count(added, 'auto'), count(added, 'waiting'), count(added, 'manual')], [0, auto, hand], '거르면 요약과 같은 수가 나온다');
+  const sheetWays = (v: PoolView) => { const [s] = rcmSheet(v); const i = s.columns.findIndex((c) => c.header === '점검 방식'); return new Map(s.rows.map((r) => [r[0], r[i]])); };
+  assert.equal([...sheetWays(added).values()].filter((x) => x === '자료를 연결하면 상시 점검').length, auto);
+  assert.equal([...sheetWays(await view(d, 'US13')).values()].filter((x) => x === '담당자가 직접 평가').length, (await view(d, 'US13')).summary.manual, '제외한 항목은 점검 방식을 비워 화면과 같은 수가 나온다');
+
+  // 전표가 들어오면 전표 지표는 운영 시작만 기다린다
+  a.add('journal_entries', { entity_code: 'US77', je_no: 'J1', posting_date: '2026-12-01', entry_at: '2026-12-01 10:00:00', source: '수기', created_by: 'E1', approved_by: 'E2' });
+  const id = 'R-R2R-02';
+  const ready = await view(a, 'US77');
+  assert.deepEqual([item(ready, id).coverage, sheetWays(ready).get(id)], ['start', '운영을 시작하면 상시 점검']);
+  assert.match(item(ready, id).current_reason!, /지금은 점검하지 않는 법인이라/);
+  const start = ready.items.filter((x) => x.coverage === 'start').length;
+  assert.equal(ready.summary.waiting, auto);
+  assert.ok(canStart(ready));
+  assert.equal(waysText(ready.items), `${start}개는 운영을 시작하면, ${auto - start}개는 자료를 더 연결하면 저절로 점검하고, ${hand}개는 사람이 직접 평가해야 합니다.`);
+
+  // 운영을 시작하면 그만큼 지표로 점검하는 것이 되고, 지표를 끄면 그때 사람이 평가할 것이 된다
+  a.mart.run("UPDATE entities SET status = '운영' WHERE entity_code = 'US77'");
+  const live = await view(a, 'US77');
+  assert.deepEqual([item(live, id).coverage, live.summary.auto, live.summary.waiting], ['auto', start, auto - start]);
+  assert.ok(!canStart(live));
+  a.sys.run("INSERT INTO indicator_config (indicator_id, entity_code, enabled) VALUES ('R2R-04', 'US77', 0)");
+  const off = await view(a, 'US77');
+  assert.deepEqual([item(off, id).coverage, off.summary.manual], ['manual', hand + 1]);
+});
+
+test('첫머리 문장은 저절로 돌지 않는 까닭을 나누어 말하고, 없는 까닭은 말하지 않는다', () => {
+  const of = (...list: [PoolItem['coverage'], number][]) => waysText(list.flatMap(([coverage, n]) => Array.from({ length: n }, () => ({ status: '적용', coverage }) as PoolItem)));
+  assert.equal(of(['auto', 3], ['partial', 1]), '모두 지표로 날마다 점검합니다.');
+  assert.equal(of(['auto', 3], ['manual', 2]), '2개는 사람이 직접 평가해야 합니다.');
+  assert.equal(of(['data', 4]), '4개는 자료를 연결하면 저절로 점검합니다.');
+  assert.equal(of(['start', 5], ['manual', 1]), '5개는 운영을 시작하면 저절로 점검하고, 1개는 사람이 직접 평가해야 합니다.');
+  assert.equal(waysText([{ status: '제외', coverage: 'manual' } as PoolItem]), '모두 지표로 날마다 점검합니다.', '제외한 것은 세지 않는다');
+  assert.deepEqual([pickedText(3, 0), pickedText(0, 2)], ['모두 지표로 점검합니다.', '모두 사람이 평가합니다.']);
+});
+
 test('일부만 점검되면 정상이어도 점수를 내리지 않고, 수집을 마친 빈 표는 자료가 있는 것으로 본다', async () => {
   const a = testApp();
   // R-EHS-04: 안전사고와 안전 점검을 함께 본다
   const id = 'R-EHS-04';
   const [x, y] = linked(id);
   await a.call('kr10', 'POST', '/api/pool/KR10/add', { riskIds: [id] });
-  a.add('safety_inspections', { inspection_id: 'I1', planned_date: '2026-12-01' });
+  a.add('safety_inspections', { inspection_id: 'I1', planned_date: '2026-12-01', done_date: '2026-12-01' });
   put(a, x, '2026-12', 0, 0); put(a, y, '2026-12', 0, 0);
   let it = item(await view(a, 'KR10', 'kr10'), id);
   assert.deepEqual([it.coverage, it.current], ['partial', it.inherent]);

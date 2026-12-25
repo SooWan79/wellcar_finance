@@ -2,7 +2,7 @@
 import { addDays, diffDays, monthOf } from '../../time.ts';
 import { lastPayMonth } from './master.ts';
 import { TRIP_CITIES } from './names.ts';
-import { at, clamp, nextBiz, prevBiz, roundTo } from './world.ts';
+import { at, clamp, nearBiz, prevBiz, roundTo } from './world.ts';
 import type { Ctx, Rec, Staff } from './world.ts';
 
 const BASE_PAY: Record<string, number> = { 사원: 3_150_000, 대리: 3_850_000, 과장: 4_750_000, 차장: 5_700_000, 부장: 6_900_000, 임원: 11_500_000 };
@@ -63,14 +63,14 @@ export function makeLeavesAndTrips(c: Ctx): void {
     const span = diffDays(from, to);
     if (span < 30) continue;
     for (let i = Math.round((span / 30) * 0.15 * rng.range(0.4, 1.6)); i > 0; i -= 1) {
-      const a = nextBiz(c, addDays(from, rng.int(5, span - 6)));
+      const a = nearBiz(c, addDays(from, rng.int(5, span - 6)), s.id);
       const b = addDays(a, rng.weighted([[0, 6], [1, 2], [2, 1]] as const));
       if (b < to && free(s, a, b)) addLeave(c, s, rng.weighted([['연차', 12], ['병가', 1], ['경조', 1]] as const), a, b);
     }
     if (!travellers.has(s)) continue;
     for (let i = Math.round((span / 30) * rng.range(0.06, 0.25)); i > 0; i -= 1) {
       const far = rng.chance(0.38);
-      const a = nextBiz(c, addDays(from, rng.int(5, span - 10)));
+      const a = nearBiz(c, addDays(from, rng.int(5, span - 10)), s.id);
       const b = addDays(a, far ? rng.int(2, 5) : rng.int(0, 2));
       if (b >= to || !free(s, addDays(a, -1), addDays(b, 1))) continue;
       const country = far ? rng.pick(abroad) : c.country;
@@ -133,7 +133,7 @@ export function makeLogs(c: Ctx): void {
   const span = diffDays(w.start, c.until);
   for (let i = 0; i < n * 11; i += 1) {
     const a = rng.pick(accounts);
-    const d = nextBiz(c, addDays(w.start, rng.int(0, span)));
+    const d = nearBiz(c, addDays(w.start, rng.int(0, span)), String(a.account_id), w.start);
     if (d > c.until) continue;
     const kind = rng.weighted([['로그인실패', 5], ['다운로드', 5], ['로그인', 2], ['권한변경', 0.4]] as const);
     const ts = at(rng, d, 8, 20);

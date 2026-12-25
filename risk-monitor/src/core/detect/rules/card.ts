@@ -94,10 +94,10 @@ WHERE (h.holiday_date IS NOT NULL OR strftime('%w', t.used_at) IN ('0', '6'))
     }),
   },
   {
-    // 끝 시각은 넣지 않는다. 23시~5시면 23:00부터 04:59까지다. 시각 없이 날짜만 들어온 건은 0시로 읽히지 않게 뺀다.
+    // 끝 시각은 넣지 않는다. 23시~5시면 23:00부터 04:59까지다. 0시 0분 0초 정각은 날짜만 들어온 건이라 뺀다.
     id: 'CRD-02', kind: 'exception',
     sql: `${USED}${PICK}
-FROM (SELECT u.*, CAST(strftime('%H', u.used_at) AS INTEGER) AS hour FROM used u WHERE length(u.used_at) > 10) t${WHO}
+FROM (SELECT u.*, CAST(strftime('%H', u.used_at) AS INTEGER) AS hour FROM used u WHERE substr(u.used_at, 12) > '00:00:00') t${WHO}
 WHERE CASE WHEN :night_from > :night_to THEN t.hour >= :night_from OR t.hour < :night_to  -- 자정을 넘는 구간
            ELSE t.hour >= :night_from AND t.hour < :night_to END
   AND t.amount_krw >= :min_krw
@@ -129,7 +129,7 @@ gaps AS (  -- 같은 사람이 같은 가맹점에서 바로 앞과 바로 뒤�
   SELECT t.entity_code, t.txn_id, t.card_id, t.merchant_name, t.used_at, t.amount_krw, coalesce(t.emp_id, t.card_id) AS user_key,
          lag(t.used_at) OVER same_place AS prev_at, lead(t.used_at) OVER same_place AS next_at
   FROM used t
-  WHERE t.merchant_name IS NOT NULL AND length(t.used_at) > 10
+  WHERE t.merchant_name IS NOT NULL AND substr(t.used_at, 12) > '00:00:00'  -- 시각을 모르는 건은 간격을 잴 수 없다
   WINDOW same_place AS (PARTITION BY t.entity_code, coalesce(t.emp_id, t.card_id), t.merchant_name ORDER BY t.used_at, t.txn_id)
 ),
 linked AS (  -- 앞이나 뒤 결제와 정한 시간 안에 이어지는 건. 앞 건과 이어지지 않으면 묶음의 첫 건이다
@@ -261,21 +261,29 @@ WHERE t.country <> '' AND t.country <> n.country
   },
   {
     // 정산 상태나 영수증 표시가 비어 있으면 정산하지 않았고 영수증도 없는 것으로 본다. 반려된 건도 아직 정산되지 않은 건이다.
+    // 다만 그 법인이 한 번도 받지 않은 열은 비었다고 보지 않고, 받은 열만으로 점검한다.
     // 변환표에 없어 뜻을 모르는 상태값은 미정산으로 단정하지 않는다. 자료 점검이 그 값을 따로 알린다.
     id: 'CRD-08', kind: 'exception',
-    sql: `${USED}
+    sql: `${USED},
+got AS (  -- 그 법인이 정산 상태와 영수증 표시를 받고 있는지
+  SELECT c.entity_code, max(coalesce(c.settlement_status, '') <> '') AS settles, max(c.receipt_attached IS NOT NULL) AS receipts
+  FROM card_transactions c WHERE {scope:c} GROUP BY c.entity_code
+)
 SELECT t.entity_code, 'card_transactions' AS ref_type, t.txn_id AS ref_id, date(t.used_at, '+' || (:days + 1) || ' days') AS event_date,
        days_between(t.used_at, :today) AS elapsed, t.used_at, t.merchant_name, t.merchant_category, t.amount_krw, t.purpose, t.memo,
-       coalesce(nullif(t.settlement_status, ''), '미정산') AS settlement_status, coalesce(t.receipt_attached, 0) AS receipt_attached,
+       CASE WHEN g.settles THEN coalesce(nullif(t.settlement_status, ''), '미정산') END AS settlement_status,
+       CASE WHEN g.receipts THEN coalesce(t.receipt_attached, 0) END AS receipt_attached,
        t.emp_id, e.emp_name, e.position, d.dept_name
-FROM used t${WHO}
+FROM used t
+JOIN got g ON g.entity_code = t.entity_code${WHO}
 WHERE t.amount_krw >= :min_krw
   AND days_between(t.used_at, :today) > :days
-  AND (coalesce(t.settlement_status, '') IN ('', '미정산', '반려') OR (t.settlement_status = '정산완료' AND coalesce(t.receipt_attached, 0) = 0))`,
+  AND ((g.settles AND coalesce(t.settlement_status, '') IN ('', '미정산', '반려'))
+    OR (g.receipts AND coalesce(t.receipt_attached, 0) = 0 AND (NOT g.settles OR t.settlement_status = '정산완료')))`,
     hit: (r, p) => {
-      const settled = r.settlement_status === '정산완료';
-      const noReceipt = !r.receipt_attached;
-      const state = settled ? '정산은 끝났지만 영수증이 붙어 있지 않습니다'
+      const settled = r.settlement_status == null || r.settlement_status === '정산완료';
+      const noReceipt = r.receipt_attached === 0;
+      const state = r.settlement_status == null ? '영수증이 붙어 있지 않습니다' : settled ? '정산은 끝났지만 영수증이 붙어 있지 않습니다'
         : `${r.settlement_status === '반려' ? '정산이 반려된 뒤 다시 처리되지 않았' : '아직 정산되지 않았'}${noReceipt ? '고 영수증도 붙어 있지 않습니다' : '습니다'}`;
       return {
         title: `${name(r)}, ${settled ? '영수증 없는' : `${int(r.elapsed)}일째 미정산`} ${won(r.amount_krw)}`,
@@ -283,7 +291,7 @@ WHERE t.amount_krw >= :min_krw
         party: r.merchant_name, amount: r.amount_krw,
         facts: [
           { label: '지난 날수', value: r.elapsed, format: 'days', flag: !settled }, { label: '경과일 기준', value: p.days as number, format: 'days' },
-          { label: '정산 상태', value: r.settlement_status, flag: !settled }, { label: '영수증', value: noReceipt ? '없음' : '있음', flag: noReceipt },
+          { label: '정산 상태', value: r.settlement_status ?? '알 수 없음', flag: !settled }, { label: '영수증', value: r.receipt_attached == null ? '알 수 없음' : noReceipt ? '없음' : '있음', flag: noReceipt },
           ...useFacts(r).filter((f) => f.label !== '업종' && f.label !== '부서'),
         ],
       };
@@ -385,14 +393,14 @@ WHERE s.n >= :min_count AND s.spot_krw >= :min_krw
     }),
   },
   {
-    // 도시가 비어 있는 건을 먼저 덜어 내고 바로 앞 건과 견준다. 그래야 두 도시 사이에 빈 건이 끼어도 놓치지 않는다.
+    // 도시나 시각을 모르는 건을 먼저 덜어 내고 바로 앞 건과 견준다. 그래야 두 도시 사이에 빈 건이 끼어도 놓치지 않는다.
     id: 'CRD-13', kind: 'exception',
     sql: `${USED},
 steps AS (
   SELECT t.entity_code, t.txn_id, t.city, t.used_at, lag(t.city) OVER same_card AS prev_city, lag(t.used_at) OVER same_card AS prev_at,
          lag(t.merchant_name) OVER same_card AS prev_merchant, lag(t.amount_krw) OVER same_card AS prev_krw
   FROM used t
-  WHERE t.card_id IS NOT NULL AND trim(t.city) <> '' AND length(t.used_at) > 10
+  WHERE t.card_id IS NOT NULL AND trim(t.city) <> '' AND substr(t.used_at, 12) > '00:00:00'
     AND coalesce(t.merchant_category, '') NOT IN (SELECT value FROM json_each(:exempt))
   WINDOW same_card AS (PARTITION BY t.entity_code, t.card_id ORDER BY t.used_at, t.txn_id)
 )${PICK},

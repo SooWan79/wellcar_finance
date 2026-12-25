@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 import type { ResultColumn } from '../../core/api/contract.ts';
 import { int, show } from '../../core/format.ts';
 import type { ResultSet, ValueFormat } from '../../core/types.ts';
+import { href } from '../lib/router.ts';
 import { useEdges, usePhone } from '../lib/store.ts';
 import { Btn, cx } from './basic.tsx';
 import { Check } from './form.tsx';
@@ -33,8 +34,8 @@ export interface TableProps<T> {
   /** 고르기 칸을 붙인다 */
   picked?: Set<string>;
   onPick?: (next: Set<string>) => void;
-  /** 고르기 칸을 읽어 줄 이름. 그 줄을 알아볼 수 있는 말을 돌려준다 */
-  pickLabel?: (row: T) => string;
+  /** 줄을 알아볼 이름. 줄을 여는 버튼과 고르기 칸이 이 이름으로 읽힌다. 비우면 제목 칸의 글을 쓴다 */
+  name?: (row: T) => string;
   empty?: ReactNode;
   /** 표의 내용(읽어 주는 프로그램용) */
   label: string;
@@ -55,7 +56,7 @@ export interface TableSort { key: string; dir: 1 | -1 }
 /** 눌러서 다른 화면으로 간 줄. 돌아오면 그 줄에서 이어 가게 한다 */
 let left: { at: string; label: string; id: string } | null = null;
 
-export function Table<T>({ cols, rows, rowKey, onRow, picked, onPick, pickLabel, empty, label, dense, active, keepTable, maxHeight, limit, defaultSort, sort: given, onSort }: TableProps<T>) {
+export function Table<T>({ cols, rows, rowKey, onRow, picked, onPick, name, empty, label, dense, active, keepTable, maxHeight, limit, defaultSort, sort: given, onSort }: TableProps<T>) {
   const phone = usePhone();
   const [own, setOwn] = useState<TableSort | null>(defaultSort ?? null);
   const sort = onSort ? given ?? null : own;
@@ -81,17 +82,17 @@ export function Table<T>({ cols, rows, rowKey, onRow, picked, onPick, pickLabel,
   }, []);
   const ids = useId();
   if (!rows.length) return <>{empty ?? <p className="none">해당하는 자료가 없습니다.</p>}</>;
-  const pickName = (r: T) => `${pickLabel ? pickLabel(r) : rowKey(r)} 고르기`;
+  const pickName = (r: T) => `${name ? name(r) : rowKey(r)} 고르기`;
   const toggle = (id: string) => { const n = new Set(picked); if (!n.delete(id)) n.add(id); onPick?.(n); };
   // 줄 어디를 눌러도 열리지만, 자판과 화면 낭독기로는 첫 칸의 버튼 하나로 연다
   const rowProps = (r: T) => (onRow ? { onClick: (e: { target: EventTarget }) => {
-    if ((e.target as HTMLElement).closest('a,button:not(.row-open),input,label')) return;
+    if ((e.target as HTMLElement).closest('a,button:not(.row-open),input,label,.pick')) return;
     left = { at: location.hash, label, id: rowKey(r) };
     onRow(r);
   } } : {});
   const head = cols.find((c) => c.phone === 'title') ?? cols[0];
-  // 칸 안에 다른 버튼이 있을 수 있어 감싸지 않고 칸 위에 겹쳐 둔다. 이름은 칸의 글에서 가져온다
-  const opener = (i: number) => onRow && <button type="button" className="row-open" aria-labelledby={`${ids}${i}`} />;
+  // 칸 안에 다른 버튼이 있을 수 있어 감싸지 않고 칸 위에 겹쳐 둔다
+  const opener = (r: T, i: number) => onRow && <button type="button" className="row-open" {...(name ? { 'aria-label': name(r) } : { 'aria-labelledby': `${ids}${i}` })} />;
 
   if (phone && !keepTable) {
     const side = cols.find((c) => c.phone === 'side');
@@ -102,7 +103,7 @@ export function Table<T>({ cols, rows, rowKey, onRow, picked, onPick, pickLabel,
           const id = rowKey(r);
           return (
             <li key={id} className={cx(onRow && 'tap', active === id && 'on')} {...rowProps(r)}>
-              <div className="card-top">{picked && <Check checked={picked.has(id)} label={pickName(r)} onToggle={() => toggle(id)} />}<div className="card-title" id={`${ids}${i}`}>{opener(i)}{head.render(r, i)}</div>{side && <div className="card-side">{side.render(r, i)}</div>}</div>
+              <div className="card-top">{picked && <Check checked={picked.has(id)} label={pickName(r)} onToggle={() => toggle(id)} />}<div className="card-title" id={`${ids}${i}`}>{opener(r, i)}{head.render(r, i)}</div>{side && <div className="card-side">{side.render(r, i)}</div>}</div>
               {rest.length > 0 && <dl>{rest.map((c) => <div key={c.key}><dt>{c.label}</dt><dd>{c.render(r, i)}</dd></div>)}</dl>}
             </li>
           );
@@ -128,7 +129,7 @@ export function Table<T>({ cols, rows, rowKey, onRow, picked, onPick, pickLabel,
             return (
               <tr key={id} className={cx(onRow && 'tap', active === id && 'on', picked?.has(id) && 'picked')} {...rowProps(r)}>
                 {picked && <td className="pick"><Check checked={picked.has(id)} label={pickName(r)} onToggle={() => toggle(id)} /></td>}
-                {cols.map((c) => <td key={c.key} id={c === head ? `${ids}${i}` : undefined} className={cx(c.align === 'right' && 'r', c.align === 'center' && 'c', c.wrap && 'wrap', c.wide && 'wide')}>{c === head && opener(i)}{c.render(r, i)}</td>)}
+                {cols.map((c) => <td key={c.key} id={c === head ? `${ids}${i}` : undefined} className={cx(c.align === 'right' && 'r', c.align === 'center' && 'c', c.wrap && 'wrap', c.wide && 'wide')}>{c === head && opener(r, i)}{c.render(r, i)}</td>)}
               </tr>
             );
           })}
@@ -151,6 +152,8 @@ export function Pager({ page, size, total, onPage, unit = '건' }: { page: numbe
   );
 }
 
+/** 알림 번호인지. 품목 코드도 'A-1001'처럼 생길 수 있어 열 이름까지 본다 */
+const isAlert = (c: ResultColumn, v: unknown): v is string => typeof v === 'string' && /^A-\d+$/.test(v) && /알림 ?번호|alert_id/.test(`${c.name} ${c.label}`);
 const NUMERIC: ValueFormat[] = ['krw', 'num', 'int', 'pct', 'days', 'hours'];
 /** SQL 결과처럼 열이 정해지지 않은 표 */
 export function DataGrid({ result, columns, label, maxHeight = 420, step = 100 }: { result: ResultSet; columns: ResultColumn[]; label: string; maxHeight?: number; step?: number }) {
@@ -159,7 +162,7 @@ export function DataGrid({ result, columns, label, maxHeight = 420, step = 100 }
   const cols = useMemo<Col<{ i: number; r: ResultSet['rows'][number] }>[]>(() => columns.map((c, k) => ({
     key: `${k}`, label: <span title={c.name}>{c.label}</span>,
     align: NUMERIC.includes(c.format) || result.rows.some((r) => typeof r[k] === 'number') ? 'right' : undefined,
-    render: ({ r }) => show(r[k], c.format), sort: ({ r }) => r[k],
+    render: ({ r }) => { const v = r[k]; return isAlert(c, v) ? <a href={href('alert', {}, v)}>{v}</a> : show(v, c.format); }, sort: ({ r }) => r[k],
   })), [columns, result]);
   const rows = useMemo(() => result.rows.map((r, i) => ({ i, r })), [result]);
   return (

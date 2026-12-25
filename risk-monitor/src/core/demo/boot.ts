@@ -11,7 +11,8 @@ import { seedConfig } from './seed/config.ts';
 import { seedConnectors } from './seed/connectors.ts';
 import { seedDocs } from './seed/docs.ts';
 import type { SeedEnv } from './seed/env.ts';
-import { seedHistory, seedLogins, seedRuns } from './seed/history.ts';
+import { followLate, seedHistory, seedLogins, seedNotices, seedRuns } from './seed/history.ts';
+import type { Bundle } from './seed/history.ts';
 import { seedReports } from './seed/reports.ts';
 import { OWNERS, seedSettings, seedUsers } from './seed/users.ts';
 
@@ -32,6 +33,8 @@ export async function bootDemo(o: BootOptions): Promise<void> {
   dropAll(mart);
   createSystemSchema(sys);
   clearAll(sys);
+  // 오늘 아침 점검까지 마친 자료를 만든다. 만드는 동안에도, 다 만든 뒤에도 예약 점검이 끼어들지 않게 먼저 적어 둔다
+  setSetting(sys, 'job:detect', `${today} 06:10:04`);
   await generateDemo(mart, { today, onProgress: report(0, 50), pause });
 
   const hash = o.password ? await o.hash(o.password) : null;
@@ -45,17 +48,21 @@ export async function bootDemo(o: BootOptions): Promise<void> {
   const engine = { mart, sys, now, today: () => today, newId, pause };
   await runDetection(engine, { trigger: '데모', backdate: true, onEvent: (e) => { if (e.t === 'progress') scan(e); } });
 
+  let together = new Map<string, Bundle>();
   const rest: [string, () => void | Promise<void>][] = [
-    ['처리 이력', () => seedHistory(o)],
+    ['처리 이력', () => { together = seedHistory(o); }],
     // 탐지기는 지난 판정을 배워 점수를 고친다. 그 점수로 오늘 아침 점검까지 해 두어야, 화면에서 바로 점검을 눌러도 지난 거래가 새로 나오지 않는다
     ['오늘 아침 점검', async () => {
       const learned = sys.all<{ id: string }>('SELECT DISTINCT detector_id AS id FROM detector_feedback').map((r) => r.id);
       if (!learned.length) return;
       const at = [`${today} 06:10:04`, now()].sort()[0];
-      const run = await runDetection({ ...engine, now: () => at }, { trigger: '데모', only: learned });
-      sys.run('DELETE FROM detect_runs WHERE id = :id', { id: run.id });
+      do {
+        const run = await runDetection({ ...engine, now: () => at }, { trigger: '데모', only: learned });
+        sys.run('DELETE FROM detect_runs WHERE id = :id', { id: run.id });
+      } while (followLate(o, together));
       sys.run('DELETE FROM notifications');
     }],
+    ['소식', () => seedNotices(o)],
     ['위험도', () => mart.tx(() => refreshScores(mart, today, mart.all<{ c: string }>('SELECT entity_code AS c FROM entities').map((r) => r.c)))],
     ['데이터 연결', () => seedConnectors(o)],
     ['증빙과 대시보드', async () => { await seedDocs(o); await seedAsk(o); await seedReports(o); await seedBoards(o); seedRuns(o); seedLogins(o); }],
@@ -65,8 +72,6 @@ export async function bootDemo(o: BootOptions): Promise<void> {
     await pause?.();
     await run();
   }
-  // 오늘 아침 점검까지 마친 자료다. 서버가 켜지자마자 예약 점검을 또 돌지 않게 한다
-  setSetting(sys, 'job:detect', today);
   // 끝까지 마쳤을 때만 적는다. 도중에 멈췄으면 다음에 켤 때 처음부터 다시 만든다
   mart.run("INSERT INTO mart_meta (key, value) VALUES ('today', :today) ON CONFLICT (key) DO UPDATE SET value = excluded.value", { today });
   o.onProgress?.({ done: 100, total: 100, label: '준비를 마쳤습니다' });

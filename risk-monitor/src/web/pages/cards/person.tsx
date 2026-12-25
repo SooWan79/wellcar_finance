@@ -7,7 +7,7 @@ import { useSession } from '../../lib/session.tsx';
 import { useApi } from '../../lib/store.ts';
 import { Btn, Columns, Dialog, Fold, HBars, Kv, Load, Sev, Table } from '../../ui/index.ts';
 import { AlertLines } from '../../views/alerts.tsx';
-import { dayText, monthName, place, showList, team, who } from './text.ts';
+import { clock, dayText, monthName, place, showList, team, who } from './text.ts';
 
 const RANGE = { entity: '같은 법인에서 같은 일을 하는', industry: '같은 업종의 법인에서 같은 일을 하는', group: '그룹에서 같은 일을 하는' } as const;
 const SHOWN = 5;
@@ -46,7 +46,7 @@ function Body({ d }: { d: CardPerson }) {
       </section>
       <section><h3>{monthName(month, session.today)} 사용 내역</h3>
         <Table label="이 사람의 사용 내역" dense rows={d.transactions} rowKey={(t) => t.txn_id} empty={<p className="none">이 달에는 쓴 내역이 없습니다.</p>} cols={[
-          { key: 'at', label: '쓴 때', render: (t) => `${dayText(t.used_at, session.today)} ${t.used_at.slice(11, 16)}` },
+          { key: 'at', label: '쓴 때', render: (t) => `${dayText(t.used_at, session.today)} ${clock(t.used_at)}` },
           { key: 'shop', label: '가맹점', phone: 'title', wrap: true, render: (t) => <span className="cd-two"><strong>{t.merchant_name}</strong><small>{[t.merchant_category, place(t)].filter(Boolean).join(', ')}</small></span> },
           { key: 'flag', label: '걸린 까닭', wrap: true, render: (t) => (t.flags.length ? <span className="cd-flags">{t.flags.map((f) => <span key={f.alert_id} className={f.status === '종결' ? 'done' : undefined}><Sev value={f.severity} />{f.name}</span>)}</span> : <span className="muted">없음</span>) },
           { key: 'amount', label: '금액', align: 'right', phone: 'side', render: (t) => <strong className="num">{int(t.amount_krw)}원</strong> },

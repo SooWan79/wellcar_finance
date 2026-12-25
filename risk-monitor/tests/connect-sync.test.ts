@@ -32,6 +32,9 @@ test('여러 회사가 섞인 SAP 표는 회사 코드로 걸러 이 법인 것�
   assert.deepEqual(vendors(f), [{ vendor_id: '101', vendor_name: '한빛정밀' }]);
   assert.deepEqual(vendors(f, 'KR30'), [{ vendor_id: 'V9', vendor_name: '건설 거래처' }]);
 
+  // 표 하나만 골라 이어도 회사 코드가 있는 표를 찾아 함께 거른다
+  assert.deepEqual(await automap(s, { entity: KR10, company: '1000', only: ['LFA1'] }), mappings.filter((m) => m.target === 'vendors'));
+
   // 회사 코드를 적지 않으면 어느 회사 것인지 알 수 없으므로 넣지 않는다
   const all = await automap(s, { entity: KR10 });
   const mixed = await sync(f, s, all);
@@ -122,8 +125,8 @@ test('수집할 수 없는 매핑을 고쳐 쓸 수 있는 말로 거절한다',
   assert.doesNotThrow(() => checkMapping(simple));
   assert.throws(() => checkMapping({ ...simple, target: 'sqlite_schema' }), /수집할 수 없는 표/);
   assert.throws(() => checkMapping({ ...simple, columns: { ...simple.columns, 'x"; DROP TABLE vendors': { value: 1 } } }), /열이 없습니다/);
-  assert.throws(() => checkMapping({ ...simple, columns: { vendor_name: { from: ['이름'] } } }), /매핑에서 .+가 비어 있습니다/);
-  assert.throws(() => checkMapping({ ...simple, mode: 'append' }), /기준 열/);
+  assert.throws(() => checkMapping({ ...simple, columns: { vendor_name: { from: ['이름'] } } }), /에 넣을 열 가운데 .+가 비어 있습니다/);
+  assert.throws(() => checkMapping({ ...simple, mode: 'append' }), /새것을 가려낼 열/);
 });
 
 test('카드사 자료에 사용자가 없으면 카드 대장에서 찾고, 공용 카드는 비워 둔다', async () => {

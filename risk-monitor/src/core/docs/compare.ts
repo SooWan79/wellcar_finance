@@ -10,12 +10,12 @@ import type { DocCompare, DocKind, EntityNode } from '../api/contract.ts';
 import type { Db, SqlValue } from '../db/types.ts';
 import { DetectConfig } from '../detect/config.ts';
 import { dateKo, dateTimeKo, dec, int, josa, won } from '../format.ts';
-import { addDays, diffDays, isWeekend } from '../time.ts';
+import { addDays, diffDays, hasTime, isWeekend } from '../time.ts';
 import type { Level } from '../types.ts';
 import type { FieldValue } from './extract.ts';
 import { KINDS, formatOf } from './kinds.ts';
 import type { FieldSpec } from './kinds.ts';
-import { ledgerCurrency, minutesApart, moneyText, nearestDate, rateOf, sameApproval } from './match.ts';
+import { comparableApproval, ledgerCurrency, minutesApart, moneyText, nearestDate, rateOf, sameApproval } from './match.ts';
 import type { DocValues, Ledger } from './match.ts';
 import { bizNoValid, digitSlip, digitsOf, distance, lookalike, nameLike, plain, wholeMoney } from './values.ts';
 
@@ -34,6 +34,8 @@ const differ = (note?: string): Verdict => ({ verdict: '불일치', ...(note ? {
 // ───────────── 항목마다 견주기 ─────────────
 
 function money(env: CompareEnv, d: DocValues, l: Ledger, key: string, a: number, b: number): Verdict {
+  // 취소 전표의 금액은 음수인데, 원장은 취소한 거래도 쓴 금액을 그대로 적어 두곤 한다
+  if (cancelled(d) && a < 0 && b > 0) { const v = money(env, d, l, key, -a, b); return v.note ? v : { ...v, note: '취소한 금액이라 부호만 다릅니다.' }; }
   const cur = ledgerCurrency(l, key);
   const mine = d.currency ?? cur;
   if (mine !== cur) {
@@ -78,12 +80,15 @@ function date(kind: DocKind, a: string, b: string): Verdict {
 }
 
 function time(a: string, b: string): Verdict {
-  if (a.length <= 10) return date('receipt', a, b);
+  if (!hasTime(a) || !hasTime(b)) return date('receipt', a, b);
   const gap = minutesApart(a, b);
   if (gap <= 10) return same();
   const how = gap < 60 ? `${gap}분 차이입니다.` : gap < 1440 ? `${dec(gap / 60, 1)}시간 차이입니다.` : `${Math.round(gap / 1440)}일 차이입니다.`;
   return gap <= 1440 ? near(how) : differ(how);
 }
+
+/** 취소하거나 환불한 전표 */
+export const cancelled = (d: DocValues): boolean => d.kind === 'receipt' && Number(d.values.total) < 0;
 
 /** 한 발주를 여러 번 나눠 받았을 때 모두 더한 수량 */
 function receivedOf(mart: Db, entity: string, po: SqlValue): { qty: number; times: number } {
@@ -123,7 +128,10 @@ function verdictOf(env: CompareEnv, d: DocValues, l: Ledger, f: FieldSpec, doc: 
   switch (f.type) {
     case 'money': return money(env, d, l, f.key, Number(doc), Number(erp));
     case 'date': return date(d.kind, String(doc), String(erp));
-    case 'datetime': return time(String(doc), String(erp));
+    case 'datetime': {
+      const v = time(String(doc), String(erp));
+      return v.verdict === '불일치' && cancelled(d) && String(doc) > String(erp) ? near(`${v.note} 원장에는 취소하기 전에 쓴 때가 적혀 있습니다.`) : v;
+    }
     case 'currency': return String(doc).toUpperCase() === String(erp).toUpperCase() ? same() : differ();
     case 'bizno': return digitsOf(doc) === digitsOf(erp) ? same() : differ();
     case 'account': return digitsOf(doc) === digitsOf(erp) ? same() : differ(oneOff(doc, erp) ? '숫자 한 자리만 다릅니다.' : undefined);
@@ -136,8 +144,7 @@ function verdictOf(env: CompareEnv, d: DocValues, l: Ledger, f: FieldSpec, doc: 
     case 'code':
       if (f.key === 'approval_no' && d.kind === 'receipt') {
         if (sameApproval(doc, erp)) return same();
-        // 카드사 승인번호 대신 자체 번호를 쓰는 원장이 많다. 모양이 같을 때만 견준다
-        return /^\d+$/.test(String(doc)) && /^\d+$/.test(String(erp)) && String(doc).length === String(erp).length ? differ() : { verdict: '원장에 없음', note: '원장은 다른 번호 체계를 써서 견주지 않았습니다.' };
+        return comparableApproval(doc, erp) ? differ() : { verdict: '원장에 없음', note: '원장은 다른 번호 체계를 써서 견주지 않았습니다.' };
       }
       // 국세청 승인번호(24자리)와 거래처가 매긴 송장번호는 서로 다른 번호다
       if (f.key === 'approval_no' && plain(doc).length === 24 && plain(erp).length !== 24) return { verdict: '원장에 없음', note: '원장에는 거래처 송장번호만 있어 견주지 않았습니다.' };
@@ -163,7 +170,8 @@ export function docFindings(env: CompareEnv, d: DocValues, l: Ledger | null, lin
   const out: Finding[] = [];
   const v = d.values;
   const cur = d.currency ?? l?.currency ?? 'KRW';
-  const n = (k: string): number | null => (typeof v[k] === 'number' ? (v[k] as number) : null);
+  // 취소하거나 되돌린 문서는 금액이 음수라 크기로 견준다
+  const n = (k: string): number | null => (typeof v[k] === 'number' ? Math.abs(v[k] as number) : null);
   const slack = wholeMoney(cur) ? 10 : 0.05;
   if (d.kind === 'tax_invoice') {
     const [s, t, sum] = [n('supply'), n('vat'), n('total')];
@@ -201,13 +209,14 @@ export function ledgerFindings(env: CompareEnv, d: DocValues, l: Ledger, rows: D
     const r = l.row;
     const at = String(r.used_at ?? '');
     const krw = l.amount_krw ?? 0;
-    if (r.approval_status === '취소') out.push({ level: 2, text: '원장에는 취소된 거래로 올라 있습니다. 취소한 뒤 다시 결제한 건이 있는지 확인해 주세요.' });
+    if (cancelled(d)) { if (krw > 0 && r.approval_status !== '취소') out.push({ level: 2, text: '취소 전표인데 원장에는 취소하지 않은 거래로 올라 있습니다. 취소한 내역이 카드사 자료에 들어왔는지 확인해 주세요.' }); }
+    else if (r.approval_status === '취소') out.push({ level: 2, text: '원장에는 취소된 거래로 올라 있습니다. 취소한 뒤 다시 결제한 건이 있는지 확인해 주세요.' });
     const country = env.tree.find((e) => e.entity_code === l.entity_code)?.country ?? 'KR';
     const day = at.slice(0, 10);
     const holiday = day ? env.mart.get<{ n: string }>('SELECT holiday_name AS n FROM holidays WHERE country = :c AND holiday_date = :d', { c: country, d: day })?.n ?? (isWeekend(day) ? '주말' : null) : null;
     if (holiday && krw >= param('CRD-01', 'min_krw') && !list('CRD-01', 'exempt').includes(String(r.merchant_category))) out.push({ level: 1, text: `${holiday}에 쓴 거래입니다. 업무로 쓴 것인지 확인해 주세요.` });
     const [h, from, to] = [Number(at.slice(11, 13)), param('CRD-02', 'night_from'), param('CRD-02', 'night_to')];
-    if (at && (from > to ? h >= from || h < to : h >= from && h < to) && krw >= param('CRD-02', 'min_krw') && !list('CRD-02', 'exempt').includes(String(r.merchant_category))) out.push({ level: 1, text: `밤늦은 시각(${at.slice(11, 16)})에 쓴 거래입니다. 업무로 쓴 것인지 확인해 주세요.` });
+    if (hasTime(at) && (from > to ? h >= from || h < to : h >= from && h < to) && krw >= param('CRD-02', 'min_krw') && !list('CRD-02', 'exempt').includes(String(r.merchant_category))) out.push({ level: 1, text: `밤늦은 시각(${at.slice(11, 16)})에 쓴 거래입니다. 업무로 쓴 것인지 확인해 주세요.` });
     if (list('CRD-03', 'categories').includes(String(r.merchant_category))) out.push({ level: 2, text: `카드 규정에서 제한한 업종(${r.merchant_category})입니다. 미리 승인을 받았는지 확인해 주세요.` });
   }
 

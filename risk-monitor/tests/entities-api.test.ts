@@ -6,6 +6,7 @@ import type { TestApp } from './helpers/app.ts';
 import { demoApp } from './helpers/demo.ts';
 import type { EntityRow, Session } from '../src/core/api/contract.ts';
 import { TABLES } from '../src/core/dict/tables.ts';
+import { COUNTRIES } from '../src/web/pages/entities/data.ts';
 
 const NEW = { entity_code: 'TH15', entity_name: '누리벨전자 태국', short_name: '전자 태국', entity_type: 'OVERSEAS', parent_code: 'KR10', country: 'TH', currency: 'THB', industry: 'MFG', erp_system: 'SAP Business One', ownership_pct: 75.5, timezone: 'Asia/Bangkok', approval_limit_krw: 50_000_000, materiality_krw: 100_000_000 };
 const codes = async (a: Pick<TestApp, 'call'>, user: string): Promise<string[]> => (await a.call<Session>(user, 'GET', '/api/session')).json.entities.map((e) => e.entity_code);
@@ -87,7 +88,7 @@ test('잘못된 값은 무엇을 고쳐야 하는지 알려 준다', async () =>
     [{ entity_code: 'th15' }, /영문 대문자와 숫자/], [{ entity_code: 'T' }, /2자에서 10자/], [{ entity_code: 'ABCDEFGHIJK' }, /2자에서 10자/], [{ entity_code: 'ALL' }, /전체를 뜻하는/], [{ entity_code: "K'1" }, /영문 대문자와 숫자/],
     [{ entity_name: '  ' }, /법인명을 적어/], [{ entity_name: '가\n나' }, /줄바꿈 없이/], [{ entity_name: '가'.repeat(61) }, /60자/], [{ entity_type: 'BRANCH' }, /유형을 목록에서/], [{ entity_type: 'HQ' }, /최상위 회사 하나만/],
     [{ parent_code: null }, /상위 법인을 골라/], [{ parent_code: 'ZZ99' }, /상위 법인을 찾을 수 없습니다/], [{ parent_code: 'TH15' }, /상위 법인을 찾을 수 없습니다/],
-    [{ country: 'THA' }, /두 글자/], [{ country: 'KR' }, /해외법인은/], [{ entity_type: 'DOMESTIC' }, /국내 계열사는/], [{ country: 'ZQ' }, /국가 이름을/], [{ currency: 'baht' }, /세 글자/],
+    [{ country: 'THA' }, /두 글자/], [{ country: 'KR' }, /해외법인은/], [{ entity_type: 'DOMESTIC' }, /국내 계열사는/], [{ country: 'ZQ' }, /국가 이름을/], [{ currency: 'baht' }, /세 글자/], [{ currency: 'ABC' }, /'ABC'는 지금 쓰이는 통화가 아닙니다/], [{ currency: 'DEM' }, /'DEM'은 지금 쓰이는/],
     [{ industry: 'SPACE' }, /업종을 목록에서/], [{ ownership_pct: 100.1 }, /0에서 100/], [{ ownership_pct: -1 }, /0에서 100/], [{ ownership_pct: '50' }, /ownership_pct/],
     [{ timezone: 'Asia/Atlantis' }, /지역 이름/], [{ timezone: '+07:00' }, /지역 이름/], [{ approval_limit_krw: 0 }, /전결 한도는 1원/], [{ materiality_krw: 1.5 }, /중요성 금액은 1원/], [{ status: '중지' }, /운영 상태를 목록에서/],
   ];
@@ -98,6 +99,24 @@ test('잘못된 값은 무엇을 고쳐야 하는지 알려 준다', async () =>
   }
   assert.equal((await a.call('admin', 'POST', '/api/entities', '글자')).status, 400);
   assert.equal(a.mart.get<{ n: number }>('SELECT count(*) AS n FROM entities')!.n, 4);
+});
+
+test('등록 화면이 나라에 맞춰 채우는 통화는 모두 받고, 고칠 때도 없는 통화는 막는다', async () => {
+  const a = testApp();
+  for (const [i, c] of COUNTRIES.filter((x) => x.code !== 'KR').entries()) {
+    const r = await a.call('admin', 'POST', '/api/entities', { ...NEW, entity_code: `Z${i}0`, entity_name: `시험 ${c.name}`, short_name: c.name, country: c.code, currency: c.currency, timezone: c.zones[0] });
+    assert.deepEqual([r.status, r.json.currency], [200, c.currency], c.name);
+  }
+  const bad = await a.call('admin', 'PUT', '/api/entities/VN11', { currency: 'VNX' });
+  assert.equal(bad.status, 400);
+  assert.equal(a.mart.get<{ c: string }>("SELECT currency AS c FROM entities WHERE entity_code = 'VN11'")!.c, 'VND');
+  // 통화 목록을 주지 않는 환경에서는 모양만 본다
+  const real = Intl.supportedValuesOf;
+  try {
+    Object.assign(Intl, { supportedValuesOf: undefined });
+    assert.equal((await a.call('admin', 'PUT', '/api/entities/VN11', { currency: 'VNX' })).status, 200);
+    assert.match((await a.call('admin', 'PUT', '/api/entities/VN11', { currency: 'VN' })).json.error.message, /세 글자/);
+  } finally { Object.assign(Intl, { supportedValuesOf: real }); }
 });
 
 test('자료가 비어 있으면 최상위 회사부터 등록한다', async () => {

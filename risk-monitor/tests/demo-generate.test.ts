@@ -237,6 +237,46 @@ test('장부끼리 맞는다: 지급과 은행 출금, 매출과 결산, 급여 
   none(`SELECT f.entity_code, f.month FROM monthly_financials f WHERE abs(f.revenue_krw - f.cogs_krw - f.sga_krw - f.operating_profit_krw) > 1`, '영업이익이 맞지 않는 결산');
 }));
 
+/** 사람이 아무 날에나 하는 일의 날짜. 지급(화요일과 목요일), 급여, 결산처럼 날이 정해진 일은 뺀다 */
+const ANY_DAY: [table: string, col: string, where?: string][] = [
+  ['purchase_orders', 'po_date'], ['purchase_orders', 'delivery_due'], ['goods_receipts', 'gr_date'], ['ap_invoices', 'invoice_date'], ['ap_invoices', 'posting_date'],
+  ['sales_orders', 'so_date'], ['ar_invoices', 'collected_date'], ['sales_returns', 'return_date'], ['quality_claims', 'claim_date'],
+  ['inventory_adjustments', 'adj_date'], ['inventory_balances', 'last_movement_date'], ['fixed_assets', 'acquired_date'], ['contracts', 'signed_date'], ['vendors', 'created_date'], ['customers', 'created_date'],
+  ['journal_entries', 'posting_date', "source = '수기' AND substr(posting_date, 9, 2) < '25'"], ['journal_entries', 'cleared_date'], ['cards', 'issued_date'], ['card_transactions', 'settled_date'],
+  ['card_transactions', 'used_at', "purpose = '접대비'"],
+  ['leaves', 'start_date'], ['business_trips', 'start_date'], ['access_logs', 'accessed_at'], ['safety_incidents', 'occurred_at'], ['safety_inspections', 'planned_date'], ['safety_inspections', 'done_date'],
+];
+
+test('일한 날이 어느 요일에도 몰리지 않고, 쉬는 날에는 거의 없다', () => {
+  for (const [table, col, where = '1 = 1'] of ANY_DAY) {
+    const n = new Array<number>(7).fill(0);
+    each((m) => { for (const r of m.db.all<{ w: string; n: number }>(`SELECT strftime('%w', substr(${col}, 1, 10)) w, count(*) n FROM ${table} WHERE ${col} IS NOT NULL AND ${where} GROUP BY 1`)) n[+r.w] += r.n; });
+    const all = n.reduce((x, y) => x + y, 0);
+    const pct = n.map((x) => Math.round((1000 * x) / all) / 10);
+    assert.ok(pct.slice(1, 6).every((x) => x >= 14 && x <= 26), `${table}.${col} 일요일부터 ${pct}`);
+    // 이야기에 맞춰 오늘에서 며칠 앞으로 잡은 몇 건만 쉬는 날에 걸린다
+    assert.ok(pct[0] + pct[6] <= 2, `${table}.${col} 쉬는 날, 일요일부터 ${pct}`);
+  }
+});
+
+test('날짜를 고르게 나누어도 일의 차례는 그대로고, 한 거래처에 한 주에 두 번 지급하지 않는다', () => each((m, today) => {
+  /** 심은 건이 아닌 것 */
+  const plain = (key: string) => `NOT EXISTS (SELECT 1 FROM _truth t WHERE t.entity_code = x.entity_code AND t.ref_id = x.${key})`;
+  const none = (sql: string, what: string) => assert.deepEqual(m.db.all(`${sql} LIMIT 3`), [], `${today} ${what}`);
+  none(`SELECT x.po_no FROM purchase_orders x JOIN goods_receipts g USING (entity_code, po_no) WHERE g.gr_date <= x.po_date AND ${plain('po_no')}`, '발주한 날이나 그 앞에 받은 물건');
+  none(`SELECT i.invoice_id FROM ap_invoices i JOIN goods_receipts g USING (entity_code, po_no) LEFT JOIN payments x ON x.entity_code = i.entity_code AND x.invoice_id = i.invoice_id WHERE i.invoice_date < g.gr_date AND ${plain('payment_id')}`, '받기 전에 온 송장');
+  none('SELECT invoice_id FROM ap_invoices WHERE posting_date < invoice_date', '송장보다 이른 전기');
+  none(`SELECT x.payment_id FROM payments x JOIN ap_invoices i USING (entity_code, invoice_id) WHERE substr(x.paid_at, 1, 10) < i.posting_date AND ${plain('payment_id')}`, '전기하기 전의 지급');
+  none('SELECT a.ar_id FROM ar_invoices a JOIN sales_orders s USING (entity_code, so_no) WHERE a.ship_date <= s.so_date OR a.collected_date <= a.revenue_date', '수주한 날의 출하나 매출보다 이른 수금');
+  none('SELECT r.return_id FROM sales_returns r JOIN ar_invoices a USING (entity_code, ar_id) WHERE r.return_date <= a.ship_date', '출하하기 전의 반품');
+  none('SELECT je_no FROM journal_entries WHERE cleared_date <= posting_date', '전표보다 이른 정리');
+  none(`SELECT x.inspection_id, x.planned_date, x.done_date FROM safety_inspections x WHERE julianday(x.done_date) - julianday(x.planned_date) NOT BETWEEN 0 AND 6 AND ${plain('inspection_id')}`, '미뤄진 점검');
+  const twice = m.db.all(`WITH d AS (SELECT DISTINCT x.entity_code, x.vendor_id, substr(x.paid_at, 1, 10) AS d FROM payments x WHERE ${plain('payment_id')} AND ${plain('vendor_id')})
+    SELECT * FROM (SELECT *, julianday(d) - julianday(lag(d) OVER (PARTITION BY entity_code, vendor_id ORDER BY d)) AS gap FROM d) WHERE gap <= 5`);
+  // 이야기가 지급일을 정해 둔 몇 건만 다른 지급과 가깝다
+  assert.ok(twice.length < 15, `${today} ${twice.length}건`);
+}));
+
 test('이름과 연락처가 모두 지어낸 것이다', () => each((m, today) => {
   for (const [table, col] of [['employees', 'phone'], ['vendors', 'phone']]) for (const { v } of m.db.all<{ v: string }>(`SELECT ${col} v FROM ${table} WHERE ${col} LIKE '010%'`)) assert.match(v, /^010-0000-\d{4}$/, `${today} ${table}`);
   for (const { v } of m.db.all<{ v: string }>('SELECT email v FROM employees')) assert.match(v, /@[a-z0-9.]+\.example\.com$/, today);

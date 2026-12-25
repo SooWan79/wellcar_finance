@@ -127,7 +127,7 @@ function invoiceFinding(r: Invoice, first: Invoice, match: Match, score: number)
     entity_code: r.entity_code, ref_type: 'ap_invoices', ref_id: r.invoice_id, event_date: r.at, score,
     title: `${vendor} 송장번호만 조금 다른 청구`,
     summary: `${dateKo(r.at)}에 올린 ${vendor} 송장 ${josa(r.no, '은', '는')} ${gap ? `${gap}일 앞서` : '같은 날'} 올린 ${josa(first.no, '과', '와')} ${match.kind === 'symbol' ? '기호만 다르고' : '거의 같은 번호이고'} 금액${same ? `도 ${josa(won(r.krw), '으로', '로')} 같습니다` : '도 비슷합니다'}. 같은 거래를 두 번 청구한 것인지 확인이 필요합니다.`,
-    party: vendor, amount: r.krw, facts, factors: toFactors(reasons), pattern: `vendor:${r.vendor_id}|${match.kind}`,
+    party: vendor, amount: r.krw, facts, factors: toFactors(reasons), pattern: `vendor:${r.vendor_id}|${match.kind}`, also: { ap_invoices: [first.invoice_id] },
   };
 }
 
@@ -227,6 +227,6 @@ function vendorFinding(v: Vendor, first: Vendor, score: number, reasons: Reason[
     entity_code: v.entity_code, ref_type: 'vendors', ref_id: v.vendor_id, event_date: date, score,
     title: `두 번 등록된 듯한 거래처 ${v.vendor_name}`,
     summary: `${josa(v.vendor_name, '은', '는')} 먼저 등록된 ${josa(first.vendor_name, '과', '와')} ${shared.length ? `${josa(shared.join(', '), '이', '가')} 같습니다` : `상호가 ${pct(100 * reasons[0].size, 0)} 비슷합니다`}. 같은 업체가 두 번 등록되면 이중 지급을 막기 어려우므로 확인이 필요합니다.`,
-    party: v.vendor_name, amount: v.total ?? null, facts, factors: toFactors(reasons), pattern: `vendor:${v.vendor_id}|same-as:${first.vendor_id}`,
+    party: v.vendor_name, amount: v.total ?? null, facts, factors: toFactors(reasons), pattern: `vendor:${v.vendor_id}|same-as:${first.vendor_id}`, also: { vendors: [first.vendor_id] },
   };
 }

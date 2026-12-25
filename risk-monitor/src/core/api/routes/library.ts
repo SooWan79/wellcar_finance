@@ -13,7 +13,7 @@ const number = z.number({ error: '1부터 5까지의 정수로 적어 주세요.
 const body = z.object({
   name: text, statement: text, type: text, industries: list, chains: list, process: text, subprocess: text.default(''), causes: list, impacts: list, likelihood: number, impact: number,
   controls: z.array(z.object({ name: text, type: z.enum(['예방', '적발'], '예방이나 적발 가운데 골라 주세요.'), method: z.enum(['자동', '수동'], '자동이나 수동 가운데 골라 주세요.') })).max(20, '통제는 20개까지 적을 수 있습니다.').default([]),
-  indicators: list.default([]), detectors: list.default([]), regulations: list.default([]), overseas: z.boolean().optional(), domestic: z.boolean().optional(),
+  indicators: list.default([]), detectors: list.default([]), regulations: list.default([]), overseas: z.boolean().optional(), countries: list.optional(), domestic: z.boolean().optional(),
 }) as unknown as z.ZodType<RiskInput>;
 
 library.get('/', (c) => c.json(libraryItems(c.get('ctx'), myCodes(c))));

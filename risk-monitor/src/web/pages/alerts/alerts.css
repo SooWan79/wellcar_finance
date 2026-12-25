@@ -10,15 +10,15 @@
 .al-people { display: grid; } .al-people button { display: flex; justify-content: space-between; gap: 12px; min-height: 34px; align-items: center; padding: 5px 10px; border: 0; background: none; border-radius: 7px; text-align: left; } .al-people button:hover { background: var(--hover); } .al-people button[aria-checked='true'] { background: var(--blue-wash); color: var(--blue); font-weight: 600; } .al-people b { font-weight: 400; color: var(--ink3); font-variant-numeric: tabular-nums; }
 .al-sect { display: grid; gap: 8px; }
 .al-tools { display: flex; justify-content: flex-end; } .al-list .table-wrap { margin-top: 8px; } .al-list .pick .check { vertical-align: middle; } .al-list .pick .check input { margin: 0; }
-.al-two { display: grid; } .al-title { color: inherit; } .al-title:hover { color: var(--blue); } .al-title strong { font-weight: 500; font-size: 14px; } .al-two small { white-space: nowrap; }
-.al-two .tag { margin-right: 3px; font-size: 12px; padding: 0 5px; } .al-under small { max-width: 116px; overflow: hidden; text-overflow: ellipsis; } .al-who { display: block; max-width: 124px; overflow: hidden; text-overflow: ellipsis; }
+.al-two { display: grid; } .al-title { color: inherit; } .al-title:hover { color: var(--blue); } .al-title strong { font-weight: 500; font-size: .875rem; } .al-two small { white-space: nowrap; }
+.al-two .tag { margin-right: 3px; font-size: .75rem; padding: 0 5px; } .al-under small { max-width: 7.25rem; overflow: hidden; text-overflow: ellipsis; } .al-who { display: block; max-width: 7.75rem; overflow: hidden; text-overflow: ellipsis; }
 .al-list small.red { color: var(--red); }
 .al-list .table .on td { background: none; box-shadow: inset 0 0 0 100vmax color-mix(in srgb, var(--hover) 70%, transparent); } .al-list .table .picked td { background: var(--blue-wash); box-shadow: none; }
-.al-all { font-size: 13px; color: var(--ink2); padding: 6px 10px; } .al-all button { border: 0; background: none; padding: 4px 0; color: var(--blue); font-weight: 500; }
+.al-all { font-size: .8125rem; color: var(--ink2); padding: 6px 10px; } .al-all button { border: 0; background: none; padding: 4px 0; color: var(--blue); font-weight: 500; }
 .al-bulk { position: sticky; bottom: 14px; z-index: 20; display: flex; align-items: center; gap: 8px; width: fit-content; margin: 12px auto 0; padding: 9px 10px 9px 18px; border-radius: 12px; border: 1px solid var(--line2); background: var(--sheet); box-shadow: var(--shadow); } .al-bulk strong { margin-right: 6px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .al-why-not { display: grid; gap: 4px; } .al-why-not li { display: flex; gap: 10px; } .al-why-not b { flex: none; min-width: 34px; font-variant-numeric: tabular-nums; } .al-why-not span { color: var(--ink2); }
-.al-skip { display: grid; gap: 6px; padding: 10px 12px; border-radius: var(--r-ctl); background: var(--inset); font-size: 13px; }
-.al-form { gap: 14px; } .al-label, .al-choice legend { font-size: 13px; font-weight: 500; color: var(--ink2); } .al-form + .field .seg { justify-self: start; }
+.al-skip { display: grid; gap: 6px; padding: 10px 12px; border-radius: var(--r-ctl); background: var(--inset); font-size: .8125rem; }
+.al-form { gap: 14px; } .al-label, .al-choice legend { font-size: .8125rem; font-weight: 500; color: var(--ink2); } .al-form + .field .seg { justify-self: start; }
 
 /* 하나를 고르는 줄 */
 .al-choice { display: grid; gap: 0; border: 0; padding: 0; margin: 0; min-width: 0; } .al-choice legend { padding: 0; margin-bottom: 5px; }
@@ -26,23 +26,23 @@
 .al-choice input { width: 17px; height: 17px; margin: 2px 0 0; accent-color: var(--blue); flex: none; } .al-choice span { display: grid; } .al-choice small { color: var(--ink2); }
 
 /* 상세 틀 */
-.al-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 36px; margin: 0 0 8px; } .al-top .back { margin: 0 0 0 -4px; padding: 6px 6px 6px 0; } .al-top nav { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink2); font-variant-numeric: tabular-nums; } .al-top nav span { margin-right: 4px; }
+.al-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 36px; margin: 0 0 8px; } .al-top .back { margin: 0 0 0 -4px; padding: 6px 6px 6px 0; } .al-top nav { display: flex; align-items: center; gap: 6px; font-size: .8125rem; color: var(--ink2); font-variant-numeric: tabular-nums; } .al-top nav span { margin-right: 4px; }
 .al-body { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr) 344px; align-items: start; }
 .al-side { position: sticky; top: 64px; max-height: calc(100dvh - 78px); display: flex; flex-direction: column; gap: 14px; overflow: auto; border-radius: var(--r-sheet); scrollbar-width: none; min-width: 0; }
 .al-side > .sheet { flex: none; } .al-side > .al-log.long { flex: 0 1 auto; min-height: 220px; display: flex; flex-direction: column; } .al-side .al-log ol { overflow: auto; min-height: 0; scrollbar-width: thin; }
 
-.al-lead { padding: 22px 24px; } .al-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; color: var(--ink2); font-size: 13.5px; } .al-meta strong { color: var(--ink); } .narrow-only { display: none; }
-.al-lead h1 { font-size: 25px; line-height: 1.42; margin: 12px 0 8px; text-wrap: balance; } .al-sum { font-size: 15px; line-height: 1.7; color: var(--ink2); max-width: 50em; } .al-amount { margin-top: 10px; font-size: 16px; font-weight: 600; } .al-no { margin-top: 10px; font-size: 12.5px; color: var(--ink3); font-variant-numeric: tabular-nums; }
+.al-lead { padding: 22px 24px; } .al-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; color: var(--ink2); font-size: .84375rem; } .al-meta strong { color: var(--ink); } .narrow-only { display: none; }
+.al-lead h1 { font-size: 1.5625rem; line-height: 1.42; margin: 12px 0 8px; text-wrap: balance; } .al-sum { font-size: .9375rem; line-height: 1.7; color: var(--ink2); max-width: 50em; } .al-amount { margin-top: 10px; font-size: 1rem; font-weight: 600; } .al-no { margin-top: 10px; font-size: .78125rem; color: var(--ink3); font-variant-numeric: tabular-nums; }
 .al-lead .al-sum .circle { color: var(--ink); font-weight: 600; }
 
 /* 까닭과 기준 */
-.al-why .kv { grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); } .al-why .sheet-head .acts a { font-size: 13px; white-space: nowrap; padding-top: 2px; }
-.al-factors { margin-bottom: 18px; } .al-factors .hbars { gap: 4px; } .al-factors .hbars li > * { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) 44px; gap: 18px; } .al-factors .hb-label, .al-factors .hb-label small { white-space: normal; overflow: visible; } .al-factors .hb-label strong { font-size: 14px; } .al-factors .hb-label small { font-size: 13px; color: var(--ink2); } .al-factors .hb-label small span { display: block; } .al-factors .hb-label small span + span { color: var(--ink3); }
-.al-rule { display: grid; gap: 7px; margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); font-size: 13.5px; } .al-rule p { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 10px; } .al-rule b { font-weight: 500; color: var(--ink3); font-size: 13px; } .al-rule span { color: var(--ink2); } .al-params { display: flex; flex-wrap: wrap; gap: 2px 18px; } .al-params strong { color: var(--ink); margin-left: 3px; }
+.al-why .kv { grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); } .al-why .sheet-head .acts a { font-size: .8125rem; white-space: nowrap; padding-top: 2px; }
+.al-factors { margin-bottom: 18px; } .al-factors .hbars { gap: 4px; } .al-factors .hbars li > * { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) 2.75rem; gap: 18px; } .al-factors .hb-label, .al-factors .hb-label small { white-space: normal; overflow: visible; } .al-factors .hb-label strong { font-size: .875rem; } .al-factors .hb-label small { font-size: .8125rem; color: var(--ink2); } .al-factors .hb-label small span { display: block; } .al-factors .hb-label small span + span { color: var(--ink3); }
+.al-rule { display: grid; gap: 7px; margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); font-size: .84375rem; } .al-rule p { display: grid; grid-template-columns: 4.75rem minmax(0, 1fr); gap: 10px; } .al-rule b { font-weight: 500; color: var(--ink3); font-size: .8125rem; } .al-rule span { color: var(--ink2); } .al-params { display: flex; flex-wrap: wrap; gap: 2px 18px; } .al-params strong { color: var(--ink); margin-left: 3px; }
 
 /* 장부 */
-.al-part { padding: 6px 0 20px; } .al-part:first-of-type { padding-top: 0; } .al-part h3 { display: flex; align-items: baseline; gap: 8px; margin-bottom: 8px; } .al-part h3 span { font-weight: 400; font-size: 13px; color: var(--ink3); font-variant-numeric: tabular-nums; }
-.al-book { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 20px; border-top: 1.5px solid var(--line2); } .al-book > div { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 8px; align-items: baseline; padding: 7px 0; border-bottom: 1px solid var(--line); font-size: 13px; } .al-book dd { font-weight: 400; } .al-book .flag dt { color: var(--ink); }
+.al-part { padding: 6px 0 20px; } .al-part:first-of-type { padding-top: 0; } .al-part h3 { display: flex; align-items: baseline; gap: 8px; margin-bottom: 8px; } .al-part h3 span { font-weight: 400; font-size: .8125rem; color: var(--ink3); font-variant-numeric: tabular-nums; }
+.al-book { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 20px; border-top: 1.5px solid var(--line2); } .al-book > div { display: grid; grid-template-columns: 5.75rem minmax(0, 1fr); gap: 8px; align-items: baseline; padding: 7px 0; border-bottom: 1px solid var(--line); font-size: .8125rem; } .al-book dd { font-weight: 400; } .al-book .flag dt { color: var(--ink); }
 .al-mark { color: var(--red); font-weight: 600; text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 4px; }
 .al-compare .table, .al-many .table { border-top: 1.5px solid var(--line2); } .al-compare .table td:first-child { width: 128px; } .al-compare .table td.wrap { min-width: 120px; }
 .al-ledger .fold > summary { font-weight: 500; }
@@ -58,31 +58,31 @@
 .al-moves { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; } .al-moves .btn { padding: 6px 8px; } .al-moves .btn-primary, .al-moves .btn:only-child { grid-column: 1 / -1; min-height: 40px; } .al-moves .btn-primary + .btn:last-child { grid-column: 1 / -1; }
 .al-act > .field, .al-say { border-top: 1px solid var(--line); padding-top: 12px; }
 .al-act .select { width: 100%; }
-.al-answer { outline: 1.5px solid var(--blue); outline-offset: -1.5px; } .al-answer blockquote, .al-quote { padding: 10px 14px; border-radius: 10px; background: var(--inset); } .al-answer blockquote { margin: 0 0 14px; } .al-quote { margin: 0; } .al-quote p { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 15em; overflow: auto; } .al-answer blockquote footer, .al-quote footer { font-size: 12.5px; color: var(--ink3); margin-top: 2px; }
+.al-answer { outline: 1.5px solid var(--blue); outline-offset: -1.5px; } .al-answer blockquote, .al-quote { padding: 10px 14px; border-radius: 10px; background: var(--inset); } .al-answer blockquote { margin: 0 0 14px; } .al-quote { margin: 0; } .al-quote p { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 15em; overflow: auto; } .al-answer blockquote footer, .al-quote footer { font-size: .78125rem; color: var(--ink3); margin-top: 2px; }
 
 /* 이력 */
 .al-log ol { position: relative; display: grid; align-content: start; } .al-log li { position: relative; padding: 0 0 14px 18px; } .al-log li::before { content: ''; position: absolute; left: 3px; top: 7px; width: 7px; height: 7px; border-radius: 50%; background: var(--edge); } .al-log li::after { content: ''; position: absolute; left: 6px; top: 17px; bottom: -4px; width: 1px; background: var(--line2); } .al-log li:last-child { padding-bottom: 0; } .al-log li:last-child::after { display: none; } .al-log li:last-child::before { background: var(--ink); }
-.al-log p { font-size: 13.5px; } .al-log blockquote { margin: 4px 0 3px; padding: 8px 12px; border-radius: 4px 10px 10px; background: var(--inset); font-size: 13.5px; white-space: pre-wrap; }
+.al-log p { font-size: .84375rem; } .al-log blockquote { margin: 4px 0 3px; padding: 8px 12px; border-radius: 4px 10px 10px; background: var(--inset); font-size: .84375rem; white-space: pre-wrap; }
 
 @media (max-width: 1240px) { .al-body { grid-template-columns: minmax(0, 1fr) 312px; } .al-book { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 960px) {
-  .al-list .table th, .al-list .table td { padding-left: 6px; padding-right: 6px; } .al-list td.wrap .al-two small { white-space: normal; } .al-who { max-width: 84px; }
+  .al-list .table th, .al-list .table td { padding-left: 6px; padding-right: 6px; } .al-list td.wrap .al-two small { white-space: normal; } .al-who { max-width: 5.25rem; }
   .al-body { grid-template-columns: minmax(0, 1fr); padding-bottom: 72px; } .narrow-only { display: inline-flex; }
   .al-dock { position: fixed; z-index: 29; inset: auto 0 0; display: flex; gap: 8px; padding: 10px 18px calc(10px + env(safe-area-inset-bottom)); background: var(--sheet); border-top: 1px solid var(--line2); } .al-dock .btn { flex: 1; } .al-dock .btn-primary { flex: 1.6; }
   .dlg .al-act { padding: 0; }
 }
 @media (max-width: 760px) {
   .al-list .tabs { margin: -6px -16px 12px; padding: 0 16px; gap: 18px; }
-  .al-bar .searchbox { flex: 1 1 100%; max-width: none; } .al-bar .btn { padding: 6px 12px; } .al-bar .btn b { color: var(--blue); margin-left: 2px; } .al-mine { min-height: 42px; border-radius: 21px; padding: 3px 13px; } .al-bar > .select { flex: 1; } .al-bar > .select select { padding-left: 9px; padding-right: 26px; min-height: 42px; font-size: 16px; }
+  .al-bar .searchbox { flex: 1 1 100%; max-width: none; } .al-bar .btn { padding: 6px 12px; } .al-bar .btn b { color: var(--blue); margin-left: 2px; } .al-mine { min-height: 42px; border-radius: 21px; padding: 3px 13px; } .al-bar > .select { flex: 1; } .al-bar > .select select { padding-left: 9px; padding-right: 26px; min-height: 42px; font-size: 1rem; }
   .al-picked .chip { min-height: 40px; } .al-tools { margin-top: 8px; } .al-tools .btn { min-height: 40px; } .al-multi li .check, .al-people button { min-height: 44px; align-items: center; } .al-multi .check input { margin: 0; } .al-people button { padding: 5px 6px; }
-  .al-card { display: grid; gap: 4px; } .al-card-top, .al-card-sub { display: flex; align-items: center; gap: 4px 10px; flex-wrap: wrap; } .al-card-top small, .al-card-sub small + small, .al-card-sub b { margin-left: auto; } .al-card-sub { color: var(--ink2); font-weight: 400; font-size: 13.5px; } .al-card-sub b { color: var(--ink); } .al-card-sub b + .tag { order: -1; } .al-card .al-title strong { font-size: 15px; line-height: 1.45; } .al-card-top small { font-weight: 400; }
+  .al-card { display: grid; gap: 4px; } .al-card-top, .al-card-sub { display: flex; align-items: center; gap: 4px 10px; flex-wrap: wrap; } .al-card-top small, .al-card-sub small + small, .al-card-sub b { margin-left: auto; } .al-card-sub { color: var(--ink2); font-weight: 400; font-size: .84375rem; } .al-card-sub b { color: var(--ink); } .al-card-sub b + .tag { order: -1; } .al-card .al-title strong { font-size: .9375rem; line-height: 1.45; } .al-card-top small { font-weight: 400; }
   .al-list .card-top > .check { padding: 12px; margin: -12px -8px -12px -12px; } .al-list .card-top > .check input { width: 20px; height: 20px; }
   .al-bulk { bottom: calc(70px + env(safe-area-inset-bottom)); width: auto; margin: 12px -6px 0; padding: 8px; gap: 6px; flex-wrap: wrap; justify-content: center; } .al-bulk strong { width: 100%; margin: 2px 6px; } .al-bulk .btn { min-height: 40px; padding: 3px 9px; } .al-bulk .btn:not(.btn-icon) { flex: 1; } .al-bulk .btn-icon { width: 40px; }
   .al-choice label { min-height: 44px; } .al-form { gap: 14px; }
   .al-top { margin-bottom: 6px; } .al-top .back { min-height: 40px; } .al-top nav .btn { width: 40px; min-height: 40px; }
-  .al-body { gap: 10px; padding-bottom: 66px; } .al-lead { padding: 18px 16px; } .al-lead h1 { font-size: 21px; margin: 10px 0 6px; } .al-dock { bottom: calc(61px + env(safe-area-inset-bottom)); padding: 9px 12px; }
-  .al-why .kv { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 14px; } .al-factors .hbars li > * { grid-template-columns: minmax(0, 1fr) 44px; gap: 4px 10px; } .al-factors .hb-track { grid-row: 2; } .al-factors .hb-value { grid-row: 2; } .al-factors .hb-label { grid-column: 1 / -1; } .al-rule p { grid-template-columns: minmax(0, 1fr); gap: 1px; }
-  .al-book { grid-template-columns: minmax(0, 1fr); } .al-book > div { grid-template-columns: 108px minmax(0, 1fr); } .al-steps .check { min-height: 40px; align-items: flex-start; } .al-steps .check input { width: 20px; height: 20px; margin-top: 1px; }
+  .al-body { gap: 10px; padding-bottom: 66px; } .al-lead { padding: 18px 16px; } .al-lead h1 { font-size: 1.3125rem; margin: 10px 0 6px; } .al-dock { bottom: calc(61px + env(safe-area-inset-bottom)); padding: 9px 12px; }
+  .al-why .kv { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 14px; } .al-factors .hbars li > * { grid-template-columns: minmax(0, 1fr) 2.75rem; gap: 4px 10px; } .al-factors .hb-track { grid-row: 2; } .al-factors .hb-value { grid-row: 2; } .al-factors .hb-label { grid-column: 1 / -1; } .al-rule p { grid-template-columns: minmax(0, 1fr); gap: 1px; }
+  .al-book { grid-template-columns: minmax(0, 1fr); } .al-book > div { grid-template-columns: 6.75rem minmax(0, 1fr); } .al-steps .check { min-height: 40px; align-items: flex-start; } .al-steps .check input { width: 20px; height: 20px; margin-top: 1px; }
   .al-compare .table { table-layout: fixed; } .al-compare .table th { white-space: normal; vertical-align: bottom; } .al-compare .table th, .al-compare .table td { padding-left: 0; padding-right: 10px; } .al-compare .table td.wrap { min-width: 0; overflow-wrap: anywhere; } .al-compare .table th:first-child, .al-compare .table td:first-child { width: 86px; white-space: normal; }
   .al-ledger .fold > summary { min-height: 44px; } .al-controls li { flex-direction: column; gap: 6px; } .al-moves .btn-primary { min-height: 46px; }
 }

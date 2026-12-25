@@ -72,11 +72,22 @@ export function saveDoc(env: CompareEnv, n: NewDoc): void {
   });
 }
 
-function update(ctx: AppContext, v: Viewer, row: DocRow, p: Payload, kind?: DocKind): void {
-  const next: Payload = { ...p, kind: kind ?? p.kind };
+/** 이 증빙으로 만든 알림이 있으면 그 이력에 증빙이 어떻게 되었는지 남긴다. 알림을 닫을지는 맡은 사람이 정한다 */
+function tellAlert(ctx: AppContext, v: Viewer, row: DocRow, note: string): void {
+  const a = row.alert_id ? ctx.mart.get<{ alert_id: string; entity_code: string }>('SELECT alert_id, entity_code FROM risk_alerts WHERE alert_id = :id', { id: row.alert_id }) : undefined;
+  if (a) addEvent(ctx, a, v.user.name, '첨부', note);
+}
+const NOW_IS: Record<Evaluation['status'], string> = {
+  일치: '이제 원장과 일치합니다.', 불일치: '이제 원장과 다른 점이 있습니다.', '확인 필요': '이제 원장과 다른 값은 없지만 함께 확인할 것이 있습니다.',
+  '원장 없음': '이제 원장에서 같은 거래를 찾지 못합니다.', 실패: '이제 원장과 견줄 항목이 없습니다.',
+};
+
+/** did는 무엇을 했는지. '증빙을 고쳐'처럼 뒷말이 이어지게 적는다 */
+function update(ctx: AppContext, v: Viewer, row: DocRow, p: Payload, did: string): void {
   const o: EvaluateOptions = { codes: v.codes, home: p.home, chosen: p.chosen, id: row.id, by: row.uploaded_by };
-  const { columns } = settle(next, evaluate(envOf(ctx, v.tree), stateOf(next), o));
-  ctx.sys.run('UPDATE docs SET kind = :kind, entity_code = :entity, status = :status, payload = :payload, ref_type = :rt, ref_id = :ref, updated_at = :at WHERE id = :id', { id: row.id, at: ctx.now(), ...columns });
+  const e = evaluate(envOf(ctx, v.tree), stateOf(p), o);
+  ctx.sys.run('UPDATE docs SET kind = :kind, entity_code = :entity, status = :status, payload = :payload, ref_type = :rt, ref_id = :ref, updated_at = :at WHERE id = :id', { id: row.id, at: ctx.now(), ...settle(p, e).columns });
+  if (e.status !== row.status) tellAlert(ctx, v, row, `${did} ${NOW_IS[e.status]}`);
 }
 
 const drop = (sys: Db, id: string): void => sys.tx(() => { sys.run('DELETE FROM docs WHERE id = :id', { id }); sys.run('DELETE FROM doc_files WHERE doc_id = :id', { id }); });
@@ -240,7 +251,7 @@ export function editDoc(ctx: AppContext, v: Viewer, r: DocRow, b: { fields: Reco
   const next: Payload = { ...rest, values, alts, confidence, edited: [...edited], notes: changed.length || kind !== r.kind ? [] : p.notes, home, chosen: b.entity_code && p.chosen?.entity_code !== b.entity_code ? null : p.chosen };
   // 아무것도 바꾸지 않았으면 확인 완료를 풀지 않는다
   if (!changed.length && kind === r.kind && home === p.home) return { doc: detailOf(ctx, v, r), changed };
-  update(ctx, v, r, next);
+  update(ctx, v, r, next, '증빙을 고쳐');
   return { doc: reload(ctx, v, r.id), changed };
 }
 
@@ -252,7 +263,7 @@ export function chooseMatch(ctx: AppContext, v: Viewer, r: DocRow, b: { ref_type
   const target = wanted.filter((c) => v.codes.includes(c)).map((entity_code) => ({ ref_type: b.ref_type, ref_id: b.ref_id, entity_code })).find((t) => findRef(ctx.mart, t.ref_type, t.ref_id, [t.entity_code], ctx.today()).length > 0);
   if (!target) throw notFound('찾는 거래가 없습니다.');
   const { confirmed: _, ...rest } = p;
-  update(ctx, v, r, { ...rest, chosen: target });
+  update(ctx, v, r, { ...rest, chosen: target }, '증빙과 견줄 거래를 바꿔');
   return reload(ctx, v, r.id);
 }
 
@@ -263,6 +274,7 @@ export function confirmDoc(ctx: AppContext, v: Viewer, r: DocRow, note: string |
   const p = JSON.parse(r.payload) as Payload;
   p.confirmed = { by: v.user.id, at: ctx.now(), note };
   ctx.sys.run("UPDATE docs SET status = '확인 완료', payload = :payload, updated_at = :at WHERE id = :id", { id: r.id, payload: JSON.stringify(p), at: ctx.now() });
+  tellAlert(ctx, v, r, `증빙 확인을 마쳤습니다.${note ? ` 적은 이유: ${note}` : ''}`);
   return { doc: reload(ctx, v, r.id), done: true };
 }
 
@@ -280,7 +292,7 @@ function severityOf(p: Payload, materiality: number): Severity {
   const top = Math.max(0, ...p.findings.map((f) => f.level));
   if (top >= 3) return 3;
   const total = p.match?.rows.find((x) => (x.key === 'total' || x.key === 'amount') && x.verdict === '불일치');
-  const gap = total && typeof total.doc === 'number' && typeof total.erp === 'number' && total.erp ? Math.abs(total.doc / total.erp - 1) * Math.abs(p.amount_krw ?? 0) : 0;
+  const gap = total && typeof total.doc === 'number' && typeof total.erp === 'number' && total.erp ? Math.abs(Math.abs(total.doc / total.erp) - 1) * Math.abs(p.amount_krw ?? 0) : 0;   // 취소 전표의 금액은 음수라 크기로 견준다
   if (materiality && gap >= materiality) return 3;
   return p.mismatches ? 2 : 1;
 }

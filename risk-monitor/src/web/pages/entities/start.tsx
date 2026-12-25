@@ -1,13 +1,29 @@
-// 운영 시작. 준비 중인 법인은 이 단추를 눌러야 점검을 시작하므로 법인, Pool, 상황판에서 함께 쓴다.
+// 준비 중인 법인의 다음 할 일과 운영 시작 단추. 여러 화면이 함께 쓴다.
+import type { EntityRow } from '../../../core/api/contract.ts';
 import { josa } from '../../../core/format.ts';
 import type { Entity } from '../../../core/types.ts';
 import { api } from '../../lib/api.ts';
 import { useSession } from '../../lib/session.tsx';
-import { refreshAll, toast, useAction } from '../../lib/store.ts';
+import { refreshAll, toast, useAction, useApi } from '../../lib/store.ts';
 import { Btn, ask } from '../../ui/index.ts';
 import type { BtnProps } from '../../ui/index.ts';
+import { nextOf } from './data.ts';
+import type { Next } from './data.ts';
 
-/** left는 아직 끝나지 않은 준비의 이름. 있으면 무엇이 빠졌는지 묻고 시작한다 */
+/** 이 가운데 준비 중인 법인의 지금 상태. 읽는 동안에는 비어 있다 */
+export function useWaiting(codes: string[]): EntityRow[] {
+  const { entity } = useSession();
+  const waiting = codes.filter((c) => entity(c)?.status === '준비');
+  const all = useApi<EntityRow[]>(waiting.length ? '/api/entities?scope=ALL' : null).data;
+  return all?.filter((e) => waiting.includes(e.entity_code)) ?? [];
+}
+export function useNext(code: string): Next | undefined {
+  const { can } = useSession();
+  const [e] = useWaiting([code]);
+  return e && nextOf(e, can);
+}
+
+/** 준비 중인 법인은 이 단추를 눌러야 점검을 시작한다. left는 아직 끝나지 않은 준비의 이름. 있으면 무엇이 빠졌는지 묻고 시작한다 */
 export function StartButton({ e, left = [], kind = 'primary', size }: { e: Pick<Entity, 'entity_code' | 'short_name'>; left?: string[]; kind?: BtnProps['kind']; size?: BtnProps['size'] }) {
   const { can } = useSession();
   const [start, busy] = useAction(async () => {

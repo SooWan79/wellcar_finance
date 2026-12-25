@@ -39,7 +39,7 @@ const measuresText = (today: string): string => Object.values(MEASURES).filter((
 const examples = (from: string, to: string): string => `질문: 지난달 거래처별 매입 상위 10곳
 SELECT v.vendor_name AS 거래처, SUM(i.amount_krw) AS 매입액, COUNT(*) AS 건수 FROM ap_invoices i JOIN vendors v ON v.entity_code = i.entity_code AND v.vendor_id = i.vendor_id WHERE i.posting_date BETWEEN '${from}' AND '${to}' GROUP BY v.entity_code, v.vendor_id ORDER BY 매입액 DESC LIMIT 10
 질문: 심야에 쓴 법인카드 내역
-SELECT t.used_at, u.emp_name, t.merchant_name, t.amount_krw FROM card_transactions t JOIN employees u ON u.entity_code = t.entity_code AND u.emp_id = t.emp_id WHERE t.approval_status <> '취소' AND t.amount_krw > 0 AND (substr(t.used_at, 12, 2) >= '23' OR substr(t.used_at, 12, 2) < '06') ORDER BY t.used_at DESC LIMIT 200`;
+SELECT t.used_at, u.emp_name, t.merchant_name, t.amount_krw FROM card_transactions t JOIN employees u ON u.entity_code = t.entity_code AND u.emp_id = t.emp_id WHERE t.approval_status IS NOT '취소' AND t.amount_krw > 0 AND (substr(t.used_at, 12, 2) >= '23' OR substr(t.used_at, 12, 2) < '06') ORDER BY t.used_at DESC LIMIT 200`;
 
 const system = (env: EngineEnv): string => `당신은 기업 그룹의 리스크 모니터링 시스템에서 우리말 질문을 SQLite SELECT 문 하나로 바꿉니다.
 규칙:

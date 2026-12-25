@@ -203,6 +203,24 @@ export default {
       ui.ok((await ui.text('main')).includes('찾을 수 없습니다'), '없는 연결을 알리지 않습니다');
       await ui.goto('#connect');
     }],
+    ['꼭 필요한 열이 빈 채 저장하면 그 표를 열어 그 열로 데려간다', async (ui) => {
+      const [c] = (await items(ui, 'KR30')).filter((x) => x.mapped > 20);
+      const saved = async () => JSON.stringify((await call(ui, 'GET', `/api/connectors/${c.id}`)).mappings);
+      const before = await saved();
+      await ui.goto(`#connect-${c.id}?view=map&table=vendors`);
+      const must = ui.$('dialog[open] .cn-col:has-text("꼭 필요") select').first();
+      const at = await must.getAttribute('aria-label');
+      await must.selectOption({ label: '넣지 않음' });
+      await ui.click('dialog[open] .dlg-foot .btn-primary');
+      await ui.click('main button:has-text("맞춘 표 저장")');
+      await ui.page.waitForFunction((n) => document.activeElement?.getAttribute('aria-label') === n, at, { timeout: 8000 }).catch(() => {});
+      ui.ok(await ui.count('dialog[open]') === 1 && await ui.page.evaluate(() => document.activeElement?.matches('dialog[open] [aria-invalid=true]')), '비어 있는 열로 데려가지 않습니다');
+      ui.ok((await ui.text('.tofix')).startsWith('1곳을 고쳐야'), `고칠 곳을 적지 않습니다: ${await ui.text('.tofix')}`);
+      await ui.shot('connect-missing');
+      await ui.click('dialog[open] .dlg-foot .btn-primary');
+      ui.ok(await saved() === before, '비어 있는 채로 저장됐습니다');
+      await ui.goto('#connect');
+    }],
     ['리스크관리실은 수집만, 담당자와 감사는 보기만 한다', async (ui) => {
       await ui.as('서민영');
       await ui.goto('#connect');

@@ -1,6 +1,6 @@
 // 연결 목록. 살펴볼 연결을 까닭과 함께 먼저 보이고, 나머지는 표로 둔다.
 import type { ConnectorKindMeta, ConnectorView } from '../../../core/api/contract.ts';
-import { dateTimeKo, int, josa } from '../../../core/format.ts';
+import { dateTimeKo, int, josa, whenKo } from '../../../core/format.ts';
 import { go, href, useRoute } from '../../lib/router.ts';
 import { useSession } from '../../lib/session.tsx';
 import { useApi, usePhone } from '../../lib/store.ts';
@@ -17,7 +17,7 @@ function Look({ list }: { list: ConnectorView[] }) {
           <Health value={c.status} />
           <div>
             <strong><a href={href('connect', {}, c.id)}>{c.name}</a><small>{c.short_name}</small></strong>
-            <p>{c.message ?? (c.mapped ? '아직 자료를 받지 않았습니다. 수집을 눌러 첫 자료를 받아 주세요.' : '표를 아직 맞추지 않아 자료를 받을 수 없습니다.')}{c.last_sync_at && c.status === '오류' && ` 지금 보는 자료는 ${dateTimeKo(c.last_sync_at, session.today)}에 받은 것입니다.`}</p>
+            <p>{c.message ?? (c.mapped ? `아직 자료를 받지 않았습니다.${can('connector.sync') ? " '첫 수집'을 눌러 받아 주세요." : ''}` : '표를 아직 맞추지 않아 자료를 받을 수 없습니다.')}{c.last_sync_at && c.status === '오류' && ` 지금 보는 자료는 ${dateTimeKo(c.last_sync_at, session.today)}에 받은 것입니다.`}</p>
           </div>
           {c.mapped > 0 && can('connector.sync') ? <LinkBtn icon="refresh" href={href('connect', { sync: 1 }, c.id)}>{c.last_sync_at ? '다시 수집' : '첫 수집'}</LinkBtn> : !c.mapped && can('connector.edit') ? <LinkBtn icon="table" href={href('connect', { view: 'map' }, c.id)}>표 맞추기</LinkBtn> : null}
         </li>
@@ -49,7 +49,7 @@ export function ConnectList() {
         ...(sync ? [{ key: 'at', label: '주소', phone: 'hide', render: (c) => <span className="clip cn-at" title={c.endpoint}>{c.endpoint}</span> } as Col<ConnectorView>] : []),
         { key: 'status', label: '상태', phone: 'side', render: (c) => <Health value={c.status} title={c.message ?? undefined} /> },
         { key: 'last', label: '마지막 수집', render: (c) => <span className="num">{c.last_sync_at ? dateTimeKo(c.last_sync_at, session.today) : '아직 없음'}</span>, sort: (c) => c.last_sync_at },
-        { key: 'next', label: '다음 예정', wide: true, phone: 'hide', render: (c) => <span className="num muted">{c.next_sync_at ? dateTimeKo(c.next_sync_at, session.today) : scheduleText(c.schedule)}</span> },
+        { key: 'next', label: '다음 예정', wide: true, phone: 'hide', render: (c) => <span className="num muted">{c.next_sync_at ? whenKo(c.next_sync_at, session.today) : scheduleText(c.schedule)}</span> },
         { key: 'mapped', label: '받는 표', align: 'right', phone: 'hide', render: (c) => `${int(c.mapped)}개` },
         { key: 'rows', label: '행 수', align: 'right', render: (c) => int(c.rows), sort: (c) => c.rows },
       ];
@@ -61,8 +61,8 @@ export function ConnectList() {
             actions={can('connector.edit') && <LinkBtn kind="primary" icon="plus" href={add(only ?? undefined)}>새 연결</LinkBtn>} />
           <div className="stack">
             {look.length > 0 && <Look list={look} />}
-            {rest.length > 0 && <Sheet flush title={look.length ? '정상 연결' : undefined}><Table label="연결 목록" rows={rest} rowKey={(c) => c.id} cols={cols} onRow={(c) => go('connect', {}, c.id)} /></Sheet>}
-            {!list.length && <Sheet><Empty icon="plug" title="회계, 구매, 카드 자료를 연결하면 점검을 시작합니다" action={can('connector.edit') && <LinkBtn href={add(only ?? target[0]?.entity_code)}>자료 연결하기</LinkBtn>}>{can('connector.edit') ? 'DB에 바로 접속하거나 REST 주소, 엑셀과 CSV 파일로 받을 수 있습니다.' : '연결은 시스템 관리자가 만듭니다.'}</Empty></Sheet>}
+            {rest.length > 0 && <Sheet flush title={look.length ? '정상 연결' : undefined}><Table label="연결 목록" rows={rest} rowKey={(c) => c.id} name={(c) => `${c.name}, ${c.short_name}`} cols={cols} onRow={(c) => go('connect', {}, c.id)} /></Sheet>}
+            {!list.length && <Sheet><Empty icon="plug" title="회계, 구매, 카드 자료를 연결하면 점검할 수 있습니다" action={can('connector.edit') && <LinkBtn href={add(only ?? target[0]?.entity_code)}>자료 연결하기</LinkBtn>}>{can('connector.edit') ? 'DB에 바로 접속하거나 REST 주소, 엑셀과 CSV 파일로 받을 수 있습니다.' : '연결은 시스템 관리자가 만듭니다.'}</Empty></Sheet>}
             {list.length > 0 && bare.length > 0 && <Sheet className="cn-bare"><p>{bare.length > 3 ? `${bare.slice(0, 3).map((e) => e.short_name).join(', ')} 외 ${bare.length - 3}곳은` : josa(bare.map((e) => e.short_name).join(', '), '은', '는')} 아직 연결한 자료가 없습니다.</p>{can('connector.edit') && <LinkBtn size="sm" href={add(bare[0].entity_code)}>{bare[0].short_name} 자료 연결하기</LinkBtn>}</Sheet>}
           </div>
         </>

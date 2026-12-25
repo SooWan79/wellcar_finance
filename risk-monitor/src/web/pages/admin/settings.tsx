@@ -4,12 +4,12 @@ import type { ReactNode } from 'react';
 import type { Settings } from '../../../core/api/contract.ts';
 import { SEVERITY_LABEL as WORD } from '../../../core/types.ts';
 import type { Severity } from '../../../core/types.ts';
-import { int } from '../../../core/format.ts';
+import { int, whenKo } from '../../../core/format.ts';
 import { api } from '../../lib/api.ts';
 import { useDraft } from '../../lib/draft.ts';
 import { useSession } from '../../lib/session.tsx';
 import { messageOf, refreshAll, toast, useApi } from '../../lib/store.ts';
-import { Btn, Field, Input, Load, Notice, NumberInput, PageHead, Segment, Sheet, Switch } from '../../ui/index.ts';
+import { Btn, Field, Input, Load, Notice, NumberInput, PageHead, Segment, Sheet, Switch, ToFix, toFirstError } from '../../ui/index.ts';
 
 const line = (title: string, hint: ReactNode, control: ReactNode) => <div className="ad-line"><span>{title}<small>{hint}</small></span>{control}</div>;
 
@@ -25,16 +25,19 @@ function Form({ saved, onSaved, head }: { saved: Settings; onSaved: (s: Settings
   const changed = (Object.keys(d) as (keyof Settings)[]).filter((k) => JSON.stringify(d[k]) !== JSON.stringify(saved[k]));
   const badDays = !(d.alertWindowDays >= 30 && d.alertWindowDays <= 365);
   const save = async () => {
-    if (!changed.length || badDays || busy) return;
+    if (!changed.length || busy) return;
+    if (badDays) { toFirstError(); return; }
     setBusy(true); setFail(null);
-    try { await api.put('/api/settings', Object.fromEntries(changed.map((k) => [k, d[k]]))); onSaved(d); draft.clear(); refreshAll(); toast('설정을 저장했습니다.'); } catch (e) { setFail(messageOf(e)); } finally { setBusy(false); }
+    try { onSaved(await api.put<Settings>('/api/settings', Object.fromEntries(changed.map((k) => [k, d[k]])))); draft.clear(); refreshAll(); toast('설정을 저장했습니다.'); } catch (e) { setFail(messageOf(e)); } finally { setBusy(false); }
   };
   const yes = (v: boolean) => <strong className="ad-value">{v ? '켜짐' : '꺼짐'}</strong>;
   const out = d.llm.enabled && session.llm.ready;
+  const next = saved.nextDetectAt;
+  const when = next ? `다음 점검은 ${whenKo(next, session.today)}에 합니다.` : next === null ? '운영 중인 법인이 없어 아직 점검하지 않습니다.' : '';
   return (
     <>
-      {head(saved.detectAt ? `매일 ${saved.detectAt}에 최근 ${int(saved.alertWindowDays)}일 거래를 점검합니다` : '매일 하는 자동 점검이 꺼져 있습니다', edit ? undefined : '설정은 시스템 관리자가 바꿉니다.',
-        edit && <>{changed.length > 0 && <Btn disabled={busy} onClick={() => { draft.clear(); setFail(null); }}>되돌리기</Btn>}<Btn kind="primary" busy={busy} disabled={!changed.length || badDays} onClick={() => void save()}>설정 저장</Btn></>)}
+      {head(saved.detectAt ? `매일 ${saved.detectAt}에 최근 ${int(saved.alertWindowDays)}일 거래를 점검합니다` : '매일 하는 자동 점검이 꺼져 있습니다', [when, edit ? '' : '설정은 시스템 관리자가 바꿉니다.'].filter(Boolean).join(' ') || undefined,
+        edit && <><ToFix n={badDays ? 1 : 0} />{changed.length > 0 && <Btn disabled={busy} onClick={() => { draft.clear(); setFail(null); }}>되돌리기</Btn>}<Btn kind="primary" busy={busy} disabled={!changed.length} onClick={() => void save()}>설정 저장</Btn></>)}
       {fail && <div className="ad-fail"><Notice tone="bad">{fail}</Notice></div>}
       {draft.back && changed.length > 0 && <Notice tone="warn">전에 고치던 설정입니다. 아직 저장하지 않아 적용되지 않았습니다.</Notice>}
       <div className="ad-sets">
@@ -42,7 +45,7 @@ function Form({ saved, onSaved, head }: { saved: Settings; onSaved: (s: Settings
         <Sheet title="점검">
           {line('매일 자동 점검', '끄면 사람이 탐지 엔진이나 지표 화면에서 누를 때만 점검합니다.', edit ? <Switch hideLabel label="매일 자동 점검" on={!!d.detectAt} onToggle={(v) => set({ detectAt: v ? saved.detectAt ?? '06:30' : null })} /> : yes(!!d.detectAt))}
           {d.detectAt && line('점검 시각', '한국 시각입니다. 자료를 받는 시각보다 늦게 잡아 주세요.', edit ? <Input type="time" className="ad-short" aria-label="점검 시각" value={d.detectAt} onChange={(e) => { if (e.target.value) set({ detectAt: e.target.value }); }} /> : <strong className="ad-value num">{d.detectAt}</strong>)}
-          {line('알림을 만드는 기간', badDays ? <span className="red" role="alert">30일에서 365일 사이로 적어 주세요.</span> : '이보다 오래된 거래는 점검해도 새 알림을 만들지 않습니다.', edit ? <div className="ad-short"><NumberInput aria-label="알림을 만드는 기간" value={d.alertWindowDays} unit="일" onChange={(v) => set({ alertWindowDays: v ?? 0 })} /></div> : <strong className="ad-value num">{int(d.alertWindowDays)}일</strong>)}
+          {line('알림을 만드는 기간', badDays ? <span className="red" role="alert">30일에서 365일 사이로 적어 주세요.</span> : '이보다 오래된 거래는 점검해도 새 알림을 만들지 않습니다.', edit ? <div className="ad-short"><NumberInput aria-label="알림을 만드는 기간" aria-invalid={badDays || undefined} value={d.alertWindowDays} unit="일" onChange={(v) => set({ alertWindowDays: v ?? 0 })} /></div> : <strong className="ad-value num">{int(d.alertWindowDays)}일</strong>)}
         </Sheet>
         <Sheet title="AI 분석">
           {line('외부 AI 모델 사용', session.llm.ready ? `지금은 ${session.llm.label} 모델로 답합니다.` : '아직 연결한 모델이 없어 켜 두어도 내장 분석 엔진이 답합니다. 자료는 밖으로 나가지 않습니다.', edit ? <Switch hideLabel label="외부 AI 모델 사용" on={d.llm.enabled} onToggle={(v) => set({ llm: { ...d.llm, enabled: v } })} /> : yes(d.llm.enabled))}

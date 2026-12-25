@@ -55,13 +55,14 @@ function moved(now: AlertStatus): never {
 function askersOf(ctx: AppContext, a: Target): string[] {
   const name = ctx.mart.get<{ actor: string }>("SELECT actor FROM alert_events WHERE alert_id = :id AND kind = '상태변경' AND json_extract(meta, '$.to') = '소명요청' ORDER BY event_id DESC LIMIT 1", { id: a.alert_id })?.actor;
   const people = usersFor(ctx, a.entity_code);
-  const same = people.filter((u) => u.name === name).map((u) => u.id);
-  return same.length ? same : a.assignee_id ? [a.assignee_id] : people.filter((u) => u.role === 'risk').map((u) => u.id);
+  const same = people.filter((u) => u.name === name);
+  const holder = people.filter((u) => u.id === a.assignee_id);
+  return (same.length ? same : holder.length ? holder : people.filter((u) => u.role === 'risk')).map((u) => u.id);
 }
-/** 소명을 받을 사람. 담당자가 없거나 요청한 본인이면 그 법인의 담당자들에게 간다 */
+/** 소명을 받을 사람. 담당자가 없거나 요청한 본인이거나 이제 이 법인을 맡을 수 없는 사람이면 그 법인의 담당자들에게 간다 */
 function answerersOf(ctx: AppContext, a: Target, user: User): string[] {
-  if (a.assignee_id && a.assignee_id !== user.id) return [a.assignee_id];
   const others = usersFor(ctx, a.entity_code).filter((u) => u.id !== user.id);
+  if (a.assignee_id && others.some((u) => u.id === a.assignee_id)) return [a.assignee_id];
   const local = others.filter((u) => u.role === 'entity');
   return (local.length ? local : others).map((u) => u.id);
 }

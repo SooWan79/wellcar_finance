@@ -9,7 +9,7 @@ import { api } from '../../lib/api.ts';
 import { href } from '../../lib/router.ts';
 import { useSession } from '../../lib/session.tsx';
 import { messageOf, refreshAll, useApi } from '../../lib/store.ts';
-import { Area, Btn, Chips, Dialog, Field, Fold, Input, LinkBtn, Notice, Segment, Select } from '../../ui/index.ts';
+import { Area, Btn, Chips, Dialog, Field, Fold, Input, LinkBtn, Notice, Segment, Select, ToFix, cx, toFirstError } from '../../ui/index.ts';
 import { RunButton } from '../../views/run.tsx';
 import { moving, ruleSql } from './reuse.ts';
 import type { RuleSql } from './reuse.ts';
@@ -30,8 +30,6 @@ function NotYet({ onClose, onAsk }: Pick<RuleProps, 'onClose' | 'onAsk'>) {
 }
 
 const MAX_NAME = 60;
-/** 긴 창에서도 저장하지 못한 까닭이 바로 보이게 한다 */
-const toFail = (el: HTMLElement | null): void => el?.scrollIntoView({ block: 'nearest' });
 const describe = (question: string, answer: string): string => /찾은 기준은 '(.+?)'입니다/.exec(answer)?.[1] ?? `${josa(`'${question}'`, '으로', '로')} 찾은 건을 확인합니다.`;
 
 function Made({ d, codes, onClose }: { d: IndicatorDetail; codes: string[]; onClose: () => void }) {
@@ -57,37 +55,48 @@ function Form({ base, question, answer, onClose }: Omit<RuleProps, 'data'> & { b
   const [sql, setSql] = useState(first.sql);
   const [busy, setBusy] = useState(false);
   const [fail, setFail] = useState<string | null>(null);
+  const [tried, setTried] = useState(false);
   const [made, setMade] = useState<IndicatorDetail | null>(null);
   const codes = reach === 'all' ? live.map((e) => e.entity_code) : some;
   if (made) return <Made d={made} codes={codes} onClose={onClose} />;
+  const need = {
+    name: name.trim().length < 2 ? '두 글자 이상 적어 주세요.' : null,
+    logic: logic.trim().length < 5 ? '다섯 글자 이상 적어 주세요.' : null,
+    codes: codes.length ? null : live.length ? '적용할 법인을 하나 이상 골라 주세요.' : '아직 운영을 시작한 법인이 없어 점검할 곳이 없습니다.',
+    sql: sql.trim() ? null : '지표가 돌릴 SQL을 적어 주세요.',
+  };
+  const wrong = Object.values(need).filter(Boolean).length;
+  const noCodes = tried ? need.codes : null;
   const save = async () => {
-    setBusy(true);
+    setTried(true);
     setFail(null);
+    if (wrong) { toFirstError(); return; }
+    setBusy(true);
     // 고칠 방법이 문구에 있어 칸을 보며 읽을 수 있게 창 안에 둔다
     try {
       const d = await api.post<IndicatorDetail>('/api/indicators', { name: name.trim(), process, severity, sql, logic: logic.trim(), entities: reach === 'all' && whole ? ['*'] : codes, question });
       setMade(d);
       refreshAll();
-    } catch (e) { setFail(messageOf(e)); } finally { setBusy(false); }
+    } catch (e) { setFail(messageOf(e)); toFirstError(); } finally { setBusy(false); }
   };
-  const ok = name.trim().length >= 2 && logic.trim().length >= 5 && !!sql.trim() && codes.length > 0;
   return (
     <Dialog open onClose={onClose} busy={busy} title="지표로 만들기" sub={`이 조건에 맞는 ${josa(base.of, '이', '가')} 새로 생길 때마다 알림으로 알려 드립니다.`}
-      foot={<><Btn disabled={busy} onClick={onClose}>그만두기</Btn><Btn kind="primary" busy={busy} disabled={!ok} onClick={() => void save()}>지표 만들기</Btn></>}>
-      <Field label="지표 이름" error={name.trim().length < 2 ? '두 글자 이상 적어 주세요.' : null}><Input value={name} maxLength={MAX_NAME} onChange={(e) => setName(e.target.value)} /></Field>
-      <Field label="무엇을 찾는 지표인가요" error={logic.trim().length < 5 ? '다섯 글자 이상 적어 주세요.' : null}><Area rows={2} value={logic} maxLength={500} onChange={(e) => setLogic(e.target.value)} /></Field>
+      foot={<><ToFix n={tried ? wrong : 0} to="만들" /><Btn disabled={busy} onClick={onClose}>그만두기</Btn><Btn kind="primary" busy={busy} onClick={() => void save()}>지표 만들기</Btn></>}>
+      <Field label="지표 이름" error={need.name}><Input value={name} maxLength={MAX_NAME} onChange={(e) => setName(e.target.value)} /></Field>
+      <Field label="무엇을 찾는 지표인가요" error={need.logic}><Area rows={2} value={logic} maxLength={500} onChange={(e) => setLogic(e.target.value)} /></Field>
       <Field label="업무"><Select value={process} onPick={(v) => setProcess(v as ProcessCode)} options={PROCESSES.map((p) => ({ value: p.code, label: p.name }))} /></Field>
       <div className="ak-set"><span>알림의 심각도</span><Segment label="알림의 심각도" value={String(severity)} onPick={(v) => setSeverity(Number(v) as Severity)} options={([1, 2, 3, 4] as Severity[]).map((s) => ({ value: String(s), label: SEVERITY_LABEL[s] }))} /></div>
       <div className="ak-set"><span>적용할 법인</span>
         <Segment label="적용할 법인" value={reach} onPick={setReach} options={[{ value: 'all', label: whole ? '모든 법인' : `담당 법인 ${int(live.length)}곳` }, { value: 'some', label: '골라서' }]} />
-        {reach === 'some' && <Chips label="법인" value={some} onChange={setSome} options={live.map((e) => ({ value: e.entity_code, label: e.short_name }))} />}
+        {(reach === 'some' || noCodes) && <div className={cx('field', noCodes && 'field-bad')}>{reach === 'some' && <Chips label="법인" value={some} onChange={setSome} options={live.map((e) => ({ value: e.entity_code, label: e.short_name }))} />}{noCodes && <p className="hint" role="alert">{noCodes}</p>}</div>}
       </div>
       {first.stuck && <Notice tone="warn">{first.stuck}까지의 거래만 보는 조건입니다. 앞으로 생길 거래도 찾으려면 아래 SQL에서 끝나는 날짜를 지워 주세요.</Notice>}
       <Fold title="지표가 돌릴 SQL" open={!!fail || !!first.stuck}>
-        <div className="ak-sql"><Area rows={Math.min(14, sql.split('\n').length + 1)} spellCheck={false} aria-label="지표가 돌릴 SQL" value={sql} maxLength={20_000} onChange={(e) => setSql(e.target.value)} />
+        <div className={cx('ak-sql', need.sql && 'field-bad')}><Area rows={Math.min(14, sql.split('\n').length + 1)} spellCheck={false} aria-label="지표가 돌릴 SQL" aria-invalid={need.sql ? true : undefined} value={sql} maxLength={20_000} onChange={(e) => setSql(e.target.value)} />
+          {need.sql && <p className="hint" role="alert">{need.sql}</p>}
           <p className="hint">날마다 돌 수 있게 물은 날짜를 그날의 날짜로 바꾸고, 알림을 만들 때 쓰는 법인과 번호 열을 더했습니다.</p></div>
       </Fold>
-      {fail && <div ref={toFail}><Notice tone="bad">{fail}</Notice></div>}
+      {fail && <Notice tone="bad">{fail}</Notice>}
     </Dialog>
   );
 }

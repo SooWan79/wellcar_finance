@@ -70,7 +70,7 @@ export interface AppContext {
   hashPassword(plain: string): Promise<string>;
   verifyPassword(plain: string, hash: string): Promise<boolean>;
   drivers: ConnectorDrivers;
-  /** 새 위험 알림을 밖으로 보낸다(웹훅). 데모는 아무 일도 하지 않는다 */
+  /** 새 알림을 밖으로 보낸다(웹훅). 데모는 아무 일도 하지 않는다 */
   webhook(payload: unknown): Promise<void>;
   /** 가상 자료를 처음 상태로 되돌린다. demoData일 때만 있다 */
   resetDemo?(onProgress?: (p: { done: number; total: number; label: string }) => void): Promise<void>;

@@ -6,7 +6,9 @@ import type { Fixture } from './helpers/fixture.ts';
 import { testApp } from './helpers/app.ts';
 import type { TestApp } from './helpers/app.ts';
 import { memorySource, sampleOf } from '../src/core/connect/memory.ts';
+import { ofCompany } from '../src/core/connect/aliases.ts';
 import { automap } from '../src/core/connect/automap.ts';
+import { CLOCK } from '../src/core/connect/checks.ts';
 import { columnNeeds, usedColumns } from '../src/core/connect/needs.ts';
 import { syncAll } from '../src/core/connect/sync.ts';
 import type { SyncInput } from '../src/core/connect/sync.ts';
@@ -14,6 +16,7 @@ import { SOURCE_TABLES, TABLES } from '../src/core/dict/tables.ts';
 import { INDICATOR } from '../src/core/detect/catalog.ts';
 import { ALL_RULES } from '../src/core/detect/rules/index.ts';
 import type { ConnectorDrivers, SourceConnection, SourceRow, TableMapping } from '../src/core/connect/types.ts';
+import { problems, review } from '../src/web/pages/connect/data.ts';
 
 const KR = { entity_code: 'KR10', currency: 'KRW', timezone: 'Asia/Seoul', country: 'KR' };
 const VN = { entity_code: 'VN11', currency: 'VND', timezone: 'Asia/Ho_Chi_Minh', country: 'VN' };
@@ -153,6 +156,103 @@ test('열 이름에 적힌 천원, 백만원 단위를 곱한다', async () => {
   assert.equal(out.error, null);
   assert.deepEqual([col('cards', 'monthly_limit_krw')?.factor, col('cards', 'monthly_limit_krw')!.confidence! < 80], [1000, true]);
   assert.equal(f.mart.get<{ v: number }>('SELECT monthly_limit_krw AS v FROM cards')!.v, 5_000_000);
+});
+
+// ───────────── 회사 코드 ─────────────
+
+test('저절로 맞추지 못한 표를 직접 이어도 이 법인의 회사 자료만 읽고, 거르지 않으면 어느 열인지 알린다', async () => {
+  const rows = Array.from({ length: 6 }, (_, i) => ({ NO_TX: `BK${i + 1}`, DT_TX: '2026-12-01 10:10:00', AM_TX: String(1000 * (i + 1)), CD_COMPANY: i === 1 ? '2000' : '1000' }));
+  const a = testApp({ drivers: { available: () => ['sqlite'], open: async () => source({ FI_BANK_TX: rows, 은행기록: rows.map(({ CD_COMPANY: _, ...r }) => r) }) } });
+  const { id } = (await a.call('admin', 'POST', '/api/connectors', { entity_code: 'KR10', name: '은행', kind: 'sqlite', config: { file: 'bank.db', company: '1000' } })).json;
+  const by = (table: string): TableMapping => ({ target: 'bank_transactions', source: table, mode: 'replace', enabled: true, columns: { txn_id: { from: ['NO_TX'] }, txn_at: { from: ['DT_TX'], transform: 'datetime' }, amount_krw: { from: ['AM_TX'], transform: 'number' } } });
+  const look = async (m: TableMapping): Promise<string[]> => (await a.call('admin', 'POST', `/api/connectors/${id}/preview`, { mapping: m })).json.issues;
+  const load = async (m: TableMapping) => { await a.call('admin', 'PUT', `/api/connectors/${id}/mappings`, { mappings: [m] }); return collect(a, id); };
+  const ids = () => a.mart.all<{ id: string }>('SELECT txn_id AS id FROM bank_transactions ORDER BY 1').map((r) => r.id);
+
+  // 화면은 '이어 주기'를 누르면 원천의 열을 읽어 이렇게 시작한다
+  const own = ofCompany(by('FI_BANK_TX'), (await a.call('admin', 'GET', `/api/connectors/${id}/columns?table=FI_BANK_TX`)).json, '1000');
+  assert.deepEqual([own.columns.entity_code.from, own.filter], [['CD_COMPANY'], [{ column: 'CD_COMPANY', values: ['1000'] }]]);
+  assert.deepEqual(await look(own), []);
+  assert.deepEqual((await load(own)).checks.filter((c: { status: string }) => c.status !== '통과'), []);
+  assert.deepEqual(ids(), ['BK1', 'BK3', 'BK4', 'BK5', 'BK6']);
+
+  const told = (list: string[]) => list.filter((x) => /회사 코드 열/.test(x));
+  const [why] = told(await look(by('FI_BANK_TX')));
+  assert.match(why, /회사 코드 열\(CD_COMPANY\)로 거르지 않아 다른 회사의 자료도/);
+  const run = await load(by('FI_BANK_TX'));
+  assert.deepEqual(run.checks.filter((c: { name: string }) => c.name === '회사 구분').map((c: { status: string; detail: string }) => [c.status, c.detail]), [['주의', why]]);
+  // 회사 코드 열이 정말 없을 때만 표 전체를 이 법인의 것으로 본다고 말한다
+  assert.deepEqual(told(await look(by('은행기록'))), ['이 표에는 회사 코드 열이 없어 표 전체를 이 법인의 자료로 봅니다.']);
+  assert.deepEqual((await load(by('은행기록'))).checks.filter((c: { name: string }) => c.name === '회사 구분'), []);
+});
+
+// ───────────── 합계 줄 ─────────────
+
+test('합계 줄은 자료로 넣지도 세지도 않고, 합계 줄을 빼고도 맞지 않을 때만 알린다', async () => {
+  const pay = (no: string | null, day: string | null, name: string, krw: string) => ({ 지급번호: no, 지급일: day, 예금주: name, 지급금액: krw });
+  const pays = [pay('P1', '2026-12-01', '한빛정밀', '1,000'), pay('TOTAL-02', '2026-12-02', '계룡상사', '2,000'), pay('P3', '2026-12-03', '합계식당', '3,000')];
+  const go = async (rows: SourceRow[]) => {
+    const f = fixture();
+    const { out } = await auto(f, { 지급내역: rows });
+    return { n: f.mart.get<{ n: number }>('SELECT count(*) AS n FROM payments')!.n, look: out.checks.filter((c) => c.status !== '통과').map((c) => c.name), count: out.checks.find((c) => c.name === '건수')!.detail };
+  };
+  for (const [no, text] of [[null, '합계'], [null, '총 계'], [null, '12월 소계'], [null, 'Grand Total'], [null, '(누계)'], ['계', ''], ['합 계', '3건']] as const) {
+    assert.deepEqual(await go([...pays, pay(no, null, text, '6,000')]), { n: 3, look: [], count: '원천 4건 가운데 3건을 넣었습니다. 합계 줄 1건은 뺐습니다.' }, `${no} ${text}`);
+  }
+  // 번호가 빠진 진짜 거래는 건너뛴 것과 금액이 모자란 것을 그대로 알린다
+  assert.deepEqual((await go([...pays, pay(null, '2026-12-04', '대성산업', '500'), pay(null, null, '합계', '6,500')])).look, ['필수 값', '금액 합계']);
+  // 번호만 있으면 되는 표에서 번호 자리에 합계라고 적은 줄이 송장 한 건이 되지 않는다
+  const f = fixture();
+  await auto(f, { 매입송장: [{ 송장번호: 'A1', 거래처번호: 'V1', 발행일: '2026-12-01', 합계금액: '1,000' }, { 송장번호: '합계', 거래처번호: null, 발행일: null, 합계금액: '1,000' }] });
+  assert.deepEqual(f.mart.all<{ id: string }>('SELECT invoice_id AS id FROM ap_invoices').map((r) => r.id), ['A1']);
+});
+
+// ───────────── 날짜와 시각 ─────────────
+
+test('흔한 날짜 이름을 표마다 알맞은 열에 잇고, 날짜가 하나뿐인 송장은 확인받는다', async () => {
+  const { mappings } = await auto(fixture(), {
+    매입송장: [{ 송장번호: 'A1', 거래처번호: 'V1', 발행일: '2026-12-01', 회계일: '2026-12-03', 지급예정일: '2026-12-31', 합계금액: '1,000' }],
+    매출채권: [{ 매출번호: 'S1', 고객번호: 'C1', 출고일: '2026-12-01', 발행일: '2026-12-02', 만기일: '2026-12-31', 매출금액: '2,000' }],
+    전표: [{ 전표번호: 'J1', 회계일: '2026-12-01', 작성일: '2026-12-02', 차변: '811', 대변: '111', 금액: '700' }],
+    지급내역: [{ 지급번호: 'P1', 'Payment Date': '2026-12-01', 예금주: '한빛정밀', 은행명: '한빛은행', 계좌번호: '110-222-333444', 지급금액: '1,000' }],
+    법인카드사용내역: [{ 승인번호: 'T1', 카드번호: 'C1', 결제일: '2026-12-01', 가맹점: '한밭식당', 이용금액: '9,000' }],
+  });
+  const by = Object.fromEntries(mappings.map((m) => [m.target, cols(m)]));
+  assert.deepEqual([by.ap_invoices.invoice_date, by.ap_invoices.posting_date, by.ap_invoices.due_date], ['발행일', '회계일', '지급예정일']);
+  assert.deepEqual([by.ar_invoices.ship_date, by.ar_invoices.revenue_date, by.ar_invoices.due_date], ['출고일', '발행일', '만기일']);
+  assert.deepEqual([by.journal_entries.posting_date, by.journal_entries.entry_at], ['회계일', '작성일']);
+  assert.deepEqual([by.payments.paid_at, by.payments.payee_bank, by.payments.payee_account, by.card_transactions.used_at], ['Payment Date', '은행명', '계좌번호', '결제일']);
+
+  const one = (await auto(fixture(), { 매입송장: [{ 송장번호: 'A1', 거래처번호: 'V1', 발행일: '2026-12-01', 합계금액: '1,000' }] })).mappings[0];
+  assert.deepEqual([one.columns.invoice_date.from, one.columns.posting_date.from], [['발행일'], ['발행일']]);
+  assert.deepEqual(review(one).weak.map((c) => c.label), ['전기일']);
+});
+
+test('기준 날짜가 비면 저장하기 전에도, 받은 뒤에도 기간을 보지 못한다고 알린다', async () => {
+  const f = fixture();
+  const rows = [{ 전표번호: 'J1', 처리한때: '2026-12-01', 차변: '811', 대변: '111', 금액: '700' }];
+  const { mappings: [m], out } = await auto(f, { 전표: rows });
+  assert.deepEqual([review(m).undated.map((c) => c.label), problems(review(m))], [['전기일'], 1]);
+  const told = (checks: typeof out.checks) => checks.filter((c) => c.name === '날짜').map((c) => [c.status, c.detail]);
+  assert.deepEqual(told(out.checks), [['주의', '전기일이 한 건도 없습니다. 날짜가 없어 기간을 보는 지표가 이 자료를 보지 못합니다. 원천에 날짜가 있으면 열 맞추기에서 이어 주세요.']]);
+  assert.deepEqual([out.status, f.mart.get<{ n: number }>('SELECT count(*) AS n FROM journal_entries')!.n], ['주의', 1]);
+  const fixed = { ...m, columns: { ...m.columns, posting_date: { from: ['처리한때'], transform: 'date' as const } } };
+  assert.equal(problems(review(fixed)), 0);
+  assert.deepEqual(told((await run(f, source({ 전표: rows }), [fixed])).checks), []);
+});
+
+test('시각이 없는 자료는 몇 건인지와 무엇을 찾지 못하는지 알린다', async () => {
+  const told = async (table: string, n: number, row: (i: number) => SourceRow) => (await auto(fixture(), { [table]: Array.from({ length: n }, (_, i) => row(i)) })).out.checks.filter((c) => c.name === '시각').map((c) => `${c.status} ${c.detail}`);
+  const use = (at: (i: number) => string) => (i: number) => ({ 승인번호: `T${i}`, 카드번호: 'C1', 사용일시: at(i), 가맹점명: '한밭식당', 이용금액: '1,000' });
+  assert.deepEqual(await told('법인카드사용내역', 6, use(() => '2026-12-01')), ['주의 시각이 없는 자료가 6건입니다. 심야 사용이나 분할 결제처럼 시각을 보는 지표는 이 자료를 빼고 봅니다. 원천에 시각이 따로 있으면 열 맞추기에서 이어 주세요.']);
+  assert.match((await told('은행거래', 6, (i) => ({ 거래번호: `B${i}`, 거래일시: '20261201', 입출금구분: '출금', 거래금액: '1,000' })))[0], /^주의 시각이 없는 자료가 6건입니다\. 심야 이체는/);
+  // 몇 건뿐이거나, 정말 0시에 쓴 것이 섞인 정도면 말하지 않는다
+  assert.deepEqual(await told('법인카드사용내역', 4, use(() => '2026-12-01')), []);
+  assert.deepEqual(await told('법인카드사용내역', 10, use((i) => (i < 2 ? '2026-12-01 10:00:00' : '2026-12-01 00:00:00'))), []);
+  // 지급에는 시각까지 보는 지표가 없다
+  assert.deepEqual(await told('지급내역', 6, (i) => ({ 지급번호: `P${i}`, 지급일: '2026-12-01', 지급금액: '1,000' })), []);
+  // 시각을 모르는 행을 빼는 지표가 늘면 그 표에서도 알려야 한다
+  assert.deepEqual(ALL_RULES.filter((r) => r.sql.includes("> '00:00:00'") && !INDICATOR[r.id].tables.some((t) => CLOCK[t])).map((r) => r.id), []);
 });
 
 // ───────────── 자동 맞추기 ─────────────

@@ -2,6 +2,7 @@
 import type { Row } from '../../db/types.ts';
 import { dateTimeKo, int, josa, pct, won } from '../../format.ts';
 import type { AgentFinding } from '../../api/contract.ts';
+import { hasTime } from '../../time.ts';
 import { finding, inList, lit } from '../inquiry.ts';
 import type { Draft, Look, Period } from '../inquiry.ts';
 import { emp, maxBy, names, sum } from '../say.ts';
@@ -55,7 +56,7 @@ WHERE c.field = '계좌번호'${widened ? '' : ` AND ${q.within('c.changed_at')}
 
     interface Step extends Row { 일시: string; 일: string; 번호: string; 담당자: string | null; 금액: number | null }
     let path: Look<Step> | null = null;
-    interface Habit extends Row { 거래처: string; 지급건수: number; 지급금액: number; 밤지급: number }
+    interface Habit extends Row { 거래처: string; 지급건수: number; 지급금액: number; /** 시각을 모르면 null */ 밤지급: number | null }
     let habit: Look<Habit> | null = null;
     if (top) {
       const [ent, inv] = [lit(top.entity_code), lit(top.invoice_id)];
@@ -79,10 +80,10 @@ WHERE c.field = '계좌번호'${widened ? '' : ` AND ${q.within('c.changed_at')}
       const same = top.같은사람 === '예';
       habit = await q.look<Habit>({
         title: `${same ? `계좌를 바꾸고 지급도 작성한 ${josa(top.변경자 ?? '담당자', '이', '가')}` : `${josa(top.지급작성자 ?? '작성자', '이', '가')}`} 작성한 다른 지급을 봅니다`, why: same ? '한 사람이 두 일을 모두 했으므로 다른 거래처에서도 같은 일이 있었는지 확인합니다.' : '계좌를 바꾼 사람과 지급을 작성한 사람은 다릅니다. 작성자의 평소 업무 범위인지 확인합니다.', as: '같은 작성자가 처리한 지급',
-        sql: `SELECT v.vendor_name AS 거래처, count(*) AS 지급건수, sum(p.amount_krw) AS 지급금액, sum(CAST(substr(p.paid_at, 12, 2) AS INTEGER) >= 22 OR CAST(substr(p.paid_at, 12, 2) AS INTEGER) < 6) AS 밤지급 FROM payments p JOIN vendors v ON v.entity_code = p.entity_code AND v.vendor_id = p.vendor_id
+        sql: `SELECT v.vendor_name AS 거래처, count(*) AS 지급건수, sum(p.amount_krw) AS 지급금액, sum(CASE WHEN substr(p.paid_at, 12) > '00:00:00' THEN CAST(substr(p.paid_at, 12, 2) AS INTEGER) >= 22 OR CAST(substr(p.paid_at, 12, 2) AS INTEGER) < 6 END) AS 밤지급 FROM payments p JOIN vendors v ON v.entity_code = p.entity_code AND v.vendor_id = p.vendor_id
 WHERE p.entity_code = ${ent} AND ${q.within('p.paid_at')} AND p.created_by = (SELECT created_by FROM payments WHERE entity_code = ${ent} AND payment_id = ${lit(top.payment_id)}) GROUP BY p.vendor_id ORDER BY 지급금액 DESC`,
         hints: { 밤지급: { label: '밤 10시~새벽 6시 지급', format: 'int' } }, chart: { type: 'hbar', x: '거래처', y: ['지급금액'], format: 'krw' },
-        tell: (r) => { const night = sum(r, (x) => x.밤지급); return `${q.period.label} 동안 거래처 ${r.length}곳에 ${int(sum(r, (x) => x.지급건수))}건을 작성했습니다. ${night ? `밤에 나간 지급은 ${night}건입니다.` : '밤에 나간 지급은 없습니다.'}`; },
+        tell: (r) => { const night = sum(r, (x) => x.밤지급); return `${q.period.label} 동안 거래처 ${r.length}곳에 ${int(sum(r, (x) => x.지급건수))}건을 작성했습니다.${r.every((x) => x.밤지급 == null) ? '' : night ? ` 밤에 나간 지급은 ${night}건입니다.` : ' 밤에 나간 지급은 없습니다.'}`; },
       });
     }
 
@@ -113,9 +114,9 @@ FROM entities e WHERE e.status = '운영' ORDER BY 두권한계정 DESC, 혼자�
       const hour = Number(String(top.지급일시).slice(11, 13));
       const refs = [{ table: 'payments', entity: top.entity_code, id: String(top.payment_id) }];
       findings.push(finding(`${top.법인}에서 바뀐 계좌로 ${josa(won(top.지급금액), '이', '가')} 나갔습니다`,
-        `${josa(top.변경자 ?? '담당자', '이', '가')} ${dateTimeKo(String(top.변경일시), q.today)}에 ${top.거래처}의 계좌를 바꿨고, ${top.지난날수 ? `${top.지난날수}일 뒤인` : '같은 날'} ${dateTimeKo(top.지급일시, q.today)}에 그 계좌로 돈이 나갔습니다. ${top.같은사람 === '예' ? '계좌를 바꾼 사람과 지급을 작성한 사람이 같습니다. ' : ''}${hour >= 22 || hour < 6 ? '업무 시간이 아닌 밤에 나간 점도 평소와 다릅니다. ' : ''}거래처가 정말 계좌를 바꿔 달라고 했는지 확인된 기록은 자료에 없습니다.`,
+        `${josa(top.변경자 ?? '담당자', '이', '가')} ${dateTimeKo(String(top.변경일시), q.today)}에 ${top.거래처}의 계좌를 바꿨고, ${top.지난날수 ? `${top.지난날수}일 뒤인` : '같은 날'} ${dateTimeKo(top.지급일시, q.today)}에 그 계좌로 돈이 나갔습니다. ${top.같은사람 === '예' ? '계좌를 바꾼 사람과 지급을 작성한 사람이 같습니다. ' : ''}${hasTime(String(top.지급일시)) && (hour >= 22 || hour < 6) ? '업무 시간이 아닌 밤에 나간 점도 평소와 다릅니다. ' : ''}거래처가 정말 계좌를 바꿔 달라고 했는지 확인된 기록은 자료에 없습니다.`,
         4, top.지급금액, [...list.ids, ...paid.ids, ...(path?.ids ?? []), ...(habit?.ids ?? [])], [...new Set([...q.alertIds({ refs }), ...q.alertIds({ indicators: ['P2P-07', 'TRY-02'], entity: top.entity_code, since: String(top.변경일시).slice(0, 10) })])]));
-      q.act(top.entity_code, 'P2P', 1, `${top.거래처}에 예전부터 쓰던 전화번호로 계좌 변경을 직접 확인하고, 은행에 ${won(top.지급금액)}의 지급 정지와 반환을 요청합니다.`);
+      q.act(top.entity_code, 'P2P', 1, `${top.거래처}에 예전부터 쓰던 전화번호로 계좌를 바꿨는지 직접 확인하고, 거래처가 바꾼 적이 없다고 하면 바로 은행에 ${won(top.지급금액)}의 지급 정지와 반환을 요청합니다.`);
       q.act(top.entity_code, 'P2P', 1, `확인이 끝날 때까지 ${top.거래처}의 다음 지급을 멈추고, 받은 이메일과 요청 문서를 지우지 않게 합니다.`);
       const rest = near.slice(1);
       if (rest.length) findings.push(finding(`바꾼 지 ${RISK_DAYS}일 안에 나간 고액 지급이 ${rest.length}건 더 있습니다`, `${names(rest.map((x) => x.거래처))}에 모두 ${josa(won(sum(rest, (x) => x.지급금액)), '이', '가')} 나갔습니다. ${rest.some((x) => x.같은사람 === '예') ? '계좌를 바꾼 사람이 지급도 작성한 건이 섞여 있습니다.' : '계좌를 바꾼 사람과 지급을 작성한 사람은 모두 다릅니다.'} 거래처 확인서가 있는지 함께 보면 됩니다.`, 2, sum(rest, (x) => x.지급금액), paid.ids, q.alertIds({ refs: rest.map((x) => ({ table: 'payments', entity: x.entity_code, id: String(x.payment_id) })) })));

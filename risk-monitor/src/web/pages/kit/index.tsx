@@ -26,7 +26,7 @@ export default function Kit() {
   return (
     <div className="stack">
       <PageHead title="부품 모음" sub="새 화면은 여기 있는 부품을 조합해 만듭니다." actions={<><Btn icon="download">엑셀로 받기</Btn><Btn kind="primary" icon="play" onClick={() => toast('탐지를 시작했습니다.', 'ok', { label: '보기', run: () => {} })}>탐지 실행</Btn></>} />
-      <Sheet><p style={{ fontSize: 31, lineHeight: 1.3, fontWeight: 600, letterSpacing: '-.035em', maxWidth: '22em' }}>베트남 법인에서 거래처 계좌를 바꾼 지 이틀 만에 <Circle>3억 8,200만 원</Circle>이 나갔습니다</p></Sheet>
+      <Sheet><p style={{ fontSize: '1.9375rem', lineHeight: 1.3, fontWeight: 600, letterSpacing: '-.035em', maxWidth: '22em' }}>베트남 법인에서 거래처 계좌를 바꾼 지 이틀 만에 <Circle>3억 8,200만 원</Circle>이 나갔습니다</p></Sheet>
       <div className="cols-2">
         <Sheet title="버튼과 표시" sub="파랑은 누를 수 있는 것, 빨강은 예외" actions={<Menu items={[{ label: '담당자 바꾸기', icon: 'user' }, { label: '의견 남기기', icon: 'edit' }, { label: '지우기', icon: 'trash', danger: true }]} />}>
           <div className="stack">
@@ -50,7 +50,7 @@ export default function Kit() {
       <Sheet>
         <Tabs label="갈래" value={tab} onPick={setTab} options={[{ value: 'a', label: '미해결', count: 32 }, { value: 'b', label: '내 담당', count: 4 }, { value: 'c', label: '종결' }]} />
         <div className="row" style={{ marginBottom: 12 }}><Segment label="단위" value={seg} onPick={setSeg} options={[{ value: 'week', label: '주' }, { value: 'month', label: '월' }, { value: 'quarter', label: '분기' }]} /><Chips label="프로세스" value={chips} onChange={setChips} options={[{ value: 'P2P', label: '구매', count: 12 }, { value: 'O2C', label: '매출', count: 5 }, { value: 'CRD', label: '카드', count: 9 }]} /><span className="push row"><Btn onClick={() => setDlg('mid')}>창 열기</Btn><Btn onClick={() => setDlg('side')}>서랍 열기</Btn></span></div>
-        <Table label="알림" rows={rows} rowKey={(r) => r.id} onRow={() => setDlg('side')} picked={picked} onPick={setPicked} cols={[
+        <Table label="알림" rows={rows} rowKey={(r) => r.id} name={(r) => r.title} onRow={() => setDlg('side')} picked={picked} onPick={setPicked} cols={[
           { key: 'sev', label: '심각도', render: (r) => <Sev value={r.sev} />, sort: (r) => r.sev, width: 80, phone: 'hide' },
           { key: 'title', label: '내용', render: (r) => <strong>{r.title}</strong>, phone: 'title' },
           { key: 'ent', label: '법인', render: (r) => r.ent, sort: (r) => r.ent },

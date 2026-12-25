@@ -151,7 +151,7 @@ function finding(l: Line, r: Reading, score: number, c: Corpus, nameOf: ReturnTy
   return {
     entity_code: l.entity_code, ref_type: l.table, ref_id: l.id, event_date: l.at, score,
     title: `${l.topic} ${l.table === 'journal_entries' ? '적요' : '메모'}에 ${josa(top.label, '이', '가')} 있음`,
-    summary: `${dateKo(l.at)} ${josa(won(l.amount), '을', '를')} ${josa(l.topic, '으로', '로')} 처리한 건의 ${KIND[l.table]}에 "${short}"라고 적혀 있습니다. ${r.reasons.filter((x) => x.size >= 0.3).slice(0, 2).map((x) => x.label).join(', ') || top.label} 때문에 업무에 쓴 돈인지 확인이 필요합니다.`,
+    summary: `${dateKo(l.at)} ${josa(won(l.amount), '을', '를')} ${josa(l.topic, '으로', '로')} 처리한 건의 ${KIND[l.table]}에 ${josa(`"${short}"`, '이라고', '라고')} 적혀 있습니다. ${r.reasons.filter((x) => x.size >= 0.3).slice(0, 2).map((x) => x.label).join(', ') || top.label} 때문에 업무에 쓴 돈인지 확인이 필요합니다.`,
     party: l.party ?? who, amount: l.amount, facts, factors: toFactors(reasons), pattern: `topic:${l.topic}|${top.key}`,
   };
 }

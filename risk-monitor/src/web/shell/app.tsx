@@ -2,12 +2,12 @@
 import { Component, Suspense, createElement, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { Notice as NoticeRow, Session } from '../../core/api/contract.ts';
-import { dateTimeKo } from '../../core/format.ts';
+import { dateTimeKo, int } from '../../core/format.ts';
 import { ROLE_LABEL } from '../../core/types.ts';
 import { api, whenUnauthorized } from '../lib/api.ts';
 import { go, goTo, href, useRoute } from '../lib/router.ts';
 import { SessionProvider, useSession } from '../lib/session.tsx';
-import { refreshAll, themeStore, toast, useAction, useApi, usePhone, useMedia } from '../lib/store.ts';
+import { refreshAll, rounds, startOver, themeStore, toast, useAction, useApi, usePhone, useMedia } from '../lib/store.ts';
 import type { Query } from '../lib/store.ts';
 import { AskHost, Btn, Dialog, Empty, Fail, Icon, Load, Popover, Segment, Skeleton, ToastHost, cx } from '../ui/index.ts';
 import { LiveDialog, ResetDialog, RoleDialog } from './demo.tsx';
@@ -32,13 +32,13 @@ function useMenu(): { key: string; name: string; group: string }[] {
   return useMemo(() => Object.entries(PAGES).filter(([, p]) => !p.needs || can(p.needs)).map(([key, p]) => ({ key, name: p.name, group: p.group })), [can]);
 }
 function NavList({ onPick }: { onPick?: () => void }) {
-  const { session } = useSession();
+  const { openAlerts } = useSession();
   const now = menuOf(useRoute().page);
   const items = useMenu();
   return (
     <>{['', 'AI 분석', '기준과 연결'].map((g) => (
       <div key={g} className="nav-group">{g && <h2>{g}</h2>}
-        {items.filter((i) => i.group === g).map((i) => <a key={i.key} href={href(i.key)} aria-current={now === i.key ? 'page' : undefined} onClick={onPick}><Icon name={PAGES[i.key].icon} /><span>{i.name}</span>{i.key === 'alerts' && session.urgent > 0 && <b title="아직 닫지 않은 위험과 경고 알림">{session.urgent}</b>}</a>)}
+        {items.filter((i) => i.group === g).map((i) => <a key={i.key} href={href(i.key)} aria-current={now === i.key ? 'page' : undefined} onClick={onPick}><Icon name={PAGES[i.key].icon} /><span>{i.name}</span>{i.key === 'alerts' && openAlerts > 0 && <b title="진행 중인 알림">{int(openAlerts)}</b>}</a>)}
       </div>
     ))}</>
   );
@@ -73,7 +73,7 @@ function Bell() {
 function UserMenu({ open }: { open: (t: Tool) => void }) {
   const { session, replace } = useSession();
   const u = session.user!;
-  const [logout] = useAction(async () => { await api.post('/api/logout'); refreshAll(); replace(await api.get<Session>('/api/session')); });
+  const [logout] = useAction(async () => { await api.post('/api/logout'); const s = await api.get<Session>('/api/session'); startOver(); replace(s); });
   return (
     <Popover align="right" width={280} button={({ open: o, toggle }) => <button type="button" className="avatar" aria-label={`${u.name} 메뉴`} aria-expanded={o} onClick={toggle}>{u.name.slice(0, 1)}</button>}>
       {(close) => (
@@ -115,7 +115,7 @@ class Guard extends Component<{ children: ReactNode; at: string }, { e: Error | 
 }
 
 function Shell() {
-  const { session, can } = useSession();
+  const { session, can, openAlerts } = useSession();
   const route = useRoute();
   const phone = usePhone();
   const wide = useMedia('(min-width: 1081px)');
@@ -155,7 +155,7 @@ function Shell() {
       </div>
       {phone && (
         <nav className="bottom" aria-label="주 메뉴">
-          {bottom.map(([k, n]) => <a key={k} href={k === 'docs' ? href('docs', { shoot: 1 }) : href(k)} className={k === 'docs' ? 'shoot' : undefined} aria-current={key === k ? 'page' : undefined}><Icon name={k === 'docs' ? 'camera' : PAGES[k].icon} size={k === 'docs' ? 24 : 21} /><span>{n}</span>{k === 'alerts' && session.urgent > 0 && <b>{session.urgent}</b>}</a>)}
+          {bottom.map(([k, n]) => <a key={k} href={k === 'docs' ? href('docs', { shoot: 1 }) : href(k)} className={k === 'docs' ? 'shoot' : undefined} aria-current={key === k ? 'page' : undefined}><Icon name={k === 'docs' ? 'camera' : PAGES[k].icon} size={k === 'docs' ? 24 : 21} /><span>{n}</span>{k === 'alerts' && openAlerts > 0 && <b title="진행 중인 알림">{int(openAlerts)}</b>}</a>)}
           <button type="button" aria-expanded={more} onClick={() => setMore(true)}><Icon name="menu" size={21} /><span>전체</span></button>
         </nav>
       )}
@@ -172,6 +172,7 @@ function Shell() {
 export function App() {
   useTheme();
   const q = useApi<Session>('/api/session');
+  const round = rounds.use();
   useEffect(() => { whenUnauthorized(q.reload); }, [q.reload]);
   // 알림 수와 자료 시각이 화면을 열어 둔 채로도 바뀌게 가끔 다시 읽는다
   useEffect(() => { const t = setInterval(() => { if (document.visibilityState === 'visible') q.reload(); }, 90_000); return () => clearInterval(t); }, [q.reload]);
@@ -179,7 +180,7 @@ export function App() {
   if (!q.data) return q.error ? <main className="gate"><Fail error={q.error} retry={q.reload} /></main> : <main className="gate"><Skeleton lines={3} /></main>;
   return (
     <>
-      {q.data.needsSetup ? <Setup onDone={enter} /> : !q.data.user ? <Login session={q.data} onDone={enter} /> : <SessionProvider q={q as Query<Session> & { data: Session }}><Shell /></SessionProvider>}
+      {q.data.needsSetup ? <Setup onDone={enter} /> : !q.data.user ? <Login session={q.data} onDone={enter} /> : <SessionProvider q={q as Query<Session> & { data: Session }}><Shell key={round} /></SessionProvider>}
       <AskHost /><ToastHost />
     </>
   );

@@ -25,12 +25,14 @@ export function RunSheet({ run, mappings, actions, onMap }: { run: SyncRun | nul
   const sorted = [...rows].sort((a, b) => (of(a).length || a.error ? RANK[a.error ? '실패' : worst(of(a))] : 3) - (of(b).length || b.error ? RANK[b.error ? '실패' : worst(of(b))] : 3));
   const look = run?.checks.filter((c) => c.status !== '통과') ?? [];
   const n = countChecks(look);
+  // 합계 줄이나 다른 회사의 자료를 뺀 것은 잘못이 아니라서 빨갛게 적지 않는다
+  const lost = (t: SyncTable) => of(t).some((c) => (c.name === '필수 값' || c.name === '열쇠 중복') && c.status !== '통과');
   const cols: Col<SyncTable>[] = [
     { key: 'label', label: '들어간 표', phone: 'title', render: (t) => <strong className="cn-strong">{t.label}</strong> },
     { key: 'source', label: '원천 표', render: (t) => <span className="clip cn-src">{source.get(t.target) ?? '지금은 받지 않음'}</span> },
     ...(run ? [
       { key: 'read', label: '읽은 행', align: 'right', render: (t) => int(t.read) }, { key: 'written', label: '넣은 행', align: 'right', render: (t) => <b>{int(t.written)}</b> },
-      { key: 'skipped', label: '건너뜀', align: 'right', phone: 'hide', render: (t) => (t.skipped ? <span className="red">{int(t.skipped)}</span> : <span className="muted">없음</span>) },
+      { key: 'skipped', label: '건너뜀', align: 'right', phone: 'hide', render: (t) => (t.skipped ? <span className={cx(lost(t) && 'red')}>{int(t.skipped)}</span> : <span className="muted">없음</span>) },
       { key: 'check', label: '점검', phone: 'side', render: (t) => (t.error ? <Health value="실패" /> : of(t).length ? <Health value={worst(of(t))} /> : <span className="muted">기록 없음</span>) },
     ] as Col<SyncTable>[] : []),
   ];

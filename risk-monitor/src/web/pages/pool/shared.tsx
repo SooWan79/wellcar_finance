@@ -1,7 +1,7 @@
 // 라이브러리와 Pool 화면이 함께 쓰는 조각: 점수 표시, 옆 창 여닫기, 바꾼 뒤 알리기
 import { useState } from 'react';
 import type { ReactNode } from 'react';
-import type { PoolChange, PoolIndicator, PoolView, Ref } from '../../../core/api/contract.ts';
+import type { PoolChange, PoolIndicator, PoolItem, PoolView, Ref } from '../../../core/api/contract.ts';
 import { int } from '../../../core/format.ts';
 import { CHAIN_NAME, INDUSTRY_NAME, PROCESS_NAME } from '../../../core/library/axes.ts';
 import { poolLevel } from '../../../core/pool/bands.ts';
@@ -91,7 +91,6 @@ export function ScorePick({ kind, value, onPick }: { kind: 'likelihood' | 'impac
     </div>
   );
 }
-/** "'가'와 '나' 등 3건" 대신 문장에 넣을 짧은 이름 */
-/** 이 회사에서 지금 도는 지표인지. 돌지 않는 지표의 '정상'은 아직 보지 않았다는 뜻이라 단계를 보이지 않는다 */
-export const running = (i: PoolIndicator): boolean => i.ready && i.enabled;
-export const Stopped = ({ i }: { i: PoolIndicator }) => <Tag>{i.ready ? '꺼짐' : '자료 없음'}</Tag>;
+/** 이 회사에서 지금 도는 지표인지. 돌지 않는 지표의 '정상'은 아직 보지 않았다는 뜻이라 단계를 보이지 않는다. 운영 중이 아닌 회사에서는 자료가 있어도 돌지 않는다 */
+export const running = (x: PoolItem, i: PoolIndicator): boolean => (x.coverage === 'auto' || x.coverage === 'partial') && i.ready && i.enabled;
+export const Stopped = ({ i }: { i: PoolIndicator }) => <Tag>{!i.enabled ? '꺼짐' : !i.ready ? '자료 없음' : '점검 전'}</Tag>;

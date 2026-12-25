@@ -50,6 +50,28 @@ export default {
       await ui.page.mouse.move(700, 20); await ui.page.waitForTimeout(100);
       ui.ok(await tips(ui) === 0, '벗어나도 값이 남습니다');
     }, 'wide,dark'],
+    ['점 그림과 누를 일 없는 격자도 자판으로 값을 본다', async (ui) => {
+      await ui.goto('#kit');
+      if (!await ui.count('.sheet:has(h2:has-text("점 그림"))')) return; // 부품 모음은 개발 서버에만 있다
+      const press = async (k) => { await ui.page.keyboard.press(k); await ui.page.waitForTimeout(60); };
+      const tip = async () => ((await tips(ui)) ? (await ui.text('.tip')).replace(/\s+/g, ' ') : '');
+      const svg = ui.$('.sheet:has(h2:has-text("점 그림")) svg').first();
+      ui.ok(await svg.getAttribute('tabindex') === '0', '점 그림에 탭으로 들어갈 수 없습니다');
+      await svg.focus(); await press('ArrowRight'); const a = await tip(); await press('ArrowRight'); const b = await tip(); await press('ArrowLeft');
+      ui.ok(a && b && a !== b && await tip() === a, `화살표로 옮겨지지 않습니다: ${a} / ${b} / ${await tip()}`);
+      await press('Escape');
+      ui.ok(await tip() === '', 'Esc를 눌러도 값이 남습니다');
+      // 격자마다 탭 자리는 하나이고, 화살표로 옮긴 칸의 값이 보인다
+      const grids = ui.$('.heatgrid-box');
+      for (let i = 0; i < await grids.count(); i += 1) {
+        const g = grids.nth(i);
+        ui.ok(await g.locator('td button[tabindex="0"]').count() === 1, `${i + 1}번째 격자의 탭 자리가 하나가 아닙니다`);
+        await g.locator('td button[tabindex="0"]').focus(); const one = await tip(); await press('ArrowRight'); const two = await tip();
+        ui.ok(one && two && one !== two, `${i + 1}번째 격자를 화살표로 읽을 수 없습니다: ${one} / ${two}`);
+        ui.ok(await g.evaluate((e) => !!e.querySelector('.hg-key') || [...e.querySelectorAll('td button:not(.hg-none)')].every((x) => x.innerText.trim())), `${i + 1}번째 격자에 숫자도 범례도 없습니다`);
+        await press('Escape');
+      }
+    }, 'wide,dark'],
     ['기준선이 없는 차트는 점선이 있다고 하지 않는다', async (ui) => {
       await ui.goto('#kri-P2P-15');
       for (let i = 0; i < 6; i += 1) {
@@ -76,6 +98,52 @@ export default {
       await ui.page.setViewportSize(size);
       ui.ok(!bad.length, bad.join('\n'));
     }, 'wide'],
+    ['글자를 1.5배로 키워도 화면이 옆으로 넘치지 않고 단추와 칸의 글이 잘리지 않는다', async (ui) => {
+      const big = (v) => ui.page.evaluate((x) => { document.documentElement.style.fontSize = x; }, v);
+      const size = () => ui.page.evaluate(() => [...document.querySelectorAll('main h1, main p, main .btn, main .tag, main td, main dd, main input')].map((e) => parseFloat(getComputedStyle(e).fontSize)));
+      const bad = [];
+      await ui.goto('#alerts');
+      const was = await size();
+      await big('24px');
+      const now = await size();
+      ui.ok(was.length > 10 && was.every((n, i) => Math.abs(now[i] - n * 1.5) < 0.1), `글자가 1.5배로 커지지 않습니다: ${was.map((n, i) => [n, now[i]]).filter(([a, b]) => Math.abs(b - a * 1.5) >= 0.1).slice(0, 4).join(' / ')}`);
+      const one = await ui.page.evaluate(async () => {
+        const get = async (p) => (await fetch(p)).json();
+        const [a, d, r, b] = await Promise.all(['/api/alerts?scope=ALL&status=open', '/api/docs?scope=ALL', '/api/agent/reports?scope=ALL', '/api/boards'].map(get));
+        return [`#alert-${a.rows[0].alert_id}`, `#doc-${d.rows[0].id}`, `#report-${r[0].id}`, ...b.map((x) => `#boards-${x.id}`)];
+      });
+      for (const h of ['#board', '#alerts', '#kri', '#cards', '#docs', '#ask', '#agent', '#boards', '#library', '#pool', '#entities', '#connect', '#engine', '#kri-CRD-02', '#pool-KR20', `#ask?q=${encodeURIComponent('지금 열려 있는 알림 목록')}`, ...one]) {
+        await ui.goto(h);
+        if (h.startsWith('#ask?q')) await ui.page.waitForSelector('.ak-by');
+        await ui.page.waitForTimeout(100);
+        bad.push(...(await ui.page.evaluate(() => {
+          const out = [];
+          const over = document.documentElement.scrollWidth - document.documentElement.clientWidth;
+          if (over > 1) out.push(`가로로 ${over}px 넘칩니다`);
+          for (const e of document.querySelectorAll('button, .btn, .tag, .chip, .input, select, .bell b, .stamp')) {
+            const b = e.getBoundingClientRect();
+            if (!b.width || !e.checkVisibility({ contentVisibilityAuto: true, visibilityProperty: true })) continue;
+            const s = getComputedStyle(e);
+            const cut = e.matches('input, select') ? e.clientHeight - parseFloat(s.paddingTop) - parseFloat(s.paddingBottom) < parseFloat(s.fontSize) * 1.15 : (() => {
+              const r = document.createRange(); r.selectNodeContents(e); const t = r.getBoundingClientRect();
+              return e.innerText?.trim() && s.display !== 'contents' && !/ellipsis/.test(s.textOverflow) && (t.bottom > b.bottom + 2 || t.top < b.top - 2 || t.right > b.right + 2);
+            })();
+            if (cut) out.push(`글이 잘리거나 삐져나옵니다: ${e.className || e.tagName} ${(e.innerText || e.value || '').slice(0, 20)}`);
+          }
+          return [...new Set(out)].slice(0, 3);
+        })).map((t) => `${h} ${t}`));
+      }
+      await big('');
+      ui.ok(!bad.length, bad.join('\n'));
+    }],
+    ['표와 카드 속의 짧은 링크도 손가락으로 누를 만큼 넓다', async (ui) => {
+      const bad = [];
+      for (const h of ['#entities', '#kri-P2P-15', '#kri-CRD-02', '#cards', '#connect', '#pool']) {
+        await ui.goto(h);
+        bad.push(...(await ui.page.evaluate(() => [...document.querySelectorAll('main :is(.cards, .table) a')].filter((e) => e.checkVisibility()).map((e) => [e.innerText.trim().slice(0, 20), e.getBoundingClientRect()]).filter(([, r]) => r.width && (r.width < 24 || r.height < 24)).map(([t, r]) => `${t} ${Math.round(r.width)}x${Math.round(r.height)}px`))).map((t) => `${h} ${t}`));
+      }
+      ui.ok(!bad.length, bad.slice(0, 6).join('\n'));
+    }, 'phone'],
     ['알림 띠는 휴대폰에서 아래 단추를 가리지 않는다', async (ui) => {
       const top = await ui.page.evaluate(() => { const e = document.createElement('div'); e.className = 'toasts'; e.innerHTML = '<div class="toast">시험</div>'; document.body.append(e); const r = e.getBoundingClientRect(); e.remove(); return r.bottom; });
       ui.ok(top < 200, `알림 띠가 ${top}px까지 내려옵니다`);

@@ -2,7 +2,7 @@
 // SQL의 :today는 볼 때마다 그날로 바뀐다. 저장한 대시보드가 날이 지나도 '최근 90일'을 그대로 보여 주게 하기 위해서다.
 import type { Widget } from '../api/contract.ts';
 import { dealSql } from '../detect/deal.ts';
-import { PRIORITY } from '../services/alert-items.ts';
+import { PRIORITY, PRIORITY_THEN } from '../services/alert-items.ts';
 import type { ChartSpec, ValueFormat } from '../types.ts';
 import { METRIC_SQL, PROCESS_SQL, SEVERITY_SQL, VALUE_SQL } from './say.ts';
 
@@ -33,15 +33,15 @@ export const TOPICS: Topic[] = [
   {
     id: 'overview', name: '그룹 위험 현황', words: ['경영진', '전체', '현황', '종합', '위험도', '그룹', '리스크', '요약', '한눈'],
     widgets: [
-      w('끝나지 않은 위험 알림', 's', one('건수', 'int'), "SELECT count(*) AS 건수 FROM risk_alerts WHERE status <> '종결' AND severity = 4"),
-      w('위험 알림에 걸린 금액', 's', one('금액', 'krw'), `SELECT coalesce(sum(m), 0) AS 금액 FROM (
+      w('끝나지 않은 위험 등급 알림', 's', one('건수', 'int'), "SELECT count(*) AS 건수 FROM risk_alerts WHERE status <> '종결' AND severity = 4"),
+      w('위험 등급 알림에 걸린 금액', 's', one('금액', 'krw'), `SELECT coalesce(sum(m), 0) AS 금액 FROM (
   SELECT max(abs(a.amount_krw)) AS m FROM risk_alerts a WHERE a.status <> '종결' AND a.severity = 4 AND a.ref_type <> 'kri'
   GROUP BY a.entity_code, ${dealSql('a')}
-)`, '끝나지 않은 위험 단계 알림의 관련 금액입니다. 같은 거래는 한 번만 더하고 비율형 지표의 금액은 뺍니다.'),
+)`, '끝나지 않은 위험 등급 알림의 관련 금액입니다. 같은 거래는 한 번만 더하고 비율형 지표의 금액은 뺍니다.'),
       w('법인과 업무별 위험도', 'l', chart('heat', '업무', '위험도', 'int', '법인'), `SELECT e.short_name AS 법인, ${PROCESS_SQL('s.process')} AS 업무, round(s.score, 0) AS 위험도
 FROM risk_scores s ${NAME} s.entity_code
 WHERE s.score_date = (SELECT max(score_date) FROM risk_scores WHERE score_date <= :today) AND s.process <> 'ALL'
-ORDER BY 법인, s.process`, '100에 가까울수록 무거운 알림이 최근에 많이 나온 곳입니다.'),
+ORDER BY CASE e.entity_type WHEN 'HQ' THEN 0 WHEN 'DOMESTIC' THEN 1 ELSE 2 END, CASE e.entity_type WHEN 'OVERSEAS' THEN e.parent_code END, e.entity_code, s.process`, '100에 가까울수록 무거운 알림이 최근에 많이 나온 곳입니다.'),
       w('법인별 위험도', 'm', chart('hbar', '법인', '위험도', 'int'), `SELECT e.short_name AS 법인, round(s.score, 0) AS 위험도
 FROM risk_scores s ${NAME} s.entity_code
 WHERE s.process = 'ALL' AND s.score_date = (SELECT max(score_date) FROM risk_scores WHERE score_date <= :today)
@@ -50,9 +50,9 @@ ORDER BY s.score DESC`),
 FROM risk_alerts WHERE ${YEAR('event_date')} AND severity >= 2 GROUP BY 월, severity ORDER BY 월, severity DESC`, '거래가 있었던 날을 기준으로 셉니다. 이번 달은 오늘까지의 값입니다.'),
       w('먼저 볼 알림', 'l', TABLE, `SELECT 알림번호, 법인, 제목, 관련금액, 발생일, 처리기한 FROM (
   SELECT a.alert_id AS 알림번호, e.short_name AS 법인, a.title AS 제목, a.amount_krw AS 관련금액, a.event_date AS 발생일, a.due_date AS 처리기한,
-    a.entity_code AS 법인코드, ${dealSql('a')} AS 거래, ${PRIORITY} AS 순서
+    a.entity_code AS 법인코드, ${dealSql('a')} AS 거래, row_number() OVER (ORDER BY ${PRIORITY} DESC, ${PRIORITY_THEN}) AS 순서
   FROM risk_alerts a ${NAME} a.entity_code WHERE ${BIG_OPEN}
-) GROUP BY 법인코드, 거래 ORDER BY max(순서) DESC, 발생일 DESC, 알림번호 LIMIT 12`, "알림 화면의 '먼저 확인할 순서'와 같은 순서입니다. 같은 거래를 여러 지표가 찾았으면 하나만 보입니다."),
+) GROUP BY 법인코드, 거래 ORDER BY min(순서) LIMIT 12`, "알림 화면의 '먼저 볼 순서'와 같은 순서입니다. 같은 거래를 여러 지표가 찾았으면 하나만 보입니다."),
     ],
   },
   {
@@ -77,8 +77,8 @@ FROM risk_alerts a ${NAME} a.entity_code WHERE a.status = '종결' AND ${days('a
       w('확인할 사용의 유형', 'm', chart('hbar', '유형', '건수', 'int'), `SELECT a.indicator_name AS 유형, count(*) AS 건수 FROM risk_alerts a WHERE ${FLAGGED} AND a.status <> '종결' AND ${days('a.event_date', 90)} GROUP BY a.indicator_id, a.indicator_name ORDER BY 건수 DESC`),
       w('요일과 시간대별 사용', 'l', chart('heat', '시간대', '건수', 'int', '요일'), `SELECT CASE strftime('%w', used_at) WHEN '0' THEN '일' WHEN '1' THEN '월' WHEN '2' THEN '화' WHEN '3' THEN '수' WHEN '4' THEN '목' WHEN '5' THEN '금' ELSE '토' END AS 요일,
   CASE WHEN h < 6 THEN '새벽' WHEN h < 11 THEN '아침' WHEN h < 14 THEN '점심' WHEN h < 18 THEN '오후' WHEN h < 22 THEN '저녁' ELSE '밤' END AS 시간대, count(*) AS 건수
-FROM (SELECT used_at, CAST(substr(used_at, 12, 2) AS INTEGER) AS h FROM card_transactions WHERE ${days('used_at', 90)} AND approval_status IS NOT '취소')
-GROUP BY strftime('%w', used_at), 시간대 ORDER BY (strftime('%w', used_at) + 6) % 7, min(h)`, '주말과 밤에 몰린 칸이 있는지 봅니다. 최근 90일입니다.'),
+FROM (SELECT used_at, CAST(substr(used_at, 12, 2) AS INTEGER) AS h FROM card_transactions WHERE ${days('used_at', 90)} AND substr(used_at, 12) > '00:00:00' AND approval_status IS NOT '취소')
+GROUP BY strftime('%w', used_at), 시간대 ORDER BY (strftime('%w', used_at) + 6) % 7, min(h)`, '주말과 밤에 몰린 칸이 있는지 봅니다. 최근 90일이고, 시각이 없는 사용은 뺍니다.'),
       w('확인할 건이 많은 분', 'l', TABLE, `SELECT e.short_name AS 법인, p.emp_name AS 이름, p.position AS 직위, count(DISTINCT t.txn_id) AS 확인할건수, count(DISTINCT a.indicator_id) AS 유형수, max(t.used_at) AS 마지막사용
 FROM risk_alerts a JOIN card_transactions t ON t.entity_code = a.entity_code AND t.txn_id = a.ref_id JOIN employees p ON p.entity_code = t.entity_code AND p.emp_id = t.emp_id ${NAME} t.entity_code
 WHERE ${FLAGGED} AND a.status <> '종결' AND ${days('t.used_at', 90)} GROUP BY t.entity_code, t.emp_id ORDER BY 유형수 DESC, 확인할건수 DESC LIMIT 10`),

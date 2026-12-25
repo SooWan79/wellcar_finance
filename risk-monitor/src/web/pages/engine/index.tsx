@@ -1,11 +1,11 @@
 // 탐지 엔진: 마지막 점검의 결과, AI 탐지기, 성능, 실행 기록
 import type { RunSummary } from '../../../core/api/contract.ts';
-import { dateTimeKo, dec, int, josa } from '../../../core/format.ts';
+import { dateTimeKo, int, josa } from '../../../core/format.ts';
 import { href, patchQuery, useRoute } from '../../lib/router.ts';
 import { useSession } from '../../lib/session.tsx';
 import { useApi } from '../../lib/store.ts';
 import { LinkBtn, Load, PageHead, Skeleton, Tabs } from '../../ui/index.ts';
-import { RunButton } from '../../views/run.tsx';
+import { RunButton, ranText } from '../../views/run.tsx';
 import { pickFirst } from '../entities/data.ts';
 import { Detectors } from './detectors.tsx';
 import { PerformanceTab } from './performance.tsx';
@@ -35,15 +35,15 @@ function Head({ runs }: { runs: RunSummary[] }) {
   }
   const [r, before] = [runs[0], runs.find((x) => x.status === '완료')];
   const at = (s: string): string => dateTimeKo(s, session.today);
-  // 점검 기록은 그룹 전체를 한 번에 센 것이다. 일부 법인만 보는 사람이 자기 알림 수로 읽지 않게 한다
-  const group = whole && scope === 'ALL' ? '' : '그룹 전체에 ';
+  // 점검 기록은 그때 점검한 법인을 한꺼번에 센 것이다. 지금 보는 법인의 수로 읽지 않게 어디의 수인지 적는다
+  const place = r?.where ? `${r.where}에 ` : whole && scope === 'ALL' ? '' : '그룹 전체에 ';
   const title = !r ? '아직 점검한 적이 없습니다'
     : r.status === '실행중' ? `${at(r.started_at)}에 시작한 점검이 돌고 있습니다`
     : r.status === '실패' ? `${at(r.started_at)}에 시작한 점검이 끝나지 못했습니다`
-    : r.created + r.reopened ? `${at(r.finished_at ?? r.started_at)} 점검에서 ${group}알림 ${int(r.created + r.reopened)}건이 새로 나왔습니다`
-    : `${at(r.finished_at ?? r.started_at)} 점검에서 ${group}새로 나온 알림은 없습니다`;
+    : r.created + r.reopened ? `${at(r.finished_at ?? r.started_at)} 점검에서 ${place}알림 ${int(r.created + r.reopened)}건이 새로 나왔습니다`
+    : `${at(r.finished_at ?? r.started_at)} 점검에서 ${place}새로 나온 알림은 없습니다`;
   const sub = !r ? `지금 점검을 누르면 운영 중인 법인 ${int(live)}곳에서 리스크 Pool에 담긴 지표와 AI 탐지기를 돌립니다.${wait}`
-    : r.status === '완료' ? `지표 ${int(r.indicators)}개와 AI 탐지기 ${int(r.detectors)}개를 ${dec(r.ms / 1000)}초 만에 돌렸습니다.${r.resolved ? ` 조건이 풀린 알림 ${int(r.resolved)}건은 저절로 닫았습니다.` : ''}${whole || !(r.created + r.reopened) ? '' : ' 담당 법인의 알림은 알림 목록에서 볼 수 있습니다.'}${wait}`
+    : r.status === '완료' ? `${ranText(r)}${r.resolved ? ` 조건이 풀린 알림 ${int(r.resolved)}건은 저절로 닫았습니다.` : ''}${whole || !(r.created + r.reopened) ? '' : ' 담당 법인의 알림은 알림 목록에서 볼 수 있습니다.'}${wait}`
     : `${r.error ?? ''} ${before ? `마지막으로 끝난 점검은 ${at(before.finished_at ?? before.started_at)}입니다.` : ''}`.trim();
   return <PageHead title={title} sub={sub} actions={<RunButton kind="primary" />} />;
 }

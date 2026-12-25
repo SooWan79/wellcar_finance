@@ -79,7 +79,7 @@ export function evaluate(env: CompareEnv, s: DocState, o: EvaluateOptions): Eval
   }
 
   const lines = s.lines.map((l) => l.amount).filter((x): x is number => x != null);
-  const lineTotal = lines.length ? lines.reduce((a, b) => a + b, 0) : null;
+  const lineTotal = lines.length ? Math.abs(lines.reduce((a, b) => a + b, 0)) : null;
   const day = String(ledger?.values.issue_date ?? ledger?.values.used_at ?? out.date ?? env.today).slice(0, 10);
   out.amount_krw = docKrw(env.mart, d, TOTAL_KEY[s.kind], ledger, day);
   if (s.kind === 'receipt' && out.party && out.date) out.twin = `${nameKey(out.party)}|${s.values.total ?? ''}|${str('used_at')}`;
@@ -93,9 +93,11 @@ export function evaluate(env: CompareEnv, s: DocState, o: EvaluateOptions): Eval
     }
     const extra = [...ledgerFindings(env, d, ledger, rows), ...docFindings(env, { ...d, values: out.values }, ledger, lineTotal, o.codes)];
     out.entity_code = ledger.entity_code;
+    // 상호를 못 읽은 문서도 목록에서 알아보게 이어진 거래의 이름으로 부른다
+    out.party ??= (ledger.values[PARTY_KEY[s.kind]!] as string | null) ?? null;
     out.findings.push(...extra, ...reuse(env, s.kind, out, ledger, o));
     out.findings.sort((a, b) => b.level - a.level);
-    out.match = { ref_type: ledger.ref_type, ref_id: ledger.ref_id, entity_code: ledger.entity_code, title: ledger.title, score: picked ? scoreOf(d, picked).score : found.bestScore, rows, summary: summaryOf(ledger, rows, out.findings) };
+    out.match = { ref_type: ledger.ref_type, ref_id: ledger.ref_id, entity_code: ledger.entity_code, title: ledger.title, score: picked ? scoreOf(d, picked) : found.bestScore, rows, summary: summaryOf(ledger, rows, out.findings) };
     out.mismatches = mismatchCount(rows, out.findings);
     out.status = rows.some((r) => r.verdict === '불일치') ? '불일치' : out.mismatches ? '확인 필요' : '일치';
     out.amount_krw ??= ledger.amount_krw;
@@ -112,14 +114,14 @@ export function evaluate(env: CompareEnv, s: DocState, o: EvaluateOptions): Eval
   return out;
 }
 
-/** 같은 증빙을 이미 다른 데 썼는지. 볼 수 없는 문서가 있다는 것을 알리지 않도록 같은 법인이나 자기가 올린 것만 본다 */
+/** 같은 증빙을 이미 다른 데 썼는지. 볼 수 없는 문서가 있다는 것을 알리지 않도록 같은 법인이나 자기가 올린 것만 본다. 취소 전표는 원래 영수증과 승인번호가 같아 금액의 부호가 같은 것끼리만 견준다 */
 function reuse(env: CompareEnv, kind: DocKind, e: Evaluation, l: Ledger | null, o: EvaluateOptions): Finding[] {
   if (!['receipt', 'tax_invoice', 'invoice'].includes(kind)) return [];
   const no = kind === 'invoice' ? null : e.values.approval_no;
   const r = env.sys.get<{ name: string; uploaded_at: string; uploaded_by: string; same_ref: number }>(`SELECT name, uploaded_at, uploaded_by, (ref_type IS :rt AND ref_id IS :ref AND :ref IS NOT NULL) AS same_ref FROM docs
-    WHERE kind = :kind AND (entity_code = :e OR (entity_code IS NULL AND uploaded_by = :by)) AND status <> '실패' AND id IS NOT :id AND (:id IS NULL OR rowid < (SELECT rowid FROM docs WHERE id = :id))
+    WHERE kind = :kind AND (coalesce(json_extract(payload, '$.values.total'), 0) < 0) = :back AND (entity_code = :e OR (entity_code IS NULL AND uploaded_by = :by)) AND status <> '실패' AND id IS NOT :id AND (:id IS NULL OR rowid < (SELECT rowid FROM docs WHERE id = :id))
       AND ((:ref IS NOT NULL AND ref_type = :rt AND ref_id = :ref) OR (:no IS NOT NULL AND json_extract(payload, '$.plainNo') = :no) OR (:twin IS NOT NULL AND json_extract(payload, '$.twin') = :twin))
-    ORDER BY same_ref DESC, uploaded_at LIMIT 1`, { kind, e: e.entity_code, by: o.by, id: o.id ?? null, rt: l?.ref_type ?? null, ref: l?.ref_id ?? null, no: no ? plain(no) : null, twin: e.twin });
+    ORDER BY same_ref DESC, uploaded_at LIMIT 1`, { kind, back: Number(e.values.total) < 0 ? 1 : 0, e: e.entity_code, by: o.by, id: o.id ?? null, rt: l?.ref_type ?? null, ref: l?.ref_id ?? null, no: no ? plain(no) : null, twin: e.twin });
   if (!r) return [];
   const who = userNames(env.sys).get(r.uploaded_by);
   const doc = `${dateKo(r.uploaded_at, env.today)}에 ${who ? `${who} 님이 ` : ''}올린 ${kindLabel(kind)}(${r.name})`;

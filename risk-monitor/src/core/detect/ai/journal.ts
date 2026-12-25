@@ -2,7 +2,7 @@
 import type { AiContext, AiFinding, AiResult, DetectorImpl } from './types.ts';
 import type { Fact } from '../../types.ts';
 import { dateKo, int, josa, won } from '../../format.ts';
-import { diffDays, isWeekend } from '../../time.ts';
+import { diffDays, hasTime, isWeekend } from '../../time.ts';
 import { mad, median, rareMass, tailFit } from './ml.ts';
 import { add, employeeNames, evidenceScores, groupBy, groupCodes, toFactors, topReason, wonRange } from './util.ts';
 import type { Reason } from './util.ts';
@@ -84,7 +84,7 @@ function scoreEntity(list: Entry[], books: Map<string, Book>, accountOf: (c: str
   const debitLogs = new Map([...groupBy(list, (r) => r.debit)].map(([d, rs]) => { const logs = rs.map((r) => Math.log(Math.max(Math.abs(r.amount_krw), 1))); return [d, { center: median(logs), spread: Math.max(mad(logs), 0.4), amounts: rs.map((r) => Math.abs(r.amount_krw)) }]; }));
   const hours = new Map<string, number>();
   const hourOf = (r: Entry) => `${isWeekend(r.entry_at.slice(0, 10)) ? '주말' : '평일'} ${+r.entry_at.slice(11, 13)}시대`;
-  for (const r of list) add(hours, hourOf(r));
+  for (const r of list) if (hasTime(r.entry_at)) add(hours, hourOf(r));
 
   const zAmount = list.map((r) => { const d = debitLogs.get(r.debit) as { center: number; spread: number }; return (Math.log(Math.max(Math.abs(r.amount_krw), 1)) - d.center) / d.spread; });
   const tail = tailFit(zAmount, 1.3, 0.5);
@@ -99,7 +99,7 @@ function scoreEntity(list: Entry[], books: Map<string, Book>, accountOf: (c: str
       creator = own.n >= 20 ? -Math.log(rareMass(mix, r.debit)) : 0;
       creatorCache.set(ck, creator);
     }
-    const s: Record<Key, number> = { pair: p.inside + p.lift, group: p.group, creator, amount: zAmount[i] > 0 ? -Math.log(tail(zAmount[i])) : 0, time: r.source !== '수기' && r.source !== '반제' ? 0 : -Math.log(rareMass(hours, hourOf(r))) };
+    const s: Record<Key, number> = { pair: p.inside + p.lift, group: p.group, creator, amount: zAmount[i] > 0 ? -Math.log(tail(zAmount[i])) : 0, time: (r.source !== '수기' && r.source !== '반제') || !hasTime(r.entry_at) ? 0 : -Math.log(rareMass(hours, hourOf(r))) };
     return KEYS.map((k) => WEIGHT[k] * Math.max(0, Math.min(10, s[k]) - 1));
   });
   // 조합이 흔하면 금액이나 시각만으로는 알리지 않는다. 자동 전표는 틀에 맞춰 나오므로 낮춰 본다
@@ -117,13 +117,13 @@ function scoreEntity(list: Entry[], books: Map<string, Book>, accountOf: (c: str
     const own = debitOf.get(r.created_by ?? '') as { n: number; m: Map<string, number> };
     const usual = (debitLogs.get(r.debit) as { amounts: number[] }).amounts;
     const partner = [...book.pairs].filter(([k]) => k.startsWith(`${r.debit}|`) && k !== pairKey(r)).sort((a, b) => b[1].n - a[1].n)[0];
-    const most = [...hours].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))[0][0];
+    const most = [...hours].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))[0]?.[0];
     const reasons: Reason[] = [
       { key: 'pair', label: '계정 조합', value: `${d} / ${c}, 이 법인에서 ${p.n}건`, normal: partner ? `${josa(d, '은', '는')} 주로 ${accountOf(partner[0].split('|')[1])} 계정과 함께 쓰임` : `전표 ${int(book.n)}건 가운데 드문 조합`, size: parts[i][0] },
       { key: 'group', label: '다른 법인의 사용', value: g.elsewhere ? `${g.elsewhereEntities}곳에서 ${int(g.elsewhere)}건` : '쓴 적 없음', normal: `다른 법인 전표 ${int(groupTotal)}건과 비교`, size: parts[i][1] },
       { key: 'creator', label: '작성자와 계정', value: `${who}, ${d} 전표 ${own.m.get(r.debit) ?? 1}건`, normal: `이 작성자의 전표 ${int(own.n)}건`, size: parts[i][2] },
       { key: 'amount', label: '전표 금액', value: won(r.amount_krw), normal: `${josa(d, '은', '는')} 보통 ${wonRange(usual)}`, size: parts[i][3] },
-      { key: 'time', label: '입력 시각', value: hourOf(r), normal: `주로 ${most}`, size: parts[i][4] },
+      { key: 'time', label: '입력 시각', value: hasTime(r.entry_at) ? hourOf(r) : '-', normal: most ? `주로 ${most}` : '-', size: parts[i][4] },
     ];
     const facts: Fact[] = [
       { label: '차변 계정', value: `${d}(${r.debit})`, flag: true },

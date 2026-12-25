@@ -15,7 +15,7 @@ function List({ list, title, empty, shared }: { list: Board[]; title: string; em
   const { session } = useSession();
   return (
     <Sheet title={title}>
-      <Table label={title} rows={list} rowKey={(b) => b.id} onRow={(b) => go('boards', {}, b.id)} empty={<p className="muted">{empty}</p>} cols={[
+      <Table label={title} rows={list} rowKey={(b) => b.id} name={(b) => b.name} onRow={(b) => go('boards', {}, b.id)} empty={<p className="muted">{empty}</p>} cols={[
         { key: 'name', label: '이름', phone: 'title', wrap: true, render: (b) => <a className="bo-item" href={href('boards', {}, b.id)} tabIndex={-1}><strong>{b.name}</strong><small>{b.widgets.length ? `${b.widgets.slice(0, 3).map((w) => w.title).join(', ')}${b.widgets.length > 3 ? ` 등 ${int(b.widgets.length)}개` : ''}` : '아직 담은 위젯이 없습니다.'}</small></a> },
         shared ? { key: 'owner', label: '만든 사람', render: (b) => b.owner } : { key: 'shared', label: '공유', render: (b) => (b.shared ? <Tag tone="blue">공유 중</Tag> : <span className="muted">나만 봄</span>) },
         { key: 'at', label: '고친 날', align: 'right', render: (b) => dateKo(b.updated_at, session.today) },

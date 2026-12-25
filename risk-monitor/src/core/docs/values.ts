@@ -32,16 +32,17 @@ export function numbersIn(text: string): { value: number; at: number; raw: strin
   for (const m of s.matchAll(new RegExp(NUMBER.source, 'g'))) {
     if (m[0].replace(/\D/g, '').length > 15) continue;
     // 이름표와 값 사이의 줄표('합계 - 45,200')는 빼기가 아니다
-    const neg = /[-−△▲]$/.test(s.slice(0, m.index)) && !/\d\s*[-−]$/.test(s.slice(0, m.index));
+    const neg = /[-−△▲][₩￦$€£]?$/.test(s.slice(0, m.index)) && !/\d\s?[-−]$/.test(s.slice(0, m.index));
     out.push({ value: neg ? -readNumber(m[0]) : readNumber(m[0]), at: m.index, raw: m[0] });
   }
   return out;
 }
 /** 금액 하나. 통화 기호나 '원'이 붙은 것, 천 단위 구분이 있는 것을 먼저 고른다 */
 export function moneyIn(text: string): number | null {
-  const xs = numbersIn(text);
-  if (!xs.length) return null;
   const s = fixDigits(text);
+  // '부가세(10%) 909'의 10, 'Tax 6.250 %'의 6.250, 가린 카드번호는 금액이 아니다. '11,364%'는 '원'을 잘못 읽은 것이다
+  const xs = numbersIn(text).filter((x) => ((Math.abs(x.value) > 100 && !/^\d{1,2}\.\d{3}$/.test(x.raw)) || !/^\s?%/.test(s.slice(x.at + x.raw.length))) && !/[*xX]{2}[ -]?$/.test(s.slice(0, x.at)));
+  if (!xs.length) return null;
   // 칸 나눔과 헷갈리지 않게, 글 전체가 숫자 하나일 때만 빈칸을 천 단위로 본다(1 250 000, 사진에서 쉼표를 놓친 23 727원)
   if (/^\s*\d{1,3}(?: \d{3}){2,}(?:\s*[₫đA-Z]{0,3})\s*$|^\s*[1-9]\d{0,2} \d{3}\s?원\s*$/.test(s)) return Number(s.replace(/\D/g, ''));
   const marked = xs.find((x) => /^\s*(?:원|₫|đ|元|VND|KRW|USD|EUR|CNY|IDR|€|\$)/i.test(s.slice(x.at + x.raw.length)) || /(?:[₩￦\\$€¥£₫]|KRW|VND|USD|EUR|CNY|RMB|IDR|Rp\.?)\s*$/i.test(s.slice(0, x.at)));
@@ -49,8 +50,9 @@ export function moneyIn(text: string): number | null {
 }
 
 const SYMBOLS: [RegExp, string][] = [
-  [/\bKRW\b|₩|￦|\d\s*원|금\s*액?\s*\(\s*원/, 'KRW'], [/\bVND\b|VNĐ|₫|\d\s?đ(?![a-zà-ỹ])/i, 'VND'], [/\bUSD\b|US\$/i, 'USD'], [/\bEUR\b|€/i, 'EUR'], [/\bCNY\b|\bRMB\b|人民币|\d\s*元/i, 'CNY'],
-  [/\bIDR\b|\bRp\b\.?/i, 'IDR'], [/\bJPY\b|\d\s*円/i, 'JPY'], [/\bINR\b|₹/i, 'INR'], [/\$/, 'USD'],
+  // 영수증에는 원 표시를 W로 적기도 한다(W45,000)
+  [/\bKRW\b|₩|￦|\d\s*원|금\s*액?\s*\(\s*원|\bW ?\d{1,3}(?:,\d{3})+(?!\d)/, 'KRW'], [/\bVND\b|VNĐ|₫|\d\s?đ(?![a-zà-ỹ])|\d[.,]\d{3} ?d(?![a-z\d])/i, 'VND'], [/\bUSD\b|US\$/i, 'USD'], [/\bEUR\b|€/i, 'EUR'], [/\bCNY\b|\bRMB\b|人民币|\d\s*元/i, 'CNY'],
+  [/\bIDR\b|\bRp\b\.?/i, 'IDR'], [/\bJPY\b|\d\s*円/i, 'JPY'], [/\bINR\b|₹|\bRs\.? ?\d/, 'INR'], [/\bGBP\b|£/i, 'GBP'], [/\bSGD\b|S\$/, 'SGD'], [/\bHKD\b|HK\$/, 'HKD'], [/\bTHB\b|฿/, 'THB'], [/\$/, 'USD'],
 ];
 export const currencyIn = (text: string): string | null => SYMBOLS.find(([re]) => re.test(text))?.[1] ?? null;
 /** 소수점 아래를 쓰지 않는 통화 */

@@ -1,9 +1,9 @@
 /* 법인카드 */
 .cd .page-head p { max-width: 58em; } .cd-sub { display: grid; gap: 1px; }
-.cd .sheet-head .acts a { font-size: 13px; padding-top: 2px; white-space: nowrap; }
+.cd .sheet-head .acts a { font-size: .8125rem; padding-top: 2px; white-space: nowrap; }
 .cd-main { display: grid; gap: 14px; grid-template-columns: 296px minmax(0, 1fr); align-items: start; }
-.cd-facets .hbars li > * { grid-template-columns: minmax(0, 1fr) 72px 34px; }
-.cd-cats .hbars li > * { grid-template-columns: minmax(0, 1fr) 62px 78px; }
+.cd-facets .hbars li > * { grid-template-columns: minmax(0, 1fr) 4.5rem 2.125rem; }
+.cd-cats .hbars li > * { grid-template-columns: minmax(0, 1fr) 3.875rem 4.875rem; }
 .cd-facets .hb-label .tag { margin-left: 6px; }
 .cd-two { display: grid; min-width: 0; line-height: 1.4; } .cd-two strong { font-weight: 500; }
 .cd-list { scroll-margin-top: 74px; }
@@ -14,12 +14,12 @@
 
 .cd-why ul { margin-top: 4px; } .cd-why li { border-top: 1px solid var(--line); } .cd-why li:first-child { border-top: 0; }
 .cd-why a { display: flex; align-items: center; gap: 11px; padding: 10px 6px; margin: 0 -6px; border-radius: 8px; color: var(--ink); } .cd-why a:hover { background: var(--hover); text-decoration: none; } .cd-why a > span:nth-child(2) { display: grid; flex: 1; min-width: 0; }
-.cd-lead { font-size: 16px; line-height: 1.55; font-weight: 500; letter-spacing: -.02em; }
+.cd-lead { font-size: 1rem; line-height: 1.55; font-weight: 500; letter-spacing: -.02em; }
 .cd-person section > h3 { margin-bottom: 6px; } .cd-person section { padding-top: 14px; border-top: 1px solid var(--line); } .cd-person .hint { margin-bottom: 4px; }
 
 /* 목록을 내려 보는 동안 조건이 따라온다 */
 @media (min-width: 1321px) and (min-height: 820px) { .cd-facets { position: sticky; top: 72px; } }
 /* 이보다 좁으면 옆에 둔 채로는 표의 금액과 정산이 잘린다 */
 @media (max-width: 1320px) { .cd-main { grid-template-columns: minmax(0, 1fr); } .cd-facets { display: contents; } .cd-why-list { order: 1; } .cd-list { order: 2; } .cd-cats { order: 3; } }
-@media (min-width: 761px) and (max-width: 1320px) { .cd-facets .hbars { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 44px; } .cd-facets .hbars li > * { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 34px; } .cd-cats .hbars li > * { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 84px; } }
-@media (max-width: 760px) { .cd-main { gap: 10px; } .cd-bar .seg { flex: 1 1 100%; } .cd-bar .searchbox { flex: 1 1 150px; } .cd-flags { display: flex; flex-wrap: wrap; } }
+@media (min-width: 761px) and (max-width: 1320px) { .cd-facets .hbars { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 44px; } .cd-facets .hbars li > * { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 2.125rem; } .cd-cats .hbars li > * { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 5.25rem; } }
+@media (max-width: 760px) { .cd-facets .hb-label, .cd-facets .hb-label small { white-space: normal; word-break: keep-all; } .cd-main { gap: 10px; } .cd-bar .seg { flex: 1 1 100%; } .cd-bar .searchbox { flex: 1 1 150px; } .cd-flags { display: flex; flex-wrap: wrap; } }

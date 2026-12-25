@@ -3,12 +3,12 @@
 import { useState } from 'react';
 import type { ReactNode } from 'react';
 import type { AlertDetail } from '../../../core/api/contract.ts';
-import { dateKo, int, won } from '../../../core/format.ts';
+import { dateKo, dateTimeKo, int, won } from '../../../core/format.ts';
 import type { AlertStatus } from '../../../core/types.ts';
 import { goTo, href } from '../../lib/router.ts';
 import { useSession } from '../../lib/session.tsx';
 import { useApi, useMedia } from '../../lib/store.ts';
-import { AlertLines } from '../../views/alerts.tsx';
+import { AlertLine } from '../../views/alerts.tsx';
 import { Btn, Check, Circle, Dialog, Empty, Icon, LinkBtn, Load, Notice, Sev, Sheet, SourceTag, StatusTag, Tag } from '../../ui/index.ts';
 import { ActPanel, Answer, Said, StatusView, lastSaid, useActs, wantsAnswer } from './act.tsx';
 import { enter, trail } from './data.ts';
@@ -65,6 +65,14 @@ function Lead({ d }: { d: AlertDetail }) {
   );
 }
 
+/** 처리하는 사이에 조건이 사라진 알림. 저절로 닫지 않으므로 사람이 보고 끝내야 한다 */
+function Gone({ d }: { d: AlertDetail }) {
+  const { session } = useSession();
+  const { status, evidence: { gone } } = d.alert;
+  if (!gone || status === '종결') return null;
+  return <Notice>{dateTimeKo(gone, session.today)}에 다시 점검해 보니 지금 자료로는 이 조건에 걸리지 않습니다. 아래 설명은 앞서 걸렸을 때의 것입니다.{d.canAct && ' 무엇이 바뀌었는지 확인하고 종결해 주세요.'}</Notice>;
+}
+
 function Checklist({ list }: { list: string[] }) {
   const [done, setDone] = useState<Set<number>>(new Set());
   if (!list.length) return null;
@@ -77,9 +85,17 @@ function Checklist({ list }: { list: string[] }) {
 }
 
 function Related({ d }: { d: AlertDetail }) {
-  const open = d.related.filter((a) => a.status !== '종결').length;
-  if (!d.related.length) return null;
-  return <Sheet title={open === d.related.length ? `함께 볼 알림 ${int(open)}건도 아직 열려 있습니다` : open ? `함께 볼 알림 ${int(d.related.length)}건 가운데 ${int(open)}건이 아직 열려 있습니다` : `함께 볼 알림 ${int(d.related.length)}건은 모두 종결했습니다`} sub={d.alert.ref_type === 'kri' ? '같은 지표의 다른 달에서 나온 알림입니다.' : '같은 거래, 같은 상대, 같은 직원에게서 나온 알림입니다.'}><AlertLines list={d.related} status hideEntity /></Sheet>;
+  const { all, open } = d.relatedTotal;
+  const { entity_code: entity, indicator_id: indicator, party, ref_type } = d.alert;
+  const kri = ref_type === 'kri';
+  const more = all - d.related.length;
+  if (!all) return null;
+  return (
+    <Sheet title={open === all ? `함께 볼 알림 ${int(all)}건도 아직 열려 있습니다` : open ? `함께 볼 알림 ${int(all)}건 가운데 ${int(open)}건이 아직 열려 있습니다` : `함께 볼 알림 ${int(all)}건은 모두 종결했습니다`} sub={kri ? '같은 지표의 다른 달에서 나온 알림입니다.' : '같은 거래, 같은 상대, 같은 직원에게서 나온 알림입니다.'}>
+      <ul className="al-lines">{d.related.map((a) => <li key={a.alert_id}><AlertLine a={a} status hideEntity note={a.same && <Tag>같은 거래</Tag>} /></li>)}</ul>
+      {more > 0 && <p className="muted small">외 {int(more)}건이 더 있습니다. {(kri || party) && <a href={href('alerts', { entity, ...(kri ? { indicator } : { party }), status: 'all' })}>{kri ? '이 지표의' : party} 알림 모두 보기</a>}</p>}
+    </Sheet>
+  );
 }
 
 function Risks({ d }: { d: AlertDetail }) {
@@ -110,6 +126,7 @@ function Body({ d, set, reload }: { d: AlertDetail; set: (d: AlertDetail) => voi
       <div className="stack">
         {!narrow && answer && <Answer d={d} acts={acts} />}
         <Lead d={d} />
+        <Gone d={d} />
         {narrow && answer && <Answer d={d} acts={acts} />}
         {narrow && said && <Sheet className="al-said" title="소명이 도착했습니다"><Said d={d} /></Sheet>}
         {narrow && acts.notice}

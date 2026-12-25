@@ -27,7 +27,7 @@ export function Runs({ list }: { list: RunSummary[] }) {
     <Sheet flush title={`최근 점검 ${int(list.length)}번에서 ${group ? '그룹 전체에 ' : ''}새 알림 ${int(made)}건이 나왔습니다`} sub={`${group ? `아래 건수는 ${whole ? '고른' : '담당'} 법인만이 아니라 그룹 전체의 것입니다. ` : ''}${bad ? `${int(bad)}번은 끝까지 돌지 못했습니다. ` : ''}${part ? `${int(part)}번은 계산하지 못한 지표가 있습니다. ` : ''}${bad || part ? '까닭은 시작 방법 아래에 적었습니다.' : '모두 끝까지 돌았습니다. 저절로 풀린 알림은 자료가 바뀌어 조건에 더는 맞지 않는 건입니다.'}`}>
       <Table label="실행 기록" rows={list.slice((page - 1) * SIZE, page * SIZE)} rowKey={(r) => r.id} cols={[
         { key: 'at', label: '시작한 때', phone: 'title', render: (r) => <span className="num">{dateTimeKo(r.started_at, session.today)}</span> },
-        { key: 'why', label: '시작 방법', wrap: true, render: (r) => <span>{whyText(r)}{r.error && <small className="eg-error">{r.error}</small>}</span> },
+        { key: 'why', label: '시작 방법', wrap: true, render: (r) => <span>{whyText(r)}{r.where && <small className="eg-where">{r.where}만 점검했습니다.</small>}{r.error && <small className="eg-error">{r.error}</small>}</span> },
         { key: 'created', label: group ? '그룹 새 알림' : '새 알림', align: 'right', render: (r) => count(r.created + r.reopened) },
         { key: 'resolved', label: '저절로 풀림', align: 'right', render: (r) => count(r.resolved) },
         { key: 'open', label: group ? '그룹 남은 알림' : '남은 알림', align: 'right', phone: 'hide', render: (r) => (r.status === '완료' ? `${int(r.open)}건` : '-') },

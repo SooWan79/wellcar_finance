@@ -2,13 +2,13 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ConnectorDetail, FreshSheet } from '../../../core/api/contract.ts';
 import { KIND } from '../../../core/connect/kinds.ts';
-import { dateTimeKo, int, josa } from '../../../core/format.ts';
+import { dateTimeKo, int, josa, whenKo } from '../../../core/format.ts';
 import { api } from '../../lib/api.ts';
 import { go, href, patchQuery, useRoute } from '../../lib/router.ts';
 import { useSession } from '../../lib/session.tsx';
 import { refreshAll, toast, useAction, usePhone } from '../../lib/store.ts';
 import { Btn, Dialog, Kv, LinkBtn, Menu, Notice, PageHead, Sheet, ask } from '../../ui/index.ts';
-import { StartButton } from '../entities/start.tsx';
+import { StartButton, useNext } from '../entities/start.tsx';
 import { quoted, scheduleText } from './data.ts';
 import { TestResult, useTest } from './fields.tsx';
 import { History, RunSheet } from './run.tsx';
@@ -63,20 +63,20 @@ export function Detail({ d, reload }: { d: ConnectorDetail; reload: () => void }
   const title = flow || elsewhere ? `${josa(c.name, '이', '가')} 자료를 받고 있습니다` : failed ? `${josa(c.name, '이', '가')} 자료를 받지 못하고 있습니다` : !on.length ? `${c.name}에서 받을 표를 아직 정하지 않았습니다` : !c.last_sync_at ? `${josa(c.name, '은', '는')} 첫 수집을 기다리고 있습니다` : `${c.name}에서 ${dateTimeKo(c.last_sync_at, session.today)}에 자료를 받았습니다`;
   const files = c.kind === 'file' && edit;
   // 자료가 들어와도 준비 중인 법인은 점검하지 않는다. 모르고 알림을 기다리지 않게 알린다
-  const e = entity(c.entity_code);
-  const waiting = !flow && e?.status === '준비' && !!c.last_sync_at;
+  const next = useNext(c.entity_code);
+  const waiting = !flow && !!c.last_sync_at;
   return (
     <>
       <PageHead back={{ href: href('connect'), label: '데이터 연결' }} title={title} sub={`${entity(c.entity_code)?.entity_name ?? c.short_name}, ${c.kind_label}${on.length ? `, 받는 표 ${int(on.length)}개` : ''}`}
         actions={<>
-          {edit && <Menu items={[{ label: '설정 고치기', icon: 'edit', run: () => setBox('set') }, files && { label: '파일 올리기', icon: 'upload', run: () => setBox('file') }, { label: '연결 지우기', icon: 'trash', danger: true, run: () => void remove() }]} label="연결 다루기" kind="plain" align={phone ? 'left' : 'right'} />}
+          {edit && <Menu items={[{ label: '연결 설정 고치기', icon: 'edit', run: () => setBox('set') }, files && { label: '파일 올리기', icon: 'upload', run: () => setBox('file') }, { label: '연결 지우기', icon: 'trash', danger: true, run: () => void remove() }]} label="연결 다루기" kind="plain" align={phone ? 'left' : 'right'} />}
           {on.length > 0 ? sync && <Btn kind="primary" icon="refresh" busy={!!flow || elsewhere} onClick={() => { patchQuery({ run: null }); void start(); }}>{flow || elsewhere ? '받는 중' : c.last_sync_at ? '지금 수집' : '첫 수집'}</Btn> : edit && <LinkBtn kind="primary" icon="table" href={href('connect', { view: 'map' }, c.id)}>표 맞추기</LinkBtn>}
         </>} />
       <div className="stack">
         {error && <Notice tone="bad">{error}</Notice>}
         {!flow && failed && <Notice tone="bad" action={drops.length && sync ? <Btn size="sm" onClick={() => void shrink()}>줄어든 자료로 바꾸기</Btn> : edit && !test.result && !last?.checks.length ? <Btn size="sm" busy={test.busy} onClick={() => void retest()}>접속 시험</Btn> : undefined}><strong>{c.message}</strong> {c.last_sync_at ? `지금 화면들은 ${dateTimeKo(c.last_sync_at, session.today)}에 받은 자료로 점검합니다.` : ''} {sync ? (last?.checks.length ? '점검 결과를 보고 고친 뒤 다시 수집해 주세요.' : '원천이 켜져 있는지 확인하고 다시 수집해 주세요.') : '그룹 리스크관리실에 알려 주세요.'}</Notice>}
         {test.result && <TestResult r={test.result} />}
-        {waiting && <Notice action={<StartButton e={e} size="sm" kind="plain" />}>{josa(e.short_name, '은', '는')} 아직 준비 중이라 받은 자료를 점검하지 않습니다. {can('entity.edit') ? '운영을 시작하면 점검합니다.' : '관리자가 운영을 시작하면 점검합니다.'}</Notice>}
+        {waiting && next && <Notice action={next.step === 'start' && can('entity.edit') ? <StartButton e={c} size="sm" kind="plain" /> : <LinkBtn size="sm" href={next.href}>{next.label}</LinkBtn>}>{josa(c.short_name, '은', '는')} 아직 준비 중입니다. {next.text}</Notice>}
         {flow && <FlowView flow={flow} mappings={d.mappings} />}
         <div className="split">
           <div className="stack">
@@ -87,7 +87,7 @@ export function Detail({ d, reload }: { d: ConnectorDetail; reload: () => void }
             <Sheet title="예약과 접속" actions={edit && <Btn size="sm" onClick={() => setBox('set')}>고치기</Btn>}>
               <Kv className="cn-kv" items={[
                 { label: '받는 때', value: scheduleText(c.schedule) },
-                ...(c.next_sync_at ? [{ label: '다음 예정', value: dateTimeKo(c.next_sync_at, session.today) }] : []),
+                ...(c.next_sync_at ? [{ label: '다음 예정', value: whenKo(c.next_sync_at, session.today) }] : []),
                 ...(sync ? [{ label: c.kind === 'file' ? '올린 파일' : '주소', value: c.endpoint || '-' }, ...kind.fields.filter((f) => ['user', 'schema', 'company'].includes(f.key) && c.config[f.key]).map((f) => ({ label: f.label, value: String(c.config[f.key]) })), ...(c.has_secret ? [{ label: '비밀번호', value: '저장해 둠' }] : [])] : []),
                 { label: '마지막 접속 시험', value: c.last_test_at ? dateTimeKo(c.last_test_at, session.today) : '한 적 없음' },
               ]} />

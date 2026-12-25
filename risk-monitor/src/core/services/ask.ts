@@ -8,6 +8,7 @@ import { VISIBLE_TABLES, hasEntity } from '../dict/tables.ts';
 import { PROCESS_NAME } from '../library/axes.ts';
 import { josa } from '../format.ts';
 import { DetectConfig } from '../detect/config.ts';
+import { readyIn } from '../detect/ready.ts';
 import { BUILTIN, llmSetting, withLlm } from '../llm/use.ts';
 import { getSetting } from '../sys/schema.ts';
 import { allowedCodes, scopeLabel } from '../scope.ts';
@@ -32,7 +33,7 @@ export function engineEnv(h: { mart: Db; sys: Db; today: string }, tree: EntityN
   let cfg: DetectConfig | null = null;
   return {
     mart: h.mart, today: h.today, codes, entities: tree.filter((e) => mine.has(e.entity_code)), hidden: tree.filter((e) => !mine.has(e.entity_code)),
-    scope: scopeName(h.sys, tree, user, scope), users: userNames(h.sys), cfg: () => { cfg ??= new DetectConfig(h.sys, tree); return cfg; }, query,
+    scope: scopeName(h.sys, tree, user, scope), users: userNames(h.sys), cfg: () => { cfg ??= new DetectConfig(h.sys, tree); return cfg; }, ready: (inputs) => readyIn(h, inputs), query,
   };
 }
 

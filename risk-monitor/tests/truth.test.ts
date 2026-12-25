@@ -10,6 +10,7 @@ import { DetectConfig } from '../src/core/detect/config.ts';
 import { runDetection } from '../src/core/detect/engine.ts';
 import { getSetting } from '../src/core/sys/schema.ts';
 import { entityTree } from '../src/core/scope.ts';
+import { isDue } from '../src/server/scheduler.ts';
 
 const DAYS = [...new Set(['2026-12-24', '2027-02-01', '2028-02-29', ...(process.env.RM_TRUTH_DAYS?.split(',') ?? [])])];
 /** 심은 건 가운데 AI가 찾아야 하는 최소 비율 */
@@ -61,17 +62,18 @@ for (const today of DAYS) test(`${today}의 자료에서 심은 건을 찾는다
     const off = open.filter((e) => !cfg.active(d.id, e.entity_code)).map((e) => e.entity_code);
     assert.ok(off.length <= (d.id === 'AI-CRD' ? 0 : 1), `${d.id}가 꺼진 법인: ${off.join(', ')}`);
   }
-  // 자료가 그대로면 바로 다시 점검해도 알림의 점수와 기한, 위험도 점수, 달마다의 값이 하나도 바뀌지 않는다. 바뀌면 보여 주던 숫자가 '지금 점검' 한 번에 달라진다
+  // 자료가 그대로면 바로 다시 점검해도 알림의 점수와 기한, 처리 이력, 위험도 점수, 달마다의 값이 하나도 바뀌지 않는다. 바뀌면 보여 주던 숫자가 '지금 점검' 한 번에 달라진다
   const state = () => ({
     alerts: mart.all<Row>('SELECT * FROM risk_alerts ORDER BY alert_id').map((r) => JSON.stringify(r)),
+    events: mart.all<Row>('SELECT * FROM alert_events ORDER BY event_id').map((r) => JSON.stringify(r)),
     scores: mart.all<Row>('SELECT * FROM risk_scores ORDER BY entity_code, process, score_date').map((r) => JSON.stringify(r)),
     kri: mart.all<Row>('SELECT * FROM kri_values ORDER BY entity_code, indicator_id, month').map((r) => JSON.stringify(r)),
   });
   const first = state();
-  assert.equal(getSetting(sys, 'job:detect', null), today, '오늘 점검까지 마친 자료라 켜자마자 예약 점검을 또 돌지 않는다');
+  assert.equal(isDue(`${today} 23:59:59`, getSetting(sys, 'detectAt', null), getSetting(sys, 'job:detect', null)), false, '오늘 점검까지 마친 자료라 켜자마자 예약 점검을 또 돌지 않는다');
   const again = await runDetection({ ...env, today: () => today }, { trigger: '직접 실행' });
   assert.deepEqual([again.error, again.created, again.reopened, again.resolved], [null, 0, 0, 0]);
   const second = state();
-  for (const k of ['alerts', 'scores', 'kri'] as const) assert.deepEqual(second[k].filter((x, i) => x !== first[k][i]), [], `다시 점검했더니 ${k}가 바뀌었습니다`);
+  for (const k of ['alerts', 'events', 'scores', 'kri'] as const) assert.deepEqual(second[k].filter((x, i) => x !== first[k][i]), [], `다시 점검했더니 ${k}가 바뀌었습니다`);
   mart.close(); sys.close();
 });

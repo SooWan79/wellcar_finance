@@ -6,7 +6,7 @@ import { won } from '../../core/format.ts';
 import { api } from '../lib/api.ts';
 import { go } from '../lib/router.ts';
 import { useSession } from '../lib/session.tsx';
-import { refreshAll, toast, useAction, useApi } from '../lib/store.ts';
+import { messageOf, refreshAll, startOver, toast, useAction, useApi } from '../lib/store.ts';
 import { Btn, Dialog, Icon, Load, Notice, Progress, Sev, Tag } from '../ui/index.ts';
 
 export function LiveDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
@@ -18,22 +18,24 @@ export function LiveDialog({ open, onClose }: { open: boolean; onClose: () => vo
     try {
       const r = await api.post<{ alerts: AlertItem[] }>('/api/demo/live', { id: it.id });
       setMade((m) => ({ ...m, [it.id]: r.alerts }));
+      q.set(q.data!.map((x) => (x.id === it.id ? { ...x, done: true } : x)));
       refreshAll();
-    } catch (e) { toast(e instanceof Error ? e.message : String(e), 'bad'); } finally { setBusy(null); }
+    } catch (e) { toast(messageOf(e), 'bad'); q.reload(); } finally { setBusy(null); }
   };
   return (
     <Dialog open={open} onClose={onClose} title="새 거래 넣어 보기" sub="법인의 ERP에서 방금 들어온 것처럼 거래를 하나 넣고 바로 탐지합니다." size="md">
       <Load q={q}>{(items) => (
         <ul className="live">
           {items.map((it) => {
-            const alerts = made[it.id];
+            // 넣었는지는 서버가 아는 대로만 보인다. 그사이 누가 처음 상태로 되돌렸으면 앞의 결과는 없는 알림이다
+            const alerts = it.done ? made[it.id] : undefined;
             return (
               <li key={it.id}>
                 <div><strong>{it.title}</strong><p>{it.story}</p>
                   {alerts?.map((a) => <button type="button" key={a.alert_id} className="live-hit" onClick={() => { onClose(); go('alert', {}, a.alert_id); }}><Sev value={a.severity} /><span>{a.title}{a.amount_krw && !a.title.includes(won(a.amount_krw)) ? `, ${won(a.amount_krw)}` : ''}</span><Icon name="right" size={16} /></button>)}
                   {alerts && !alerts.length && <p className="hint">새로 생긴 알림이 없습니다. 이 지표가 이 법인의 리스크 Pool에 있는지 확인해 주세요.</p>}
                 </div>
-                {it.done || alerts ? <Tag tone="blue" icon="check">넣음</Tag> : <Btn size="sm" icon="play" busy={busy === it.id} disabled={!!busy} onClick={() => run(it)}>넣기</Btn>}
+                {it.done ? <Tag tone="blue" icon="check">넣음</Tag> : <Btn size="sm" icon="play" busy={busy === it.id} disabled={!!busy} onClick={() => run(it)}>넣기</Btn>}
               </li>
             );
           })}
@@ -71,7 +73,6 @@ export function DemoUsers({ session, onPick, busy }: { session: Session; onPick:
 }
 
 export function ResetDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const { reload } = useSession();
   const [p, setP] = useState<{ done: number; total: number; label: string } | null>(null);
   const [fail, setFail] = useState<string | null>(null);
   const run = async () => {
@@ -82,12 +83,10 @@ export function ResetDialog({ open, onClose }: { open: boolean; onClose: () => v
         if (e.t === 'progress') setP(e);
         if (e.t === 'error') throw new Error(e.message);
       });
-      refreshAll();
-      reload();
-      onClose();
       go('board');
+      startOver();
       toast('처음 상태로 되돌렸습니다.');
-    } catch (e) { setFail(e instanceof Error ? e.message : String(e)); } finally { setP(null); }
+    } catch (e) { setFail(messageOf(e)); } finally { setP(null); }
   };
   return (
     <Dialog open={open} onClose={onClose} busy={!!p} size="sm" title="처음 상태로 되돌리기" foot={!p && <><Btn onClick={onClose}>그만두기</Btn><Btn kind="danger" onClick={run}>되돌리기</Btn></>}>

@@ -8,7 +8,7 @@ import { can } from '../auth/permissions.ts';
 import { DETECTORS, INDICATORS } from '../detect/catalog.ts';
 import { DetectConfig } from '../detect/config.ts';
 import type { CustomIndicator } from '../detect/config.ts';
-import { ownRows, readyIn, sqlTables } from '../detect/ready.ts';
+import { inputsOf, lacking, ownRows, readyIn, sqlTables } from '../detect/ready.ts';
 import { TABLE } from '../dict/tables.ts';
 import { josa } from '../format.ts';
 import { INDUSTRY_NAME, LIB_PROCESSES, PROCESS_NAME } from '../library/axes.ts';
@@ -29,9 +29,9 @@ interface PoolRow {
 
 // ───────────── 지금 상태 모으기 ─────────────
 
-interface Meta { id: string; name: string; kind: 'RULE' | 'AI'; unit: string; format: ValueFormat; tables: string[] }
+interface Meta { id: string; name: string; kind: 'RULE' | 'AI'; unit: string; format: ValueFormat; /** 쓰는 자료. 표와, 한 건이라도 채워져 있어야 하는 '표.열' */ tables: string[] }
 const BASE_META: Meta[] = [
-  ...INDICATORS.map((x): Meta => ({ id: x.id, name: x.name, kind: 'RULE', unit: x.unit, format: x.format, tables: x.tables })),
+  ...INDICATORS.map((x): Meta => ({ id: x.id, name: x.name, kind: 'RULE', unit: x.unit, format: x.format, tables: inputsOf(x) })),
   ...DETECTORS.map((x): Meta => ({ id: x.id, name: x.name, kind: 'AI', unit: '건', format: 'int', tables: x.tables })),
 ];
 function customMeta(c: CustomIndicator): Meta {
@@ -82,7 +82,7 @@ function snapshot(ctx: AppContext, tree: EntityNode[], codes: string[]): Snapsho
     open.set(a.entity_code, (open.get(a.entity_code) ?? 0) + a.n);
   }
 
-  const ready = readyIn(ctx, tables, codes);
+  const ready = readyIn(ctx, tables);
   return {
     cfg, risks, metas, rows, open,
     signal: (id, entity) => signals.get(`${entity}|${id}`) ?? QUIET, ready,
@@ -94,6 +94,13 @@ const linksOf = (r: LibraryRisk): string[] => [...r.indicators, ...r.detectors];
 // ───────────── 현재 점수 ─────────────
 
 type Linked = PoolIndicator & { signal: Signal; works: boolean };
+/** 켜 둔 지표가 아직 돌지 않는 것은 사람이 평가할 것이 아니라 자료나 운영 시작을 기다리는 것이다 */
+function coverageOf(linked: Linked[]): PoolItem['coverage'] {
+  const works = linked.filter((x) => x.works).length;
+  if (works) return works < linked.length ? 'partial' : 'auto';
+  const on = linked.filter((x) => x.enabled);
+  return !on.length ? 'manual' : on.some((x) => x.ready) ? 'start' : 'data';
+}
 const stateOf = (x: Linked): number => Math.max(x.level, x.signal.worst ? x.signal.worst - 1 : 0);
 const kindName = (x: Linked): string => (x.kind === 'AI' ? '탐지기' : '지표');
 
@@ -104,8 +111,9 @@ function assess(likelihood: number, impact: number, linked: Linked[]): { current
   // 끈 지표라도 사람이 처리하고 있는 알림이 남아 있으면 아직 끝난 문제가 아니다
   const known = linked.filter((x) => (x.works && x.signal.seen) || x.signal.open > 0);
   if (!known.length) {
-    return keep(linked.some((x) => x.works) ? '아직 이 항목의 지표를 점검하지 않아 고유위험을 그대로 썼습니다. 탐지를 실행하면 점수에 반영합니다.'
-      : `${linked.some((x) => x.enabled) ? '지표에 필요한 자료가 아직 없어' : '연결된 지표가 켜져 있지 않아'} 고유위험을 그대로 썼습니다.`);
+    if (linked.some((x) => x.works)) return keep('아직 이 항목의 지표를 점검하지 않아 고유위험을 그대로 썼습니다. 탐지를 실행하면 점수에 반영합니다.');
+    const way = coverageOf(linked);
+    return keep(`${way === 'start' ? '지금은 점검하지 않는 법인이라' : way === 'data' ? '지표에 필요한 자료가 아직 없어' : '연결된 지표가 켜져 있지 않아'} 고유위험을 그대로 썼습니다.`);
   }
   const top = known.reduce((a, b) => (stateOf(b) > stateOf(a) || (stateOf(b) === stateOf(a) && b.open > a.open) ? b : a));
   const state = stateOf(top);
@@ -135,26 +143,26 @@ function itemsOf(s: Snapshot, e: EntityNode, names: Map<string, string>): PoolIt
       const ready = m.tables.every((t) => s.ready(t, e.entity_code));
       return [{ id, name: m.name, kind: m.kind, level: signal.level, open: signal.open, worst: signal.worst, value: signal.value, unit: m.unit, format: m.format, enabled, ready, signal, works: enabled && ready && e.status === '운영' }];
     });
-    const works = linked.filter((x) => x.works).length;
     const { current, reason } = r.status === '제외' ? { current: likelihood * impact, reason: '이 법인에서는 보지 않기로 한 항목이라 고유위험을 그대로 보여 줍니다.' } : assess(likelihood, impact, linked);
     return {
       risk, status: r.status, likelihood, impact, inherent: likelihood * impact, current, level: poolLevel(current), current_reason: reason,
       owner_id: r.owner_id, owner_name: r.owner_id ? names.get(r.owner_id) ?? null : null, note: r.note, source: r.source ?? '직접', reason: r.reason, added_at: r.added_at ?? '',
       indicators: linked.map(({ signal: _, works: __, ...x }) => x), open: linked.reduce((n, x) => n + x.open, 0),
-      coverage: works === 0 ? 'manual' : works < linked.length ? 'partial' : 'auto',
+      coverage: coverageOf(linked),
     };
   });
   return items.sort((a, b) => Number(a.status === '제외') - Number(b.status === '제외') || b.current - a.current || b.inherent - a.inherent || a.risk.id.localeCompare(b.risk.id));
 }
 
-/** 상시 점검(auto)에는 일부 자료가 없는 항목도 넣는다. 그래서 auto + manual = total이다 */
+/** 상시 점검(auto)에는 일부 자료가 없는 항목도 넣는다. 그래서 auto + waiting + manual = total이다 */
 function summaryOf(ctx: AppContext, e: EntityNode, s: Snapshot, all: PoolItem[]): PoolSummary {
   const items = all.filter((x) => x.status === '적용');
   const manual = items.filter((x) => x.coverage === 'manual').length;
+  const waiting = items.filter((x) => x.coverage === 'start' || x.coverage === 'data').length;
   // 항목을 빼면 그 행이 없어지므로 고친 때를 따로 적어 둔다
   const times = [getSetting<string | null>(ctx.sys, touchedKey(e.entity_code), null), ...(s.rows.get(e.entity_code) ?? []).map((r) => r.updated_at ?? r.added_at)].filter((t) => t != null).sort();
   return {
-    entity_code: e.entity_code, short_name: e.short_name, entity_type: e.entity_type, industry: e.industry, status: e.status, total: items.length, auto: items.length - manual, manual,
+    entity_code: e.entity_code, short_name: e.short_name, entity_type: e.entity_type, industry: e.industry, status: e.status, total: items.length, auto: items.length - waiting - manual, waiting, manual,
     high: items.filter((x) => x.level === 3).length, open: s.open.get(e.entity_code) ?? 0, updated_at: times.at(-1) ?? null,
   };
 }
@@ -169,14 +177,16 @@ export function summaries(ctx: AppContext, tree: EntityNode[], codes: string[]):
 function readinessOf(ctx: AppContext, s: Snapshot, e: EntityNode, items: PoolItem[]): PoolView['readiness'] {
   const need = new Map<string, Set<string>>();
   for (const x of items) if (x.status === '적용') for (const i of x.indicators) for (const t of s.metas.get(i.id)?.tables ?? []) if (t !== 'entities') need.set(t, (need.get(t) ?? new Set()).add(i.id));
-  return [...need].map(([table, ids]) => {
+  // 채워진 열까지 적으면 목록이 길어져, 표는 있는데 통째로 빈 열만 더한다
+  const blank = [...need].flatMap(([input, ids]) => (input.includes('.') ? lacking([input], s.ready, e.entity_code).columns.map((label) => ({ table: input, label, rows: 0, last: null, needed: ids.size, ready: false })) : []));
+  return [...need].filter(([table]) => !table.includes('.')).map(([table, ids]) => {
     const t = TABLE[table];
     const from = `FROM ${table} t JOIN entities e ON e.entity_code = :code WHERE ${ownRows(table)}`;
     const rows = Number(ctx.mart.get<{ n: number }>(`SELECT count(*) AS n ${from}`, { code: e.entity_code })?.n ?? 0);
     // 예정된 점검이나 다음 달 휴일처럼 앞날의 자료는 '마지막 날짜'로 보지 않는다
     const last = rows && t.dateColumn ? ctx.mart.get<{ d: string | null }>(`SELECT max(t.${t.dateColumn}) AS d ${from} AND t.${t.dateColumn} <= :until`, { code: e.entity_code, until: `${ctx.today()} 23:59:59` })?.d ?? null : null;
     return { table, label: t.label, rows, last: last?.slice(0, 10) ?? null, needed: ids.size, ready: s.ready(table, e.entity_code) };
-  }).sort((a, b) => Number(a.rows > 0) - Number(b.rows > 0) || b.needed - a.needed || a.label.localeCompare(b.label));
+  }).concat(blank).sort((a, b) => Number(a.rows > 0) - Number(b.rows > 0) || b.needed - a.needed || a.label.localeCompare(b.label));
 }
 
 export function poolView(ctx: AppContext, tree: EntityNode[], e: EntityNode, user: User, change?: PoolChange): PoolView {
@@ -195,15 +205,18 @@ const ownersOf = (ctx: AppContext, code: string): Ref[] => usersFor(ctx, code).m
 export function recommend(ctx: AppContext, tree: EntityNode[], e: EntityNode): Recommendation[] {
   const have = new Map(ctx.sys.all<PoolRow>('SELECT risk_id, status FROM pool_items WHERE entity_code = :c', { c: e.entity_code }).map((r) => [r.risk_id, r.status]));
   const risks = riskMap(ctx.sys);
-  const metas = new Map([...BASE_META, ...new DetectConfig(ctx.sys, tree).customs.map(customMeta)].map((m) => [m.id, m]));
+  const cfg = new DetectConfig(ctx.sys, tree);
+  const metas = new Map([...BASE_META, ...cfg.customs.map(customMeta)].map((m) => [m.id, m]));
   const needs = (r: LibraryRisk): string[] => [...new Set(linksOf(r).flatMap((id) => metas.get(id)?.tables ?? []))];
-  const ready = readyIn(ctx, new Set([...risks.values()].flatMap(needs)), [e.entity_code]);
+  const ready = readyIn(ctx, new Set([...risks.values()].flatMap(needs)));
   return recommendFor(e, [...risks.values()]).map(({ risk, score: points, reasons, mandatory }) => {
     const need = needs(risk);
-    const missing = need.filter((t) => !ready(t, e.entity_code)).map((t) => TABLE[t].label);
+    const none = lacking(need, ready, e.entity_code);
+    const missing = [...none.tables, ...none.columns];
     const data = !need.length ? [] : [missing.length ? `${missing.slice(0, 2).join(', ')}${missing.length > 2 ? ` 외 ${missing.length - 2}개` : ''} 자료를 연결해야 모든 지표를 점검할 수 있음` : '점검에 필요한 자료가 이 법인에 이미 들어와 있음'];
     const status = have.get(risk.id);
-    return { risk, score: points, reasons: [...reasons, ...data], inPool: status === '적용', mandatory, ...(status === '제외' ? { excluded: true } : {}) };
+    // 까닭을 적고 제외한 것을 다시 꼭 필요하다고 권하지 않는다
+    return { risk, score: points, reasons: [...reasons, ...data], inPool: status === '적용', auto: linksOf(risk).some((id) => metas.has(id) && cfg.get(id, e.entity_code).enabled), mandatory: mandatory && status !== '제외', ...(status === '제외' ? { excluded: true } : {}) };
   });
 }
 

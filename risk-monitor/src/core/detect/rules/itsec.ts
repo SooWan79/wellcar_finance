@@ -1,5 +1,6 @@
 // IT와 보안(ITG) 지표
 import { dateKo, dateTimeKo, int, josa, monthKo, pct } from '../../format.ts';
+import { hasTime } from '../../time.ts';
 import type { Rule, RuleRow } from './types.ts';
 
 const owner = (r: RuleRow): string => r.emp_name ?? (r.emp_id ? `사번 ${r.emp_id}` : '사용자 미확인');
@@ -138,7 +139,7 @@ LEFT JOIN employees e ON e.entity_code = a.entity_code AND e.emp_id = a.emp_id
 LEFT JOIN departments d ON d.entity_code = e.entity_code AND d.dept_code = e.dept_code`,
     hit: (r, p) => ({
       title: `${r.emp_name ?? r.account_id} 계정, 하루 ${int(r.n)}번 로그인 실패`,
-      summary: `${whose(r)}계정(${r.account_id})에서 ${dateKo(r.first_at)} ${clock(r.first_at)}부터 ${clock(r.last_at)}까지 로그인에 ${int(r.n)}번 실패했습니다.${r.ips > 1 ? ` 접속한 IP 주소는 ${r.ips}곳입니다.` : ''} 본인이 시도한 것인지 확인이 필요합니다.`,
+      summary: `${whose(r)}계정(${r.account_id})에서 ${hasTime(r.first_at) ? `${dateKo(r.first_at)} ${clock(r.first_at)}부터 ${clock(r.last_at)}까지` : `${dateKo(r.first_at)}에`} 로그인에 ${int(r.n)}번 실패했습니다.${r.ips > 1 ? ` 접속한 IP 주소는 ${r.ips}곳입니다.` : ''} 본인이 시도한 것인지 확인이 필요합니다.`,
       party: r.emp_name,
       facts: [
         { label: '실패 횟수', value: r.n, format: 'int', flag: true }, { label: '하루 기준', value: p.count as number, format: 'int' }, { label: '첫 실패', value: r.first_at, format: 'datetime' }, { label: '마지막 실패', value: r.last_at, format: 'datetime' },

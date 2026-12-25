@@ -6,7 +6,7 @@ import { WATCHED_NAME } from './accounts.ts';
 import { ITEMS, PLACE, SERVICE_SALES, companyNamer, customerNamer, personName } from './names.ts';
 import type { ItemSpec, VendorCategory } from './names.ts';
 import { Rng } from './rng.ts';
-import { digits, lastSync, money, nextBiz, roundTo } from './world.ts';
+import { digits, lastSync, money, nearBiz, nextBiz, roundTo } from './world.ts';
 import type { Ctx, Customer, Profile, Rec, RoleName, Staff, Vendor, World } from './world.ts';
 
 const P = (purchase: number, cogs: number, sga: number, terms: number[], vat: number, related: number, inventoryDays: number, cashMonths: number, debtRatio: number, hedge: number | null, closeDays: number, entertain: number): Profile =>
@@ -185,7 +185,7 @@ export function addVendor(c: Ctx, s: VendorSpec): Vendor {
   const { w, rng } = c;
   const id = `V${1001 + c.vendors.length}`;
   const buyer = s.buyer ?? rng.pick(c.role.buyer);
-  const created = s.created ?? addDays(w.start, -rng.int(150, 3400));
+  const created = s.created ?? nearBiz(c, addDays(w.start, -rng.int(150, 3400)), id);
   const vendorName = s.name ?? c.vendorName(s.category);
   const home = DEMO_ENTITIES.find((e) => s.related && e.entity_name === s.name);
   const row = w.add('vendors', {
@@ -257,7 +257,7 @@ export function priceContracts(c: Ctx, v: Vendor, until?: string): void {
   while (from <= w.today) {
     const year = addDays(`${addMonths(from, 12)}-${from.slice(8, 10) > '28' ? '28' : from.slice(8, 10)}`, -1);
     const end = until && year > until ? until : year;
-    v.contracts.push(addContract(c, v, { title: `${item.spec.name} 단가계약`, contract_type: '단가계약', item_code: item.code, unit_price: price, currency: v.currency, amount_krw: roundTo(v.center * (365 / v.cadence), 1_000_000), start_date: from, end_date: end, signed_date: addDays(from, -rng.int(7, 25)) }));
+    v.contracts.push(addContract(c, v, { title: `${item.spec.name} 단가계약`, contract_type: '단가계약', item_code: item.code, unit_price: price, currency: v.currency, amount_krw: roundTo(v.center * (365 / v.cadence), 1_000_000), start_date: from, end_date: end, signed_date: nearBiz(c, addDays(from, -rng.int(7, 25)), v.id, '', addDays(from, -1)) }));
     if (until && end >= until) break;
     from = addDays(end, 1);
     price = unitPrice(price * rng.range(1.005, 1.035), v.currency, 1);
@@ -279,7 +279,7 @@ export function makeGeneralContracts(c: Ctx): void {
     if (!rng.chance(0.7)) continue;
     const start = addDays(w.start, rng.int(-300, 250));
     const type = v.category === '공사' ? '공사도급' : ['용역', '광고', 'IT', '물류'].includes(v.category) ? '용역' : '물품공급';
-    addContract(c, v, { title: `${v.items[0].spec.name} 기본계약`, contract_type: type, currency: v.currency, amount_krw: roundTo(v.center * rng.int(8, 24), 1_000_000), start_date: start, end_date: addDays(start, 365 * rng.int(1, 3) - 1), signed_date: addDays(start, -rng.int(3, 20)) });
+    addContract(c, v, { title: `${v.items[0].spec.name} 기본계약`, contract_type: type, currency: v.currency, amount_krw: roundTo(v.center * rng.int(8, 24), 1_000_000), start_date: start, end_date: addDays(start, 365 * rng.int(1, 3) - 1), signed_date: nearBiz(c, addDays(start, -rng.int(3, 20)), v.id, '', addDays(start, -1)) });
   }
 }
 
@@ -291,7 +291,7 @@ export function addCustomer(c: Ctx, name: string, o: { related?: boolean; weight
   const id = `C${1001 + c.customers.length}`;
   const terms = o.terms ?? rng.pick(c.profile.terms);
   const row = w.add('customers', {
-    entity_code: c.code, customer_id: id, customer_name: name, biz_no: bizNo(c), country: o.related ? 'KR' : c.country, created_date: o.created ?? addDays(w.start, -rng.int(200, 3200)), credit_limit_krw: 0, credit_grade: o.grade ?? rng.weighted([['A', 3], ['B', 4], ['C', 2]] as const),
+    entity_code: c.code, customer_id: id, customer_name: name, biz_no: bizNo(c), country: o.related ? 'KR' : c.country, created_date: o.created ?? nearBiz(c, addDays(w.start, -rng.int(200, 3200)), id), credit_limit_krw: 0, credit_grade: o.grade ?? rng.weighted([['A', 3], ['B', 4], ['C', 2]] as const),
     related_party: o.related ? 1 : 0, status: '정상', payment_terms_days: terms,
   });
   const cu: Customer = { id, row, currency: c.e.currency, terms, weight: o.weight ?? rng.range(0.5, 2.2), related: o.related ?? false, seller: rng.pick([...c.role.sales, ...c.role.sales, c.role.salesHead[0]]), reserved: o.reserved ?? false };

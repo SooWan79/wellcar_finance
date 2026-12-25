@@ -13,12 +13,12 @@ export function offHours(r: RuleRow): string {
 
 export const RULES: Rule[] = [
   {
-    // 심야는 시작 시각부터 끝 시각 직전까지다(22시~6시면 22:00~05:59). 시각 없이 날짜만 있는 전표는 휴일인지만 본다.
+    // 심야는 시작 시각부터 끝 시각 직전까지다(22시~6시면 22:00~05:59). 0시 0분 0초 정각은 날짜만 들어온 전표라 휴일인지만 본다.
     id: 'R2R-01', kind: 'exception',
     sql: `
 WITH manual AS (
   SELECT j.*, substr(j.entry_at, 1, 10) AS entry_date, strftime('%w', substr(j.entry_at, 1, 10)) AS weekday,
-         CAST(nullif(substr(j.entry_at, 12, 2), '') AS INTEGER) AS entry_hour
+         CASE WHEN substr(j.entry_at, 12) > '00:00:00' THEN CAST(substr(j.entry_at, 12, 2) AS INTEGER) END AS entry_hour
   FROM journal_entries j
   WHERE {scope:j} AND j.source = '수기' AND j.amount_krw >= :min_krw
 ), timed AS (

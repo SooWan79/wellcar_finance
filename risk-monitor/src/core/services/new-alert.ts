@@ -46,7 +46,7 @@ export function createAlert(ctx: AppContext, user: Pick<User, 'id' | 'name'>, a:
     ctx.mart.run(`INSERT INTO risk_alerts (alert_id, entity_code, source, indicator_id, indicator_name, process, severity, score, title, summary, event_date, detected_at, amount_krw, party, ref_type, ref_id, evidence, status, assignee_id, due_date, updated_at, dedupe_key)
       VALUES (:id, :entity_code, :source, :indicator_id, :indicator_name, :process, :severity, 100, :title, :summary, :event_date, :now, :amount, :party, :ref_type, :ref_id, :evidence, '신규', :assignee, :due, :now, :key)`, {
       id, entity_code: a.entity_code, source: a.source, indicator_id: a.indicator_id, indicator_name: a.indicator_name, process: a.process, severity: a.severity, title: a.title, summary: a.summary, event_date: a.event_date, now,
-      amount: a.amount_krw == null ? null : Math.round(a.amount_krw), party: a.party ?? null, ref_type: ref.type, ref_id: ref.id, evidence: JSON.stringify(a.evidence), assignee: ownerFinder(ctx.sys)(a.indicator_id, a.entity_code, a.process), due: addDays(now.slice(0, 10), DUE_DAYS[a.severity]), key: same.length ? `${key}|${id}` : key,
+      amount: a.amount_krw == null ? null : Math.round(a.amount_krw), party: a.party ?? null, ref_type: ref.type, ref_id: ref.id, evidence: JSON.stringify(a.evidence), assignee: ownerFinder(ctx)(a.indicator_id, a.entity_code, a.process), due: addDays(now.slice(0, 10), DUE_DAYS[a.severity]), key: same.length ? `${key}|${id}` : key,
     });
     addEvent(ctx, { alert_id: id, entity_code: a.entity_code }, user.name, '탐지', a.source === 'DOC' ? '증빙을 원장과 비교하다가 만들었습니다.' : '직접 등록했습니다.');
     refreshScores(ctx.mart, ctx.today(), [a.entity_code]);

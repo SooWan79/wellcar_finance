@@ -93,6 +93,8 @@ function timezone(v: string | null | undefined): string {
   try { if (/^[+-]/.test(s)) throw new RangeError(); new Intl.DateTimeFormat('en', { timeZone: s }); } catch { throw badRequest('시간대는 Asia/Seoul처럼 지역 이름으로 적어 주세요.'); }
   return s;
 }
+/** 지금 쓰이는 통화인지. 목록을 주지 않는 오래된 브라우저에서는 모양만 본다 */
+const realCurrency = (code: string): boolean => Intl.supportedValuesOf?.('currency').includes(code) ?? true;
 function countryName(code: string): string {
   try { const n = new Intl.DisplayNames(['ko'], { type: 'region', fallback: 'none' }).of(code); if (n) return n; } catch { /* 아래에서 안내한다 */ }
   throw badRequest('국가 이름을 적어 주세요.');
@@ -110,6 +112,7 @@ function clean(x: EntityInput): Entity {
   if (entity_type === 'OVERSEAS' && country === 'KR') throw badRequest('해외법인은 국가가 대한민국(KR)이 아니어야 합니다. 국내에 있으면 국내 계열사를 골라 주세요.');
   const currency = need(x.currency, '통화');
   if (!/^[A-Z]{3}$/.test(currency)) throw badRequest('통화는 KRW, USD처럼 영문 대문자 세 글자로 적어 주세요.');
+  if (!realCurrency(currency)) throw badRequest(`${josa(`'${currency}'`, '은', '는')} 지금 쓰이는 통화가 아닙니다. KRW, USD, EUR처럼 그 법인이 장부에 쓰는 통화를 적어 주세요.`);
   const pct = x.ownership_pct ?? 100;
   if (!Number.isFinite(pct) || pct < 0 || pct > 100) throw badRequest('지분율은 0에서 100 사이로 적어 주세요.');
   const entity_name = text(x.entity_name, '법인명', 60);

@@ -77,6 +77,22 @@ describe('데모 자료의 알림 상세', () => {
     for (const r of d.risks) assert.ok(a.sys.get("SELECT 1 AS x FROM pool_items WHERE entity_code = :e AND risk_id = :r AND status = '적용'", { e: d.alert.entity_code, r: r.id }));
   });
 
+  test('같은 거래에서 나온 다른 알림은 하나도 빠지지 않고 함께 볼 알림의 맨 앞에 나온다', () => {
+    const deal = new Map(a.mart.all<{ id: string; k: string }>("SELECT alert_id AS id, entity_code || '|' || ref_type || '|' || ref_id AS k FROM risk_alerts").map((x) => [x.id, x.k]));
+    let twins = 0;
+    for (const d of all) {
+      const id = d.alert.alert_id;
+      const mates = [...deal].filter(([x, k]) => x !== id && k === deal.get(id)).map(([x]) => x);
+      const same = d.related.filter((r) => r.same).map((r) => r.alert_id);
+      assert.deepEqual(mates.filter((x) => !same.includes(x)), [], id);
+      assert.deepEqual(d.related.slice(0, same.length).map((r) => r.alert_id), same, id);
+      assert.equal(d.related.length, Math.max(same.length, Math.min(6, d.relatedTotal.all)), id);
+      assert.ok(d.related.filter((r) => r.status !== '종결').length <= d.relatedTotal.open && d.relatedTotal.open <= d.relatedTotal.all, id);
+      twins += mates.length ? 1 : 0;
+    }
+    assert.ok(twins > 20, String(twins));
+  });
+
   test('비율형 지표는 월별 값과 큰 거래를 함께 보이고, 단계 기준을 알려 준다', () => {
     const d = one('P2P-15');
     const [, month] = d.alert.ref_id.split(':');

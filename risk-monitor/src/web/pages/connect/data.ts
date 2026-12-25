@@ -38,17 +38,18 @@ export function unknownValues(t: TableDef, c: ColumnDef, x: ColumnMapping | unde
 /** 이름만 적은 목록. 길면 뒤를 줄인다 */
 export const refText = (list: Ref[], max = 3): string => `${list.slice(0, max).map((x) => x.name).join(', ')}${list.length > max ? ` 외 ${int(list.length - max)}개` : ''}`;
 
-export interface Review { missing: ColumnDef[]; weak: ColumnDef[]; /** 비어 있어 지표가 제대로 점검하지 못하는 열 */ blind: ColumnDef[]; done: number; total: number; low: number | null }
+export interface Review { missing: ColumnDef[]; weak: ColumnDef[]; /** 기간을 보는 기준 날짜인데 비어 있는 열 */ undated: ColumnDef[]; /** 비어 있어 지표가 제대로 점검하지 못하는 열 */ blind: ColumnDef[]; done: number; total: number; low: number | null }
 export function review(m: TableMapping, seen?: MapReview | null): Review {
   const t = targetOf(m);
   const cols = t.columns.filter((c) => c.name !== 'entity_code');
   const on = cols.filter((c) => filled(m.columns[c.name]));
   const marks = on.map((c) => m.columns[c.name].confidence).filter((n): n is number => n != null);
   const missing = cols.filter((c) => mustHave(t, c) && !filled(m.columns[c.name]));
+  const undated = cols.filter((c) => c.name === t.dateColumn && !filled(m.columns[c.name]) && !missing.includes(c));
   const odd = (c: ColumnDef) => unknownValues(t, c, m.columns[c.name], seen?.values[m.target]?.[c.name]).length > 0;
-  return { missing, weak: on.filter((c) => (m.columns[c.name].confidence ?? 100) < SURE || odd(c)), blind: cols.filter((c) => !filled(m.columns[c.name]) && !missing.includes(c) && seen?.needs[m.target]?.[c.name]), done: on.length, total: cols.length, low: marks.length ? Math.min(...marks) : null };
+  return { missing, undated, weak: on.filter((c) => (m.columns[c.name].confidence ?? 100) < SURE || odd(c)), blind: cols.filter((c) => !filled(m.columns[c.name]) && !missing.includes(c) && !undated.includes(c) && seen?.needs[m.target]?.[c.name]), done: on.length, total: cols.length, low: marks.length ? Math.min(...marks) : null };
 }
-export const problems = (r: Review): number => r.missing.length + r.weak.length;
+export const problems = (r: Review): number => r.missing.length + r.undated.length + r.weak.length;
 
 /** 열 하나를 받는 변환. 나머지는 여러 열을 함께 써서 자동 맞춤만 만든다 */
 const SINGLE: TransformName[] = ['none', 'trim', 'number', 'int', 'date', 'datetime', 'month', 'upper', 'flag', 'code', 'minus_sign', 'strip_zero'];

@@ -108,12 +108,13 @@ export default {
       ({ data } = await api(ui, `/api/indicators/${id}?scope=ALL`));
       ui.ok(!data.common.overridden && data.common.params.min_krw === old, '처음 기준으로 돌아가지 않았습니다');
     }],
-    ['잘못 적은 기준은 저장할 수 없고, 고친 채 닫으면 묻는다', async (ui) => {
+    ['잘못 적은 기준은 저장하지 않고 그 칸으로 데려가며, 고친 채 닫으면 묻는다', async (ui) => {
       await ui.goto('#kri-EHS-02');
       await ui.click('.page-head button:has-text("기준 바꾸기")');
       await ui.fill('dialog[open] .fl-limits input', '99');
-      await ui.page.waitForSelector('dialog[open] .fl-bad');
-      ui.ok(await ui.$('dialog[open] .btn-primary').isDisabled(), '잘못된 기준을 저장할 수 있습니다');
+      const was = (await api(ui, '/api/indicators/EHS-02?scope=ALL')).data.common;
+      await ui.blocked('dialog[open] .btn-primary', '주의', 1);
+      ui.ok(await ui.count('dialog[open]') === 1 && JSON.stringify((await api(ui, '/api/indicators/EHS-02?scope=ALL')).data.common) === JSON.stringify(was), '잘못된 기준이 저장됐습니다');
       await ui.page.keyboard.press('Escape');
       await ui.page.waitForSelector('text=고친 기준을 버릴까요?');
       await ui.click('dialog[open] button:has-text("버리기")');

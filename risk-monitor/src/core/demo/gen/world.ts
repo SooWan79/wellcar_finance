@@ -171,6 +171,21 @@ export const isWorkday = (c: Ctx, d: string): boolean => !c.w.cal.isOff(c.countr
 export const nextBiz = (c: Ctx, d: string): string => c.w.cal.next(c.country, d);
 export const prevBiz = (c: Ctx, d: string): string => c.w.cal.prev(c.country, d);
 export const bizDays = (c: Ctx, from: string, to: string): string[] => c.w.cal.between(c.country, from, to);
+/**
+ * 뽑은 날이 쉬는 날이면 앞뒤 사흘 안의 근무일로 옮긴다. 늘 다음 근무일로 미루면 월요일에, 앞 근무일로 당기면 금요일에 몰린다.
+ * 어느 날로 갈지는 날짜와 key가 정하므로 난수를 더 뽑지 않는다. from과 to를 주면 그 사이에서 고른다. to가 없으면 받은 자료의 끝을 넘는 날은 넘은 채로 두어 부른 쪽이 거르게 한다.
+ */
+export function nearBiz(c: Ctx, d: string, key: string, from = '', to?: string): string {
+  const next = nextBiz(c, d);
+  if (next === d || (!to && next > c.until)) return next;
+  const end = to ?? c.until;
+  const [a, b] = [addDays(d, -3), addDays(d, 3)];
+  const days = bizDays(c, a > from ? a : from, b < end ? b : end);
+  if (days.length) return new Rng(c.w.seed, `${c.code}|${key}|${d}`).pick(days);
+  return next <= end ? next : prevBiz(c, d);
+}
+/** 근무일로 세어 n일 뒤 */
+export const bizAfter = (c: Ctx, d: string, n: number): string => bizDays(c, d, addDays(d, 20))[n];
 
 const two = (n: number): string => String(n).padStart(2, '0');
 /** 그날 from시부터 to시 전까지의 아무 때 */

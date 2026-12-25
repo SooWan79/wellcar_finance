@@ -4,14 +4,16 @@ import { badRequest, conflict, notFound } from '../context.ts';
 import type { AuditItem, EntityNode, Page, Settings, UserRow } from '../api/contract.ts';
 import { CONNECTOR_KINDS } from '../connect/kinds.ts';
 import { weakPassword } from '../auth/password.ts';
-import type { Params } from '../db/types.ts';
+import type { Db, Params } from '../db/types.ts';
 import { dec, josa } from '../format.ts';
 import { llmSetting } from '../llm/use.ts';
 import { allowedCodes, entityTree } from '../scope.ts';
 import { getSetting, setSetting } from '../sys/schema.ts';
 import type { Role, Severity, User } from '../types.ts';
 import { ROLE_LABEL, SEVERITY_LABEL } from '../types.ts';
+import { nextDetect } from './detectors.ts';
 import { dropHidden } from './notifications.ts';
+import { takingCodes } from './notify.ts';
 import { scopeText } from './session.ts';
 import { listUsers, toUser, userNames } from './users.ts';
 
@@ -79,6 +81,14 @@ export async function createUser(ctx: AppContext, input: UserInput & { password:
   return rowOf(ctx, anyUser(ctx, id));
 }
 
+/** 이제 맡을 수 없는데 이 사람 앞으로 남은 일. 누구에게 넘길지는 사람이 정해야 하므로 옮기지 않고 몇 건인지만 센다 */
+function leftBehind(ctx: AppContext, u: User): UserRow['left'] {
+  const p = { id: u.id, codes: JSON.stringify(takingCodes(entityTree(ctx.mart), u)) };
+  const count = (db: Db, from: string): number => Number(db.get<{ n: number }>(`SELECT count(*) AS n FROM ${from} AND entity_code NOT IN (SELECT value FROM json_each(:codes))`, p)?.n ?? 0);
+  const left = { alerts: count(ctx.mart, "risk_alerts WHERE assignee_id = :id AND status <> '종결'"), risks: count(ctx.sys, "pool_items WHERE owner_id = :id AND status = '적용'") };
+  return left.alerts || left.risks ? left : undefined;
+}
+
 /** changes는 작업 기록에 남길 바뀐 항목. 바뀐 것이 없으면 비어 있다 */
 export function updateUser(ctx: AppContext, by: User, id: string, input: UserInput): { row: UserRow; changes: Record<string, string> } {
   const { old, next } = ctx.sys.tx(() => {
@@ -108,7 +118,7 @@ export function updateUser(ctx: AppContext, by: User, id: string, input: UserInp
   note('볼 수 있는 법인', scopeText(ctx, old) || '없음', scopeText(ctx, next) || '없음');
   note('사용 상태', old.active ? '사용' : '중지', next.active ? '사용' : '중지');
   if (changes['볼 수 있는 법인']) dropHidden(ctx, [id]);
-  return { row: rowOf(ctx, next), changes };
+  return { row: { ...rowOf(ctx, next), left: changes['역할'] || changes['볼 수 있는 법인'] || changes['사용 상태'] ? leftBehind(ctx, next) : undefined }, changes };
 }
 
 const dropSessions = (ctx: AppContext, id: string): void => { ctx.sys.run('DELETE FROM sessions WHERE user_id = :id', { id }); };
@@ -126,11 +136,11 @@ export async function resetPassword(ctx: AppContext, id: string, password: strin
 
 // ───────────── 설정 ─────────────
 
-export type SettingsInput = Partial<Omit<Settings, 'llm'>> & { llm?: Partial<Settings['llm']> };
+export type SettingsInput = Partial<Omit<Settings, 'llm' | 'nextDetectAt'>> & { llm?: Partial<Settings['llm']> };
 
 /** 저장한 값이 없을 때의 값은 그 설정을 쓰는 곳(엔진, 예약 실행, 세션)이 정한 기본값과 같아야 한다 */
 export const settingsOf = (ctx: AppContext, full: boolean): Settings => ({
-  groupName: getSetting(ctx.sys, 'groupName', '우리 그룹'), alertWindowDays: getSetting(ctx.sys, 'alertWindowDays', 90), detectAt: getSetting<string | null>(ctx.sys, 'detectAt', '06:30'),
+  groupName: getSetting(ctx.sys, 'groupName', '우리 그룹'), alertWindowDays: getSetting(ctx.sys, 'alertWindowDays', 90), detectAt: getSetting<string | null>(ctx.sys, 'detectAt', '06:30'), nextDetectAt: nextDetect(ctx),
   notifySeverity: getSetting<Severity>(ctx.sys, 'notifySeverity', 4), webhookUrl: full ? getSetting<string | null>(ctx.sys, 'webhookUrl', null) : null, llm: llmSetting(ctx), maskPii: getSetting(ctx.sys, 'maskPii', true),
 });
 
@@ -265,7 +275,7 @@ const DID: Record<string, (t: string, to?: string) => string> = {
   '연결 삭제': (t) => `데이터 연결 ${quoted(t, '을', '를')} 지웠습니다.`,
   '연결 시험': () => '데이터 연결을 시험했습니다.',
   '파일 올리기': (t) => `데이터 연결 '${t}'에 파일을 올렸습니다.`,
-  '매핑 저장': (t) => `데이터 연결 '${t}'의 매핑을 저장했습니다.`,
+  '맞춘 표 저장': (t) => `데이터 연결 '${t}'의 맞춘 표를 저장했습니다.`,
   '지표 만들기': (t) => `지표 ${quoted(t, '을', '를')} 만들었습니다.`,
   '지표 삭제': (t) => `지표 ${quoted(t, '을', '를')} 지웠습니다.`,
   '지표 기준 변경': (t) => `지표 '${t}'의 기준을 바꿨습니다.`,

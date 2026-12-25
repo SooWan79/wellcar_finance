@@ -54,21 +54,35 @@ export function headerRow(rows: Cell[][]): number {
   return hit < 0 ? 0 : hit;
 }
 
+/** '사용자' 밑에 '사번'과 '성명'이 있는 것처럼 칸을 합쳐 두 줄로 나눈 머리글인지. 아랫줄은 윗줄의 합친 칸 밑에만 이름이 있다 */
+function twoLines(up: Cell[] | undefined, low: Cell[] | undefined): boolean {
+  if (!up || !low || ![...up, ...low].every((c) => !filled(c) || looksLikeName(c)) || up.filter(filled).length < 2) return false;
+  return low.some((c, i) => filled(c) && !filled(up[i])) && up.some((c, i) => filled(c) && !filled(low[i]))
+    && low.every((c, i) => !filled(c) || !filled(up[i]) || (!filled(up[i + 1]) && filled(low[i + 1])));
+}
+
 function toTable(g: Grid): MemoryTable | null {
   if (!g.rows.length) return null;
   const at = headerRow(g.rows);
-  const body = g.rows.slice(at + 1).filter((r) => r.some(filled));
+  // 합친 칸이 많으면 아랫줄이 더 차 있어 그 줄이 머리글로 뽑히기도 한다
+  const top = twoLines(g.rows[at], g.rows[at + 1]) ? at : twoLines(g.rows[at - 1], g.rows[at]) ? at - 1 : -1;
+  const [up, low] = top < 0 ? [[], g.rows[at]] : [g.rows[top], g.rows[top + 1]];
+  const body = g.rows.slice((top < 0 ? at : top + 1) + 1).filter((r) => r.some(filled));
   const names = new Map<string, number>();
-  const head = g.rows[at].slice(0, MAX_COLUMNS).flatMap((c, i) => {
-    let name = filled(c) ? String(c).replace(/\s+/g, ' ').trim() : '';
+  const text = (c: Cell | undefined): string => (filled(c) ? String(c).replace(/\s+/g, ' ').trim() : '');
+  let group = '';
+  const head = Array.from({ length: Math.min(MAX_COLUMNS, Math.max(up.length, low.length)) }, (_, i) => i).flatMap((i) => {
+    if (text(up[i])) group = text(low[i]) && text(up[i]);
+    let name = text(low[i]) || text(up[i]);
     if (!name) { if (!body.some((r) => filled(r[i]))) return []; name = `열 ${i + 1}`; }
     const n = (names.get(name) ?? 0) + 1;
     names.set(name, n);
-    return [{ i, name: n > 1 ? `${name} (${n})` : name }];
+    // 아랫줄이 '코드'뿐이어도 무엇의 코드인지 알 수 있게 윗줄 이름을 함께 적어 둔다
+    return [{ i, name: n > 1 ? `${name} (${n})` : name, ...(group && text(low[i]) ? { label: `${group} ${name}` } : {}) }];
   });
   if (!head.length) return null;
   const rows = body.map((r) => { const o: SourceRow = {}; for (const h of head) o[h.name] = r[h.i] ?? null; return o; });
-  return { name: g.name, label: g.label, kind: 'sheet', rows, columns: head.map((h) => ({ name: h.name, type: typeOf(rows, h.name) })) };
+  return { name: g.name, label: g.label, kind: 'sheet', rows, columns: head.map(({ i: _, ...h }) => ({ ...h, type: typeOf(rows, h.name) })) };
 }
 
 function typeOf(rows: SourceRow[], name: string): string {
