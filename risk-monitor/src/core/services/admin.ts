@@ -12,7 +12,7 @@ import type { Role, Severity, User } from '../types.ts';
 import { ROLE_LABEL, SEVERITY_LABEL } from '../types.ts';
 import { dropHidden } from './notifications.ts';
 import { scopeText } from './session.ts';
-import { listUsers, toUser } from './users.ts';
+import { listUsers, toUser, userNames } from './users.ts';
 
 const LINE_BREAK = /[\u0000-\u001f]/; // eslint-disable-line no-control-regex
 function line(v: string | null | undefined, label: string, max: number): string {
@@ -240,6 +240,25 @@ const DID: Record<string, (t: string) => string> = {
   '법인 수정': (t) => `${t}의 법인 정보를 바꿨습니다.`,
   '법인 삭제': (t) => `${josa(t, '을', '를')} 법인 목록에서 지웠습니다.`,
   '알림 처리': (t) => `알림 ${quoted(t, '을', '를')} 처리했습니다.`,
+  '알림 일괄 처리': (t) => `알림 ${josa(t, '을', '를')} 한꺼번에 처리했습니다.`,
+  '알림 직접 등록': (t) => `알림 ${quoted(t, '을', '를')} 직접 등록했습니다.`,
+  '알림 배정': (t) => `알림 '${t}'의 담당자를 정했습니다.`,
+  '의견 등록': (t) => `알림 '${t}'에 의견을 남겼습니다.`,
+  '소명 등록': (t) => `알림 '${t}'에 소명을 남겼습니다.`,
+  '증빙 올리기': (t) => `증빙 ${quoted(t, '을', '를')} 올렸습니다.`,
+  '증빙 항목 고치기': (t) => `증빙 '${t}'에서 읽은 값을 고쳤습니다.`,
+  '증빙 대사할 거래 고르기': (t) => `증빙 ${quoted(t, '과', '와')} 견줄 거래를 골랐습니다.`,
+  '증빙 확인': (t) => `증빙 '${t}'의 확인을 마쳤습니다.`,
+  '증빙을 알림으로 남기기': (t) => `증빙 ${quoted(t, '을', '를')} 알림으로 올렸습니다.`,
+  '증빙 삭제': (t) => `증빙 ${quoted(t, '을', '를')} 지웠습니다.`,
+  '심층 분석': (t) => `심층 분석 ${quoted(t, '을', '를')} 마쳤습니다.`,
+  '심층 분석 보고서 지우기': (t) => `심층 분석 보고서 ${quoted(t, '을', '를')} 지웠습니다.`,
+  '대시보드 만들기': (t) => `대시보드 ${quoted(t, '을', '를')} 만들었습니다.`,
+  '대시보드 바꾸기': (t) => `대시보드 ${quoted(t, '을', '를')} 고쳤습니다.`,
+  '대시보드 지우기': (t) => `대시보드 ${quoted(t, '을', '를')} 지웠습니다.`,
+  '질문 대화 지우기': () => '지난 질문을 지웠습니다.',
+  '데모 거래 넣기': () => '가상 거래를 하나 넣었습니다.',
+  '데모 자료 초기화': () => '가상 자료를 처음 상태로 되돌렸습니다.',
   '연결 추가': (t) => `데이터 연결 ${quoted(t, '을', '를')} 추가했습니다.`,
   '연결 수정': (t) => `데이터 연결 ${quoted(t, '을', '를')} 고쳤습니다.`,
   '연결 삭제': (t) => `데이터 연결 ${quoted(t, '을', '를')} 지웠습니다.`,
@@ -267,23 +286,32 @@ function quoted(t: string, withFinal: string, without: string): string { return 
 
 /** names에는 볼 수 있는 법인만 있다. 예전에 처리했지만 이제 볼 수 없는 건은 번호만 보인다 */
 function readable(ctx: AppContext, names: Map<string, string>, rows: AuditRow[]): AuditItem[] {
-  const titles = new Map(ctx.mart.all<{ id: string; title: string }>('SELECT alert_id AS id, title FROM risk_alerts WHERE alert_id IN (SELECT value FROM json_each(:ids)) AND entity_code IN (SELECT value FROM json_each(:codes))', { ids: JSON.stringify(rows.map((r) => r.target).filter((t) => t?.startsWith('A-'))), codes: JSON.stringify([...names.keys()]) }).map((r) => [r.id, r.title]));
+  const seen = { ids: JSON.stringify(rows.map((r) => r.target).filter((t) => t != null)), codes: JSON.stringify([...names.keys()]) };
+  const titles = new Map([
+    ...ctx.mart.all<{ id: string; title: string }>('SELECT alert_id AS id, title FROM risk_alerts WHERE alert_id IN (SELECT value FROM json_each(:ids)) AND entity_code IN (SELECT value FROM json_each(:codes))', seen),
+    ...ctx.sys.all<{ id: string; title: string }>('SELECT id, name AS title FROM docs WHERE id IN (SELECT value FROM json_each(:ids)) AND entity_code IN (SELECT value FROM json_each(:codes))', seen),
+  ].map((r) => [r.id, r.title]));
+  const people = userNames(ctx.sys);
   return rows.map(({ user_id, ...r }) => {
-    const t = r.target ? titles.get(r.target) ?? names.get(r.target) ?? r.target : '';
+    // 지운 증빙은 이름을 기록에서 찾는다
+    const gone = r.action.startsWith('증빙') && r.target && !titles.has(r.target) ? /"이름":"((?:[^"\\]|\\.)*)"/.exec(r.detail ?? '')?.[1] : undefined;
+    const t = r.target ? titles.get(r.target) ?? gone ?? names.get(r.target) ?? r.target : '';
     const did = DID[r.action];
     const what = did ? did(t) : t ? `'${t}'에 대해 '${r.action}' 작업을 했습니다.` : `'${r.action}' 작업을 했습니다.`;
     const who = r.action === '로그인 실패' ? '' : user_id ? `${r.user_name} 님이 ` : '시스템이 ';
-    return { ...r, text: who + what, detail_text: detailText(r.detail, names) };
+    return { ...r, text: who + what, detail_text: detailText(r.detail, names, people) };
   });
 }
 
 /** 화면에서 볼 까닭이 없는 내부 번호 */
-const HIDDEN = new Set(['연결']);
+const HIDDEN = new Set(['연결', '보고서', '대시보드', '원본']);
+/** 없으면 적을 까닭이 없는 건수 */
+const COUNTS = new Set(['추가', '수정', '삭제', '건너뜀', '닫은알림', '남긴알림']);
 /** 바뀐 항목을 자료의 열 이름 그대로 남긴 기록을 읽을 때 쓴다 */
-const KEY: Record<string, string> = { entity_code: '법인', status: '상태', likelihood: '발생가능성', impact: '영향', owner_id: '담당자', note: '메모', severity: '심각도', name: '이름', process: '업무', enabled: '사용 여부' };
+const KEY: Record<string, string> = { entity_code: '법인', status: '상태', likelihood: '발생가능성', impact: '영향', owner_id: '담당자', note: '메모', severity: '심각도', name: '이름', process: '업무', enabled: '사용 여부', entity: '법인', title: '제목', 닫은알림: '닫은 알림', 남긴알림: '남긴 알림', 읽은방법: '읽은 방법', 앞상태: '이전 상태', 새로만듦: '새로 만듦' };
 /** 라이브러리 수정처럼 항목 전체를 남긴 기록은 길다. 원문은 detail에 그대로 있다 */
 const MAX_DETAIL = 600;
-function detailText(detail: string | null, names: Map<string, string>): string | null {
+function detailText(detail: string | null, names: Map<string, string>, people: Map<string, string>): string | null {
   if (!detail) return null;
   let v: unknown;
   try { v = JSON.parse(detail); } catch { return detail; }
@@ -295,7 +323,8 @@ function detailText(detail: string | null, names: Map<string, string>): string |
     if (typeof x === 'object') return pairs(x);
     return x === '*' ? '모든 법인' : names.get(String(x)) ?? String(x);
   };
-  const pairs = (o: object): string => Object.entries(o).filter(([k, x]) => !HIDDEN.has(k) && x != null && !(Array.isArray(x) && !x.length)).map(([k, x]) => `${KEY[k] ?? k}: ${say(x)}`).join(' / ');
+  const pairs = (o: object): string => Object.entries(o).filter(([k, x]) => !HIDDEN.has(k) && x != null && !(Array.isArray(x) && !x.length) && !(x === 0 && COUNTS.has(k)))
+    .map(([k, x]) => `${josa(KEY[k] ?? k, '은', '는')} ${(KEY[k] ?? k) === '담당자' ? people.get(String(x)) ?? say(x) : say(x)}`).join(', ');
   const text = v && typeof v === 'object' && !Array.isArray(v) ? pairs(v) : say(v);
   return text.length > MAX_DETAIL ? `${text.slice(0, MAX_DETAIL)} (이하 줄임)` : text || null;
 }

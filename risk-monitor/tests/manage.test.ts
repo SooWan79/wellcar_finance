@@ -37,7 +37,7 @@ test('관리 명령', async () => {
   assert.equal(await verifyPassword(temp, row?.pass_hash ?? ''), true);
   assert.equal(row?.active, 1, '멈춰 둔 사용자도 다시 쓸 수 있다');
   assert.equal(sys.get<{ n: number }>('SELECT count(*) AS n FROM sessions')?.n, 0, '예전 로그인은 끊는다');
-  assert.equal(sys.get<{ n: number }>("SELECT count(*) AS n FROM audit_log WHERE action = '비밀번호 다시 정하기' AND target = 'BOSS'")?.n, 1);
+  assert.equal(sys.get<{ n: number }>("SELECT count(*) AS n FROM audit_log WHERE action = '비밀번호 다시 정함' AND target = 'BOSS'")?.n, 1);
 
   assert.match(run('backup'), /백업했습니다/);
   for (const f of ['mart.db', 'system.db']) assert.ok(existsSync(join(dir, 'backups', todayKst(), f)));

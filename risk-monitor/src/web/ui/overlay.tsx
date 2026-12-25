@@ -9,14 +9,22 @@ import type { IconName } from './icon.tsx';
 
 /** 휴대폰에서는 창을 열자마자 자판이 올라오지 않게 입력칸에 초점을 주지 않는다 */
 const onPhone = (): boolean => matchMedia('(max-width: 760px)').matches;
+/** 초점이 사라졌으면 눌렀던 자리로, 그 자리도 없어졌으면 본문으로 옮긴다. 자판과 화면 낭독기로 쓰는 사람이 처음부터 다시 찾아가지 않게 한다 */
+function giveBack(to: Element | null): void {
+  if (document.activeElement && document.activeElement !== document.body) return;
+  const el = to instanceof HTMLElement && to !== document.body && to.isConnected ? to : document.getElementById('main');
+  el?.focus({ preventScroll: true });
+}
 /** 가운데 창(dialog)과 오른쪽 서랍(drawer). 휴대폰에서는 화면을 채운다 */
 export function Dialog({ open, onClose, title, sub, children, foot, size = 'md', side, busy }: { open: boolean; onClose: () => void; title: ReactNode; sub?: ReactNode; children: ReactNode; foot?: ReactNode; size?: 'sm' | 'md' | 'lg'; /** 오른쪽에서 나오는 서랍 */ side?: boolean; /** 일하는 중에는 닫히지 않는다 */ busy?: boolean }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const from = useRef<Element | null>(null);
   const id = useId();
   useEffect(() => {
     const d = ref.current;
     if (!d) return;
     if (open && !d.open) {
+      from.current = document.activeElement;
       d.showModal();
       // 브라우저는 맨 앞의 닫기 단추에 초점을 준다. data-focus가 붙은 것, 없으면 첫 입력칸, 그것도 없으면 창으로 옮긴다
       if (document.activeElement?.closest('.dlg-head')) {
@@ -24,10 +32,10 @@ export function Dialog({ open, onClose, title, sub, children, foot, size = 'md',
         (first ?? d).focus({ preventScroll: true });
       }
     }
-    if (!open && d.open) d.close();
+    if (!open && d.open) { d.close(); giveBack(from.current); }
   }, [open, side]);
-  // 열린 채로 화면이 바뀌어도 뒤쪽이 잠긴 채 남지 않게 한다
-  useEffect(() => { const d = ref.current; return () => { if (d?.open) d.close(); }; }, []);
+  // 열린 채로 화면이 바뀌어도 뒤쪽이 잠긴 채 남지 않게 한다. 사라지는 창은 브라우저가 초점을 돌려주지 않는다
+  useEffect(() => { const d = ref.current; return () => { if (d?.open) { d.close(); queueMicrotask(() => giveBack(from.current)); } }; }, []);
   const down = useRef(false);
   return (
     <dialog ref={ref} tabIndex={-1} className={cx('dlg', side ? 'dlg-side' : 'dlg-mid', `dlg-${size}`)} aria-labelledby={id} onCancel={(e) => { e.preventDefault(); if (!busy) onClose(); }} onMouseDown={(e) => { down.current = e.target === ref.current; }} onClick={(e) => { if (down.current && e.target === ref.current && !busy) onClose(); }}>
@@ -83,7 +91,9 @@ export function Popover({ button, children, align = 'left', width, className }: 
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLDivElement>(null);
-  const close = useCallback(() => setOpen(false), []);
+  // 판 안의 것을 눌러 닫으면 그것이 사라지므로 초점을 먼저 버튼으로 옮긴다. 이어서 창이 열려도 닫은 뒤 이 버튼으로 돌아온다
+  const toButton = () => ref.current?.querySelector<HTMLElement>('button')?.focus({ preventScroll: true });
+  const close = useCallback(() => { if (box.current?.contains(document.activeElement)) toButton(); setOpen(false); }, []);
   useLayoutEffect(() => {
     const el = box.current;
     if (!open || !el) return;
@@ -96,7 +106,7 @@ export function Popover({ button, children, align = 'left', width, className }: 
   useEffect(() => {
     if (!open) return;
     const out = (e: PointerEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
-    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); setOpen(false); ref.current?.querySelector<HTMLElement>('button')?.focus(); } };
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); setOpen(false); toButton(); } };
     document.addEventListener('pointerdown', out);
     document.addEventListener('keydown', esc, true);
     return () => { document.removeEventListener('pointerdown', out); document.removeEventListener('keydown', esc, true); };

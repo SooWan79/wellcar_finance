@@ -1,5 +1,5 @@
 // 전체 틀: 옆 메뉴, 상단 줄, 휴대폰 아래 메뉴, 화면 바꾸기
-import { Component, Suspense, createElement, useEffect, useMemo, useState } from 'react';
+import { Component, Suspense, createElement, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { Notice as NoticeRow, Session } from '../../core/api/contract.ts';
 import { dateTimeKo } from '../../core/format.ts';
@@ -127,11 +127,18 @@ function Shell() {
   const View = def.View;
   useEffect(() => { window.scrollTo(0, 0); setMore(false); setFind(false); }, [route.page, route.id]);
   useEffect(() => { document.title = `${def.name} | 리스크 상시모니터링`; }, [def.name]);
+  // 누른 링크가 앞 화면과 함께 사라졌으면 새 화면의 본문에서 이어 가게 한다
+  const first = useRef(true);
+  useEffect(() => {
+    if (first.current) { first.current = false; return; }
+    if (!document.activeElement || document.activeElement === document.body) document.getElementById('main')?.focus({ preventScroll: true });
+  }, [route.page, route.id]);
   const allowed = !def.needs || can(def.needs);
   const bottom: [string, string][] = [['board', '상황판'], ['alerts', '알림'], ['docs', '증빙 촬영'], ['ask', '질문']];
   return (
     <div className="app">
       <a className="skip" href="#main" onClick={(e) => { e.preventDefault(); document.getElementById('main')?.focus(); }}>본문으로 건너뛰기</a>
+      <p className="sr" aria-live="polite">{def.name} 화면</p>
       {wide && <nav className="side" aria-label="주 메뉴"><a className="side-logo" href={href('board')}><Logo /></a><NavList /><DemoBox open={setTool} /></nav>}
       <div className="body">
         <header className="topbar">

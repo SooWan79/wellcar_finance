@@ -1,4 +1,5 @@
 // 관리 API: 사용자, 설정, 작업 기록, 알림함
+import { readFileSync, readdirSync } from 'node:fs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { testApp } from './helpers/app.ts';
@@ -151,7 +152,7 @@ test('작업 기록: 최근 것부터, 찾기와 쪽 나누기, 읽을 수 있�
   assert.equal(all.total, a.sys.get<{ n: number }>('SELECT count(*) AS n FROM audit_log')!.n);
   assert.equal(all.rows.length, 50);
   assert.ok(all.rows.every((r, i) => !i || all.rows[i - 1].at >= r.at));
-  assert.deepEqual([all.rows[0].text, all.rows[0].detail_text], ['임하준 님이 누리벨전자 베트남의 법인 정보를 바꿨습니다.', '법인: 전자 베트남 / 지분율: 100%에서 99%로']);
+  assert.deepEqual([all.rows[0].text, all.rows[0].detail_text], ['임하준 님이 누리벨전자 베트남의 법인 정보를 바꿨습니다.', '법인은 전자 베트남, 지분율은 100%에서 99%로']);
   const p2 = await get('?page=2&size=10');
   assert.deepEqual(p2.rows.map((r) => r.id), all.rows.slice(10, 20).map((r) => r.id));
   assert.deepEqual((await get('?page=9999')).rows, []);
@@ -161,6 +162,19 @@ test('작업 기록: 최근 것부터, 찾기와 쪽 나누기, 읽을 수 있�
   assert.equal((await get(`?q=${encodeURIComponent("' OR 1=1 --")}`)).total, 0);
   assert.equal((await get(`?q=${encodeURIComponent('전자 베트남')}`)).rows[0].id, all.rows[0].id, '법인 이름으로도 찾는다');
   assert.equal((await a.call('kr20', 'GET', '/api/audit')).status, 403);
+  a.close();
+});
+
+test('작업 기록: 코드가 남기는 모든 일에 읽을 수 있는 문장이 있다', async () => {
+  const a = await demoApp();
+  const actions = new Set<string>();
+  const walk = (dir: string): void => { for (const f of readdirSync(dir, { withFileTypes: true })) { const p = `${dir}/${f.name}`; if (f.isDirectory()) walk(p); else if (p.endsWith('.ts')) for (const m of readFileSync(p, 'utf8').matchAll(/\baudit\(c, ([^,)]+|b\.kind === [^,)]+)/g)) for (const q of m[1].matchAll(/'([^']+)'/g)) if (q[1] !== '소명') actions.add(q[1]); } };
+  walk(`${import.meta.dirname}/../src/core/api/routes`);
+  for (const f of ['auth.ts', 'main.ts']) for (const m of readFileSync(`${import.meta.dirname}/../src/server/${f}`, 'utf8').matchAll(/writeAudit\([^\n]*?'([가-힣 ]+)'/g)) actions.add(m[1]);
+  assert.ok(actions.size > 30, `${actions.size}`);
+  for (const x of actions) writeAudit(a.ctx, { id: 'risk', name: '서민영' }, null, x, '대상');
+  const { rows } = (await a.call<Page<AuditItem>>('admin', 'GET', `/api/audit?size=${actions.size}`)).json;
+  assert.deepEqual(rows.filter((r) => r.text?.includes('작업을 했습니다')).map((r) => r.action), []);
   a.close();
 });
 

@@ -30,7 +30,7 @@ if (cmd === 'users') {
   sys.tx(() => {
     sys.run('UPDATE users SET pass_hash = :hash, active = 1 WHERE id = :id', { id, hash });
     sys.run('DELETE FROM sessions WHERE user_id = :id', { id });
-    sys.run("INSERT INTO audit_log (at, user_name, action, target, detail) VALUES (:at, '서버 관리 명령', '비밀번호 다시 정하기', :target, '')", { at: nowKst(), target: login });
+    sys.run("INSERT INTO audit_log (at, user_name, action, target, detail) VALUES (:at, '서버 관리 명령', '비밀번호 다시 정함', :target, NULL)", { at: nowKst(), target: login });
   });
   console.log(`${name}(${login})의 임시 비밀번호: ${temp}\n로그인한 뒤 오른쪽 위 이름을 눌러 비밀번호를 바꿔 주세요.`);
 } else if (cmd === 'backup') {

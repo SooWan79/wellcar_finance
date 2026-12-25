@@ -30,8 +30,8 @@
 
 ## 3. 표와 차트
 
-- 목록은 `<Table cols rows rowKey onRow … />`입니다. 휴대폰에서는 저절로 카드가 됩니다. `cols`마다 휴대폰에서 제목이 될 칸, 감출 칸을 정할 수 있습니다(`table.tsx`의 `Col`). 쪽 넘김은 `<Pager>`, 질의 결과처럼 열이 정해지지 않은 표는 `<DataGrid>`입니다.
-- 차트는 `Columns`(기간별 막대), `Lines`(추이), `HBars`(순위), `Spark`(표 안의 작은 추이), `HeatGrid`(두 축의 양), `Scatter`(관계), `ChartView`(`ChartSpec`대로)입니다. 직접 SVG로 새 차트를 그리지 않습니다. `HBars`의 줄에 `mark`를 주면 견줄 값(동료 평균 같은)을 세로 눈금으로 보여 주고, `on`을 주면 고른 줄로 표시합니다. `HeatGrid`는 `unit`으로 단위를 붙입니다.
+- 목록은 `<Table cols rows rowKey onRow … />`입니다. 휴대폰에서는 저절로 카드가 됩니다. 여러 줄을 고르게 하려면 `picked`와 `onPick`을 주고, 고르는 칸의 이름은 `pickLabel`로 정합니다. 서버가 순서를 정하는 목록은 `sort`와 `onSort`로 주소와 잇습니다. `cols`마다 휴대폰에서 제목이 될 칸, 감출 칸을 정할 수 있습니다(`table.tsx`의 `Col`). 쪽 넘김은 `<Pager>`, 질의 결과처럼 열이 정해지지 않은 표는 `<DataGrid>`입니다.
+- 차트는 `Columns`(기간별 막대), `Lines`(추이), `HBars`(순위), `Spark`(표 안의 작은 추이), `HeatGrid`(두 축의 양), `Scatter`(관계), `ChartView`(`ChartSpec`대로)입니다. 직접 SVG로 새 차트를 그리지 않습니다. `HBars`의 줄에 `mark`를 주면 견줄 값(동료 평균 같은)을 세로 눈금으로 보여 주고, `on`을 주면 고른 줄로 표시합니다. `HeatGrid`는 `unit`으로 단위를 붙이고, `numbers`를 주면 칸에 숫자를 적고, `picked`로 고른 칸을 표시합니다.
 - 계열이 하나면 색을 주지 않습니다(흑연색). 예외인 몫만 빨강입니다. 여러 계열은 `SERIES` 순서대로 씁니다. 세로축은 하나만 씁니다. 기준선은 `refs`로 이름과 숫자를 함께 적습니다.
 - 차트 제목은 무엇을 봐야 하는지 말합니다. 빈 자료에는 `Empty`로 까닭과 할 일을 적습니다.
 
@@ -59,9 +59,24 @@
 
 ## 7. 주소
 
-- 알림 목록의 조건 이름은 API와 같습니다: `status`(`open`은 종결을 뺀 전부), `severity`, `process`, `source`, `entity`, `indicator`, `assignee`, `party`, `q`, `sort`(`priority`, `recent`, `amount`), `page`.
-- 법인카드의 조건: `month`(2026-12), `flag`(`any`는 알림 있는 건, `all`은 모든 사용, 또는 지표 번호), `category`, `merchant`, `emp`(`KR40|E1010`), `weekday`(0은 월요일), `hour`, `q`, `sort`(`risk`, `recent`, `amount`), `page`. `person=KR40|E1010`은 그 사람의 창을 엽니다.
-- 상세: `#alert-A-10001`, `#kri-P2P-07`, `#doc-번호`, `#report-번호`, `#boards-번호`, `#pool-KR10`, `#connect-번호`. 첫 '-' 앞이 화면, 뒤가 번호입니다.
+- 첫 '-' 앞이 화면, 뒤가 번호입니다: `#alert-A-10001`, `#kri-P2P-07`, `#doc-번호`, `#report-번호`, `#boards-번호`, `#pool-KR10`, `#library-번호`, `#entities-KR10`, `#connect-번호`.
+
+| 화면 | 조건 |
+|---|---|
+| `#alerts` | `status`(`open`은 종결을 뺀 전부, `all`은 모두), `severity`, `process`, `source`, `entity`, `indicator`, `assignee`(`me`, `none`, 사용자 번호), `party`, `q`, `from`, `to`, `sort`(`priority`, `recent`, `amount`), `page`. 여러 개는 쉼표로 잇습니다 |
+| `#kri` | `level`(`over`, `3`, `2`, `1`, `0`), `kind`, `process`, `custom`, `off`, `q`. 상세에는 `entity` |
+| `#cards` | `month`(2026-12), `flag`(`any`는 알림 있는 건, `all`은 모든 사용, 또는 지표 번호), `category`, `merchant`, `emp`(`KR40\|E1010`), `weekday`(0은 월요일), `hour`, `q`, `sort`(`risk`, `recent`, `amount`), `page`. `person=KR40\|E1010`은 그 사람의 창을 엽니다 |
+| `#docs` | `status`, `kind`, `q`, `page`. `shoot=1`이면 바로 촬영합니다 |
+| `#ask` | `q`(바로 물을 말), `t`(이어 볼 대화) |
+| `#agent` | `goal`(바로 맡길 목표), `q`, `page` |
+| `#boards-번호` | `edit=1`, `edit=add` |
+| `#library` | `industry`, `chain`, `process`, `type`, `q`, `only`, `is`, `to`(담을 법인), `sort`, `page`, `risk`(옆 창) |
+| `#pool-법인` | `view`, `state`, `at`, `level`, `process`, `way`, `owner`, `q`, `sort`, `page`, `risk`(옆 창), `add` |
+| `#entities` | `fold`(접은 법인), `new=1&parent=법인`. 상세에는 `edit=1` |
+| `#connect` | `entity`, `new=1&kind=종류`, `run=수집 번호`. 상세에는 `view=map&table=표`, `sync=1` |
+| `#engine` | `tab`(`score`, `runs`), `detector`, `page` |
+| `#admin` | `tab`(`users`, `settings`, `audit`), `user`, `add=1`, `q`, `page` |
+
 - 화면을 넘나들 때는 이 이름을 그대로 씁니다. 새 조건을 만들면 여기에 적습니다.
 
 ## 8. 점검

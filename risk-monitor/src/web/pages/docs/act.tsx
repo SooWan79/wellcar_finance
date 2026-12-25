@@ -1,0 +1,74 @@
+// 결과를 보고 하는 일: 확인 완료, 알림으로 올리기, 지우기
+import { useState } from 'react';
+import type { DocDetail } from '../../../core/api/contract.ts';
+import { josa } from '../../../core/format.ts';
+import { api } from '../../lib/api.ts';
+import { go, goTo, href } from '../../lib/router.ts';
+import { useSession } from '../../lib/session.tsx';
+import { refreshAll, toast, useAction } from '../../lib/store.ts';
+import { Area, Btn, Dialog, Field, LinkBtn, Menu, Select, ask } from '../../ui/index.ts';
+import { fresh, pictures } from './job.ts';
+import { trail } from './list.tsx';
+
+interface Props { d: DocDetail; onDone: (d: DocDetail) => void }
+
+function ConfirmDialog({ d, onDone, open, onClose }: Props & { open: boolean; onClose: () => void }) {
+  const [note, setNote] = useState('');
+  const [run, busy] = useAction(async () => { onDone(await api.post<DocDetail>(`/api/docs/${encodeURIComponent(d.id)}/confirm`, { note: note.trim() })); refreshAll(); onClose(); toast('이유를 남기고 확인을 마쳤습니다.'); });
+  return (
+    <Dialog open={open} onClose={onClose} busy={busy} size="sm" title="확인 마치기" sub={d.match ? '원장과 다르지만 괜찮은 이유를 남깁니다.' : '원장에 없지만 확인을 마치는 이유를 남깁니다.'}
+      foot={<><Btn onClick={onClose} disabled={busy}>그만두기</Btn><Btn kind="primary" busy={busy} disabled={!note.trim()} onClick={() => void run()}>확인 완료</Btn></>}>
+      <Field label="이유" hint="감사 때 다시 볼 수 있게 무엇을 확인했는지 적어 주세요."><Area value={note} maxLength={1000} autoFocus placeholder={d.match ? '예: 봉사료가 빠진 금액이라 카드 전표로 확인했습니다.' : '예: 개인 카드로 먼저 내고 경비로 정산한 건입니다.'} onChange={(e) => setNote(e.target.value)} /></Field>
+    </Dialog>
+  );
+}
+
+function AlertDialog({ d, onDone, open, onClose }: Props & { open: boolean; onClose: () => void }) {
+  const { session } = useSession();
+  const [note, setNote] = useState('');
+  const [entity, setEntity] = useState('');
+  const path = `/api/docs/${encodeURIComponent(d.id)}`;
+  const [run, busy] = useAction(async () => {
+    if (!d.entity_code) onDone(await api.put<DocDetail>(`${path}/fields`, { fields: {}, entity_code: entity }));
+    const next = await api.post<DocDetail>(`${path}/alert`, { note: note.trim() || null });
+    onDone(next); refreshAll(); onClose();
+    toast(`알림 ${josa(next.alert_id ?? '', '을', '를')} 만들었습니다.`, 'ok', { label: '알림 보기', run: () => go('alert', {}, next.alert_id!) });
+  });
+  return (
+    <Dialog open={open} onClose={onClose} busy={busy} size="sm" title="알림으로 올리기" sub="이 문서와 원장 값을 근거로 담아 알림을 만듭니다."
+      foot={<><Btn onClick={onClose} disabled={busy}>그만두기</Btn><Btn kind="primary" busy={busy} disabled={!d.entity_code && !entity} onClick={() => void run()}>알림 만들기</Btn></>}>
+      {!d.entity_code && <Field label="어느 법인의 문서인가요"><Select value={entity} onPick={setEntity} options={[{ value: '', label: '법인 고르기' }, ...session.entities.map((e) => ({ value: e.entity_code, label: e.entity_name }))]} /></Field>}
+      <Field label="남길 말" optional><Area value={note} maxLength={1000} onChange={(e) => setNote(e.target.value)} placeholder="담당자가 먼저 볼 내용을 적어 주세요" /></Field>
+    </Dialog>
+  );
+}
+
+export function Actions({ d, onDone }: Props) {
+  const [dlg, setDlg] = useState<'confirm' | 'alert' | null>(null);
+  const [confirm, confirming] = useAction(async () => { onDone(await api.post<DocDetail>(`/api/docs/${encodeURIComponent(d.id)}/confirm`)); refreshAll(); toast('확인을 마쳤습니다.'); });
+  const [remove, removing] = useAction(async () => {
+    if (!(await ask({ title: '이 증빙을 지울까요?', text: '올린 파일과 대사 결과가 함께 지워지고 되돌릴 수 없습니다. 원장 자료는 그대로 있습니다.', ok: '지우기', danger: true }))) return;
+    await api.del(`/api/docs/${encodeURIComponent(d.id)}`);
+    const u = pictures.get(d.id);
+    if (u) URL.revokeObjectURL(u);
+    pictures.delete(d.id); fresh.delete(d.id);
+    goTo(`#${trail.hash}`); refreshAll(); toast('증빙을 지웠습니다.');
+  });
+  const alertLink = d.alert_id && <LinkBtn href={href('alert', {}, d.alert_id)} icon="flag" kind={d.status === '불일치' ? 'primary' : 'plain'}>이어진 알림 보기</LinkBtn>;
+  if (!d.canAct) return <>{alertLink}</>;
+  const raise = !d.alert_id && d.status !== '실패';
+  /** 사람이 먼저 거래를 골라야 하는 때에는 알림을 앞세우지 않는다 */
+  const lead = d.status === '불일치' || (d.status === '원장 없음' && !d.candidates.length);
+  const more = [raise && !lead && { label: '알림으로 올리기', icon: 'flag' as const, run: () => setDlg('alert') }, d.canDelete && { label: '지우기', icon: 'trash' as const, danger: true, run: () => void remove() }].filter((x) => !!x);
+  return (
+    <>
+      {alertLink}
+      {raise && lead && <Btn kind="primary" icon="flag" onClick={() => setDlg('alert')}>알림으로 올리기</Btn>}
+      {d.status === '일치' && <Btn kind="primary" icon="check" busy={confirming} onClick={() => void confirm()}>확인 완료</Btn>}
+      {(d.status === '불일치' || d.status === '원장 없음') && <Btn onClick={() => setDlg('confirm')}>이유 적고 확인 완료</Btn>}
+      {more.length > 0 && !removing && <Menu items={more} />}
+      <ConfirmDialog d={d} onDone={onDone} open={dlg === 'confirm'} onClose={() => setDlg(null)} />
+      <AlertDialog d={d} onDone={onDone} open={dlg === 'alert'} onClose={() => setDlg(null)} />
+    </>
+  );
+}

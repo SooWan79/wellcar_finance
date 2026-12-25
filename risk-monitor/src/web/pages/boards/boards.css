@@ -1,0 +1,38 @@
+/* 내 대시보드 */
+.bo > .page-head { margin-bottom: 2px; } .bo .page-head .tag { vertical-align: 3px; margin-left: 4px; }
+.bo-item { display: grid; color: var(--ink); } .bo-item:hover { text-decoration: none; } .bo-item strong { font-size: 14px; }
+.bo-try { display: flex; flex-wrap: wrap; gap: 6px; }
+
+.bo-grid { display: grid; gap: 14px; grid-template-columns: repeat(12, minmax(0, 1fr)); align-items: stretch; }
+.bo-3 { grid-column: span 3; } .bo-4 { grid-column: span 4; } .bo-6 { grid-column: span 6; } .bo-8 { grid-column: span 8; } .bo-12 { grid-column: span 12; }
+.bo-w { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.bo-w > header { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; } .bo-w > header h2 { font-size: 15px; } .bo-w > header p { font-size: 13px; color: var(--ink3); } .bo-w > header .pop { margin: -4px -8px 0 0; }
+.bo-num { container-type: inline-size; } .bo-num strong { display: block; font-size: clamp(24px, 11.5cqi, 40px); line-height: 1.25; letter-spacing: -.035em; font-variant-numeric: tabular-nums; white-space: nowrap; } .bo-num p { font-size: 13px; color: var(--ink3); margin-top: 4px; }
+.bo-w .hbars li > * { grid-template-columns: minmax(76px, min(34%, 190px)) minmax(0, 1fr) minmax(64px, auto); } .bo-long .heatgrid thead td, .bo-long .heatgrid tbody th { width: 108px; }
+.bo-bad { display: flex; gap: 10px; } .bo-bad > .icon { color: var(--red); flex: none; } .bo-bad p { color: var(--ink2); margin-top: 3px; } .bo-bad .row { margin-top: 10px; }
+.bo-name { display: flex; gap: 8px; } .bo-name .input { max-width: 420px; flex: 1; }
+
+/* 고치기. 아래로 내려가도 저장 버튼이 보인다 */
+.bo-fix > .page-head, .bo-acts { position: sticky; top: 60px; z-index: 20; background: var(--desk); padding: 8px 0; margin-block: -2px; }
+.bo-set { display: grid; grid-template-columns: minmax(0, 420px) minmax(0, 1fr); gap: 14px 40px; align-items: start; } .bo-set .switch { margin-top: 24px; font-weight: 500; }
+.bo-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; } .bo-tools .input { flex: 1 1 150px; width: 0; font-weight: 600; } .bo-tools .seg { flex: none; } .bo-move { display: flex; }
+.bo-grip { color: var(--ink3); flex: none; width: 28px; height: 36px; margin-left: -8px; border: 0; background: none; border-radius: 6px; display: grid; place-items: center; cursor: grab; } .bo-grip:hover { background: var(--hover); } .bo-grip:active { cursor: grabbing; }
+.bo-shade { opacity: .75; min-width: 0; } .bo-drag { opacity: .4; outline: 2px dashed var(--blue); outline-offset: -2px; } .bo-over { outline: 2px solid var(--blue); outline-offset: 2px; }
+.bo-say { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.bo-topic h3 { padding-bottom: 6px; } .bo-topic li { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 8px 0; border-top: 1px solid var(--line); } .bo-topic li strong { font-weight: 500; } .bo-topic li p { font-size: 13px; color: var(--ink2); } .bo-topic li > .btn, .bo-topic li > .tag { flex: none; }
+
+/* 만드는 동안 */
+.bo-build { display: grid; grid-template-columns: 330px minmax(0, 1fr); gap: 14px; align-items: start; } .bo-build > .sheet { position: sticky; top: 74px; } .bo-build .ag-found { font-weight: 400; color: var(--ink2); font-size: 13px; } .bo-build .ag-step > div:first-child { padding: 7px 0; } .bo-build .ag-step small { display: none; }
+.bo-next { min-height: 120px; border: 1.5px dashed var(--line2); border-radius: var(--r-sheet); }
+
+@media (max-width: 1080px) { .bo-build { grid-template-columns: 280px minmax(0, 1fr); } .bo-3 { grid-column: span 6; } }
+@media (max-width: 760px) {
+  .bo-grid { gap: 10px; } .bo-w { grid-column: 1 / -1; } .bo-long .heatgrid thead td, .bo-long .heatgrid tbody th { width: 80px; }
+  .bo .page-head .acts { flex-wrap: wrap; } .bo .page-head .acts > .btn, .bo .page-head .acts > .pop:not(:last-child), .bo .page-head .acts > .pop:not(:last-child) > .btn { flex: 1; } .bo .page-head .pop:first-child .pop-box { right: auto; left: 0; }
+  .bo-name { flex-direction: column; } .bo-name .input { max-width: none; flex: none; } .bo-set { grid-template-columns: minmax(0, 1fr); } .bo-set .switch { margin-top: 0; min-height: 40px; }
+  .bo-build { grid-template-columns: minmax(0, 1fr); } .bo-build > .sheet { position: static; } .bo-w.bo-next { display: none; }
+  .bo-fix > .page-head { position: static; padding: 0; } .bo-acts { top: 54px; display: flex; gap: 8px; } .bo-acts .btn { flex: 1; padding: 6px 8px; }
+  .bo-grip { display: none; } .bo-tools .input { flex-basis: 100%; } .bo-tools .seg { order: 2; } .bo-move { order: 3; margin-left: auto; } .bo-move .btn { width: 42px; min-height: 40px; } .bo-try .chip { white-space: normal; text-align: left; border-radius: 12px; min-height: 40px; }
+}
+.bo .bo-more { margin-left: -9px; }
+.bo .empty .btn .icon, .bo .empty .btn svg { color: inherit; }
