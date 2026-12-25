@@ -1,5 +1,5 @@
 // 데이터 연결의 저장, 시험, 매핑, 수집. 화면 경로와 예약 실행이 함께 쓴다.
-import type { ConnectorDetail, ConnectorView, EntityNode, FreshSheet, MapReview, ResultColumn, SyncEvent, SyncRun } from '../api/contract.ts';
+import type { ConnectorDetail, ConnectorView, EntityNode, FreshSheet, Kin, LoadCheck, MapReview, ResultColumn, SourceFile, SyncEvent, SyncRun } from '../api/contract.ts';
 import { writeAudit } from '../api/kit.ts';
 import type { AppContext } from '../context.ts';
 import { ApiError, badRequest, conflict, notFound } from '../context.ts';
@@ -12,19 +12,24 @@ import { setSetting } from '../sys/schema.ts';
 import type { User } from '../types.ts';
 import { can } from '../auth/permissions.ts';
 import { listUsers } from './users.ts';
-import { companyColumn, looseCompany, readsOnly } from '../connect/aliases.ts';
 import { automap, guessTarget } from '../connect/automap.ts';
+import { companiesIn, companyNote, sameCompany } from '../connect/company.ts';
+import { settleDates, withOrders } from '../connect/dates.ts';
 import { FILE_LIMIT, FILE_TYPES, extension, openFiles, readFiles } from '../connect/files.ts';
 import type { UploadedFile } from '../connect/files.ts';
+import { kinOf } from '../connect/heads.ts';
 import { KIND, SECRET_BOUND, endpointOf } from '../connect/kinds.ts';
 import { joinedRows } from '../connect/reader.ts';
 import { openSample } from '../connect/sample.ts';
 import { syncAll } from '../connect/sync.ts';
 import type { OtherSource, Watermark } from '../connect/sync.ts';
 import { columnNeeds } from '../connect/needs.ts';
-import { toText } from '../connect/parse.ts';
+import { canMake } from '../connect/made.ts';
+import type { MemoryTable } from '../connect/memory.ts';
+import { parseDate, toText } from '../connect/parse.ts';
 import { canHold, isPaired } from '../connect/lines.ts';
-import { compileRow, rateFinder } from '../connect/transform.ts';
+import { totalsIn } from '../connect/totals.ts';
+import { compileRow, rateFinder, styleOf } from '../connect/transform.ts';
 import type { ConnectorConfig, ConnectorKind, SourceColumn, SourceConnection, SourceTable, TableMapping } from '../connect/types.ts';
 import { addDays } from '../time.ts';
 
@@ -115,7 +120,7 @@ export function detailOf(ctx: AppContext, c: ConnectorRow, tree: EntityNode[]): 
   const busy = runningIn(ctx.sys).has(c.id);
   const runs = ctx.sys.all<{ id: string; started_at: string; finished_at: string | null; status: SyncRun['status']; tables: string | null; checks: string | null; error: string | null }>('SELECT * FROM sync_runs WHERE connector_id = :id ORDER BY started_at DESC, rowid DESC LIMIT 20', { id: c.id })
     .map((r): SyncRun => ({ id: r.id, started_at: r.started_at, finished_at: r.finished_at, status: r.status === '수집중' && !busy ? '실패' : r.status, tables: JSON.parse(r.tables ?? '[]'), checks: JSON.parse(r.checks ?? '[]'), error: r.error ?? (r.status === '수집중' && !busy ? '수집이 끝나기 전에 서버가 멈췄습니다.' : null) }));
-  return { connector: viewOf(ctx, c, tree), mappings: mappingsOf(ctx, c.id), runs };
+  return { connector: viewOf(ctx, c, tree), mappings: mappingsOf(ctx, c.id), runs, ...(c.kind === 'file' ? { files: filesOf(ctx, c) } : {}) };
 }
 
 /** 정해진 입력 칸만 남긴다. 비밀번호 칸은 여기 들어오지 못한다 */
@@ -279,11 +284,14 @@ function fromBase64(s: string): Uint8Array {
   return out;
 }
 
-/** 같은 법인에 같은 이름의 파일 연결이 있으면 매핑은 그대로 두고 파일만 새것으로 바꾼다. 달마다 새 파일을 올리는 회사를 위해서다 */
+/**
+ * 같은 법인에 같은 이름의 파일 연결이 있으면 매핑은 그대로 두고 파일만 새것으로 바꾼다. 달마다 새 파일을 올리는 회사를 위해서다.
+ * 이름이 같아도 기간이 겹치지 않는 파일은 바꾸지 않고 함께 둔 채 어떻게 할지 묻는다. 지난달 거래가 사라지면 그 알림까지 닫힌다
+ */
 export async function uploadFiles(ctx: AppContext, input: { entity_code: string; name: string; files: { name: string; data: string }[] }, by: User | null): Promise<{ row: ConnectorRow; fresh: FreshSheet[] }> {
   if (!input.files.length) throw badRequest('파일을 하나 이상 골라 주세요.');
   if (input.files.length > 20) throw badRequest('파일은 한 번에 20개까지 올릴 수 있습니다.');
-  const files = input.files.map((f): UploadedFile => {
+  let files = input.files.map((f): UploadedFile => {
     const name = f.name.split(/[/\\]/).pop()!.normalize('NFC').trim().slice(0, 200);
     if (!FILE_TYPES.includes(extension(name))) throw badRequest(`${name}: CSV, TSV, TXT, XLSX 파일만 올릴 수 있습니다. 옛 엑셀(xls)은 xlsx로 저장해 주세요.`);
     if (f.data.length > FILE_LIMIT * 1.4) throw badRequest(`${name}: 파일 하나는 20MB까지 올릴 수 있습니다. 기간을 나눠 올려 주세요.`);
@@ -293,12 +301,17 @@ export async function uploadFiles(ctx: AppContext, input: { entity_code: string;
     return { name, data };
   });
   if (new Set(files.map((f) => f.name)).size < files.length) throw badRequest('이름이 같은 파일이 있습니다. 이름을 다르게 해 주세요.');
-  const tables = await readFiles(files);
+  let tables = await readFiles(files);
   if (!tables.length) throw badRequest('파일에서 표를 찾지 못했습니다. 첫 줄에 열 이름이 있는지 확인해 주세요.');
 
   const name = cleanName(input.name);
+  const same = ctx.sys.get<ConnectorRow>("SELECT * FROM connectors WHERE entity_code = :e AND kind = 'file' AND name = :name", { e: input.entity_code, name });
+  const apart = same ? await otherPeriods(ctx, same, files, tables) : new Map<string, Apart>();
+  if (apart.size) {
+    files = files.map((f) => ({ ...f, name: apart.get(f.name)?.name ?? f.name }));
+    tables = await readFiles(files);
+  }
   const row = ctx.sys.tx(() => {
-    const same = ctx.sys.get<ConnectorRow>("SELECT * FROM connectors WHERE entity_code = :e AND kind = 'file' AND name = :name", { e: input.entity_code, name });
     const c = same ?? createConnector(ctx, { entity_code: input.entity_code, name, kind: 'file', config: {} }, by);
     for (const f of files) {
       ctx.sys.run('DELETE FROM upload_files WHERE connector_id = :c AND name = :name', { c: c.id, name: f.name });
@@ -309,7 +322,72 @@ export async function uploadFiles(ctx: AppContext, input: { entity_code: string;
     ctx.sys.run("UPDATE connectors SET config = :config, status = '정상', message = :message, last_test_at = :at WHERE id = :id", { id: c.id, config: JSON.stringify(config), message: `파일 ${files.length}개에서 표 ${tables.length}개를 읽었습니다.`, at: ctx.now() });
     return findConnector(ctx, c.id);
   });
-  return { row, fresh: await freshSheets(ctx, row, tables.map((t) => t.name)) };
+  const fresh = await freshSheets(ctx, row, tables.map((t) => t.name));
+  for (const [file, x] of apart) for (const f of fresh) if (stem(f.table.split('/')[0]) === stem(x.name)) f.apart = { file, was: x.was, now: x.now };
+  return { row, fresh };
+}
+
+const stem = (file: string): string => file.replace(/\.(csv|tsv|txt|xlsx)$/i, '');
+/** 이 파일에서 나온 시트인지. 엑셀에 시트가 여럿이면 '파일/시트'다 */
+const sheetOf = (file: string) => (sheet: string): boolean => sheet === stem(file) || sheet.startsWith(`${stem(file)}/`);
+const fileList = (ctx: AppContext, c: ConnectorRow) => ctx.sys.all<{ name: string; size: number; uploaded_at: string }>('SELECT name, length(data) AS size, uploaded_at FROM upload_files WHERE connector_id = :id ORDER BY name', { id: c.id });
+const filesOf = (ctx: AppContext, c: ConnectorRow): SourceFile[] => { const list = mappingsOf(ctx, c.id).filter((m) => m.enabled); return fileList(ctx, c).map((f) => ({ ...f, used: list.filter((m) => sourcesOf(m).some(sheetOf(f.name))).map((m) => m.target) })); };
+
+/** 올린 파일 하나를 지운다. 이 파일에서 받던 표는 남은 파일만 읽는다. 이미 받은 자료는 다음 수집 때 빠진다 */
+export function dropFile(ctx: AppContext, c: ConnectorRow, name: string): void {
+  const files = c.kind === 'file' ? fileList(ctx, c).map((f) => f.name) : [];
+  if (!files.includes(name)) throw notFound('찾는 파일이 없습니다. 이미 지웠을 수 있습니다.');
+  if (files.length === 1) throw badRequest('하나뿐인 파일은 지울 수 없습니다. 새 파일을 먼저 올리거나 연결을 지워 주세요.');
+  if (runningIn(ctx.sys).has(c.id)) throw conflict('자료를 받고 있습니다. 끝난 뒤 다시 해 주세요.');
+  const gone = sheetOf(name);
+  const next = mappingsOf(ctx, c.id).map((m): TableMapping => { const [source = '', ...more] = [m.source, ...(m.more ?? [])].filter((s) => !gone(s)); return { ...m, source, more: more.length ? more : undefined }; });
+  const stuck = next.filter((m) => !m.source || m.lookups?.some((l) => gone(l.source)));
+  if (stuck.length) throw badRequest(`이 파일을 지우면 ${stuck.map((m) => TABLE[m.target].label).join(', ')}에 받을 자료가 없습니다. 같은 이름의 새 파일을 올려 바꾸거나, 열 맞추기에서 그 표를 먼저 빼 주세요.`);
+  ctx.sys.tx(() => {
+    ctx.sys.run('DELETE FROM upload_files WHERE connector_id = :id AND name = :name', { id: c.id, name });
+    const config = { ...(JSON.parse(c.config) as ConnectorConfig), files: files.filter((f) => f !== name).join(', ') };
+    ctx.sys.run('UPDATE connectors SET config = :config WHERE id = :id', { id: c.id, config: JSON.stringify(config) });
+  });
+  saveMappings(ctx, c, next);
+}
+
+/** 이미 받는 표와 같은 자료로 보이지만 열이 모자라 받지 않은 파일. 수집은 잘 끝나도 이 파일의 거래는 점검하지 않으므로 알린다 */
+async function leftOut(s: SourceConnection, mappings: TableMapping[]): Promise<LoadCheck[]> {
+  const tables = await s.tables();
+  const used = new Set(mappings.flatMap(sourcesOf));
+  const heads = await headsOf(s, tables);
+  return tables.filter((t) => !used.has(t.name)).flatMap((t): LoadCheck[] => {
+    const { like } = kinsOf(mappings, heads, t.name);
+    return like ? [{ table: like.target, label: TABLE[like.target].label, name: '받지 않은 파일', status: '주의', detail: `'${t.name}'은 '${like.source}'와 같은 자료로 보이지만 ${josa(like.lack.join(', '), '이', '가')} 없어 함께 받지 않았습니다. 이 파일만 새 연결로 올리고, 여기에 올린 것은 지워 주세요.` }] : [];
+  });
+}
+interface Apart { name: string; was: string; now: string }
+const months = (p: [string, string]): string => [...new Set(p.map((d) => d.slice(0, 7)))].join('~');
+
+/** 이름이 같은 앞 파일과 기간이 겹치지 않는 파일과, 함께 둘 때 쓸 이름('지급내역 2026-12.csv'). 새것만 더하는 표는 앞 파일이 없어도 자료가 남으므로 그냥 바꾼다 */
+async function otherPeriods(ctx: AppContext, c: ConnectorRow, files: UploadedFile[], tables: MemoryTable[]): Promise<Map<string, Apart>> {
+  const out = new Map<string, Apart>();
+  const list = mappingsOf(ctx, c.id).filter((m) => m.enabled && m.mode === 'replace');
+  const style = styleOf(entityOf(ctx, c.entity_code));
+  for (const f of files) {
+    const of = tables.filter((t) => t.name === stem(f.name) || t.name.startsWith(`${stem(f.name)}/`));
+    const uses = of.flatMap((t) => list.filter((m) => [m.source, ...(m.more ?? [])].includes(t.name)).map((m) => ({ t, x: m.columns[TABLE[m.target].dateColumn ?? ''] }))).filter((u) => u.x?.from?.length && u.t.columns.some((k) => k.name === u.x.from![0]));
+    const old = uses.length ? ctx.sys.get<{ data: unknown }>('SELECT data FROM upload_files WHERE connector_id = :c AND name = :name', { c: c.id, name: f.name }) : undefined;
+    if (!old) continue;
+    const was = new Map((await readFiles([{ name: f.name, data: old.data as Uint8Array }])).map((t) => [t.name, t]));
+    const period = (t: MemoryTable | undefined, x: TableMapping['columns'][string]): [string, string] | null => {
+      let [from, to] = ['', ''];
+      for (const r of t?.rows ?? []) { const d = parseDate(r[x.from![0]], { ...style, order: x.order }); if (d) { if (!from || d < from) from = d; if (d > to) to = d; } }
+      return from ? [from, to] : null;
+    };
+    const pairs = uses.map((u) => [period(was.get(u.t.name), u.x), period(u.t, u.x)]);
+    // 시트가 여럿이면 기간을 아는 시트가 모두 겹치지 않을 때만 다른 기간의 파일로 본다
+    const known = pairs.filter((p): p is [[string, string], [string, string]] => !!p[0] && !!p[1]);
+    if (!known.length || !known.every(([a, b]) => a[1] < b[0] || b[1] < a[0])) continue;
+    const span = (i: 0 | 1): string => months([known.map((p) => p[i][0]).sort()[0], known.map((p) => p[i][1]).sort().at(-1)!]);
+    out.set(f.name, { name: `${stem(f.name)} ${span(1)}.${extension(f.name)}`, was: span(0), now: span(1) });
+  }
+  return out;
 }
 
 /** 올린 시트 가운데 아직 어느 표에도 쓰이지 않는 것. 열 이름이 이미 맞춘 표와 같으면 그 표를 함께 알려 준다 */
@@ -318,23 +396,30 @@ async function freshSheets(ctx: AppContext, c: ConnectorRow, uploaded: string[])
   if (!mappings.length) return [];
   return withSource(ctx, c, async (s) => {
     const used = new Set(mappings.flatMap(sourcesOf));
-    const heads = new Map<string, string[]>();
     const tables = await s.tables();
-    for (const t of tables) heads.set(t.name, (await s.columns(t.name)).map((x) => x.name).sort());
-    return tables.filter((t) => uploaded.includes(t.name) && !used.has(t.name)).map((t): FreshSheet => ({
-      table: t.name, rows: Number(t.rows ?? 0),
-      same: mappings.filter((m) => m.enabled && heads.get(m.source)?.join('\n') === heads.get(t.name)!.join('\n')).map((m) => ({ target: m.target, source: m.source })),
-    }));
+    const heads = await headsOf(s, tables);
+    return tables.filter((t) => uploaded.includes(t.name) && !used.has(t.name)).map((t): FreshSheet => ({ table: t.name, rows: Number(t.rows ?? 0), ...kinsOf(mappings, heads, t.name) }));
   });
+}
+const headsOf = async (s: SourceConnection, tables: SourceTable[]): Promise<Map<string, string[]>> => {
+  const heads = new Map<string, string[]>();
+  for (const t of tables) heads.set(t.name, (await s.columns(t.name)).map((x) => x.name));
+  return heads;
+};
+/** 이어 받을 수 있는 표와, 같은 자료로 보이지만 읽는 열이 없어 이어 받을 수 없는 표 */
+function kinsOf(mappings: TableMapping[], heads: Map<string, string[]>, sheet: string): Kin {
+  const kin = kinOf(mappings, heads, sheet);
+  const like = kin.find((k) => k.lack.length);
+  return { same: kin.filter((k) => !k.lack.length).map(({ target, source, extra }) => ({ target, source, ...(extra.length ? { extra } : {}) })), ...(like ? { like: { target: like.target, source: like.source, lack: like.lack } } : {}) };
 }
 const sourcesOf = (m: TableMapping): string[] => [m.source, ...(m.more ?? []), ...(m.lookups ?? []).map((l) => l.source)];
 
 // ───────────── 표와 매핑 ─────────────
 
 const entityOf = (ctx: AppContext, code: string) => {
-  const e = ctx.mart.get<{ entity_code: string; currency: string; timezone: string; country: string }>("SELECT entity_code, coalesce(currency, 'KRW') AS currency, coalesce(timezone, 'Asia/Seoul') AS timezone, coalesce(country, 'KR') AS country FROM entities WHERE entity_code = :code", { code });
+  const e = ctx.mart.get<{ entity_code: string; currency: string; timezone: string; country: string; entity_name: string; short_name: string | null }>("SELECT entity_code, coalesce(currency, 'KRW') AS currency, coalesce(timezone, 'Asia/Seoul') AS timezone, coalesce(country, 'KR') AS country, entity_name, short_name FROM entities WHERE entity_code = :code", { code });
   if (!e) throw notFound('등록되지 않은 법인입니다.');
-  return e;
+  return { ...e, names: [e.entity_name, e.short_name].filter((x): x is string => !!x) };
 };
 const companyOf = (c: ConnectorRow): string | undefined => { const v = (JSON.parse(c.config) as ConnectorConfig).company; return v ? String(v) : undefined; };
 
@@ -351,6 +436,14 @@ export function checkMapping(m: TableMapping): void {
   const empty = t.columns.filter((c) => c.name !== 'entity_code' && (t.key.includes(c.name) || c.required) && !has(c.name));
   if (m.enabled && empty.length) throw badRequest(`${t.label}에 넣을 열 가운데 ${josa(empty.map((c) => c.label).join(', '), '이', '가')} 비어 있습니다. 원천 열을 골라 주세요.`);
   if (m.enabled && m.mode === 'append' && !m.watermarkColumn) throw badRequest(`${t.label}에서 새것을 가려낼 열을 골라 주세요.`);
+  for (const [name, x] of Object.entries(m.columns)) {
+    const label = t.columns.find((c) => c.name === name)!.label;
+    if (x.transform === 'made') {
+      if (!canMake(t, name) || m.pair) throw badRequest(`${t.label}의 ${josa(label, '은', '는')} 지어 붙일 수 없습니다. 원천 열을 골라 주세요.`);
+      // 똑같은 거래가 두 건이면 나온 차례로 번호를 가른다. 그 가운데 뒤의 것만 읽으면 앞의 것과 번호가 같아진다
+      if (m.mode === 'append' && !x.from?.includes(m.watermarkColumn!)) throw badRequest(`${josa(label, '을', '를')} 지어 붙일 때 새것을 가려낼 열은 번호를 짓는 데 쓴 열(${x.from?.join(', ')})만 고를 수 있습니다. 다른 열을 쓰려면 '전부 새로 받기'로 바꿔 주세요.`);
+    } else if ((x.transform === 'side' || x.transform === 'either' || x.transform === 'fx_either') && x.from?.length !== 2) throw badRequest(`${t.label}의 ${josa(label, '은', '는')} 출금 열과 입금 열을 모두 골라 주세요.`);
+  }
   const names = (m.lookups ?? []).map((l) => l.as ?? l.source);
   if (new Set(names).size < names.length) throw badRequest(`${t.label}에 같은 표를 두 번 붙이려면 별명을 다르게 적어 주세요.`);
   if ((m.lookups ?? []).some((l) => !Object.keys(l.on).length)) throw badRequest(`${t.label}에 붙일 표를 잇는 열이 비어 있습니다.`);
@@ -395,14 +488,25 @@ export async function reviewMappings(ctx: AppContext, c: ConnectorRow, mappings:
     const used = new Set(mappings.flatMap(sourcesOf));
     const tables = await s.tables();
     const values: MapReview['values'] = {};
+    const company: MapReview['company'] = {};
+    const companies: MapReview['companies'] = {};
+    for (const m of mappings.filter((x) => x.enabled && TABLE[x.target])) {
+      try {
+        const note = await companyNote(s, m, companyOf(c));
+        if (note) company[m.target] = note;
+        const list = await companiesIn(s, m);
+        if (list.length) companies[m.target] = list.slice(0, LOOK_VALUES);
+      } catch (err) { if (!(err instanceof ApiError)) throw err; }
+    }
     for (const m of mappings) {
-      const cols = TABLE[m.target]?.columns.filter((x) => x.enum && x.name !== 'entity_code' && m.columns[x.name]?.from?.length) ?? [];
+      // 출금 열과 입금 열로 가른 값은 우리가 정한 말이라 물어볼 것이 없다
+      const cols = TABLE[m.target]?.columns.filter((x) => x.enum && x.name !== 'entity_code' && m.columns[x.name]?.from?.length && m.columns[x.name].transform !== 'side') ?? [];
       if (!m.enabled || !cols.length) continue;
-      const need = Object.fromEntries(cols.map((x) => [x.name, m.columns[x.name]]));
+      const isTotal = totalsIn(TABLE[m.target], m);
       const seen = new Map(cols.map((x) => [x.name, new Map<string, number>()]));
       try {
-        for await (const part of joinedRows(s, { ...m, columns: need }, { batch: LOOK_ROWS, limit: LOOK_ROWS })) {
-          for (const get of part.rows) for (const x of cols) {
+        for await (const part of joinedRows(s, m, { batch: LOOK_ROWS, limit: LOOK_ROWS })) {
+          for (const [i, get] of part.rows.entries()) if (m.once || !isTotal(get, part.mains[i])) for (const x of cols) {
             const list = m.columns[x.name].from!.map((f) => toText(get(f)) ?? '');
             if (list.every((v) => !v)) continue;
             const v = list.join('|').slice(0, 300);
@@ -413,9 +517,11 @@ export async function reviewMappings(ctx: AppContext, c: ConnectorRow, mappings:
       } catch (err) { if (!(err instanceof ApiError)) throw err; continue; } // 열이 사라진 표는 미리 보기가 까닭을 알린다
       values[m.target] = Object.fromEntries(cols.filter((x) => pii || !x.pii).map((x) => [x.name, [...seen.get(x.name)!].sort((a, b) => b[1] - a[1]).slice(0, LOOK_VALUES).map(([value, n]) => ({ value, n }))]));
     }
+    // DB의 표는 수만 개일 수 있어 열까지 견주지 않는다
+    const heads = c.kind === 'file' ? await headsOf(s, tables) : new Map<string, string[]>();
     return {
-      values, needs: columnNeeds(), currency: e.currency,
-      unused: tables.filter((t) => !used.has(t.name)).slice(0, 500).map((t) => ({ name: t.name, label: t.label, rows: t.rows ?? null, guess: guessTarget(t) })),
+      values, company, companies, needs: columnNeeds(), currency: e.currency,
+      unused: tables.filter((t) => !used.has(t.name)).slice(0, 500).map((t) => ({ name: t.name, label: t.label, rows: t.rows ?? null, guess: guessTarget(t), ...(heads.size ? kinsOf(mappings, heads, t.name) : {}) })),
       shared: Object.fromEntries([...others].map(([target, list]) => [target, list.map((x) => x.name)])),
     };
   });
@@ -428,25 +534,28 @@ export function preview(ctx: AppContext, c: ConnectorRow, m: TableMapping, pii: 
   const t = TABLE[m.target];
   const issues = new Map<string, { n: number; example: string }>();
   const entity = entityOf(ctx, c.entity_code);
-  const convert = compileRow(t, m.columns, {
-    entity, rate: rateFinder(ctx.mart.all('SELECT month, currency, rate_krw FROM fx_rates')),
-    issue: (text, example = '') => { const x = issues.get(text); if (x) x.n += 1; else issues.set(text, { n: 1, example: example.slice(0, 40) }); },
-  });
   return withSource(ctx, c, async (s) => {
+    const convert = compileRow(t, withOrders(m, await settleDates(s, t, m, entity.country)).columns, {
+      entity, rate: rateFinder(ctx.mart.all('SELECT month, currency, rate_krw FROM fx_rates')),
+      issue: (text, example = '') => { const x = issues.get(text); if (x) x.n += 1; else issues.set(text, { n: 1, example: example.slice(0, 40) }); },
+    });
+    const isTotal = totalsIn(t, m);
     const shown = t.columns.map((col, i) => ({ col, i })).filter(({ col }) => m.columns[col.name] || col.name === 'entity_code');
     const rows: SqlValue[][] = [];
     const companies = new Set<string>();
     const company = m.columns.entity_code?.from?.[0];
     for await (const part of joinedRows(s, m, { batch: PREVIEW_ROWS, limit: PREVIEW_ROWS })) {
-      for (const get of part.rows) { rows.push(convert(get)); if (company) companies.add(String(get(company) ?? '')); }
+      for (const [i, get] of part.rows.entries()) {
+        if (!m.once && isTotal(get, part.mains[i])) continue;
+        rows.push(convert(get));
+        const v = company ? toText(get(company)) : null;
+        if (v && ![...companies].some((x) => sameCompany(x, v))) companies.add(v);
+      }
     }
     const notes = [...issues].map(([text, x]) => `${text}. ${x.n}건이며 예를 들면 '${x.example}'입니다.`);
-    const code = companyOf(c);
-    if (code && hasEntity(t) && !readsOnly(m, code)) {
-      const column = company ?? companyColumn(await s.columns(m.source));
-      if (column) notes.unshift(looseCompany(column, code));
-      else if (!m.filter?.length) notes.push('이 표에는 회사 코드 열이 없어 표 전체를 이 법인의 자료로 봅니다.');
-    } else if (companies.size > 1) notes.unshift(`회사 코드가 여러 개 보입니다(${[...companies].slice(0, 4).join(', ')}). 연결 설정에 이 법인의 회사 코드를 적은 뒤 '다시 맞추기'를 눌러 주세요.`);
+    const loose = await companyNote(s, m, companyOf(c));
+    if (loose) notes.unshift(loose);
+    else if (companies.size > 1) notes.unshift(`여러 회사의 자료가 보입니다(${[...companies].slice(0, 4).join(', ')}). '받는 방식과 함께 읽는 표'에서 이 법인의 값을 골라 주세요.`);
     if (!rows.length) notes.push('조건에 맞는 자료가 없습니다. 원천 표와 회사 코드를 확인해 주세요.');
     for (const { col, i } of shown) if (rows.length && (col.required || t.key.includes(col.name)) && rows.some((r) => r[i] == null)) notes.push(`${josa(col.label, '이', '가')} 비어 있는 행이 있습니다. 이런 행은 수집할 때 건너뜁니다.`);
     const mask = (v: SqlValue): SqlValue => ctx.mart.get<{ v: SqlValue }>('SELECT mask_pii(:v) AS v', { v })?.v ?? null;
@@ -472,8 +581,11 @@ export async function syncConnector(ctx: AppContext, id: string, o: { by?: User 
     send({ t: 'stage', text: '원천에 접속하고 있습니다.', done: 0, total: mappings.length + 1 });
     try {
       const marks = new Map(ctx.sys.all<{ target: string; watermark: string }>('SELECT target, watermark FROM connector_mappings WHERE connector_id = :id AND watermark IS NOT NULL', { id }).map((r) => [r.target, JSON.parse(r.watermark) as Watermark]));
-      const out = await withSource(ctx, c, (source) => syncAll({ mart: ctx.mart, src: c.kind === 'sample' ? null : c.id, others: othersOf(ctx, c), allowDrop: o.allowDrop, runId: run.id, entity: entityOf(ctx, c.entity_code), company: companyOf(c), source, mappings, watermarks: marks, today: ctx.today(), send }));
-      Object.assign(run, { status: out.status, tables: out.tables, checks: out.checks, error: out.error });
+      const [out, left] = await withSource(ctx, c, async (source) => [
+        await syncAll({ mart: ctx.mart, src: c.kind === 'sample' ? null : c.id, others: othersOf(ctx, c), allowDrop: o.allowDrop, runId: run.id, entity: entityOf(ctx, c.entity_code), company: companyOf(c), source, mappings, watermarks: marks, today: ctx.today(), send }),
+        c.kind === 'file' ? await leftOut(source, mappingsOf(ctx, id)) : [],
+      ] as const);
+      Object.assign(run, { status: out.status === '완료' && left.length ? '주의' : out.status, tables: out.tables, checks: [...out.checks, ...left], error: out.error });
       for (const [target, w] of out.watermarks) ctx.sys.run('UPDATE connector_mappings SET watermark = :w WHERE connector_id = :id AND target = :target', { id, target, w: JSON.stringify(w) });
     } catch (e) {
       if (!(e instanceof ApiError)) console.error(e);

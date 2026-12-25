@@ -5,7 +5,11 @@ import { SOURCE_TABLES, TABLE } from '../dict/tables.ts';
 import type { ColumnMapping, LinePair, Lookup, RowFilter, SourceColumn, SourceConnection, SourceTable, TableMapping } from './types.ts';
 import { FAMILIES, listOf } from './presets.ts';
 import type { Candidate, Preset, PresetFamily } from './presets.ts';
-import { TABLE_ALIASES, aliasesOf, companyColumn, ofCompany, valueOf } from './aliases.ts';
+import { TABLE_ALIASES, aliasesOf, valueOf } from './aliases.ts';
+import { ofCompany, seekCompany } from './company.ts';
+import { settleDates, withOrders } from './dates.ts';
+import { SAME_FROM, alike } from './heads.ts';
+import { WHO, canMake, contentOf } from './made.ts';
 import { PER_HUNDRED, currencyUnit, likelyRate, saysWon, scaleOf } from './fx.ts';
 import { plainName, similarity } from './names.ts';
 import { DEBIT, lineColumn, pairUp, pairedAmount, sidesIn, sidesOf } from './lines.ts';
@@ -13,7 +17,7 @@ import { parseNumber, toText } from './parse.ts';
 import { coerce } from './transform.ts';
 
 export interface AutomapOptions {
-  entity: { currency: string; country: string };
+  entity: { currency: string; country: string; /** 이 법인의 이름들. 회사 이름이 적힌 열을 알아볼 때 쓴다 */ names?: string[] };
   /** 한 원천에 여러 회사가 있을 때 읽을 회사 코드 */
   company?: string;
   /** 이 원천 표만 본다 */
@@ -58,46 +62,139 @@ export async function automap(source: SourceConnection, o: AutomapOptions): Prom
   }
 
   const used = new Set([...out.values()].flatMap((m) => [m.source, ...(m.lookups ?? []).map((l) => l.source)]));
+  const headOf = (t: Loaded): string => t.columns.map((c) => c.name).sort().join('\n');
+  // 표준 표를 백업해 둔 표(LFA1_BAK)는 다른 자리에 넣지 않는다
+  const done = new Set([...loaded.values()].filter((t) => used.has(t.name) && t.kind !== 'sheet' && t.columns.length >= SAME_FROM).map(headOf));
   const rest = tables.filter((t) => !used.has(t.name));
   const targets = SOURCE_TABLES.filter((t) => !out.has(t.name));
   const scan = rest.map((t) => ({ t, s: Math.max(0, ...targets.map((x) => tableNameScore(t, x))) })).sort((a, b) => b.s - a.s).slice(0, MAX_SCAN);
-  const pairs: { score: number; m: TableMapping }[] = [];
+  const looked: { l: Loaded; fits: Fit[] }[] = [];
   for (const { t } of scan) {
     const l = await load(t);
-    const fits: { score: number; m: TableMapping; read: number }[] = [];
-    for (const target of targets) {
-      const nameScore = tableNameScore(t, target);
-      const m = byName(target, l, o);
-      if (!m) continue;
-      const mapped = target.columns.filter((c) => c.name !== 'entity_code' && m.columns[c.name]);
-      const cover = mapped.length / (target.columns.length - 1);
-      const must = target.columns.filter((c) => c.name !== 'entity_code' && (c.required || target.key.includes(c.name)));
-      // 표 이름이 낯설어도 꼭 있어야 할 열이 둘 이상이고 모두 분명하면 그 표로 본다
-      const full = must.length > 1 && must.every((c) => m.columns[c.name]?.from && (m.columns[c.name].confidence ?? 0) >= 80);
-      const score = Math.max(nameScore * 0.55 + cover * 0.45, full ? 0.45 + cover * 0.2 : 0);
-      // 번호마다 차변과 대변의 합계가 같으면 이름이 무엇이든 분개장이다. 은행 거래도 입금과 출금을 대변과 차변으로 적지만 번호마다 한 줄이다
-      const lines = target.name === 'journal_entries' ? linesIn(l.columns) : null;
-      if (lines && (await numbering(source, m, lines)).balanced >= (lines.signed ? SIGNED : 0.5)) { fits.push({ score: 0.95, m, read: l.columns.length }); continue; }
-      if (score >= 0.45 && (full || nameScore >= 0.3 || cover >= 0.7)) fits.push({ score, m, read: new Set(Object.values(m.columns).flatMap((x) => x.from ?? [])).size });
-    }
-    // '법인카드_12월'처럼 이름은 카드 목록인데 열은 카드 사용 내역인 파일이 있다. 다른 표보다 훨씬 적은 열만 읽는 짝은 이름이 비슷해도 뒤로 미룬다
-    const most = Math.max(...fits.map((f) => f.read));
-    for (const f of fits) pairs.push({ score: f.score * Math.min(1, f.read / most / 0.6), m: f.m });
+    if (l.kind !== 'sheet' && done.has(headOf(l))) continue;
+    looked.push({ l, fits: await fitsOf(source, l, targets, o) });
   }
-  for (const { m } of pairs.sort((a, b) => b.score - a.score)) if (!out.has(m.target) && !used.has(m.source)) { out.set(m.target, m); used.add(m.source); }
-  // 달마다 나뉜 파일은 열 이름이 같다. DB에서는 백업해 둔 표일 수 있어 시트만 이어 읽는다
-  const heads = (t: Loaded) => t.columns.map((c) => c.name).sort().join('\n');
+  // 열이 같은 표는 한 묶음으로 보고 넣을 곳을 하나만 정한다. 따로 정하면 11월 파일이 엉뚱한 표로 간다
+  const groups = groupsOf(looked, headOf);
+  for (const group of groups) await splitJournal(source, group, o);
+  const pairs = groups.flatMap((group) => {
+    const best = new Map<string, { score: number; list: { l: Loaded; m: TableMapping }[] }>();
+    for (const x of [...group].sort((a, b) => natural.compare(a.l.name, b.l.name))) for (const f of x.fits) {
+      const g = best.get(f.m.target) ?? { score: 0, list: [] };
+      g.list.push({ l: x.l, m: f.m });
+      // DB에서는 이름이 가장 비슷한 표 하나만 읽는다. 나머지는 백업일 수 있다
+      if (x.l.kind !== 'sheet' && f.score >= g.score) g.list.unshift(g.list.pop()!);
+      g.score = Math.max(g.score, f.score);
+      best.set(f.m.target, g);
+    }
+    const sheets = group.map((x) => x.l);
+    return [...best.values()].map((g) => ({ score: g.score, m: g.list[0].m, group: sheets }));
+  });
+  const settled = new Set<Loaded[]>();
+  for (const { m, group } of pairs.sort((a, b) => b.score - a.score)) {
+    if (settled.has(group) || used.has(m.source)) continue;
+    const hit = out.get(m.target);
+    if (hit) {
+      // 열이 거의 같은 표가 이 자리를 먼저 차지했으면 둘은 같은 자료다(본사와 공장의 카드 내역). 남은 다른 자리로 보내지 않는다
+      const main = loaded.get(hit.source);
+      if (!main || !sameKey(hit, m) || !alike(namesOf(main), namesOf(group[0]))) continue;
+      settled.add(group);
+      // 읽는 열까지 같으면 이어 읽는다. 다르면 없는 열이 비어 있는 것으로 보이므로 사람이 정하게 남겨 둔다
+      if (main.kind !== 'sheet' || group[0].kind !== 'sheet' || readsOf(hit) !== readsOf(m)) continue;
+      hit.more = [...(hit.more ?? []), ...group.map((t) => t.name)].sort(natural.compare);
+      for (const t of group) used.add(t.name);
+      continue;
+    }
+    out.set(m.target, m);
+    settled.add(group);
+    const more = group.filter((t) => t.name !== m.source).map((t) => t.name).sort(natural.compare);
+    if (more.length && group[0].kind === 'sheet') m.more = more;
+    for (const t of group) used.add(t.name);
+  }
+  // 무엇인지 알아보지 못한 시트도 열이 같으면 이어 읽는다
   for (const m of out.values()) {
     const main = loaded.get(m.source)!;
-    if (m.origin !== BY_NAME || main.kind !== 'sheet' || main.columns.length < 3) continue;
-    const more = [...loaded.values()].filter((t) => !used.has(t.name) && heads(t) === heads(main)).map((t) => t.name).sort();
-    if (more.length) { m.more = more; for (const n of more) used.add(n); }
+    if (m.origin !== BY_NAME || main.kind !== 'sheet' || main.columns.length < SAME_FROM) continue;
+    const more = [...loaded.values()].filter((t) => !used.has(t.name) && headOf(t) === headOf(main)).map((t) => t.name);
+    if (more.length) { m.more = [...(m.more ?? []), ...more].sort(natural.compare); for (const n of more) used.add(n); }
   }
   if (o.to && !out.has(o.to) && tables.length === 1) out.set(o.to, byName(TABLE[o.to], await load(tables[0]), o, true)!);
+  if (o.company) for (const [target, m] of out) out.set(target, await seekCompany(source, m, loaded.get(m.source)!.columns, o.company));
   await readLines(source, out, all, load, used, o);
   for (const m of out.values()) if (m.origin === BY_NAME) await tune(source, m, loaded);
   evenZeros(out, loaded);
+  for (const [target, m] of out) out.set(target, withOrders(m, await settleDates(source, TABLE[target], m, o.entity.country)));
   return SOURCE_TABLES.flatMap((t) => out.get(t.name) ?? []);
+}
+
+/** 계정마다 시트를 나눈 원장은 시트 하나만 보면 차변이나 대변뿐이다. 시트를 모두 합쳐 번호마다 맞으면 분개장이다 */
+async function splitJournal(source: SourceConnection, group: { l: Loaded; fits: Fit[] }[], o: AutomapOptions): Promise<void> {
+  const def = TABLE.journal_entries;
+  const lines = group.length > 1 && group[0].l.kind === 'sheet' && !group.some((x) => x.fits.some((f) => f.m.target === def.name)) ? linesIn(group[0].l.columns) : null;
+  const m = lines && byName(def, group[0].l, o);
+  if (!m || (await numbering(source, { ...m, more: group.slice(1).map((x) => x.l.name) }, lines)).balanced < (lines.signed ? SIGNED : 0.5)) return;
+  for (const x of group) x.fits.unshift({ score: 0.95, m: byName(def, x.l, o)! });
+}
+
+const namesOf = (t: Loaded): string[] => t.columns.map((c) => c.name);
+const readsOf = (m: TableMapping): string => JSON.stringify(TABLE[m.target].columns.map((c) => m.columns[c.name]?.from ?? null));
+const sameKey = (a: TableMapping, b: TableMapping): boolean => TABLE[a.target].key.every((k) => k === 'entity_code' || String(a.columns[k]?.from ?? '') === String(b.columns[k]?.from ?? ''));
+const natural = new Intl.Collator('ko', { numeric: true });
+
+interface Fit { score: number; m: TableMapping }
+
+/** 꼭 있어야 하는 열만으로는 무엇인지 알 수 없는 표. 거래번호와 거래일시는 은행에도 카드에도 있다 */
+const TELLS: Record<string, string[]> = {
+  card_transactions: ['card_id', 'merchant_name', 'merchant_category', 'merchant_biz_no'],
+  bank_transactions: ['direction', 'counterparty_account', 'account_no'],
+};
+
+/** 이 표가 어느 표준 표일 수 있는지와 그럴듯한 정도 */
+async function fitsOf(source: SourceConnection, l: Loaded, targets: TableDef[], o: AutomapOptions): Promise<Fit[]> {
+  const fits: (Fit & { read: number })[] = [];
+  for (const target of targets) {
+    const nameScore = tableNameScore(l, target);
+    const m = byName(target, l, o);
+    if (!m) continue;
+    const mapped = target.columns.filter((c) => c.name !== 'entity_code' && m.columns[c.name]);
+    const cover = mapped.length / (target.columns.length - 1);
+    const sure = (name: string): boolean => !!m.columns[name]?.from && (m.columns[name].confidence ?? 0) >= 80;
+    const tells = TELLS[target.name];
+    if (target.name === 'card_transactions' && !tells.some((name) => m.columns[name]) && !/카드|card/i.test(l.name)) continue;
+    const made = target.key.some((k) => m.columns[k]?.transform === 'made');
+    const must = target.columns.filter((c) => c.name !== 'entity_code' && (c.required || target.key.includes(c.name) || (c.name === target.dateColumn && (made || !!tells))) && m.columns[c.name]?.transform !== 'made')
+      .map((c) => (c.name === 'posting_date' && m.columns.posting_date?.from?.[0] === m.columns.invoice_date?.from?.[0] ? 'invoice_date' : c.name));
+    // 표 이름이 낯설어도 꼭 있어야 할 열이 둘 이상이고 모두 분명하면 그 표로 본다. 번호를 지어 붙일 표는 금액과 상대도 분명해야 한다
+    const full = must.length + (made ? 2 : 0) > 1 && must.every(sure) && (!tells || tells.some(sure)) && (!made || (['amount', 'amount_krw'].some(sure) && target.columns.some((c) => WHO.test(c.name) && sure(c.name))));
+    const score = Math.max(nameScore * 0.55 + cover * 0.45, full ? 0.45 + cover * 0.2 : 0) * (made ? 0.95 : 1);
+    // 번호마다 차변과 대변의 합계가 같으면 이름이 무엇이든 분개장이다. 은행 거래도 입금과 출금을 대변과 차변으로 적지만 번호마다 한 줄이다
+    const lines = target.name === 'journal_entries' ? linesIn(l.columns) : null;
+    if (lines && (await numbering(source, m, lines)).balanced >= (lines.signed ? SIGNED : 0.5)) { fits.push({ score: 0.95, m, read: l.columns.length }); continue; }
+    if (score >= 0.45 && (full || nameScore >= 0.3 || cover >= 0.7)) fits.push({ score, m, read: new Set(Object.values(m.columns).flatMap((x) => x.from ?? [])).size });
+  }
+  // '법인카드_12월'처럼 이름은 카드 목록인데 열은 카드 사용 내역인 파일이 있다. 다른 표보다 훨씬 적은 열만 읽는 짝은 이름이 비슷해도 뒤로 미룬다
+  const most = Math.max(...fits.map((f) => f.read));
+  return fits.map((f) => ({ score: f.score * Math.min(1, f.read / most / 0.6), m: f.m })).sort((a, b) => b.score - a.score);
+}
+
+/** 파일 이름에서 기간과 사본 표시를 뺀 것. '지급내역_10월'과 '지급내역_11월'이 같다 */
+const stemOf = (name: string): string => plainName(name.replace(/\d+\s*(년도?|월분?|일자?|분기|반기|차|호|주차?)?|[상하]반기|\(\d+\)|사본|복사본|최종|수정본?|copy|final|bak|backup/gi, ' '));
+
+/** 열이 똑같은 표를 묶는다. 거래처와 고객처럼 열은 같아도 다른 자료가 있어, 가장 그럴듯한 넣을 곳이나 이름의 앞말까지 같은 것만 묶는다 */
+function groupsOf(looked: { l: Loaded; fits: Fit[] }[], headOf: (t: Loaded) => string): { l: Loaded; fits: Fit[] }[][] {
+  const groups: { head: string; stems: Set<string>; best: Set<string>; list: { l: Loaded; fits: Fit[] }[] }[] = [];
+  for (const x of looked) {
+    const [head, stem, best] = [`${x.l.kind === 'sheet'}|${headOf(x.l)}`, stemOf(x.l.name), x.fits[0]?.m.target ?? ''];
+    const hits = x.l.columns.length < SAME_FROM ? [] : groups.filter((g) => g.head === head && (g.stems.has(stem) || (best && g.best.has(best))));
+    const into = hits[0] ?? { head, stems: new Set(), best: new Set(), list: [] };
+    if (!hits.length) groups.push(into);
+    // 앞에서 따로 묶은 둘을 이 표가 이어 주면 하나로 합친다
+    for (const g of hits.slice(1)) { into.list.push(...g.list); g.stems.forEach((s) => into.stems.add(s)); g.best.forEach((b) => into.best.add(b)); groups.splice(groups.indexOf(g), 1); }
+    into.stems.add(stem);
+    if (best) into.best.add(best);
+    into.list.push(x);
+  }
+  return groups.map((g) => g.list);
 }
 
 /** 이름이 가장 비슷한 표준 표. 사람이 고르기 시작할 자리로만 쓴다 */
@@ -178,9 +275,13 @@ function addKrw(def: TableDef, columns: Record<string, ColumnMapping>): void {
   if (!columns.amount_krw && columns.amount && def.columns.some((c) => c.name === 'amount_krw')) columns.amount_krw = { transform: 'fx_krw', confidence: 80 };
 }
 
+/** 송장 목록은 날짜가 하나뿐일 때가 많다. 전기일이 따로 없으면 송장일을 전기일로도 읽어 기간을 볼 수 있게 하고, 맞는지 확인받는다 */
+function oneDate(def: TableDef, columns: Record<string, ColumnMapping>): void {
+  if (def.name === 'ap_invoices' && !columns.posting_date && columns.invoice_date) columns.posting_date = { ...columns.invoice_date, confidence: 60 };
+}
+
 function finish(def: TableDef, m: TableMapping): TableMapping {
-  // 송장 목록은 날짜가 하나뿐일 때가 많다. 전기일이 따로 없으면 송장일을 전기일로도 읽어 기간을 볼 수 있게 하고, 맞는지 확인받는다
-  if (m.target === 'ap_invoices' && !m.columns.posting_date && m.columns.invoice_date) m.columns.posting_date = { ...m.columns.invoice_date, confidence: 60 };
+  oneDate(def, m.columns);
   const mark = def.dateColumn ? m.columns[def.dateColumn]?.from?.[0] : undefined;
   const own = mark && !(m.lookups ?? []).some((l) => mark.startsWith(`${l.as ?? l.source}.`));
   return own ? { ...m, watermarkColumn: mark } : m;
@@ -341,9 +442,10 @@ async function readLines(source: SourceConnection, out: Map<string, TableMapping
     for (const t of tables.filter((x) => !used.has(x.name)).sort((a, b) => tableNameScore(b, def) - tableNameScore(a, def)).slice(0, 20)) {
       const l = await load(t);
       const found = linesIn(l.columns);
-      const other = !found === !mine ? null : byName(def, l, o);
+      let other = !found === !mine ? null : byName(def, l, o);
       if (!other || plainName(other.columns.je_no.from![0]) !== plainName(main.columns.je_no.from![0]) || (mine && !other.columns.posting_date)) continue;
       if (found?.signed && (await numbering(source, other, found)).balanced < SIGNED) continue;
+      if (o.company) other = await seekCompany(source, other, l.columns, o.company);
       if (mine) head = other; else [m, sheet, lines, head] = [other, l, found, main];
       used.add(t.name);
       break;
@@ -446,6 +548,30 @@ function evenZeros(out: Map<string, TableMapping>, loaded: Map<string, Loaded>):
   }
 }
 
+/** 은행 거래내역은 금액을 출금 열과 입금 열로 나눠 적는다. 있는 쪽의 금액을 읽고 어느 쪽인지로 출금과 입금을 가른다 */
+const OUT = /^(출금|인출|지급|찾으신)(금액|액)?$|^(withdrawals?|debits?|moneyout|paidout)(amount|amt)?$/i;
+const IN = /^(입금|예입|맡기신|받으신)(금액|액)?$|^(deposits?|credits?|moneyin|paidin)(amount|amt)?$/i;
+function outAndIn(t: Loaded, columns: Record<string, ColumnMapping>, currency: string): void {
+  const find = (re: RegExp) => t.columns.find((c) => [c.name, c.label ?? ''].some((x) => re.test(plainName(x))) && (c.sample ?? []).every((v) => parseNumber(v) != null || /^-+$/.test(v)));
+  const [a, b] = [find(OUT), find(IN)];
+  if (!a || !b) return;
+  for (const [k, x] of Object.entries(columns)) if (x.from?.some((f) => f === a.name || f === b.name)) delete columns[k];
+  const won = currency === 'KRW' || saysWon(a.name, a.label);
+  const factor = scaleOf(a.name, a.label);
+  columns.amount_krw = { from: [a.name, b.name], transform: won ? 'either' : 'fx_either', ...(factor ? { factor } : {}), confidence: 85 };
+  columns.direction = { from: [a.name, b.name], transform: 'side', confidence: 85 };
+}
+
+/** 매입 장부에 전표번호와 송장번호가 함께 있으면 전표번호가 우리 번호이고, 송장번호는 거래처가 적어 보낸 번호라 겹칠 수 있다 */
+const VOUCHER = /^(매입|회계|구매|지급)?전표번호$|^매입번호$/;
+function ourNumber(t: Loaded, columns: Record<string, ColumnMapping>): void {
+  const own = t.columns.find((c) => [c.name, c.label ?? ''].some((x) => VOUCHER.test(plainName(x))));
+  const [id, theirs] = [columns.invoice_id, columns.vendor_invoice_no];
+  if (!own || !id?.from || id.from[0] === own.name || (theirs?.from && /거래처|공급/.test(theirs.from[0]))) return;
+  if (!theirs?.from || theirs.from[0] === own.name) columns.vendor_invoice_no = { ...id, confidence: 85 };
+  columns.invoice_id = { from: [own.name], transform: 'trim', confidence: 90 };
+}
+
 const TRANSFORM: Record<ColumnDef['type'], ColumnMapping['transform']> = { text: 'trim', date: 'date', datetime: 'datetime', month: 'month', flag: 'flag', int: 'int', num: 'number', pct: 'number', krw: 'number' };
 
 /** loose면 번호 열을 찾지 못해도 찾은 열만 이어 돌려준다 */
@@ -468,12 +594,25 @@ function byName(def: TableDef, t: Loaded, o: AutomapOptions, loose = false): Tab
     taken.add(s.name);
     columns[c.name] = { from: [s.name], transform: TRANSFORM[c.type], confidence: Math.round(score * 100) };
   }
+  if (def.name === 'ap_invoices') ourNumber(t, columns);
   money(def, t, columns, o.entity.currency);
   addKrw(def, columns);
-  if (!loose && def.key.some((k) => k !== 'entity_code' && !columns[k])) return null;
+  if (def.name === 'bank_transactions') outAndIn(t, columns, o.entity.currency);
+  oneDate(def, columns);
+  const lost = def.key.filter((k) => k !== 'entity_code' && !columns[k]);
+  // 은행이나 카드사에서 받은 자료에는 번호가 없다. 언제 얼마를 누구와 거래했는지 알면 그 내용으로 번호를 짓는다
+  if (lost.length === 1 && canMake(def, lost[0])) {
+    const content = contentOf(def, columns);
+    const known = (list: string[]): boolean => list.some((k) => (columns[k]?.confidence ?? 0) >= 80);
+    if (loose ? content.length > 1 : known([def.dateColumn!, 'invoice_date']) && known(['amount', 'amount_krw']) && known(def.columns.filter((c) => WHO.test(c.name)).map((c) => c.name))) {
+      columns[lost[0]] = { from: content, transform: 'made', confidence: 60 };
+      lost.pop();
+    }
+  }
+  if (!loose && lost.length) return null;
 
   return finish(def, ofCompany({
     target: def.name, source: t.name,
     columns: Object.fromEntries(def.columns.flatMap((c) => (columns[c.name] ? [[c.name, columns[c.name]]] : []))), mode: 'replace', enabled: true, origin: BY_NAME,
-  }, t.columns, o.company));
+  }, t.columns, { code: o.company, names: o.entity.names }));
 }

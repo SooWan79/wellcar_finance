@@ -121,6 +121,36 @@ test('증분 수집은 기준값부터 읽고, 고친 행은 바꾸며 옛 행�
   assert.deepEqual(list(), ['P1:100', 'P2:250', 'P3:300']);
 });
 
+test('기준값은 글자 순서가 아니라 날짜와 번호의 앞뒤로 견주고, 합계 줄에서는 뽑지 않는다', async () => {
+  const cases: [string, string[], string[], string][] = [
+    ['2026/12/2 모양', ['2026/12/1', '2026/12/2'], ['2026/12/2', '2026/12/10'], '2026-12-10'],
+    ['달이 한 자리', ['2026-9-29', '2026-9-30'], ['2026-9-30', '2026-10-01'], '2026-10-01'],
+    ['점으로 나눈 날짜', ['2026.12.01', '2026.12.02'], ['2026.12.02', '2026.12.10'], '2026-12-10'],
+    ['번호의 자릿수가 늘어남', ['P8', 'P9'], ['P9', 'P10'], 'P10'],
+    ['숫자 번호', ['8', '9'], ['9', '10'], '10'],
+  ];
+  for (const [name, one, two, last] of cases) {
+    const f = fixture();
+    const m: TableMapping = { target: 'payments', source: 'PAY', mode: 'append', watermarkColumn: 'KEY', enabled: true, columns: { payment_id: { from: ['ID'] }, paid_at: { value: '2026-12-01' }, amount_krw: { from: ['AMT'] } } };
+    const rows = (keys: string[], from: number) => keys.map((KEY, i) => ({ ID: `A${from + i}`, KEY, AMT: '100' }));
+    const marks = new Map<string, Watermark>((await sync(f, source({ PAY: [...rows(one, 1), { ID: '합계', KEY: '합계', AMT: '200' }] }), [m])).watermarks);
+    // 기준값과 같은 것까지 다시 읽어야 같은 날 뒤늦게 들어온 거래를 놓치지 않는다
+    const next = await sync(f, source({ PAY: [...rows(one, 1).slice(0, 1), ...rows(two, 2)] }), [m], marks);
+    assert.deepEqual([next.error, next.tables[0].read, next.watermarks.get('payments'), f.mart.get<{ n: number }>('SELECT count(*) AS n FROM payments')!.n], [null, 2, last, 3], name);
+  }
+  // 예전에 합계 줄에서 잘못 적힌 기준값은 버리고 처음부터 다시 받는다
+  const f = fixture();
+  const m: TableMapping = { target: 'payments', source: 'PAY', mode: 'append', watermarkColumn: 'KEY', enabled: true, columns: { payment_id: { from: ['ID'] }, paid_at: { from: ['KEY'] }, amount_krw: { from: ['AMT'] } } };
+  assert.equal((await sync(f, source({ PAY: [{ ID: 'P1', KEY: '2026-12-01', AMT: '1' }] }), [m], new Map([['payments', '합계']]))).tables[0].read, 1);
+});
+
+test('원천이 번호를 글자로 견주면, 자릿수가 늘 때 새 자료를 놓치는 열로는 가려내지 못하게 한다', async () => {
+  const m: TableMapping = { target: 'payments', source: 'PAY', mode: 'append', watermarkColumn: 'ID', enabled: true, columns: { payment_id: { from: ['ID'] }, paid_at: { value: '2026-12-01' }, amount_krw: { from: ['AMT'] } } };
+  const text = (ids: string[]): SourceConnection => ({ ...source({ PAY: ids.map((ID) => ({ ID, AMT: '1' })) }), textOrder: true });
+  assert.match((await sync(fixture(), text(['P8', 'P9']), [m])).error ?? '', /자릿수가 늘어나면 앞뒤가 뒤바뀌어/);
+  for (const ids of [['P0008', 'P0009'], ['2026-12-01', '2026-12-02'], ['4900000001', '4900000002']]) assert.equal((await sync(fixture(), text(ids), [m])).error, null, ids[0]);
+});
+
 test('수집할 수 없는 매핑을 고쳐 쓸 수 있는 말로 거절한다', () => {
   assert.doesNotThrow(() => checkMapping(simple));
   assert.throws(() => checkMapping({ ...simple, target: 'sqlite_schema' }), /수집할 수 없는 표/);

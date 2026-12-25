@@ -34,7 +34,7 @@ test('글자 크기는 rem으로 적어 브라우저에서 키운 크기를 따�
 test('글에서 누르라고 부르는 이름은 화면에 있다', () => {
   const called = ALL.flatMap(({ file, text }) => [
     ...[...text.matchAll(/'([가-힣A-Za-z0-9 ,]{2,24})'(?:을|를) (?:눌러|누르|고르)/g)].map((m) => [file, m[1]]),
-    ...[...text.matchAll(/'([가-힣A-Za-z0-9 ,]{2,24})'에서 (?:꺼|켜|고르|골라|바꾸|바꿔|열|'|정하|눌러)/g)].map((m) => [file, m[1]]),
+    ...[...text.matchAll(/'([가-힣A-Za-z0-9 ,]{2,24})'에서 (?:[가-힣]+ ){0,3}?(?:꺼|켜|고르|골라|바꾸|바꿔|열|'|정하|눌러)/g)].map((m) => [file, m[1]]),
   ]);
   assert.ok(called.length >= 8, `부르는 이름을 ${called.length}개밖에 찾지 못했다`);
   assert.deepEqual(called.filter(([, name]) => !onScreen(name)), []);

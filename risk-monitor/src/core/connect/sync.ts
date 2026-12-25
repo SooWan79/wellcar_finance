@@ -12,12 +12,14 @@ import type { LoadStats } from './checks.ts';
 import { pairRange, voucherNo } from '../dict/voucher.ts';
 import { pairStats } from './lines.ts';
 import { joinedRows, mainFilters } from './reader.ts';
-import { companyColumn, looseCompany, readsOnly } from './aliases.ts';
+import { companiesIn, companyFilter, companyNote, sameCompany } from './company.ts';
+import { settleDates, withOrders } from './dates.ts';
 import { likelyRate, saysWon } from './fx.ts';
-import { parseDate, saysTotal, toText } from './parse.ts';
+import { ORDER_LABEL, compareMarks, endsTotal, markOf, parseDate, toText } from './parse.ts';
+import { totalsIn } from './totals.ts';
 import { compileRow, rateFinder, styleOf } from './transform.ts';
 import type { ConvertEnv } from './transform.ts';
-import type { SourceConnection, TableMapping } from './types.ts';
+import type { SourceConnection, SourceValue, TableMapping } from './types.ts';
 
 export type Watermark = string | number;
 
@@ -81,6 +83,9 @@ export async function syncAll(o: SyncInput): Promise<SyncOutput> {
       }
     }
     if (!failed) {
+      // 어느 표에도 적은 회사 코드가 없으면 코드가 틀린 것이고, 다른 표에는 있으면 이 법인에 그런 자료가 없는 것이다
+      const known = stages.some((s) => s.stats.filtered && !s.stats.absent);
+      for (const s of stages) if (s.stats.absent) s.stats.absent.wrong = !known;
       o.send({ t: 'stage', text: '새 자료로 바꿔 넣고 점검하고 있습니다.', done: mappings.length, total });
       try {
         o.mart.tx(() => {
@@ -118,24 +123,34 @@ export async function syncAll(o: SyncInput): Promise<SyncOutput> {
 const stageName = (runId: string, target: string): string => `stage_${runId.replace(/\W/g, '')}_${target}`;
 
 /** 원천을 끝까지 읽어 임시 표에 담는다 */
-async function stage(o: SyncInput, t: TableDef, m: TableMapping, envOf: (s: LoadStats) => ConvertEnv, tell: (text: string) => void): Promise<Stage> {
+async function stage(o: SyncInput, t: TableDef, given: TableMapping, envOf: (s: LoadStats) => ConvertEnv, tell: (text: string) => void): Promise<Stage> {
   const from = Date.now();
+  // 날짜 순서를 적어 두지 않은 매핑은 여기서 열마다 하나로 정한다
+  const orders = await settleDates(o.source, t, given, o.entity.country);
+  const m = withOrders(given, orders);
   const name = stageName(o.runId, t.name);
   o.mart.exec(`CREATE TEMP TABLE ${name} AS SELECT * FROM ${t.name} WHERE 0`);
-  const since = m.mode === 'append' ? o.watermarks.get(t.name) ?? null : null;
-  const loose = o.company && hasEntity(t) && !readsOnly(m, o.company) ? m.columns.entity_code?.from?.[0] ?? companyColumn(await o.source.columns(m.source)) : undefined;
+  // 예전에 합계 줄에서 잘못 적힌 기준값은 버리고 처음부터 다시 받는다
+  const kept = m.mode === 'append' ? o.watermarks.get(t.name) : undefined;
+  const since = kept == null || endsTotal(kept) ? null : markOf(kept) ?? null;
+  const uneven = m.mode === 'append' && await comparesAsText(o.source, m);
+  const filter = companyFilter(m);
   const amount = t.columns.findIndex((c) => c.name === 'amount_krw');
   const stats: LoadStats = {
     table: t, mode: m.mode, expected: await countAll(o.source, m, since), read: 0, dropped: 0, skipped: new Map(), issues: new Map(), duplicates: 0, amountRead: 0, staged: 0, amountLoaded: 0,
     ...(m.pair ? { pairs: pairStats() } : {}), once: m.once,
-    companies: new Set(), loose: loose && looseCompany(loose, o.company!), before: existing(o, t), src: o.src ?? null, allowDrop: o.allowDrop,
+    companies: new Set(), loose: await companyNote(o.source, m, o.company) ?? undefined, before: existing(o, t), src: o.src ?? null, allowDrop: o.allowDrop,
+    ...(filter ? { filtered: filter } : {}), made: t.key.some((k) => m.columns[k]?.transform === 'made'), orders: orders.filter((x) => !x.sure).map((x) => ({ label: x.label, order: ORDER_LABEL[x.order], example: x.example })),
     asIs: o.entity.currency === 'KRW' ? [] : t.columns.filter((c) => { const x = m.columns[c.name]; return c.type === 'krw' && x?.from?.length && x.transform !== 'fx_krw' && !saysWon(...x.from); }).map((c) => c.label),
   };
   const env = envOf(stats);
   const issues: Parameters<ConvertEnv['issue']>[] = [];
-  const convert = compileRow(t, m.columns, { ...env, issue: (...x) => { issues.push(x); } });
+  let file = 0;
+  const convert = compileRow(t, m.columns, { ...env, issue: (...x) => { issues.push(x); }, at: () => file });
   const names = t.columns.map((c) => c.name);
-  const must = t.columns.map((c, i) => ({ c, i })).filter(({ c }) => c.name !== 'entity_code' && (c.required || t.key.includes(c.name)));
+  // 번호를 지어 붙이는 자료는 번호가 비는 일이 없으니 날짜가 있어야 거래로 본다
+  const must = t.columns.map((c, i) => ({ c, i })).filter(({ c }) => c.name !== 'entity_code' && (c.required || t.key.includes(c.name) || (stats.made && c.name === t.dateColumn)));
+  const isTotal = totalsIn(t, m);
   const ids = t.key.flatMap((k) => (k === 'entity_code' ? [] : m.columns[k]?.from ?? []));
   const company = m.columns.entity_code?.from?.[0];
   // 하루마다 고시한 환율은 달마다 마지막 날만 남긴다
@@ -143,30 +158,40 @@ async function stage(o: SyncInput, t: TableDef, m: TableMapping, envOf: (s: Load
   const daily = new Map<string, { day: string; row: SqlValue[] }>();
   const rateAt = names.indexOf('rate_krw');
   const met = new Set<string>();
+  // 이어 읽는 파일의 기간이 겹치면 같은 번호가 두 파일에 다 있다. 뒤의 것만 남기고, 합계도 한 번만 센다
+  const keyAt = t.key.map((k) => names.indexOf(k));
+  const filed = m.more?.length && !m.pair && !m.once ? new Map<string, { at: number; sum: number }>() : null;
   let mark: Watermark | null = since;
   let told = 0;
 
   for await (const part of joinedRows(o.source, m, { batch: BATCH, since, pairs: stats.pairs })) {
     stats.read += part.read;
     stats.dropped += part.dropped;
+    file = part.at;
     const rows: SqlValue[][] = [];
     for (const [nth, get] of part.rows.entries()) {
-      if (company && stats.companies.size < 5) { const c = toText(get(company)); if (c) stats.companies.add(c); }
       issues.length = 0;
+      if (!m.once && isTotal(get, part.mains[nth])) { stats.totals = (stats.totals ?? 0) + 1; if (amount >= 0) stats.amountTotals = (stats.amountTotals ?? 0) + Number(convert(get)[amount] ?? 0); continue; }
       const row = convert(get);
-      if (m.mode === 'append') mark = later(mark, get(m.watermarkColumn!));
+      if (company && stats.companies.size < 5) { const c = toText(get(company)); if (c && ![...stats.companies].some((x) => sameCompany(x, c))) stats.companies.add(c); }
+      if (m.mode === 'append') mark = later(mark, get(m.watermarkColumn!), uneven);
       if (t.name === 'fx_rates' && !(Number(row[rateAt]) > 0)) row[rateAt] = null;
       const empty = must.find(({ i }) => row[i] == null);
       if (m.once) {
         const key = t.key.map((k) => row[names.indexOf(k)]).join('|');
-        if (!empty && !met.has(key) && !ids.some((f) => saysTotal(get(f)))) { met.add(key); rows.push(row); }
+        if (!empty && !met.has(key) && !ids.some((f) => endsTotal(get(f)))) { met.add(key); rows.push(row); }
         continue;
       }
-      if (ids.some((f) => saysTotal(get(f))) || (empty && Object.values(part.mains[nth]).some(saysTotal))) { stats.totals = (stats.totals ?? 0) + 1; continue; }
       for (const x of issues) env.issue(...x);
       if (amount >= 0) stats.amountRead += Number(row[amount] ?? 0);
       if (empty) { stats.skipped.set(empty.c.label, (stats.skipped.get(empty.c.label) ?? 0) + 1); continue; }
-      const at = day ? parseDate(get(day), styleOf(o.entity)) : null;
+      if (filed) {
+        const [key, sum] = [keyAt.map((i) => row[i]).join('\u0001'), amount >= 0 ? Number(row[amount] ?? 0) : 0];
+        const was = filed.get(key);
+        if (was && was.at !== file) { stats.overlap = (stats.overlap ?? 0) + 1; stats.amountRead -= was.sum; }
+        filed.set(key, { at: file, sum });
+      }
+      const at = day ? parseDate(get(day), { ...styleOf(o.entity), order: m.columns.month.order }) : null;
       if (at) {
         const key = `${row[0]}|${row[1]}`;
         const hit = daily.get(key);
@@ -180,6 +205,13 @@ async function stage(o: SyncInput, t: TableDef, m: TableMapping, envOf: (s: Load
     if (stats.read - told >= 20_000) { told = stats.read; tell(`${josa(t.label, '을', '를')} ${int(stats.read)}건 읽었습니다.`); }
   }
   o.mart.insertMany(name, names, [...daily.values()].map((x) => x.row));
+  if (stats.pairs?.totals) stats.totals = (stats.totals ?? 0) + stats.pairs.totals;
+  // 거르지 않으면 자료가 있는데 이 회사의 것만 없다
+  const code = o.company ?? filter?.values[0];
+  if (code && since == null && stats.read === stats.dropped) {
+    const seen = await companiesIn(o.source, m);
+    if (seen.length || stats.read) stats.absent = { code, seen: seen.slice(0, 6), more: Math.max(0, seen.length - 6) };
+  }
   if (t.name === 'fx_rates') stats.oddRates = o.mart.all<{ month: string; currency: string; rate_krw: number }>(`SELECT month, currency, rate_krw FROM ${name} ORDER BY month DESC`).filter((r) => !likelyRate(r.currency.toUpperCase(), r.rate_krw));
   const keys = t.key.join(', ');
   const n = o.mart.get<{ all_: number; one: number }>(`SELECT (SELECT count(*) FROM ${name}) AS all_, (SELECT count(*) FROM (SELECT 1 FROM ${name} GROUP BY ${keys})) AS one`)!;
@@ -219,16 +251,22 @@ function clashesOf(o: SyncInput, s: Stage): LoadStats['clashes'] {
     WHERE ${THEIRS} GROUP BY 1 ORDER BY 2 DESC`, { e: o.entity.entity_code, others: othersOf(o, s.t) }).map((r) => ({ name: others.find((x) => x.id === r.src)!.name, n: r.n, example: r.example }));
 }
 
-/** 증분 기준값. 숫자끼리는 숫자로, 아니면 글자로 견준다 */
-function later(a: Watermark | null, raw: Parameters<typeof toText>[0]): Watermark | null {
-  const s = toText(raw);
-  if (s == null) return a;
-  // 24.12.2026 같은 글자는 앞뒤 순서를 견줄 수 없어 새 자료를 빠뜨린다
-  if (/^\d{1,2}[./-]\d{1,2}[./-]\d{2,4}/.test(s)) throw badRequest(`새것을 가려낼 열의 값('${s.slice(0, 20)}')은 앞뒤를 견줄 수 없는 날짜 형식입니다. 다른 열을 고르거나 '전부 새로 받기'로 바꿔 주세요.`);
-  const b: Watermark = typeof raw === 'number' ? raw : s;
-  if (a == null) return b;
-  const [x, y] = [Number(a), Number(b)];
-  return (Number.isFinite(x) && Number.isFinite(y) ? y > x : String(b) > String(a)) ? b : a;
+/** 증분 기준값. uneven이면 원천이 번호를 글자로 견준다 */
+function later(a: Watermark | null, raw: SourceValue | undefined, uneven: boolean): Watermark | null {
+  const b = markOf(raw);
+  if (b === undefined) throw badRequest(`새것을 가려낼 열의 값('${toText(raw)!.slice(0, 20)}')은 앞뒤를 견줄 수 없는 날짜 형식입니다. 다른 열을 고르거나 '전부 새로 받기'로 바꿔 주세요.`);
+  if (b == null) return a;
+  // 'P9' 다음이 'P10'이면 글자로는 P10이 앞이라 원천이 새 자료를 돌려주지 않는다. 0으로 자릿수를 맞췄거나 아주 긴 번호만 받는다
+  const tail = uneven ? /(\d+)$/.exec(String(b))?.[1] : undefined;
+  if (tail && tail.length < 6 && !tail.startsWith('0') && !/^\d{4}-\d{2}(-\d{2}|$)/.test(String(b))) throw badRequest(`새것을 가려낼 열의 값('${String(b).slice(0, 20)}')은 자릿수가 늘어나면 앞뒤가 뒤바뀌어 새 자료가 빠질 수 있습니다. 날짜가 적힌 열을 고르거나 '전부 새로 받기'로 바꿔 주세요.`);
+  return a == null || compareMarks(b, a) > 0 ? b : a;
+}
+
+/** 기준 열이 DB의 글자 열인지. DB는 글자를 앞에서부터 한 글자씩 견준다 */
+async function comparesAsText(source: SourceConnection, m: TableMapping): Promise<boolean> {
+  if (!source.textOrder) return false;
+  const c = (await source.columns(m.source)).find((x) => x.name === m.watermarkColumn);
+  return !!c && /char|text|clob|string/i.test(c.type);
 }
 
 /** 카드사 자료에는 카드번호만 있고 사용자가 없는 일이 많다. 개인에게 준 카드는 카드 대장에서 사용자를 찾아 채운다 */

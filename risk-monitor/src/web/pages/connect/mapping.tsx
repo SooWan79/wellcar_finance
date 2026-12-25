@@ -9,7 +9,7 @@ import { messageOf, onStartOver, refreshAll, toast, useAction, useApi } from '..
 import { Btn, Dialog, Empty, Fail, Field, Fold, Load, PageHead, Select, Sheet, Skeleton, Switch, Table, Tag, ToFix, ask, toFirstError } from '../../ui/index.ts';
 import type { Col } from '../../ui/index.ts';
 import { ColumnDialog } from './columns.tsx';
-import { TARGETS, problems, review, targetOf } from './data.ts';
+import { TARGETS, kinText, problems, review, targetOf } from './data.ts';
 import type { Review } from './data.ts';
 import { Steps } from './wizard.tsx';
 
@@ -28,11 +28,13 @@ function spreadPrefix(list: TableMapping[], was: TableMapping | undefined, m: Ta
   })) }));
 }
 
-/** 저장하기 전에 확인할 것을 서버에 묻는다. 읽는 곳이 바뀔 때만 다시 묻는다 */
-function useReview(id: string, list: TableMapping[] | null, on: boolean): MapReview | null {
+const sourcesOf = (m: TableMapping): string[] => [m.source, ...(m.more ?? []), ...(m.lookups ?? []).map((l) => l.source)];
+
+/** 저장하기 전에 확인할 것을 서버에 묻는다. 읽는 곳이 바뀔 때만 다시 묻는다. 파일은 함께 받을 수 있는지가 읽는 열에 달려 있어 열이 바뀔 때도 묻는다 */
+function useReview(id: string, list: TableMapping[] | null, on: boolean, file: boolean): MapReview | null {
   const [seen, setSeen] = useState<MapReview | null>(null);
   const now = useRef(0);
-  const key = list && on ? JSON.stringify(list.map((m) => [m.target, m.enabled, m.source, m.more, m.lookups, m.filter, targetOf(m).columns.filter((c) => c.enum).map((c) => m.columns[c.name]?.from)])) : null;
+  const key = list && on ? JSON.stringify(list.map((m) => [m.target, m.enabled, m.source, m.more, m.lookups, m.filter, m.whole, targetOf(m).columns.filter((c) => file || c.enum || c.name === 'entity_code').map((c) => m.columns[c.name]?.from)])) : null;
   useEffect(() => {
     if (!key) return;
     const my = ++now.current;
@@ -63,7 +65,7 @@ function AddDialog({ id, used, first, from, onClose, onAdd }: { id: string; used
 
 function Look({ m, r, known }: { m: TableMapping; r: Review; known: boolean }) {
   if (!m.enabled) return <span className="muted">받지 않음</span>;
-  const tag = r.missing.length ? <Tag tone="red">꼭 필요한 열 {r.missing.length}개 비어 있음</Tag> : r.undated.length ? <Tag tone="amber">{r.undated[0].label} 비어 있음</Tag> : r.weak.length ? <Tag tone="amber">{r.weak.slice(0, 2).map((x) => x.label).join(', ')}{r.weak.length > 2 && ` 외 ${r.weak.length - 2}개`} 확인</Tag> : null;
+  const tag = r.missing.length ? <Tag tone="red">꼭 필요한 열 {r.missing.length}개 비어 있음</Tag> : r.mixed ? <Tag tone="amber">다른 회사의 자료가 섞일 수 있음</Tag> : r.undated.length ? <Tag tone="amber">{r.undated[0].label} 비어 있음</Tag> : r.weak.length ? <Tag tone="amber">{r.weak.slice(0, 2).map((x) => x.label).join(', ')}{r.weak.length > 2 && ` 외 ${r.weak.length - 2}개`} 확인</Tag> : null;
   const blind = r.blind.length > 0 && <span className={tag ? 'cn-under muted' : undefined} title={`비어 있음: ${r.blind.map((x) => x.label).join(', ')}`}>지표가 쓰는 열 {r.blind.length}개 비어 있음</span>;
   return tag || blind ? <span>{tag}{blind}</span> : <span className="muted">{known ? '없음' : '이은 열은 모두 맞음'}</span>;
 }
@@ -78,7 +80,7 @@ export function MapPage({ d }: { d: ConnectorDetail }) {
   const [list, setList] = useState<TableMapping[] | null>(() => drafts.get(c.id) ?? (d.mappings.length ? d.mappings : null));
   const [error, setError] = useState<Error | null>(null);
   const [adding, setAdding] = useState<{ target: string; source?: string } | null>(null);
-  const seen = useReview(c.id, list, can('connector.sync'));
+  const seen = useReview(c.id, list, can('connector.sync'), c.kind === 'file');
   const [all, setAll] = useState(false);
   const saved = useMemo(() => JSON.stringify(d.mappings), [d.mappings]);
   const dirty = !!list && JSON.stringify(list) !== saved;
@@ -115,7 +117,12 @@ export function MapPage({ d }: { d: ConnectorDetail }) {
   const put = (m: TableMapping) => change(byOrder([...spreadPrefix(list, list.find((x) => x.target === m.target), m).filter((x) => x.target !== m.target), m]));
   const blind = rows.reduce((n, x) => n + (x.m.enabled ? x.r.blind.length : 0), 0);
   // 큰 전산에는 상관없는 표가 많다. 이름이 비슷한 것을 먼저, 그다음 자료가 많은 것부터 보인다
-  const unused = [...(seen?.unused ?? [])].filter((t) => t.rows !== 0).sort((a, b) => Number(!a.guess) - Number(!b.guess) || (b.rows ?? 0) - (a.rows ?? 0));
+  const using = new Set(list.flatMap(sourcesOf));
+  const left = (seen?.unused ?? []).filter((t) => t.rows !== 0 && !using.has(t.name));
+  // 이미 받는 자료와 같아 보이는 파일. 모르고 두면 그 파일의 거래는 점검하지 않으므로 따로 앞에 보인다
+  const kin = left.filter((t) => t.like || t.same?.length);
+  const join = (t: MapReview['unused'][number]) => change(list.map((m) => (t.same!.some((s) => s.target === m.target) ? { ...m, more: [...(m.more ?? []), t.name] } : m)));
+  const unused = left.filter((t) => !kin.includes(t)).sort((a, b) => Number(!a.guess) - Number(!b.guess) || (b.rows ?? 0) - (a.rows ?? 0));
   const open = list.find((m) => m.target === q.get('table'));
   const cols: Col<(typeof rows)[number]>[] = [
     { key: 'target', label: '넣을 곳', phone: 'title', render: ({ m }) => <><strong className="cn-strong">{targetOf(m).label}</strong>{seen?.shared[m.target] && <small className="cn-under">'{seen.shared[m.target].join("', '")}' 연결도 채움</small>}</> },
@@ -125,7 +132,7 @@ export function MapPage({ d }: { d: ConnectorDetail }) {
     { key: 'look', label: '확인할 것', render: ({ m, r }) => <Look m={m} r={r} known={!!seen} /> },
     ...(edit ? [{ key: 'on', label: '받기', align: 'right', phone: 'side', render: ({ m }) => <Switch hideLabel label={`${targetOf(m).label} 받기`} on={m.enabled} onToggle={(v) => put({ ...m, enabled: v })} /> } as Col<(typeof rows)[number]>] : []),
   ];
-  const title = !list.length ? '저절로 맞춘 표가 없습니다' : todo.length ? `표 ${int(on.length)}개를 맞췄고, ${todo.length === 1 ? `${josa(targetOf(todo[0].m).label, '은', '는')} 한 번 확인해 주세요` : `${int(todo.length)}개는 한 번 확인해 주세요`}` : blind ? `표 ${int(on.length)}개를 맞췄습니다. 지표가 쓰는 열 ${int(blind)}개는 비어 있습니다` : !seen || unused.length ? `표 ${int(on.length)}개를 맞췄습니다${unused.length ? `. 원천 표 ${int(unused.length)}개는 쓰지 않습니다` : ''}` : `표 ${int(on.length)}개를 모두 맞췄습니다`;
+  const title = !list.length ? '저절로 맞춘 표가 없습니다' : todo.length ? `표 ${int(on.length)}개를 맞췄고, ${todo.length === 1 ? `${josa(targetOf(todo[0].m).label, '은', '는')} 한 번 확인해 주세요` : `${int(todo.length)}개는 한 번 확인해 주세요`}` : kin.length ? `표 ${int(on.length)}개를 맞췄습니다. 같은 자료로 보이는 파일 ${int(kin.length)}개는 받지 않고 있습니다` : blind ? `표 ${int(on.length)}개를 맞췄습니다. 지표가 쓰는 열 ${int(blind)}개는 비어 있습니다` : !seen || unused.length ? `표 ${int(on.length)}개를 맞췄습니다${unused.length ? `. 원천 표 ${int(unused.length)}개는 쓰지 않습니다` : ''}` : `표 ${int(on.length)}개를 모두 맞췄습니다`;
   return (
     <>
       <PageHead back={back} title={title} sub={edit ? (dirty ? '아직 저장하지 않았습니다. 저장해야 다음 수집부터 이대로 받습니다.' : '줄을 누르면 열마다 무엇을 이었는지 보고 고칠 수 있습니다.') : '줄을 누르면 열마다 무엇을 이었는지 볼 수 있습니다.'}
@@ -138,6 +145,9 @@ export function MapPage({ d }: { d: ConnectorDetail }) {
         {edit && first && <Steps now={2} file={c.kind === 'file'} />}
         {list.length ? <Sheet flush><Table label="맞춘 표" rows={sorted} rowKey={({ m }) => m.target} cols={cols} active={open?.target} onRow={({ m }) => patchQuery({ table: m.target })} /></Sheet>
           : <Sheet><Empty icon="table" title="이름이 비슷한 표를 찾지 못했습니다" action={edit && <Btn icon="plus" onClick={() => setAdding({ target: TARGETS[0].name })}>표 직접 고르기</Btn>}>원천 표와 넣을 곳을 직접 골라 주세요.</Empty></Sheet>}
+        {kin.length > 0 && <Sheet title={`같은 자료로 보이는데 받지 않는 파일 ${int(kin.length)}개`} sub="그대로 두면 이 파일의 거래는 점검하지 않습니다.">
+          <ul className="cn-unused">{kin.map((t) => <li key={t.name}><span><strong className="cn-strong">{t.name}</strong>{t.rows != null && <small> {int(t.rows)}행</small>}<small className="cn-under">{kinText(t)}</small></span>{edit && (t.same?.length ? <Btn size="sm" kind="primary" aria-label={`${t.name} 함께 받기`} onClick={() => join(t)}>함께 받기</Btn> : rest.length > 0 && <Btn size="sm" aria-label={`${t.name} 다른 표에 넣기`} onClick={() => setAdding({ target: rest.find((x) => x.name === t.guess)?.name ?? rest[0].name, source: t.name })}>다른 표에 넣기</Btn>)}</li>)}</ul>
+        </Sheet>}
         {unused.length > 0 && <Sheet title={`쓰지 않은 원천 표 ${int(unused.length)}개`} sub="이름이 달라 알아보지 못했을 수 있습니다. 점검에 쓸 자료가 있으면 골라 이어 주세요.">
           <ul className="cn-unused">{unused.slice(0, all ? 200 : 6).map((t) => { const to = rest.find((x) => x.name === t.guess); return <li key={t.name}><span><strong className="cn-strong">{t.label ?? t.name}</strong>{t.label && t.label !== t.name && <small> {t.name}</small>}<small className="cn-under">{t.rows == null ? '행 수를 알 수 없음' : `${int(t.rows)}행`}{to && `, ${to.label} 자료로 보임`}</small></span>{edit && rest.length > 0 && <Btn size="sm" aria-label={`${t.label ?? t.name} 이어 주기`} onClick={() => setAdding({ target: to?.name ?? rest[0].name, source: t.name })}>이어 주기</Btn>}</li>; })}</ul>
           {unused.length > 6 && <Btn size="sm" kind="quiet" className="cn-more" onClick={() => setAll(!all)}>{all ? '줄여 보기' : '모두 보기'}</Btn>}

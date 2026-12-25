@@ -2,21 +2,26 @@
 import { useEffect, useRef, useState } from 'react';
 import type { MapReview, Ref, ResultColumn, SourceColumn, SourceTable, TableMapping } from '../../../core/api/contract.ts';
 import type { ColumnDef, TableDef } from '../../../core/dict/tables.ts';
-import type { ColumnMapping, Lookup, TransformName } from '../../../core/connect/types.ts';
-import { companyColumn } from '../../../core/connect/aliases.ts';
+import type { ColumnMapping, DateOrder, Lookup, TransformName } from '../../../core/connect/types.ts';
+import { companyFilter, companyRows, filterBy, sameCompany } from '../../../core/connect/company.ts';
 import { isPaired, offers, pairOff } from '../../../core/connect/lines.ts';
+import { canMake, contentOf } from '../../../core/connect/made.ts';
+import { ORDER_LABEL, isShortDate } from '../../../core/connect/parse.ts';
+import { hasEntity } from '../../../core/dict/tables.ts';
 import { dec, int } from '../../../core/format.ts';
 import { api } from '../../lib/api.ts';
 import { messageOf, useApi } from '../../lib/store.ts';
-import { Btn, DataGrid, Dialog, Fail, Field, Fold, Input, Notice, Segment, Select, Skeleton, Tag } from '../../ui/index.ts';
+import { Btn, Check, DataGrid, Dialog, Fail, Field, Fold, Input, Notice, Segment, Select, Skeleton, Tag } from '../../ui/index.ts';
 import type { Option } from '../../ui/index.ts';
-import { PAIR, SURE, UNITS, defaultTransform, editable, filled, mustHave, problems, refText, review, targetOf, transformLabel, unknownValues, ways } from './data.ts';
+import { PAIR, SURE, TWO, UNITS, defaultTransform, editable, filled, halfway, mustHave, problems, refText, review, targetOf, transformLabel, unknownValues, ways } from './data.ts';
 import { PairForm, marksOf, pairName, pairSay, withPairs } from './pair.tsx';
 
 const NONE = '';
 const KEEP = '\u0001now';
 const FIXED = '\u0001fix';
 const RATE = '\u0001rate';
+const MAKE = '\u0001make';
+const WHOLE = '\u0001whole';
 export type Source = SourceColumn & { ref: string; table: string };
 
 /** 주 표와 함께 읽는 표의 열. 함께 읽는 표의 열은 '표이름.열'로 가리킨다 */
@@ -38,7 +43,10 @@ function useSources(id: string, m: TableMapping): { list: Source[]; error: Error
 const nameOf = (list: Source[], ref: string): string => { const s = list.find((x) => x.ref === ref); return pairName(ref, (r) => nameOf(list, r)) ?? (s?.label && s.label !== s.name ? `${s.label} (${ref})` : ref); };
 function sayMap(x: ColumnMapping | undefined, list: Source[]): string {
   if (!filled(x)) return '넣지 않음';
-  if (x!.from?.length) return x!.from.map((f) => nameOf(list, f)).join(', ');
+  const from = x!.from?.map((f) => nameOf(list, f)) ?? [];
+  if (x!.transform === 'made') return `${from.join(', ')} 값으로 지은 번호`;
+  if (x!.transform === 'side') return `${from[0]}에 적히면 출금, ${from[1]}에 적히면 입금`;
+  if (from.length) return from.join(x!.transform === 'either' || x!.transform === 'fx_either' ? ' 또는 ' : ', ');
   return x!.transform === 'fx_krw' ? '거래 금액에 환율을 곱함' : `모든 행에 '${x!.value}'`;
 }
 
@@ -79,18 +87,22 @@ function Codes({ t, col, x, seen, onChange, edit }: { t: TableDef; col: ColumnDe
   );
 }
 
-/** 자주 쓰지 않는 것: 금액 단위, 함께 읽는 열, 번호 앞에 붙이는 글자 */
+/** 자주 쓰지 않는 것: 금액 단위, 함께 읽는 열, 날짜의 순서, 번호 앞에 붙이는 글자 */
 function Extra({ col, isKey, x, sources, onChange }: { col: ColumnDef; isKey: boolean; x: ColumnMapping; sources: Source[]; onChange: (x: ColumnMapping) => void }) {
   const pair = PAIR[x.transform!];
   const unit = ['num', 'krw', 'int'].includes(col.type) && x.transform !== 'fx_rate';
   const prefix = isKey && col.type === 'text';
-  const [open, setOpen] = useState(!!x.factor || !!x.prefix || (x.from?.length ?? 0) > 1 || x.transform === 'fx_rate' || x.transform === 'fx_krw');
-  if (!pair && !unit && !prefix) return null;
-  if (!open) return <Btn size="sm" kind="quiet" className="cn-extra-open" onClick={() => setOpen(true)}>{prefix ? '번호 앞에 글자 붙이기' : pair ? pair.label.replace('적힌 열', '따로 있으면 고르기') : '금액 단위 정하기'}</Btn>;
+  // 12/01/2026처럼 어느 것이 월인지 적히지 않은 날짜에만 순서를 묻는다
+  const order = ['date', 'datetime', 'month'].includes(col.type) && (!!x.order || !!sources.find((s) => s.ref === x.from![0])?.sample?.some(isShortDate));
+  const guessed = order && (x.confidence ?? 100) < SURE;
+  const [open, setOpen] = useState(!!x.factor || !!x.prefix || (x.from?.length ?? 0) > 1 || guessed || x.transform === 'fx_rate' || x.transform === 'fx_krw' || TWO.includes(x.transform));
+  if (!pair && !unit && !prefix && !order) return null;
+  if (!open) return <Btn size="sm" kind="quiet" className="cn-extra-open" onClick={() => setOpen(true)}>{prefix ? '번호 앞에 글자 붙이기' : order ? `날짜의 순서: ${x.order ? ORDER_LABEL[x.order] : '값을 보고 정함'}` : pair ? pair.label.replace('적힌 열', '따로 있으면 고르기') : '금액 단위 정하기'}</Btn>;
   const factor = x.factor ?? 1;
   return (
     <div className="cn-extra">
-      {pair && <Field label={pair.label}><Select value={x.from![1] ?? ''} onPick={(v) => onChange({ ...x, from: v ? [x.from![0], v] : [x.from![0]], confidence: undefined })} options={[{ value: '', label: pair.none }, ...sources.filter((s) => s.ref !== x.from![0]).map((s) => ({ value: s.ref, label: nameOf(sources, s.ref), group: s.table }))]} /></Field>}
+      {order && <Field label="날짜를 적은 순서" hint={guessed ? '값만 봐서는 어느 것이 월인지 알 수 없어 이 법인의 나라에서 흔한 순서로 읽습니다. 맞는지 확인해 주세요.' : undefined}><Select value={x.order ?? ''} onPick={(v) => onChange({ ...x, order: (v || undefined) as DateOrder | undefined, confidence: undefined })} options={[{ value: '', label: '값을 보고 정하기' }, ...(Object.keys(ORDER_LABEL) as DateOrder[]).map((o) => ({ value: o, label: ORDER_LABEL[o] }))]} /></Field>}
+      {pair && <Field label={pair.label} error={halfway(x) ? '한 열만으로는 읽을 수 없습니다.' : null}><Select value={x.from![1] ?? ''} onPick={(v) => onChange({ ...x, from: v ? [x.from![0], v] : [x.from![0]], confidence: undefined })} options={[{ value: '', label: pair.none }, ...sources.filter((s) => s.ref !== x.from![0]).map((s) => ({ value: s.ref, label: nameOf(sources, s.ref), group: s.table }))]} /></Field>}
       {unit && <Field label="원천에 적힌 단위"><Select value={String(factor)} onPick={(v) => onChange({ ...x, factor: Number(v) === 1 ? undefined : Number(v), confidence: undefined })} options={[...UNITS, ...(UNITS.some((u) => u.value === factor) ? [] : [{ value: factor, label: `${dec(factor, 4)}배` }])].map((u) => ({ value: String(u.value), label: u.label }))} /></Field>}
       {prefix && <Field label="번호 앞에 붙일 글자" hint="다른 연결의 번호와 겹칠 때만 적습니다. 이 번호를 가리키는 다른 표의 열에도 함께 붙습니다."><Input value={x.prefix ?? ''} maxLength={20} placeholder="예: P2-" onChange={(e) => onChange({ ...x, prefix: e.target.value.trim() || undefined })} /></Field>}
     </div>
@@ -106,36 +118,41 @@ function Row({ t, m, col, x, first, sources, seen, needs, edit, onChange }: RowP
   const isRate = (y: ColumnMapping | undefined) => rate && y?.transform === 'fx_krw' && !y.from?.length;
   const single = editable(col, x);
   const fixed = !!x && !x.from?.length && x.transform !== 'fx_krw';
-  const special = (y: ColumnMapping | undefined) => filled(y) && !!y && !editable(col, y) && !isRate(y) && (y.from?.length || y.transform === 'fx_krw');
-  const value = !x ? NONE : isRate(x) ? RATE : single ? x.from![0] : fixed ? FIXED : KEEP;
+  const isMade = x?.transform === 'made';
+  const content = canMake(t, col.name) && !m.pair ? contentOf(t, m.columns) : [];
+  const special = (y: ColumnMapping | undefined) => filled(y) && !!y && y.transform !== 'made' && !editable(col, y) && !isRate(y) && (y.from?.length || y.transform === 'fx_krw');
+  const value = !x ? NONE : isMade ? MAKE : isRate(x) ? RATE : single ? x.from![0] : fixed ? FIXED : KEEP;
   const keep = special(x) ? x : special(first) ? first : undefined;
   const pick = (v: string) => {
     if (v === NONE) return onChange(undefined);
     if (v === KEEP) return onChange(keep);
     if (v === RATE) return onChange({ transform: 'fx_krw' });
     if (v === FIXED) return onChange({ value: '' });
+    if (v === MAKE) return onChange(first?.transform === 'made' ? first : { from: content, transform: 'made' });
     if (first?.from?.length === 1 && first.from[0] === v) return onChange(first);
-    onChange({ from: [v], transform: single ? x!.transform : defaultTransform(col), ...(x?.codes && single ? { codes: x.codes } : {}) });
+    const second = single && PAIR[x!.transform!] ? x!.from!.slice(1).filter((f) => f !== v) : [];
+    onChange({ from: [v, ...second], transform: single ? x!.transform : defaultTransform(col), ...(x?.codes && single ? { codes: x.codes } : {}) });
   };
   const usable = sources.filter((s) => offers(m, col.name, s.ref) || s.ref === first?.from?.[0]);
   const known = !single || usable.some((s) => s.ref === x!.from![0]);
-  const options: Option[] = [{ value: NONE, label: '넣지 않음' }, ...(rate ? [{ value: RATE, label: '환율로 원화 계산' }] : []), ...(keep ? [{ value: KEEP, label: sayMap(keep, sources) }] : []), { value: FIXED, label: '모든 행에 같은 값' }, ...(known ? [] : [{ value: x!.from![0], label: nameOf(sources, x!.from![0]) }]), ...usable.map((s) => ({ value: s.ref, label: nameOf(sources, s.ref), group: s.table }))];
+  const options: Option[] = [{ value: NONE, label: '넣지 않음' }, ...(rate ? [{ value: RATE, label: '환율로 원화 계산' }] : []), ...(isMade || content.length > 1 ? [{ value: MAKE, label: '번호가 없음. 내용으로 지어 붙이기' }] : []), ...(keep ? [{ value: KEEP, label: sayMap(keep, sources) }] : []), ...(isMade ? [] : [{ value: FIXED, label: '모든 행에 같은 값' }]), ...(known ? [] : [{ value: x!.from![0], label: nameOf(sources, x!.from![0]) }]), ...usable.map((s) => ({ value: s.ref, label: nameOf(sources, s.ref), group: s.table }))];
   const sample = x?.from?.map((f) => sources.find((s) => s.ref === f)?.sample?.slice(0, 2).join(', ')).filter(Boolean).join(' / ');
   const sure = x?.confidence;
   const unknown = unknownValues(t, col, x, seen);
-  const way = (to: TransformName) => onChange({ ...x, from: PAIR[to] && x!.transform === to ? x!.from : [x!.from![0]], transform: to, ...(to === 'code' ? { codes: x!.codes ?? {} } : {}) });
+  const way = (to: TransformName) => onChange({ ...x, from: PAIR[to] && (x!.transform === to || (TWO.includes(to) && TWO.includes(x!.transform))) ? x!.from : [x!.from![0]], transform: to, ...(to === 'code' ? { codes: x!.codes ?? {} } : {}) });
   return (
     <li className="cn-col">
-      <div className="cn-col-name"><strong>{col.label}</strong>{must && <small> 꼭 필요</small>}{col.pii && <small> 개인정보</small>}{!has && must ? <Tag tone="red">비어 있음</Tag> : undated ? <Tag tone="amber">비어 있음</Tag> : unknown.length ? <Tag tone="amber">모르는 값 {int(unknown.length)}가지</Tag> : has && sure != null && sure < SURE ? <><Tag tone="amber">확인해 주세요</Tag>{edit && <Btn size="sm" className="cn-sure" aria-label={`${col.label} 짝이 맞습니다`} onClick={() => onChange({ ...x!, confidence: undefined })}>맞습니다</Btn>}</> : null}</div>
+      <div className="cn-col-name"><strong>{col.label}</strong>{must && <small> 꼭 필요</small>}{col.pii && <small> 개인정보</small>}{!has && must ? <Tag tone="red">비어 있음</Tag> : halfway(x) ? <Tag tone="red">열이 하나 더 필요함</Tag> : undated ? <Tag tone="amber">비어 있음</Tag> : unknown.length ? <Tag tone="amber">모르는 값 {int(unknown.length)}가지</Tag> : has && sure != null && sure < SURE ? <><Tag tone="amber">확인해 주세요</Tag>{edit && <Btn size="sm" className="cn-sure" aria-label={`${col.label} 짝이 맞습니다`} onClick={() => onChange({ ...x!, confidence: undefined })}>맞습니다</Btn>}</> : null}</div>
       {edit ? <Select aria-label={`${col.label}에 넣을 원천 열`} aria-invalid={(!has && must) || undefined} value={value} onPick={pick} options={options} /> : <span>{sayMap(x, sources)}</span>}
       {fixed && edit ? <Input aria-label={`${col.label}에 넣을 값`} placeholder="넣을 값" value={String(x.value ?? '')} onChange={(e) => onChange({ value: e.target.value })} />
         : single ? (edit ? <Select aria-label={`${col.label} 바꾸는 방법`} value={x!.transform ?? 'none'} onPick={(v) => way(v as TransformName)} options={ways(col).map((w) => ({ value: w, label: transformLabel(w) }))} /> : <span className="muted">{transformLabel(x!.transform)}</span>)
-        : <span className="muted cn-way">{isRate(x) ? '거래 금액에 그달 환율을 곱함' : has && !fixed ? transformLabel(x!.transform) : ''}</span>}
+        : <span className="muted cn-way">{isRate(x) ? '거래 금액에 그달 환율을 곱함' : has && !fixed && !isMade ? transformLabel(x!.transform) : ''}</span>}
       <small className="cn-sample">{has && (sure != null ? <span className="num">확신 {sure}%</span> : !fixed && '직접 고름')}{sample && <span className="clip" title={sample}>예: {sample}</span>}</small>
+      {isMade && <p className="hint">{x!.from!.map((f) => nameOf(sources, f)).join(', ')} 값으로 번호를 지어 붙입니다. 같은 자료를 다시 받으면 번호도 같습니다. 이 값이 나중에 고쳐지면 새 거래로 봅니다.</p>}
       {undated && <p className="hint">날짜가 없으면 기간을 보는 지표가 이 자료를 보지 못합니다. 원천에 날짜가 있으면 골라 이어 주세요.</p>}
       {!has && needs && <p className="hint">비어 있으면 제대로 점검하지 못하는 지표: {refText(needs, 4)}</p>}
       {(x?.transform === 'code' || unknown.length > 0) && <Codes t={t} col={col} x={x!} seen={seen} edit={edit} onChange={onChange} />}
-      {edit && single && <Extra key={x!.transform} col={col} isKey={t.key.includes(col.name)} x={x!} sources={sources.filter((s) => !isPaired(s.ref))} onChange={onChange} />}
+      {edit && single && <Extra key={`${x!.transform} ${x!.from![0]}`} col={col} isKey={t.key.includes(col.name)} x={x!} sources={sources.filter((s) => !isPaired(s.ref))} onChange={onChange} />}
     </li>
   );
 }
@@ -159,8 +176,8 @@ function JoinForm({ id, company, m, main, onAdd, onClose }: { id: string; compan
     let as = `${source}${only[0] && values.length ? ` ${values.join(' ')}` : ''}`.replaceAll('.', ' ');
     for (let i = 2; taken.has(as); i += 1) as = `${source.replaceAll('.', ' ')} ${i}`;
     // 회사마다 같은 번호를 쓰는 표에서 다른 회사의 행이 붙지 않게 한다
-    const own = company ? companyColumn(list) : undefined;
-    const filter = [...(only[0] && values.length ? [{ column: only[0], values }] : []), ...(own && own !== only[0] ? [{ column: own, values: [company!] }] : [])];
+    const own = company ? companyRows(list, company) : undefined;
+    const filter = [...(only[0] && values.length ? [{ column: only[0], values }] : []), ...(own && own.column !== only[0] ? [own] : [])];
     onAdd({ source, ...(as === source ? {} : { as }), on: { [on[0]]: on[1] }, ...(filter.length ? { filter } : {}) });
   };
   return (
@@ -180,11 +197,34 @@ function JoinForm({ id, company, m, main, onAdd, onClose }: { id: string; compan
   );
 }
 
+/** 한 표에 여러 회사의 자료가 함께 있을 때 이 법인의 행만 읽게 한다 */
+function CompanyForm({ m, main, company, found, onChange }: { m: TableMapping; main: Source[]; company?: string; /** 고른 열에 있는 값. 많이 적힌 것부터 */ found: string[]; onChange: (m: TableMapping) => void }) {
+  const [other, setOther] = useState('');
+  const column = m.columns.entity_code?.from?.[0] ?? '';
+  const picked = companyFilter(m)?.values ?? [];
+  const list = [...new Set([...found, ...picked, ...(company && !found.some((v) => sameCompany(v, company)) ? [company] : [])])];
+  const set = (values: string[]) => onChange(filterBy(m, column, values));
+  // 표준 ERP는 회사 열이 함께 읽는 표에 있다
+  const joined = m.lookups?.find((l) => l.required && company && l.filter?.some((f) => f.values.includes(company)));
+  const pick = (v: string) => onChange(v === WHOLE ? { ...filterBy(m, null), whole: true } : v ? filterBy(m, v, main.find((s) => s.name === v)?.sample?.filter((x) => company && sameCompany(x, company))) : filterBy(m, null));
+  return (
+    <>
+      <Field label="회사가 적힌 열" hint={joined ? `함께 읽는 ${joined.source} 표에서 ${company}의 행만 붙입니다.` : column ? undefined : '한 표에 여러 회사의 자료가 함께 있을 때 고릅니다.'}><Select value={m.whole ? WHOLE : column} onPick={pick} options={[{ value: '', label: '고르지 않음' }, { value: WHOLE, label: '모두 이 법인의 자료' }, ...(!column || main.some((s) => s.name === column) ? [] : [{ value: column, label: column }]), ...main.map((s) => ({ value: s.name, label: colName(s) }))]} /></Field>
+      {column && <fieldset className="cn-who"><legend>이 법인을 적은 값</legend>
+        {list.length > 0 && <div>{list.map((v) => <Check key={v} checked={picked.includes(v)} onToggle={(on) => set(on ? [...picked, v] : picked.filter((x) => x !== v))}>{v}</Check>)}</div>}
+        <span className="row"><Input aria-label="이 법인을 적은 다른 값" placeholder="목록에 없는 값" value={other} maxLength={100} onChange={(e) => setOther(e.target.value)} /><Btn size="sm" icon="plus" disabled={!other.trim() || picked.includes(other.trim())} onClick={() => { set([...picked, other.trim()]); setOther(''); }}>값 더하기</Btn></span>
+        <p className="hint">{picked.length ? '고른 값이 적힌 행만 읽습니다. 다른 회사의 행은 넣지 않습니다.' : '고르지 않으면 회사가 하나인지만 확인하고, 둘 이상이면 수집을 멈춥니다.'}</p>
+      </fieldset>}
+    </>
+  );
+}
+
 /** 받는 방식. 대부분은 그대로 두면 되므로 접어 둔다 */
-function HowTo({ id, company, currency, m, sources, onChange }: { id: string; company?: string; currency: string; m: TableMapping; /** 묶기 전의 열 */ sources: Source[]; onChange: (m: TableMapping) => void }) {
+function HowTo({ id, company, currency, m, sources, mixed, found, onChange }: { id: string; company?: string; currency: string; m: TableMapping; /** 묶기 전의 열 */ sources: Source[]; /** 다른 회사의 자료가 섞일 수 있는지 */ mixed: boolean; found: string[]; onChange: (m: TableMapping) => void }) {
   const [joining, setJoining] = useState(false);
   const [pairing, setPairing] = useState(false);
-  const [open] = useState(m.mode === 'append' || !!m.lookups?.length || !!m.more?.length || !!m.pair);
+  const [open, setOpen] = useState(m.mode === 'append' || !!m.lookups?.length || !!m.more?.length || !!m.pair);
+  if (mixed && !open) setOpen(true);
   const t = targetOf(m);
   const main = sources.filter((s) => s.table === m.source);
   const marks = m.pair ? marksOf(m) : null;
@@ -199,6 +239,7 @@ function HowTo({ id, company, currency, m, sources, onChange }: { id: string; co
       <div className="stack-s cn-how">
         <Field label="수집할 때마다" hint={m.pair?.down ? '번호가 첫 줄에만 있는 분개장은 새것만 가려 읽을 수 없어 전부 새로 받습니다.' : undefined}><Select value={m.mode} onPick={(v) => mode(v as 'replace' | 'append')} options={[{ value: 'replace', label: '전부 새로 받기 (권장)' }, { value: 'append', label: '지난번 뒤에 생긴 것만 더하기', disabled: m.pair?.down }]} /></Field>
         {m.mode === 'append' && <Field label="새것을 가려낼 열" error={m.watermarkColumn ? null : '열을 골라야 저장할 수 있습니다.'} hint="마지막으로 받은 값보다 큰 행만 읽습니다. 수정 일시처럼 고칠 때마다 커지는 열이면 고친 자료도 다시 받습니다. 지운 자료는 알아채지 못합니다."><Select value={m.watermarkColumn ?? ''} onPick={(v) => onChange({ ...m, watermarkColumn: v || undefined })} options={[{ value: '', label: '열을 골라 주세요' }, ...main.filter((s) => !marks || marks.includes(s.name)).map((s) => ({ value: s.name, label: colName(s) }))]} /></Field>}
+        {hasEntity(t) && <CompanyForm m={m} main={main} company={company} found={found} onChange={onChange} />}
         {m.target === 'journal_entries' && (pairing ? <PairForm m={m} sources={sources} currency={currency} name={(ref) => nameOf(sources, ref)} onClose={() => setPairing(false)} onDone={(next) => { onChange(next); setPairing(false); }} />
           : m.pair ? <ul className="cn-joins"><li><span><strong>차변 줄과 대변 줄 묶어 읽기</strong><small>{pairSay(m.pair, (ref) => nameOf(sources, ref))}</small></span><Btn size="sm" onClick={() => setPairing(true)}>고치기</Btn><Btn size="sm" kind="quiet" icon="close" aria-label="묶지 않고 줄마다 읽기" onClick={() => onChange(pairOff(m))} /></li></ul>
           : <div><Btn size="sm" icon="plus" onClick={() => setPairing(true)}>차변 줄과 대변 줄 묶기</Btn><p className="hint cn-gap-t">전표 한 건이 계정마다 한 줄씩 여러 줄로 적혀 있을 때 씁니다. 금액이 전표마다 하나로 모입니다.</p></div>)}
@@ -254,7 +295,14 @@ export function ColumnDialog({ id, company, m, seen, edit, onChange, onDrop, onC
     if (next.pair !== m.pair) { const no = pickWeak(review(next, seen)); setFirst(next); setWeak(no); setEmpty(pickEmpty(next, no)); }
     onChange(next);
   };
-  const set = (name: string, x: ColumnMapping | undefined) => { const columns = { ...m.columns }; if (x) columns[name] = x; else delete columns[name]; onChange({ ...m, columns }); };
+  const set = (name: string, x: ColumnMapping | undefined) => {
+    const columns = { ...m.columns };
+    if (x) columns[name] = x; else delete columns[name];
+    // 번호를 짓는 데 쓰던 열을 바꾸면 번호도 새 열로 짓는다
+    const was = m.columns[name]?.from ?? [];
+    for (const k of t.key) if (k !== name && columns[k]?.transform === 'made' && columns[k].from!.some((f) => was.includes(f))) { const from = contentOf(t, columns); if (from.length > 1) columns[k] = { ...columns[k], from }; }
+    onChange({ ...m, columns });
+  };
   const rows = (list: ColumnDef[]) => <ul className="cn-cols">{list.map((c) => <Row key={c.name} t={t} m={m} col={c} x={m.columns[c.name]} first={first.columns[c.name]} sources={sources} seen={seen?.values[t.name]?.[c.name]} needs={needs?.[c.name]} edit={edit} onChange={(x) => set(c.name, x)} />)}</ul>;
   const check = cols.filter((c) => weak.has(c.name));
   const plain = cols.filter((c) => !weak.has(c.name) && !empty.has(c.name));
@@ -276,8 +324,9 @@ export function ColumnDialog({ id, company, m, seen, edit, onChange, onDrop, onC
       {view === 'look' ? <Preview id={id} m={m} /> : src.error ? <><Notice tone="bad">원천의 열을 읽지 못했습니다. {src.error.message}</Notice>{rows([...check, ...plain])}</> : !src.ready ? <Skeleton lines={8} /> : (
         <>
           {shared && <Notice>{shared.map((n) => `'${n}'`).join(', ')} 연결도 {t.label} 자료를 넣습니다. 서로가 넣은 자료는 건드리지 않습니다. 번호가 겹치면 수집을 멈추니, 그때는 번호 앞에 붙일 글자를 정해 주세요.</Notice>}
-          {edit && <HowTo id={id} company={company} currency={seen?.currency ?? 'KRW'} m={m} sources={src.list} onChange={change} />}
-          {check.length > 0 && <section><h3 className="cn-h">{problems(r) ? '먼저 확인할 열' : '확인한 열'}</h3>{rows(check)}</section>}
+          {r.mixed && <Notice tone="warn" action={edit && !m.columns.entity_code?.from?.length ? <Btn size="sm" onClick={() => onChange({ ...filterBy(m, null), whole: true })}>모두 이 법인의 자료입니다</Btn> : undefined}>{r.mixed}</Notice>}
+          {edit && <HowTo id={id} company={company} currency={seen?.currency ?? 'KRW'} m={m} sources={src.list} mixed={!!r.mixed} found={seen?.companies[t.name] ?? []} onChange={change} />}
+          {check.length > 0 && <section><h3 className="cn-h">{r.missing.length + r.undated.length + r.weak.length ? '먼저 확인할 열' : '확인한 열'}</h3>{rows(check)}</section>}
           {blind.length > 0 && <section><h3 className="cn-h">비어 있는 열 가운데 지표가 쓰는 열</h3>{rows(blind)}</section>}
           {plain.length > 0 && <section>{check.length + blind.length > 0 && <h3 className="cn-h">나머지 열</h3>}{rows(plain)}</section>}
           {off.length > 0 && <Fold title="넣지 않은 열" count={off.length} open={!plain.length && !check.length}>{rows(off)}</Fold>}

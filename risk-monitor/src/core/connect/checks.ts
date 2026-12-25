@@ -21,17 +21,28 @@ export interface LoadStats {
   /** 되풀이되는 값에서 한 번씩만 뽑은 자료 */
   once?: boolean;
   skipped: Map<string, number>;
-  /** 소계나 합계 줄이라서 뺀 행 */
+  /** 소계나 합계 줄이라서 뺀 행과 거기 적힌 원화 금액 */
   totals?: number;
+  amountTotals?: number;
   issues: Map<string, { n: number; example: string; noRate?: string }>;
   duplicates: number;
+  /** duplicates 가운데 이어 읽은 다른 파일에도 있던 것. 기간이 겹치는 파일을 함께 올린 것이다 */
+  overlap?: number;
   /** 읽으면서 더한 원화 금액(건너뛴 행 포함) */
   amountRead: number;
   staged: number;
   /** 원천에서 본 회사 코드 */
   companies: Set<string>;
-  /** 회사 코드 열이 있는데 이 법인의 코드로 거르지 않았다는 말 */
+  /** 이 법인의 행만 읽으려고 건 조건 */
+  filtered?: { column: string; values: string[] };
+  /** 회사 코드를 적었는데 그 회사로 거르지 못했다는 말 */
   loose?: string;
+  /** 적은 회사 코드의 자료가 한 건도 없을 때, 원천에 적힌 회사 코드. wrong은 다른 표에도 없다는 뜻이다 */
+  absent?: { code: string; seen: string[]; more: number; wrong?: boolean };
+  /** 번호가 없어 내용으로 지어 붙였다 */
+  made?: boolean;
+  /** 값만 봐서는 연, 월, 일의 순서를 알 수 없어 짐작한 날짜 열 */
+  orders?: { label: string; order: string; example: string }[];
   /** 바꾸기 전에 이 연결이 넣어 둔 행 */
   before: { n: number };
   /** 다른 연결이 넣어 둔 자료와 번호가 같은 행 */
@@ -97,7 +108,7 @@ export function checkLoad(mart: Db, entity: string, s: LoadStats, today: string)
   else if (s.expected != null && s.expected !== s.read) add('건수', '주의', `원천은 ${int(s.expected)}건이라고 했는데 ${int(s.read)}건을 읽었습니다. 읽는 동안 원천이 바뀌었을 수 있습니다.`);
   else if (s.read && s.read === s.dropped && s.mode === 'replace' && s.before.n) add('건수', '실패', `읽은 ${int(s.read)}건이 모두 다른 회사의 자료입니다. 회사 코드를 확인해 주세요.`);
   else add('건수', '통과', `${s.pairs ? `분개장 ${int(s.read)}줄을 전표 ${int(s.pairs.entries)}건으로 묶었습니다.${s.pairs.split ? ` 차변이나 대변이 여러 줄인 ${int(s.pairs.split)}건은 계정의 짝마다 나눠 모두 ${int(s.staged)}행으로 넣었습니다.` : ''}`
-    : `원천 ${int(s.read)}건 가운데 ${int(s.staged)}건을 넣었습니다.`}${s.dropped ? ` ${others} ${int(s.dropped)}건은 뺐습니다.` : ''}${s.pairs?.empty ? ` 금액이 없는 전표 ${int(s.pairs.empty)}건은 뺐습니다.` : ''}${s.totals ? ` 합계 줄 ${int(s.totals)}건은 뺐습니다.` : ''}`);
+    : `원천 ${int(s.read)}건 가운데 ${int(s.staged)}건을 넣었습니다.`}${s.dropped ? ` ${others} ${int(s.dropped)}건은 뺐습니다.` : ''}${s.pairs?.empty ? ` 금액이 없는 전표 ${int(s.pairs.empty)}건은 뺐습니다.` : ''}${s.totals ? ` 합계 줄 ${int(s.totals)}건${s.amountTotals ? `(적힌 금액 ${won(s.amountTotals)})` : ''}은 뺐습니다.` : ''}${s.pairs?.overlap ? ` 여러 파일에 겹쳐 적힌 ${int(s.pairs.overlap)}줄은 한 번만 읽었습니다.` : s.overlap ? ` 여러 파일에 겹쳐 적힌 ${int(s.overlap)}건은 한 번만 넣었습니다.` : ''}`);
 
   // 필수 값
   if (skipped) add('필수 값', skipped > (s.read - s.dropped - (s.totals ?? 0)) * MAX_SKIP ? '실패' : '주의', `꼭 있어야 하는 값이 비어 ${int(skipped)}건을 건너뛰었습니다(${why}).`);
@@ -126,16 +137,29 @@ export function checkLoad(mart: Db, entity: string, s: LoadStats, today: string)
     }
   }
 
-  // 회사가 섞이면 다른 회사 자료가 이 법인 것으로 들어간다
-  if (s.companies.size > 1) add('회사 구분', '실패', `한 표에 회사 코드 ${[...s.companies].slice(0, 4).map((c) => `'${c}'`).join(', ')} 자료가 섞여 있습니다. ${s.loose ?? "연결 설정에 이 법인의 회사 코드를 적고, '맞춘 표 고치기'에서 '다시 맞추기'를 눌러 주세요."}`);
+  // 회사 코드를 잘못 적으면 0건을 받아 놓고 모든 지표가 정상으로 보인다
+  if (s.absent) {
+    const { code, seen, more, wrong } = s.absent;
+    const names = seen.map((c) => `'${c}'`).join(', ');
+    const list = seen.length ? ` 원천에는 ${more ? `${names} 등 ${int(seen.length + more)}가지가` : josa(names, '이', '가')} 적혀 있습니다.` : '';
+    if (wrong) add('회사 구분', '실패', `회사 코드 '${code}'의 자료가 한 건도 없습니다.${list} 연결 설정의 회사 코드를 고친 뒤 '맞춘 표 고치기'에서 '다시 맞추기'를 누르거나, 이 표를 열고 '받는 방식과 함께 읽는 표'에서 이 법인의 값을 골라 주세요.`);
+    else add('회사 구분', '통과', `이 표에는 회사 코드 '${code}'의 자료가 없습니다.`);
+  } else if (s.companies.size > 1) add('회사 구분', '실패', `한 표에 회사 코드 ${[...s.companies].slice(0, 4).map((c) => `'${c}'`).join(', ')} 자료가 섞여 있습니다. ${s.loose ?? "'맞춘 표 고치기'에서 이 표를 열고, '받는 방식과 함께 읽는 표'에서 이 법인의 값을 골라 주세요."}`);
   else if (s.loose) add('회사 구분', '주의', s.loose);
+  else if (s.filtered?.values.length && s.read) add('회사 구분', '통과', `${s.filtered.column} 열의 값이 ${s.filtered.values.map((v) => `'${v}'`).join(', ')}인 자료만 읽었습니다.`);
 
-  // 절반 넘게 겹치면 번호가 아닌 열을 번호로 이은 것이다
-  if (s.duplicates > s.staged) add('열쇠 중복', '실패', `${josa(keyLabel(t), '이', '가')} 같은 자료가 많아 ${int(s.staged + s.duplicates)}건 가운데 ${int(s.staged)}건만 남습니다. ${keyLabel(t)}에 이은 원천 열이 맞는지 확인해 주세요.`);
-  else if (s.duplicates) add('열쇠 중복', '주의', `${josa(keyLabel(t), '이', '가')} 같은 자료가 ${int(s.duplicates)}건 더 있어 마지막 것만 남겼습니다.`);
+  // 한 파일 안에서 절반 넘게 겹치면 번호가 아닌 열을 번호로 이은 것이다. 달마다 처음부터 다시 내려받은 파일끼리는 많이 겹쳐도 된다
+  const twice = s.duplicates - (s.overlap ?? 0);
+  if (twice > s.staged) add('열쇠 중복', '실패', `${josa(keyLabel(t), '이', '가')} 같은 자료가 많아 ${int(s.staged + s.duplicates)}건 가운데 ${int(s.staged)}건만 남습니다. ${keyLabel(t)}에 이은 원천 열이 맞는지 확인해 주세요.`);
+  else if (twice) add('열쇠 중복', '주의', `${josa(keyLabel(t), '이', '가')} 같은 자료가 ${int(twice)}건 더 있어 마지막 것만 남겼습니다.`);
   else if (s.staged) add('열쇠 중복', '통과', '같은 번호로 두 번 들어온 자료가 없습니다.');
 
   if (!s.staged) return out;
+
+  if (s.made) add('번호', '통과', `원천에 ${josa(keyLabel(t), '이', '가')} 없어 날짜와 금액, 상대로 번호를 지어 붙였습니다. 같은 자료를 다시 받아도 번호가 같습니다.`);
+  if (s.made && s.overlap) add('겹친 거래', '주의', `날짜와 금액, 상대가 모두 같은 거래가 여러 파일에 ${int(s.overlap)}건 있어 같은 거래로 보고 한 번만 넣었습니다. 서로 다른 거래라면 파일마다 연결을 따로 만들어 주세요.`);
+  // 카드도 가맹점도 사용자도 모르는 카드 사용은 은행 거래처럼 다른 자료를 잘못 이은 것이다
+  if (t.name === 'card_transactions' && !count("(x.card_id <> '' OR x.merchant_name <> '' OR x.emp_id <> '')")) add('카드 자료', '실패', '카드번호, 가맹점, 사용자가 모두 비어 있어 카드 사용 내역으로 볼 수 없습니다. 은행 거래처럼 다른 자료라면 맞춘 표에서 넣을 곳을 바꿔 주세요.');
 
   // 금액 합계
   if (t.columns.some((c) => c.name === 'amount_krw')) {
@@ -165,6 +189,7 @@ export function checkLoad(mart: Db, entity: string, s: LoadStats, today: string)
 
   // 날짜와 시각. 날짜가 통째로 비면 지표가 말없이 0건이 되고, 시각이 없으면 모든 거래가 0시에 일어난 것처럼 들어온다
   const dc = t.columns.find((c) => c.name === t.dateColumn);
+  for (const x of s.orders ?? []) add('날짜 순서', '주의', `${x.label}에 적힌 ${josa(`'${x.example}'`, '은', '는')} 어느 것이 월인지 값만 봐서는 알 수 없어 ${x.order} 순서로 읽었습니다. 다르면 열 맞추기에서 순서를 골라 주세요.`);
   if (dc && !count(`x.${dc.name} <> ''`)) add('날짜', '주의', `${josa(dc.label, '이', '가')} 한 건도 없습니다. 날짜가 없어 기간을 보는 지표가 이 자료를 보지 못합니다. 원천에 날짜가 있으면 열 맞추기에서 이어 주세요.`);
   const clock = CLOCK[t.name];
   if (clock) {

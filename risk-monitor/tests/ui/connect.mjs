@@ -13,6 +13,20 @@ const staff = (n, p = 'T') => `사번,성명,재직구분\n${Array.from({ length
 const csv = (name, text) => ({ name, mimeType: 'text/csv', buffer: Buffer.from(text) });
 /** 차변과 대변이 줄로 나뉜 전표 둘. 열 이름으로는 분개장인지 알 수 없다 */
 const lines = (p) => `일자,번호,과목,구분값,금액란,내용\n${[['1', '811', '가', 3000000], ['1', '817', '가', 200000], ['1', '103', '나', 3200000], ['2', '830', '가', 50000], ['2', '101', '나', 50000]].map(([no, code, side, won]) => `2026-12-01,${p}-${no},${code},${side},${won},시험 전표`).join('\n')}\n`;
+/** 카드사가 계열사의 사용내역을 한 파일로 준 것 */
+const shared = (p) => `승인번호,카드번호,이용일시,가맹점명,업종,이용금액,계열사명\n${Array.from({ length: 12 }, (_, i) => `${p}${i},5310-1234-0000-0001,2026-12-0${(i % 9) + 1} 12:10,한밭식당,일반음식점,${10000 + i},${['한빛유통', '한빛식품', '한빛물류'][i % 3]}`).join('\n')}\n`;
+/** 같은 자료인데 공장에서 뽑은 것에는 두 열이 없다 */
+const cards = (p, extra) => `승인번호,카드번호,이용일시,가맹점명,업종,이용금액${extra ? ',정산상태,영수증첨부' : ''}\n${Array.from({ length: 5 }, (_, i) => `${p}${i},5310-1234-0000-0002,2026-12-0${i + 1} 12:10,한밭식당,일반음식점,${20000 + i}${extra ? ',정산완료,Y' : ''}`).join('\n')}\n`;
+/** 거래번호가 없고 월, 일, 연도 순서로 적힌 통장 내역 */
+const BANK = `거래일시,적요,의뢰인/수취인,출금액,입금액,거래후잔액\n${Array.from({ length: 6 }, (_, i) => `12/0${i + 1}/2026 09:10:11,이체,한빛정밀,${i % 2 ? '' : 31000 + i},${i % 2 ? 52000 + i : ''},${99000 + i}`).join('\n')}\n`;
+const upload = async (ui, files) => (await call(ui, 'POST', '/api/connectors/upload', { entity_code: 'IN14', name: made(ui), files: Object.entries(files).map(([name, text]) => ({ name, data: Buffer.from(text).toString('base64') })) })).id;
+/** 첫 수집을 누르고 끝난 결과를 돌려준다 */
+const first = async (ui, id) => {
+  await ui.click('main button:has-text("저장하고 첫 수집")');
+  await ui.page.waitForFunction(() => /행을 받았습니다|받지 못하고/.test(document.querySelector('main').innerText) && !document.querySelector('.cn-flow'), undefined, { timeout: 60_000 });
+  await ui.settle();
+  return (await call(ui, 'GET', `/api/connectors/${id}`)).runs[0];
+};
 
 export default {
   name: '데이터 연결', user: 'admin',
@@ -219,6 +233,68 @@ export default {
       await ui.page.waitForFunction(() => location.hash.includes('view=map'));
       const { mappings } = await call(ui, 'GET', `/api/connectors/${id}`);
       ui.ok(mappings[0].source === '사원' && mappings[0].more?.[0] === '사원_추가', `이어 붙지 않았습니다: ${JSON.stringify(mappings[0]).slice(0, 200)}`);
+      await clean(ui);
+      await ui.goto('#connect');
+    }],
+    ['여러 회사가 섞인 파일은 이 법인의 값을 고르게 한다', async (ui) => {
+      const id = await upload(ui, { '카드사용내역.csv': shared(ui.view) });
+      await ui.goto(`#connect-${id}?view=map&first=1`);
+      await ui.page.waitForSelector('main .tag-amber:has-text("다른 회사의 자료가 섞일 수 있음")');
+      await ui.goto(`#connect-${id}?view=map&first=1&table=card_transactions`);
+      await dialog(ui).locator('.cn-col').first().waitFor();
+      ui.ok(await dialog(ui).locator('button:has-text("모두 이 법인의 자료입니다")').count() === 1, '섞이지 않은 자료라고 답할 길이 없습니다');
+      await field(ui, '회사가 적힌 열').selectOption('계열사명');
+      await dialog(ui).locator('.cn-who .check:has-text("한빛유통")').click();
+      ui.ok((await dialog(ui).innerText()).includes('계열사명 값이 한빛유통인 행만 읽습니다'), '무엇만 읽는지 적지 않습니다');
+      ui.ok(await dialog(ui).locator('.notice-warn').count() === 0, '골랐는데 안내가 남아 있습니다');
+      await ui.shot('connect-company');
+      await dialog(ui).getByText('미리 보기', { exact: true }).click();
+      await dialog(ui).locator('table').waitFor();
+      const t = await dialog(ui).locator('table').innerText();
+      ui.ok(t.includes(`${ui.view}0`) && !t.includes(`${ui.view}1`), `다른 회사의 행이 섞였습니다: ${t.replace(/\s+/g, ' ').slice(0, 200)}`);
+      await ui.click('dialog[open] button:has-text("다 봤습니다")');
+      const run = await first(ui, id);
+      ui.ok(run.tables[0].written === 4 && !run.error, `다른 회사의 자료까지 넣었습니다: ${JSON.stringify(run.tables)}`);
+      await clean(ui);
+      await ui.goto('#connect');
+    }],
+    ['열이 모자란 같은 자료를 알리고, 올린 파일을 하나씩 지운다', async (ui) => {
+      const id = await upload(ui, { '법인카드_본사.csv': cards(`${ui.view}a`, true), '법인카드_공장.csv': cards(`${ui.view}b`) });
+      await ui.goto(`#connect-${id}?view=map&first=1`);
+      const kin = ui.$('main .cn-unused li:has-text("법인카드_공장")');
+      await kin.waitFor();
+      ui.ok((await kin.innerText()).includes('정산상태') && (await kin.innerText()).includes('새 연결로 올려'), `무엇이 모자란지 적지 않습니다: ${await kin.innerText()}`);
+      await ui.shot('connect-kin');
+      const run = await first(ui, id);
+      ui.ok(run.status === '주의' && run.checks.some((c) => c.name === '받지 않은 파일' && c.detail.includes('법인카드_공장')), `받지 않은 파일을 알리지 않습니다: ${JSON.stringify(run.checks)}`);
+      const kept = () => ui.$('main .cn-kept li');
+      ui.ok(await kept().count() === 2 && (await kept().first().innerText()).includes('받지 않음'), `올린 파일이 보이지 않습니다: ${await ui.text('main')}`);
+      await ui.shot('connect-kept');
+      await ui.click('main button[aria-label="법인카드_공장.csv 지우기"]');
+      ui.ok((await dialog(ui).innerText()).includes('지워도 받은 자료는 그대로'), '지우면 무엇이 달라지는지 적지 않습니다');
+      await ui.click('dialog[open] button:has-text("파일 지우기")');
+      await ui.page.waitForFunction(() => document.querySelectorAll('main .cn-kept li').length === 1);
+      ui.ok(await ui.count('main .cn-kept button') === 0, '하나 남은 파일까지 지울 수 있습니다');
+      ui.ok((await call(ui, 'GET', `/api/connectors/${id}`)).files.map((f) => f.name).join() === '법인카드_본사.csv', '다른 파일이 지워졌습니다');
+      await clean(ui);
+      await ui.goto('#connect');
+    }],
+    ['번호가 없는 통장 내역에 번호를 지어 붙이고 날짜의 순서를 정한다', async (ui) => {
+      const id = await upload(ui, { '입출금내역.csv': BANK });
+      await ui.goto(`#connect-${id}?view=map&first=1&table=bank_transactions`);
+      await dialog(ui).locator('.cn-col').first().waitFor();
+      ui.ok((await dialog(ui).innerText()).includes('값으로 번호를 지어 붙입니다'), '번호를 어떻게 짓는지 적지 않습니다');
+      ui.ok(!(await dialog(ui).innerText()).includes('모르는 값'), '금액을 모르는 값으로 묻습니다');
+      await field(ui, '날짜를 적은 순서').selectOption({ label: '월, 일, 연도' });
+      await ui.shot('connect-order');
+      await dialog(ui).getByText('미리 보기', { exact: true }).click();
+      await dialog(ui).locator('table').waitFor();
+      const t = await dialog(ui).locator('table').innerText();
+      ui.ok(t.includes('12월 6일') || t.includes('2026-12-06'), `고른 순서로 읽지 않습니다: ${t.replace(/\s+/g, ' ').slice(0, 300)}`);
+      ui.ok(t.includes('출금') && t.includes('입금'), '출금과 입금을 가르지 않습니다');
+      await ui.click('dialog[open] button:has-text("다 봤습니다")');
+      const run = await first(ui, id);
+      ui.ok(run.tables[0].written === 6 && !run.error, `모두 들어가지 않았습니다: ${JSON.stringify(run)}`);
       await clean(ui);
       await ui.goto('#connect');
     }],

@@ -1,10 +1,12 @@
 // 원천마다 다르게 적힌 숫자·날짜를 표준 값으로 읽는다.
 // 돌려주는 값: 읽은 값, 빈 칸이면 null, 읽을 수 없으면 undefined
-import type { SourceValue } from './types.ts';
+import type { DateOrder, SourceValue } from './types.ts';
 
 export interface DateStyle {
   /** 03/04/2026을 3월 4일로 읽는다(미국식). 아니면 4월 3일 */
   monthFirst?: boolean;
+  /** 열 전체를 보고 정한 순서. 있으면 이대로만 읽고, 맞지 않는 값은 읽지 못한 것으로 둔다 */
+  order?: DateOrder;
   /** 시차가 적힌 시각을 이 시간대의 현지 시각으로 바꾼다 */
   timezone?: string;
 }
@@ -89,6 +91,41 @@ function ymd(y: number, m: number, d: number): string | undefined {
   return `${y}-${pad(m)}-${pad(d)}`;
 }
 
+/** 98은 1998년, 26은 2026년 */
+const century = (y: number): number => (y >= 70 ? 1900 : 2000) + y;
+
+/** 12/01/2026, 26-12-01처럼 어느 것이 월인지 적히지 않은 날짜 */
+const SHORT = /^(\d{1,2})[-./](\d{1,2})[-./](\d{4}|\d{2})(?!\d)/;
+export const isShortDate = (v: SourceValue | undefined): boolean => typeof v === 'string' && SHORT.test(v.trim());
+/** 값만 봐서는 알 수 없을 때 쓰는, 그 나라에서 흔한 순서 */
+const usualOrder = (country: string, long: boolean): DateOrder => (country === 'US' ? 'mdy' : ['KR', 'CN', 'JP', 'TW'].includes(country) ? (long ? 'mdy' : 'ymd') : 'dmy');
+
+export const ORDER_LABEL: Record<DateOrder, string> = { ymd: '연, 월, 일', mdy: '월, 일, 연도', dmy: '일, 월, 연도' };
+/** 한 열의 날짜들을 함께 보고 순서를 정한다. 25일이 하나만 있어도 나머지 날짜의 순서까지 알 수 있다. sure가 아니면 어느 순서로도 읽히거나 순서가 섞여 있다 */
+export function dateOrder(values: Iterable<SourceValue | undefined>, country: string): { order: DateOrder; sure: boolean } | null {
+  const fits: Record<DateOrder, number> = { ymd: 0, mdy: 0, dmy: 0 };
+  const years: Record<DateOrder, Set<number>> = { ymd: new Set(), mdy: new Set(), dmy: new Set() };
+  let [n, long] = [0, 0];
+  for (const v of values) {
+    const m = typeof v === 'string' ? SHORT.exec(v.trim()) : null;
+    if (!m) continue;
+    const [a, b, c] = [+m[1], +m[2], +m[3]];
+    const four = m[3].length === 4;
+    n += 1;
+    if (four) long += 1;
+    const last = four ? c : century(c);
+    for (const [k, y, mo, d] of [...(four ? [] : [['ymd', century(a), b, c]]), ['mdy', last, a, b], ['dmy', last, b, a]] as [DateOrder, number, number, number][]) if (ymd(y, mo, d)) { fits[k] += 1; years[k].add(y); }
+  }
+  if (!n) return null;
+  const top = Math.max(...Object.values(fits));
+  const most = (['ymd', 'mdy', 'dmy'] as const).filter((k) => fits[k] === top);
+  // 26/12/01, 26/12/31을 일, 월, 연도로 읽으면 해가 2001년부터 2031년까지 흩어진다. 해가 덜 흩어지는 쪽이 맞다
+  const few = Math.min(...most.map((k) => years[k].size));
+  const best = most.filter((k) => years[k].size === few);
+  const usual = usualOrder(country, long * 2 > n);
+  return { order: best.includes(usual) ? usual : best[0], sure: best.length === 1 && top === n };
+}
+
 /** 엑셀 날짜 일련번호를 일시로 바꾼다 */
 export function serialToDateTime(n: number, date1904 = false): string {
   // 엑셀은 없는 날짜인 1900-02-29를 60으로 센다
@@ -111,11 +148,15 @@ export function parseDateTime(v: SourceValue | undefined, style: DateStyle = {})
   else if ((m = /^(\d{4})\s*[-./년]\s*(\d{1,2})\s*[-./월]\s*(\d{1,2})\s*[일.]?(.*)$/.exec(s))) { day = ymd(+m[1], +m[2], +m[3]); rest = m[4]; }
   else if ((m = /^(\d{1,2})([-./])(\d{1,2})\2(\d{4})(.*)$/.exec(s))) {
     const [a, b] = [+m[1], +m[3]];
-    const monthFirst = m[2] !== '.' && (b > 12 || (a <= 12 && !!style.monthFirst));
+    const monthFirst = style.order ? style.order === 'mdy' : m[2] !== '.' && (b > 12 || (a <= 12 && !!style.monthFirst));
     day = monthFirst ? ymd(+m[4], a, b) : ymd(+m[4], b, a);
     rest = m[5];
+  } else if ((m = /^(\d{1,2})([-./])(\d{1,2})\2(\d{2})(?!\d)(.*)$/.exec(s))) {
+    // 두 자리 연도. 순서를 정해 주지 않으면 우리나라처럼 연, 월, 일로 읽는다
+    const [a, b, c] = [+m[1], +m[3], +m[4]];
+    day = style.order === 'mdy' ? ymd(century(c), a, b) : style.order === 'dmy' ? ymd(century(c), b, a) : ymd(century(a), b, c);
+    rest = m[5];
   } else if ((m = /^(\d{1,2})[- ]([A-Za-z]{3})[a-z]*[- ](\d{4}|\d{2})(.*)$/.exec(s))) { day = ymd(m[3].length === 2 ? 2000 + +m[3] : +m[3], MONTHS.indexOf(m[2].toLowerCase()) + 1, +m[1]); rest = m[4]; }
-  else if ((m = /^(\d{2})[-./](\d{2})[-./](\d{2})$/.exec(s))) day = ymd(2000 + +m[1], +m[2], +m[3]);
   if (!day) return undefined;
   if (!rest.trim()) return `${day} 00:00:00`;
   const t = TIME.exec(rest);
@@ -156,7 +197,36 @@ export function parseFlag(v: SourceValue | undefined): 0 | 1 | null | undefined 
   return undefined;
 }
 
-/** 엑셀에는 소계와 합계 줄이 섞여 있다. 번호 자리에 '합계'라고 적혔거나, 번호나 날짜가 비었는데 그런 말이 적힌 줄은 자료가 아니다 */
-const TOTAL = /^[일월년]?계$|^(총?합계|소계|총계|누계)|(합계|소계|총계|누계)$/;
-/** 'TOTAL-01'처럼 숫자가 붙은 것은 합계가 아니라 그렇게 지은 번호다 */
-export const saysTotal = (v: unknown): boolean => typeof v === 'string' && (TOTAL.test(v.replace(/[^가-힣a-z]/gi, '')) || /^\D*total\W*$/i.test(v));
+// 엑셀에는 소계와 합계 줄이 섞여 있다. 칸 전체가 그런 말일 때만 합계로 본다.
+// '총계정원장 입력' 같은 권한 이름이나 '12월 식대 합계' 같은 적요는 자료다.
+const SUM = '(?:총\\s*)?합\\s*계|소\\s*계|총\\s*계|누\\s*계|(?:grand|sub)?[\\s-]*total';
+/** '합계: 3건', '합계 (3건)', '합계금액'처럼 뒤에 붙는 말 */
+const TAIL = '(?:\\s*금액)?\\s*[:(\\[]*\\s*(?:총?\\s*[\\d,]+\\s*(?:건|개|행|줄|매|명)?)?\\s*[)\\]]*\\s*[:.]?';
+const WHOLE = new RegExp(`^[<(\\[*\\s-]*(?:${SUM}|[일월년]?\\s*계)[>)\\]*\\s-]*${TAIL}$`, 'i');
+/** '한빛정밀 소계', '12월 합계', '2026-12-01 소계'처럼 앞에 이름이나 날짜가 붙은 말 */
+const NAMED = new RegExp(`[\\s\\d월일:_/)\\]-](?:${SUM})[>)\\]*\\s-]*${TAIL}$`, 'i');
+/** 칸 전체가 합계라는 말인지 */
+export const saysTotal = (v: unknown): boolean => typeof v === 'string' && !/total[\s-]*\d/i.test(v) && WHOLE.test(v.trim());
+/** 앞에 거래처나 날짜가 붙은 소계까지 */
+export const endsTotal = (v: unknown): boolean => typeof v === 'string' && !/total[\s-]*\d/i.test(v) && (WHOLE.test(v.trim()) || NAMED.test(v.trim()));
+
+/**
+ * 새것을 가려낼 때 견주는 값. 2026/12/10이나 2026-9-30은 0을 채워 '2026-12-10'으로 맞춘다. 그래야 9월 뒤에 10월이 온다.
+ * 24.12.2026이나 26/12/01처럼 어느 것이 연도이고 월인지 모르는 날짜는 앞뒤를 견줄 수 없어 undefined다
+ */
+export function markOf(v: SourceValue | undefined): string | number | null | undefined {
+  if (typeof v === 'number') return v;
+  const s = toText(v);
+  if (s == null) return null;
+  if (SHORT.test(s)) return undefined;
+  // 숫자로만 된 번호와 시차가 적힌 시각은 그대로 견준다. 시차를 옮기면 원천에 물어볼 때 앞뒤가 어긋난다
+  if (v instanceof Date || /^\d+$/.test(s) || /\d(Z|UTC|[+-]\d{2}:?\d{2})$/i.test(s)) return s;
+  const at = parseDateTime(s);
+  // 적힌 만큼만 남긴다. 초를 덧붙이면 같은 분에 더해진 거래를 원천이 앞의 것으로 본다
+  return at ? at.slice(0, /\d:\d{2}:\d/.test(s) ? 19 : /\d:\d/.test(s) ? 16 : 10) : s;
+}
+
+const digits = (v: string | number): boolean => /^-?\d+(\.\d+)?$/.test(String(v));
+const natural = new Intl.Collator('en', { numeric: true });
+/** 번호나 날짜의 앞뒤. 글자와 숫자가 섞인 번호도 P9 다음은 P10이다 */
+export const compareMarks = (a: string | number, b: string | number): number => (digits(a) && digits(b) ? Number(a) - Number(b) : natural.compare(String(a), String(b)));

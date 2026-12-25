@@ -7,7 +7,7 @@ import { pairNo } from '../dict/voucher.ts';
 import { aliasesOf } from './aliases.ts';
 import { saysWon, scaleOf } from './fx.ts';
 import { plainName } from './names.ts';
-import { parseNumber, saysTotal, toText } from './parse.ts';
+import { endsTotal, parseNumber, toText } from './parse.ts';
 
 /** 짝지은 행에서 '차변.계정코드'는 차변 줄의, '대변.계정코드'는 대변 줄의 계정코드다. 앞말이 없는 열은 차변 줄, 대변 줄, 전표의 첫 줄 순서로 찾은 값이다 */
 export const DEBIT = '차변.';
@@ -71,13 +71,17 @@ export interface PairStats {
   example: string;
   /** 금액이 적힌 줄이 하나도 없는 전표 */
   empty: number;
+  /** 소계나 합계라서 뺀 줄 */
+  totals: number;
+  /** 앞의 파일에도 적혀 있어 다시 세지 않은 줄 */
+  overlap: number;
 }
-export const pairStats = (): PairStats => ({ entries: 0, split: 0, off: 0, example: '', empty: 0 });
+export const pairStats = (): PairStats => ({ entries: 0, split: 0, off: 0, example: '', empty: 0, totals: 0, overlap: 0 });
 
-export interface RowPart { rows: Getter[]; mains: SourceRow[]; read: number; dropped: number }
+export interface RowPart { rows: Getter[]; mains: SourceRow[]; read: number; dropped: number; /** 이어 읽는 표 가운데 몇 번째의 행인지 */ at: number }
 
 interface Line { get: Getter; main: SourceRow; amount: number | null }
-interface Entry { no: string; debits: Line[]; credits: Line[]; first: Line }
+interface Entry { no: string; debits: Line[]; credits: Line[]; first: Line; /** 같은 줄이 파일마다 몇 번 적혔는지 */ met: Map<string, { at: number; now: number; most: number }> }
 interface Pair { debit?: Line; credit?: Line; amount: number | null }
 
 const blank = (v: SourceValue | undefined): boolean => toText(v) == null;
@@ -154,9 +158,8 @@ export async function* pairLines(parts: AsyncIterable<RowPart>, m: TableMapping,
     read += part.read;
     for (const [i, raw] of part.rows.entries()) {
       const main = part.mains[i];
-      const words = Object.values(main).some(saysTotal);
-      const nowhere = accounts.every((f) => blank(raw(f)) || saysTotal(raw(f)));
-      if (words && nowhere) { loose.push({ get: () => null, main }); continue; }
+      const nowhere = accounts.every((f) => blank(raw(f)) || endsTotal(raw(f)));
+      if (nowhere && Object.values(main).some(endsTotal)) { stats.totals += 1; continue; }
       let get = raw;
       if (down.length) {
         const kept = new Map<string, SourceValue>();
@@ -167,18 +170,27 @@ export async function* pairLines(parts: AsyncIterable<RowPart>, m: TableMapping,
       if (key.some((v) => v == null)) { loose.push({ get: () => null, main }); continue; }
       const id = key.join('\u0001');
       let e = entries.get(id);
-      if (!e) { e = { no: key.map((v) => compact(v!)).join('-'), debits: [], credits: [], first: { get, main, amount: null } }; entries.set(id, e); }
+      if (!e) { e = { no: key.map((v) => compact(v!)).join('-'), debits: [], credits: [], first: { get, main, amount: null }, met: new Map() }; entries.set(id, e); }
       last = id;
       const s = sidesOf(get, p);
+      if (m.more?.length) {
+        // 12월 파일에 11월 전표까지 들어 있으면 같은 줄이 두 파일에 다 있다. 앞의 파일에 이미 있던 줄은 다시 세지 않는다
+        const same = JSON.stringify([accounts.map((f) => toText(get(f))), s.debit, s.credit]);
+        const hit = e.met.get(same) ?? { at: part.at, now: 0, most: 0 };
+        if (hit.at !== part.at) { hit.most = Math.max(hit.most, hit.now); hit.now = 0; hit.at = part.at; }
+        hit.now += 1;
+        e.met.set(same, hit);
+        if (hit.now <= hit.most) { stats.overlap += 1; continue; }
+      }
       if (s.debit !== undefined) e.debits.push({ get, main, amount: s.debit });
       if (s.credit !== undefined) e.credits.push({ get, main, amount: s.credit });
     }
-    yield { rows: [], mains: [], read: part.read, dropped: part.dropped };
+    yield { rows: [], mains: [], read: part.read, dropped: part.dropped, at: part.at };
   }
   // 앞부분만 읽는 미리 보기에서는 끝에서 잘린 전표를 뺀다
   if (limit && read >= limit && entries.size > 1) entries.delete(last);
 
-  let out: RowPart = { rows: [], mains: [], read: 0, dropped: 0 };
+  let out: RowPart = { rows: [], mains: [], read: 0, dropped: 0, at: 0 };
   for (const x of loose) { out.rows.push(x.get); out.mains.push(x.main); }
   for (const e of entries.values()) {
     const pairs = pairsOf(e.debits, e.credits);
@@ -199,7 +211,7 @@ export async function* pairLines(parts: AsyncIterable<RowPart>, m: TableMapping,
       });
       out.mains.push((debit ?? credit ?? e.first).main);
     }
-    if (out.rows.length >= PIECE) { yield out; out = { rows: [], mains: [], read: 0, dropped: 0 }; }
+    if (out.rows.length >= PIECE) { yield out; out = { rows: [], mains: [], read: 0, dropped: 0, at: 0 }; }
   }
   yield out;
 }

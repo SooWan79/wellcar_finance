@@ -33,7 +33,7 @@ test('CSV: 구분자, 따옴표, 줄바꿈, BOM, 위에 있는 제목을 알아�
 });
 
 test('칸을 합쳐 두 줄로 나눈 머리글은 한 줄로 합쳐 읽는다', async () => {
-  const read = async (text: string) => (await readFiles([{ name: '법인카드.csv', data: utf8(text) }]))[0];
+  const read = async (text: string, name = '법인카드') => (await readFiles([{ name: `${name}.csv`, data: utf8(text) }]))[0];
   const card = await read('법인카드 사용 내역\n\n승인번호,카드번호,사용자,,사용일시,가맹점,,,이용금액\n,,사번,성명,,가맹점명,사업자번호,업종,\nT1,C1,E1,김지후,2026-12-01 19:20,한밭식당,110-11-10001,일반음식점,"48,000"\nT2,C1,E1,김지후,2026-12-02 21:10,달빛주점,110-11-10002,유흥주점,"470,000"\n');
   assert.deepEqual(card.columns.map((c) => c.name), ['승인번호', '카드번호', '사번', '성명', '사용일시', '가맹점명', '사업자번호', '업종', '이용금액']);
   assert.deepEqual(card.columns.map((c) => c.label).filter(Boolean), ['사용자 사번', '사용자 성명', '가맹점 가맹점명', '가맹점 사업자번호', '가맹점 업종']);
@@ -45,6 +45,16 @@ test('칸을 합쳐 두 줄로 나눈 머리글은 한 줄로 합쳐 읽는다',
   const pay = await read('지급번호,보내는 계좌,,받는 계좌,,금액\n,은행,계좌번호,은행,계좌번호,\nP1,한빛은행,110-1,가람은행,220-2,"1,000"\n');
   assert.deepEqual(pay.columns.map((c) => c.label ?? c.name), ['지급번호', '보내는 계좌 은행', '보내는 계좌 계좌번호', '받는 계좌 은행', '받는 계좌 계좌번호', '금액']);
   assert.equal(pay.rows.length, 1);
+
+  // 묶음마다 이름이 있고 아랫줄에 같은 이름이 되풀이되거나, 한 칸짜리 이름을 아랫줄에만 적은 것도 두 줄 머리글이다
+  const want = [['발주번호', '발주일', '공급처 코드', '공급처 명칭', '품목 코드', '품목 명칭'], 'PO1', 'V001', 'M100'];
+  for (const text of ['발주 정보,,공급처,,품목,,금액,\n발주번호,발주일,코드,명칭,코드,명칭,공급가액,부가세\nPO1,2026-12-01,V001,한빛정밀,M100,볼트,1000,100\n', ',,공급처,,품목,,\n발주번호,발주일,코드,명칭,코드,명칭,금액\nPO1,2026-12-01,V001,한빛정밀,M100,볼트,1000\n', '2026년 발주 내역\n\n,,공급처,,품목,,\n발주번호,발주일,코드,명칭,코드,명칭,금액\nPO1,2026-12-01,V001,한빛정밀,M100,볼트,1000\n']) {
+    const t = await read(text, '발주');
+    const [r] = t.rows;
+    assert.deepEqual([t.columns.slice(0, 6).map((c) => (/^발주 정보/.test(c.label ?? '') ? c.name : c.label ?? c.name)), r.발주번호, r.코드, r['코드 (2)']], want);
+    const [po] = await automap(memorySource({ version: '시험', tables: async () => [t] }), { entity: { currency: 'KRW', country: 'KR' } });
+    assert.deepEqual([po.target, po.columns.vendor_id?.from, po.columns.item_code?.from], ['purchase_orders', ['코드'], ['코드 (2)']]);
+  }
 
   // 머리글이 한 줄이면 글자뿐인 첫 자료를 머리글로 보지 않는다
   for (const text of ['부서코드,부서명,본부\n재경,재경팀,\n구매,구매팀,경영본부\n', '이름,직급,부서\n김지후,과장,재경팀\n']) assert.equal((await read(text)).rows.length, text.split('\n').length - 2);
@@ -144,6 +154,9 @@ test('파일 원천은 조건과 묶음을 지킨다', async () => {
   const sizes: number[] = [];
   for await (const r of s.read('a', { batch: 10 })) sizes.push(r.length);
   assert.deepEqual(sizes, [10, 10, 5]);
+  // 날짜는 적힌 모양이 달라도 앞뒤로 견준다
+  const slash = openFiles([{ name: 'c.csv', data: utf8('번호,일자\n1,2026/12/2\n2,2026/12/10\n3,2026. 12. 9.\n') }]);
+  assert.equal(await slash.count('c', [{ column: '일자', op: '>=', value: '2026-12-09' }]), 2);
   await assert.rejects(s.columns('b'), /'b' 표가 없습니다/);
   await assert.rejects(async () => { for await (const _ of s.read('a', { columns: ['없음'], batch: 1 })); }, /'없음' 열이 없습니다/);
 });

@@ -30,6 +30,8 @@ export interface SourceConnection {
   /** 묶음 단위로 읽는다. columns가 비면 모든 열. 접속이 하나라 한 번에 한 표만 읽을 수 있다 */
   read(table: string, opts: ReadOptions): AsyncIterable<SourceRow[]>;
   close(): Promise<void>;
+  /** 글자로 된 번호를 한 글자씩 견주는 원천(DB). 여기서는 P10이 P9보다 앞이다 */
+  textOrder?: boolean;
 }
 
 /** where의 조건은 모두 만족해야 한다 */
@@ -48,7 +50,10 @@ export interface ConnectorDrivers {
 
 export type TransformName =
   | 'none' | 'trim' | 'number' | 'int' | 'date' | 'datetime' | 'month' | 'upper'
-  | 'flag' | 'code' | 'concat' | 'fx_krw' | 'minus_sign' | 'strip_zero' | 'sap_amount' | 'fx_rate';
+  | 'flag' | 'code' | 'concat' | 'fx_krw' | 'minus_sign' | 'strip_zero' | 'sap_amount' | 'fx_rate' | 'either' | 'fx_either' | 'side' | 'made';
+
+/** 12/01/2026이나 26/12/01처럼 숫자만 봐서는 어느 것이 월인지 알 수 없는 날짜의 순서 */
+export type DateOrder = 'ymd' | 'mdy' | 'dmy';
 
 export interface ColumnMapping {
   /**
@@ -56,6 +61,8 @@ export interface ColumnMapping {
    * concat 이어 붙이기 · datetime [날짜, 시각] · month [연도, 월] · fx_krw [금액, 통화, 날짜]
    * · sap_amount [금액, 통화, 가격단위] · code 값들을 '|'로 이어 변환표에서 찾기
    * · fx_rate [환율, 환율단위]. 환율단위 열이 없으면 100 단위로 고시하는 통화만 100으로 나눈다
+   * · either, fx_either [금액, 다른 금액] 0이 아닌 쪽. fx_either는 환율까지 곱한다 · side [출금액, 입금액] 어느 쪽에 금액이 있는지로 출금과 입금을 가른다
+   * · made [날짜, 금액, 상대…] 번호가 없는 자료에 내용으로 번호를 지어 붙인다. 같은 자료를 다시 올려도 같은 번호가 된다
    */
   from?: string[];
   /** 모든 행에 같은 값을 넣을 때 */
@@ -67,6 +74,8 @@ export interface ColumnMapping {
   factor?: number;
   /** 번호 앞에 붙이는 글자. 두 원천의 번호가 겹칠 때 쓴다 */
   prefix?: string;
+  /** 날짜의 연, 월, 일 순서. 열 전체를 보고 하나로 정한다. 적지 않으면 읽을 때 값을 훑어 정한다 */
+  order?: DateOrder;
   /** 연결 가능성 0~100. 자동 매핑이 채운다 */
   confidence?: number;
 }
@@ -112,6 +121,8 @@ export interface TableMapping {
   /** 줄마다 되풀이되는 값에서 한 번씩만 뽑아 아직 없는 것만 더한다. 분개장에 적힌 계정과목이 그렇다 */
   once?: boolean;
   filter?: RowFilter[];
+  /** 회사가 적힌 열이 없지만 모두 이 법인의 자료라고 사람이 확인했다 */
+  whole?: boolean;
   /** entity_code에 회사 코드 열을 이으면 값은 쓰지 않고, 여러 회사가 섞였는지만 확인한다 */
   columns: Record<string, ColumnMapping>;
   /** replace 전체 교체, append 새 자료만 */

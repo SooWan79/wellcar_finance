@@ -38,6 +38,8 @@
 .cn-how { padding-bottom: 8px; } .cn-gap-t { margin-top: 6px; } .cn-join { display: grid; gap: 12px; padding: 12px; border-radius: 10px; background: var(--inset); }
 .cn-joins li { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid var(--line); } .cn-joins li:first-child { border-top: 0; } .cn-joins li > span { flex: 1; min-width: 0; display: grid; } .cn-joins strong { font-weight: 500; overflow-wrap: anywhere; } .cn-joins small { color: var(--ink2); }
 .cn-unused li { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid var(--line); } .cn-unused li:first-child { border-top: 0; } .cn-unused li > span { flex: 1; min-width: 0; } .cn-unused small { color: var(--ink2); }
+.cn-kept strong { overflow-wrap: anywhere; } .cn-kept li { align-items: flex-start; }
+.cn-who { display: grid; gap: 8px; margin: 0; padding: 10px 12px 12px; border: 0; border-radius: 10px; background: var(--inset); min-width: 0; } .cn-who legend { float: left; font-size: .8125rem; font-weight: 500; color: var(--ink2); } .cn-who > div { clear: both; display: flex; flex-wrap: wrap; gap: 6px 18px; max-height: 190px; overflow-y: auto; } .cn-who .input { flex: 1 1 160px; }
 .cn-fresh li { display: grid; gap: 8px; padding: 12px 0; border-top: 1px solid var(--line); } .cn-fresh li:first-child { border-top: 0; padding-top: 0; }
 
 @media (max-width: 760px) {

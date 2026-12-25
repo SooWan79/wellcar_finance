@@ -47,19 +47,41 @@ const looksLikeName = (c: Cell): boolean => typeof c === 'string' && parseNumber
 export function headerRow(rows: Cell[][]): number {
   const top = rows.slice(0, 30);
   const widest = Math.max(0, ...top.map((r) => r.filter(filled).length));
-  const hit = top.findIndex((r) => {
+  const hit = top.findIndex((r, n) => {
     const cells = r.filter(filled) as Cell[];
-    return cells.length >= Math.max(widest > 1 ? 2 : 1, widest * 0.6) && cells.every(looksLikeName) && new Set(cells).size >= cells.length * 0.8;
+    if (cells.length < Math.max(widest > 1 ? 2 : 1, widest * 0.6) || !cells.every(looksLikeName)) return false;
+    // '코드'가 두 번 나와도 윗줄의 '공급처'와 '품목' 밑에 하나씩 있으면 다른 이름이다
+    const groups = twoLines(rows[n - 1], r) ? groupNames(rows[n - 1], r) : [];
+    return new Set(r.flatMap((c, i) => (filled(c) ? [`${groups[i] ?? ''}|${c}`] : []))).size >= cells.length * 0.8;
   });
   return hit < 0 ? 0 : hit;
 }
 
-/** '사용자' 밑에 '사번'과 '성명'이 있는 것처럼 칸을 합쳐 두 줄로 나눈 머리글인지. 아랫줄은 윗줄의 합친 칸 밑에만 이름이 있다 */
+/** '사용자' 밑에 '사번'과 '성명'이 있는 것처럼 칸을 합쳐 두 줄로 나눈 머리글인지. 아랫줄은 윗줄의 합친 칸 밑에만 이름이 있거나, 모든 칸에 이름이 있다 */
 function twoLines(up: Cell[] | undefined, low: Cell[] | undefined): boolean {
   if (!up || !low || ![...up, ...low].every((c) => !filled(c) || looksLikeName(c)) || up.filter(filled).length < 2) return false;
+  const under = low.filter(filled);
+  // 아랫줄이 꽉 찼으면 윗줄은 두 칸 넘게 거느린 묶음의 이름이다. 제목 줄과 헷갈리지 않게, 묶음 이름이 있어야 갈리는 이름('코드', '코드')이 있거나 짧은 낱말일 때만 본다
+  if (up.every((c, i) => !filled(c) || filled(low[i])) && up.filter(filled).length <= under.length * 0.6 && up.some((c, i) => filled(c) && !filled(up[i + 1]) && filled(low[i + 1]))) {
+    return new Set(under).size < under.length || up.every((c, i) => !filled(c) || (!filled(up[i + 1]) && /^[가-힣A-Za-z ]{1,10}$/.test(String(c))));
+  }
   return low.some((c, i) => filled(c) && !filled(up[i])) && up.some((c, i) => filled(c) && !filled(low[i]))
     && low.every((c, i) => !filled(c) || !filled(up[i]) || (!filled(up[i + 1]) && filled(low[i + 1])));
 }
+
+/** 칸마다 위에 있는 묶음의 이름. 마지막 묶음은 어디서 끝나는지 적혀 있지 않아 앞의 묶음만큼만 이어진다고 본다 */
+function groupNames(up: Cell[], low: Cell[]): string[] {
+  const starts = up.flatMap((c, i) => (filled(c) ? [i] : []));
+  const span = Math.max(1, ...starts.slice(1).map((s, k) => s - starts[k]));
+  let group = '';
+  return low.map((c, i) => {
+    if (filled(up[i])) group = filled(c) ? cellText(up[i]) : '';
+    else if (i >= starts.at(-1)! + span) group = '';
+    return filled(c) ? group : '';
+  });
+}
+
+const cellText = (c: Cell | undefined): string => (filled(c) ? String(c).replace(/\s+/g, ' ').trim() : '');
 
 function toTable(g: Grid): MemoryTable | null {
   if (!g.rows.length) return null;
@@ -69,16 +91,14 @@ function toTable(g: Grid): MemoryTable | null {
   const [up, low] = top < 0 ? [[], g.rows[at]] : [g.rows[top], g.rows[top + 1]];
   const body = g.rows.slice((top < 0 ? at : top + 1) + 1).filter((r) => r.some(filled));
   const names = new Map<string, number>();
-  const text = (c: Cell | undefined): string => (filled(c) ? String(c).replace(/\s+/g, ' ').trim() : '');
-  let group = '';
+  const groups = up.length ? groupNames(up, low) : [];
   const head = Array.from({ length: Math.min(MAX_COLUMNS, Math.max(up.length, low.length)) }, (_, i) => i).flatMap((i) => {
-    if (text(up[i])) group = text(low[i]) && text(up[i]);
-    let name = text(low[i]) || text(up[i]);
+    let name = cellText(low[i]) || cellText(up[i]);
     if (!name) { if (!body.some((r) => filled(r[i]))) return []; name = `열 ${i + 1}`; }
     const n = (names.get(name) ?? 0) + 1;
     names.set(name, n);
     // 아랫줄이 '코드'뿐이어도 무엇의 코드인지 알 수 있게 윗줄 이름을 함께 적어 둔다
-    return [{ i, name: n > 1 ? `${name} (${n})` : name, ...(group && text(low[i]) ? { label: `${group} ${name}` } : {}) }];
+    return [{ i, name: n > 1 ? `${name} (${n})` : name, ...(groups[i] ? { label: `${groups[i]} ${name}` } : {}) }];
   });
   if (!head.length) return null;
   const rows = body.map((r) => { const o: SourceRow = {}; for (const h of head) o[h.name] = r[h.i] ?? null; return o; });

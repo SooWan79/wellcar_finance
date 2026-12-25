@@ -6,7 +6,7 @@ import type { Fixture } from './helpers/fixture.ts';
 import { testApp } from './helpers/app.ts';
 import type { TestApp } from './helpers/app.ts';
 import { memorySource, sampleOf } from '../src/core/connect/memory.ts';
-import { ofCompany } from '../src/core/connect/aliases.ts';
+import { ofCompany } from '../src/core/connect/company.ts';
 import { automap } from '../src/core/connect/automap.ts';
 import { CLOCK } from '../src/core/connect/checks.ts';
 import { columnNeeds, usedColumns } from '../src/core/connect/needs.ts';
@@ -170,20 +170,21 @@ test('저절로 맞추지 못한 표를 직접 이어도 이 법인의 회사 �
   const ids = () => a.mart.all<{ id: string }>('SELECT txn_id AS id FROM bank_transactions ORDER BY 1').map((r) => r.id);
 
   // 화면은 '이어 주기'를 누르면 원천의 열을 읽어 이렇게 시작한다
-  const own = ofCompany(by('FI_BANK_TX'), (await a.call('admin', 'GET', `/api/connectors/${id}/columns?table=FI_BANK_TX`)).json, '1000');
+  const own = ofCompany(by('FI_BANK_TX'), (await a.call('admin', 'GET', `/api/connectors/${id}/columns?table=FI_BANK_TX`)).json, { code: '1000' });
   assert.deepEqual([own.columns.entity_code.from, own.filter], [['CD_COMPANY'], [{ column: 'CD_COMPANY', values: ['1000'] }]]);
   assert.deepEqual(await look(own), []);
   assert.deepEqual((await load(own)).checks.filter((c: { status: string }) => c.status !== '통과'), []);
   assert.deepEqual(ids(), ['BK1', 'BK3', 'BK4', 'BK5', 'BK6']);
 
-  const told = (list: string[]) => list.filter((x) => /회사 코드 열/.test(x));
-  const [why] = told(await look(by('FI_BANK_TX')));
-  assert.match(why, /회사 코드 열\(CD_COMPANY\)로 거르지 않아 다른 회사의 자료도/);
-  const run = await load(by('FI_BANK_TX'));
-  assert.deepEqual(run.checks.filter((c: { name: string }) => c.name === '회사 구분').map((c: { status: string; detail: string }) => [c.status, c.detail]), [['주의', why]]);
-  // 회사 코드 열이 정말 없을 때만 표 전체를 이 법인의 것으로 본다고 말한다
-  assert.deepEqual(told(await look(by('은행기록'))), ['이 표에는 회사 코드 열이 없어 표 전체를 이 법인의 자료로 봅니다.']);
-  assert.deepEqual((await load(by('은행기록'))).checks.filter((c: { name: string }) => c.name === '회사 구분'), []);
+  const checked = (run: { checks: { name: string; status: string; detail: string }[] }) => run.checks.filter((c) => c.name === '회사 구분').map((c) => [c.status, c.detail]);
+  const [why] = await look(by('FI_BANK_TX'));
+  assert.match(why, /^회사가 적힌 열\(CD_COMPANY\)로 거르지 않아 다른 회사의 자료도/);
+  assert.deepEqual(checked(await load(by('FI_BANK_TX'))), [['주의', why]]);
+  // 회사가 적힌 열이 없는 표도 말없이 넘어가지 않는다. 모두 이 법인의 자료라고 사람이 확인하면 더 묻지 않는다
+  const [lost] = await look(by('은행기록'));
+  assert.match(lost, /^회사 코드 1000이 적힌 열을 찾지 못해 표 전체를 이 법인의 자료로 읽습니다/);
+  assert.deepEqual(checked(await load(by('은행기록'))), [['주의', lost]]);
+  assert.deepEqual([await look({ ...by('은행기록'), whole: true }), checked(await load({ ...by('은행기록'), whole: true }))], [[], []]);
 });
 
 // ───────────── 합계 줄 ─────────────
@@ -197,7 +198,7 @@ test('합계 줄은 자료로 넣지도 세지도 않고, 합계 줄을 빼고�
     return { n: f.mart.get<{ n: number }>('SELECT count(*) AS n FROM payments')!.n, look: out.checks.filter((c) => c.status !== '통과').map((c) => c.name), count: out.checks.find((c) => c.name === '건수')!.detail };
   };
   for (const [no, text] of [[null, '합계'], [null, '총 계'], [null, '12월 소계'], [null, 'Grand Total'], [null, '(누계)'], ['계', ''], ['합 계', '3건']] as const) {
-    assert.deepEqual(await go([...pays, pay(no, null, text, '6,000')]), { n: 3, look: [], count: '원천 4건 가운데 3건을 넣었습니다. 합계 줄 1건은 뺐습니다.' }, `${no} ${text}`);
+    assert.deepEqual(await go([...pays, pay(no, null, text, '6,000')]), { n: 3, look: [], count: '원천 4건 가운데 3건을 넣었습니다. 합계 줄 1건(적힌 금액 6,000원)은 뺐습니다.' }, `${no} ${text}`);
   }
   // 번호가 빠진 진짜 거래는 건너뛴 것과 금액이 모자란 것을 그대로 알린다
   assert.deepEqual((await go([...pays, pay(null, '2026-12-04', '대성산업', '500'), pay(null, null, '합계', '6,500')])).look, ['필수 값', '금액 합계']);

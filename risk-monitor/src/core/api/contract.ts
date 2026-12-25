@@ -423,6 +423,7 @@ export interface EntityRow extends EntityNode { score: number; level: Level; ope
 // POST /api/connectors/test {id?, entity_code?, kind, config, secret?} → {ok, version?, message, ms}
 // POST /api/connectors/upload {entity_code, name, files: {name, data(base64)}[]} → ConnectorView & {fresh: FreshSheet[]} (CSV·엑셀)
 // GET /api/connectors/:id → ConnectorDetail
+// DELETE /api/connectors/:id/files?name= → ConnectorDetail. 받던 파일이면 그 표에서 빠지고, 받을 자료가 없어지는 표가 생기면 거절한다
 // GET /api/connectors/:id/tables → SourceTable[], GET /api/connectors/:id/columns?table= → SourceColumn[]
 // POST /api/connectors/:id/automap {tables?} → TableMapping[], PUT /api/connectors/:id/mappings {mappings} → ConnectorDetail
 //   받은 매핑의 filter와 origin은 화면이 손대지 않고 그대로 돌려보낸다. 빠지면 다른 회사 자료가 섞인다
@@ -444,15 +445,23 @@ export interface MapReview {
   /** 표 → 열 → 그 열이 비면 제대로 점검하지 못하는 지표와 탐지기 */
   needs: Record<string, Record<string, Ref[]>>;
   /** 어느 표에도 잇지 않은 원천 표. guess는 이름이 비슷한 표준 표 */
-  unused: { name: string; label?: string; rows: number | null; guess: string | null }[];
+  unused: ({ name: string; label?: string; rows: number | null; guess: string | null } & Partial<Kin>)[];
   /** 표 → 같은 표를 함께 채우는 이 법인의 다른 연결 이름 */
   shared: Record<string, string[]>;
+  /** 표 → 다른 회사의 자료가 섞일 수 있다는 말 */
+  company: Record<string, string>;
+  /** 표 → 회사가 적힌 열에 있는 값. 많이 적힌 것부터 */
+  companies: Record<string, string[]>;
   /** 법인 통화 */
   currency: string;
 }
-/** 올렸지만 아직 어느 표에도 쓰이지 않는 시트. same은 열 이름이 같은 이미 맞춘 표 */
-export interface FreshSheet { table: string; rows: number; same: { target: string; source: string }[] }
-export interface ConnectorDetail { connector: ConnectorView; mappings: TableMapping[]; runs: SyncRun[] }
+/** 이미 맞춘 표와 견준 시트. same은 이어 받을 수 있는 표(extra는 그때 읽지 않을 열), like는 같은 자료로 보이지만 읽는 열(lack)이 없어 이어 받을 수 없는 표 */
+export interface Kin { same: { target: string; source: string; extra?: string[] }[]; like?: { target: string; source: string; lack: string[] } }
+/** 올렸지만 아직 어느 표에도 쓰이지 않는 시트. apart는 이름이 같은 앞 파일과 기간이 달라 지우지 않고 새 이름으로 함께 둔 것이고, was와 now는 두 파일의 기간이다 */
+export interface FreshSheet extends Kin { table: string; rows: number; apart?: { file: string; was: string; now: string } }
+/** 파일 연결에 올려 둔 파일. used는 이 파일에서 받는 표 */
+export interface SourceFile { name: string; size: number; uploaded_at: string; used: string[] }
+export interface ConnectorDetail { connector: ConnectorView; mappings: TableMapping[]; runs: SyncRun[]; /** 파일 연결이고 connector.sync 권한이 있을 때만 */ files?: SourceFile[] }
 export type SyncEvent = { t: 'stage'; text: string; done: number; total: number } | { t: 'table'; table: SyncTable } | { t: 'done'; run: SyncRun } | { t: 'error'; message: string };
 export type { ConnectorKindMeta, SourceColumn, SourceTable, TableMapping };
 

@@ -1,8 +1,9 @@
 // 데이터 연결 화면이 함께 쓰는 말과 계산
-import type { ConnectorView, LoadCheck, MapReview, Ref, TableMapping } from '../../../core/api/contract.ts';
+import type { ConnectorView, Kin, LoadCheck, MapReview, Ref, TableMapping } from '../../../core/api/contract.ts';
 import { SOURCE_TABLES, TABLE } from '../../../core/dict/tables.ts';
 import type { ColType, ColumnDef, TableDef } from '../../../core/dict/tables.ts';
 import { TRANSFORM_LABEL } from '../../../core/connect/transform.ts';
+import { companyFilter } from '../../../core/connect/company.ts';
 import type { ColumnMapping, TransformName } from '../../../core/connect/types.ts';
 import { int, josa } from '../../../core/format.ts';
 import { valueOf } from '../../../core/connect/aliases.ts';
@@ -32,34 +33,47 @@ export const mustHave = (t: TableDef, c: ColumnDef): boolean => c.name !== 'enti
 export const filled = (x: ColumnMapping | undefined): boolean => !!x && (!!x.from?.length || (x.value != null && x.value !== '') || x.transform === 'fx_krw');
 /** 원천에 있지만 아직 정해진 값에 잇지 않은 값 */
 export function unknownValues(t: TableDef, c: ColumnDef, x: ColumnMapping | undefined, values: { value: string; n: number }[] | undefined): { value: string; n: number; guess: string | null }[] {
-  if (!c.enum || !x?.from?.length || !values || x.codes?.['*'] !== undefined) return [];
+  if (!c.enum || !x?.from?.length || !values || x.transform === 'side' || x.codes?.['*'] !== undefined) return [];
   return values.filter((v) => !c.enum!.includes(v.value) && !(x.transform === 'code' && x.codes?.[v.value])).map((v) => ({ ...v, guess: valueOf(t.name, c, v.value) }));
 }
 /** 이름만 적은 목록. 길면 뒤를 줄인다 */
 export const refText = (list: Ref[], max = 3): string => `${list.slice(0, max).map((x) => x.name).join(', ')}${list.length > max ? ` 외 ${int(list.length - max)}개` : ''}`;
 
-export interface Review { missing: ColumnDef[]; weak: ColumnDef[]; /** 기간을 보는 기준 날짜인데 비어 있는 열 */ undated: ColumnDef[]; /** 비어 있어 지표가 제대로 점검하지 못하는 열 */ blind: ColumnDef[]; done: number; total: number; low: number | null }
+export interface Review { /** 다른 회사의 자료가 섞일 수 있다는 말 */ mixed: string | null; missing: ColumnDef[]; weak: ColumnDef[]; /** 기간을 보는 기준 날짜인데 비어 있는 열 */ undated: ColumnDef[]; /** 비어 있어 지표가 제대로 점검하지 못하는 열 */ blind: ColumnDef[]; done: number; total: number; low: number | null }
+/** 금액이 두 열로 나뉜 자료(출금액과 입금액)를 읽는 방법. 두 열을 다 골라야 한다 */
+export const TWO: (TransformName | undefined)[] = ['either', 'fx_either', 'side'];
+export const halfway = (x: ColumnMapping | undefined): boolean => !!x && TWO.includes(x.transform) && x.from?.length === 1;
 export function review(m: TableMapping, seen?: MapReview | null): Review {
   const t = targetOf(m);
   const cols = t.columns.filter((c) => c.name !== 'entity_code');
   const on = cols.filter((c) => filled(m.columns[c.name]));
   const marks = on.map((c) => m.columns[c.name].confidence).filter((n): n is number => n != null);
-  const missing = cols.filter((c) => mustHave(t, c) && !filled(m.columns[c.name]));
+  const missing = cols.filter((c) => (mustHave(t, c) && !filled(m.columns[c.name])) || halfway(m.columns[c.name]));
   const undated = cols.filter((c) => c.name === t.dateColumn && !filled(m.columns[c.name]) && !missing.includes(c));
   const odd = (c: ColumnDef) => unknownValues(t, c, m.columns[c.name], seen?.values[m.target]?.[c.name]).length > 0;
-  return { missing, undated, weak: on.filter((c) => (m.columns[c.name].confidence ?? 100) < SURE || odd(c)), blind: cols.filter((c) => !filled(m.columns[c.name]) && !missing.includes(c) && !undated.includes(c) && seen?.needs[m.target]?.[c.name]), done: on.length, total: cols.length, low: marks.length ? Math.min(...marks) : null };
+  return { mixed: m.whole || companyFilter(m)?.values.length ? null : seen?.company[m.target] ?? null, missing, undated, weak: on.filter((c) => (m.columns[c.name].confidence ?? 100) < SURE || odd(c)), blind: cols.filter((c) => !filled(m.columns[c.name]) && !missing.includes(c) && !undated.includes(c) && seen?.needs[m.target]?.[c.name]), done: on.length, total: cols.length, low: marks.length ? Math.min(...marks) : null };
 }
-export const problems = (r: Review): number => r.missing.length + r.undated.length + r.weak.length;
+export const problems = (r: Review): number => (r.mixed ? 1 : 0) + r.missing.length + r.undated.length + r.weak.length;
+
+/** 이미 받는 자료와 같아 보이는 시트에 하는 말. 함께 받을 수 있으면 읽지 않을 열을, 없으면 모자란 열을 적는다 */
+export function kinText(x: Partial<Kin>): string {
+  const [same] = x.same ?? [];
+  if (same) return `${josa(`'${same.source}'`, '과', '와')} 열 이름이 같습니다.${same.extra?.length ? ` 이 시트에만 있는 ${same.extra.join(', ')} 열은 읽지 않습니다.` : ''}`;
+  return x.like ? `${josa(`'${x.like.source}'`, '과', '와')} 같은 자료로 보이지만 ${x.like.lack.join(', ')} 열이 없습니다. 함께 받으면 없는 것을 비어 있는 것으로 보게 되므로, 이 파일만 새 연결로 올려 주세요.` : '';
+}
 
 /** 열 하나를 받는 변환. 나머지는 여러 열을 함께 써서 자동 맞춤만 만든다 */
 const SINGLE: TransformName[] = ['none', 'trim', 'number', 'int', 'date', 'datetime', 'month', 'upper', 'flag', 'code', 'minus_sign', 'strip_zero'];
 /** 화면에서 고를 수 있는 바꾸는 방법. 환율 계산은 원화 열에서만, 100 단위는 환율 열에서만 뜻이 있다 */
-export const ways = (c: ColumnDef): TransformName[] => [...SINGLE, ...(c.type === 'krw' ? ['fx_krw' as const] : []), ...(c.name === 'rate_krw' ? ['fx_rate' as const] : [])];
+export const ways = (c: ColumnDef): TransformName[] => [...SINGLE, ...(c.type === 'krw' ? ['fx_krw' as const] : []), ...(c.name === 'rate_krw' ? ['fx_rate' as const] : []), ...(/^amount/.test(c.name) ? ['either' as const] : []), ...(c.name === 'amount_krw' ? ['fx_either' as const] : []), ...(c.name === 'direction' ? ['side' as const] : [])];
 /** 두 번째 열을 함께 쓰는 방법과 그 열의 이름 */
 export const PAIR: Partial<Record<TransformName, { label: string; none: string }>> = {
   datetime: { label: '시각이 적힌 열', none: '날짜와 시각이 한 열에 있음' },
   fx_krw: { label: '통화가 적힌 열', none: '모두 이 법인의 통화' },
   fx_rate: { label: '환율 단위가 적힌 열', none: '엔, 동, 루피아만 100으로 나누기' },
+  either: { label: '이 열이 비었을 때 읽을 열', none: '열을 골라 주세요' },
+  fx_either: { label: '이 열이 비었을 때 읽을 열', none: '열을 골라 주세요' },
+  side: { label: '입금액이 적힌 열', none: '열을 골라 주세요' },
 };
 /** 화면에서 고칠 수 있는 짝인지. 여러 열을 엮은 것은 자동 맞춤의 결과를 그대로 둔다 */
 export const editable = (c: ColumnDef, x: ColumnMapping | undefined): boolean => !!x?.from?.length && ways(c).includes(x.transform ?? 'none') && x.from.length <= (PAIR[x.transform!] ? 2 : 1);

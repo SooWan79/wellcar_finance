@@ -1,18 +1,18 @@
 // 이미 메모리에 있는 표를 원천처럼 읽는다. 올린 파일과 데모 원천이 함께 쓴다.
 import { badRequest } from '../context.ts';
-import { toText } from './parse.ts';
+import { compareMarks, markOf, toText } from './parse.ts';
 import type { SourceColumn, SourceConnection, SourceFilter, SourceRow, SourceTable, SourceValue } from './types.ts';
 
 export interface MemoryTable extends Omit<SourceTable, 'rows'> { columns: SourceColumn[]; rows: SourceRow[] }
 
-/** DB의 비교 규칙을 흉내 낸다. 둘 다 숫자면 숫자로, 아니면 글자로 견준다 */
+/** 숫자와 날짜는 그 크기로 견준다. 앞뒤를 알 수 없는 날짜는 빠뜨리지 않고 읽어 수집이 까닭을 알리게 한다 */
 export function matches(row: SourceRow, f: SourceFilter): boolean {
   const v: SourceValue | undefined = row[f.column];
-  const s = toText(v);
-  if (f.op === 'in') return f.value.some((x) => String(x).trim() === (s ?? ''));
-  if (s == null) return false;
-  const [a, b] = [Number(s), Number(f.value)];
-  const c = Number.isFinite(a) && Number.isFinite(b) ? a - b : s < String(f.value) ? -1 : s > String(f.value) ? 1 : 0;
+  if (f.op === 'in') { const s = toText(v) ?? ''; return f.value.some((x) => String(x).trim() === s); }
+  const mark = markOf(v);
+  if (mark === undefined) return true;
+  if (mark === null) return false;
+  const c = compareMarks(mark, f.value);
   return f.op === '>' ? c > 0 : c >= 0;
 }
 

@@ -14,12 +14,12 @@ import { TestResult, useTest } from './fields.tsx';
 import { History, RunSheet } from './run.tsx';
 import { SettingsDialog } from './settings.tsx';
 import { FlowView, useSync } from './sync.tsx';
-import { FreshDialog, UploadBox, useUpload } from './upload.tsx';
+import { FileList, FreshDialog, UploadBox, useUpload } from './upload.tsx';
 
 function UploadDialog({ d, onClose, onDone }: { d: ConnectorDetail; onClose: () => void; onDone: (fresh: FreshSheet[]) => void }) {
   const u = useUpload({ entity_code: d.connector.entity_code, name: d.connector.name });
   const [send, busy] = useAction(async () => { const r = await u.send(); if (!r) return; refreshAll(); if (!r.fresh.length) toast('파일을 올렸습니다. 수집하면 새 파일의 자료로 바뀝니다.'); onDone(r.fresh); });
-  return <Dialog open onClose={onClose} busy={busy} title="파일 올리기" sub="이름이 같은 파일은 새것으로 바뀝니다. 이름이 다르면 어디에 쓸지 이어서 여쭙니다." foot={<><Btn onClick={onClose} disabled={busy}>그만두기</Btn><Btn kind="primary" busy={busy} disabled={!u.files.length} onClick={() => void send()}>올리기</Btn></>}><UploadBox u={u} /></Dialog>;
+  return <Dialog open onClose={onClose} busy={busy} title="파일 올리기" sub="이름이 같은 파일은 새것으로 바뀝니다. 이름이 다르거나 다른 달의 자료면 앞의 파일을 지우지 않고, 어디에 쓸지 이어서 여쭙니다." foot={<><Btn onClick={onClose} disabled={busy}>그만두기</Btn><Btn kind="primary" busy={busy} disabled={!u.files.length} onClick={() => void send()}>올리기</Btn></>}><UploadBox u={u} /></Dialog>;
 }
 
 export function Detail({ d, reload }: { d: ConnectorDetail; reload: () => void }) {
@@ -88,10 +88,11 @@ export function Detail({ d, reload }: { d: ConnectorDetail; reload: () => void }
               <Kv className="cn-kv" items={[
                 { label: '받는 때', value: scheduleText(c.schedule) },
                 ...(c.next_sync_at ? [{ label: '다음 예정', value: whenKo(c.next_sync_at, session.today) }] : []),
-                ...(sync ? [{ label: c.kind === 'file' ? '올린 파일' : '주소', value: c.endpoint || '-' }, ...kind.fields.filter((f) => ['user', 'schema', 'company'].includes(f.key) && c.config[f.key]).map((f) => ({ label: f.label, value: String(c.config[f.key]) })), ...(c.has_secret ? [{ label: '비밀번호', value: '저장해 둠' }] : [])] : []),
+                ...(sync ? [...(c.kind === 'file' ? [] : [{ label: '주소', value: c.endpoint || '-' }]), ...kind.fields.filter((f) => ['user', 'schema', 'company'].includes(f.key) && c.config[f.key]).map((f) => ({ label: f.label, value: String(c.config[f.key]) })), ...(c.has_secret ? [{ label: '비밀번호', value: '저장해 둠' }] : [])] : []),
                 { label: '마지막 접속 시험', value: c.last_test_at ? dateTimeKo(c.last_test_at, session.today) : '한 적 없음' },
               ]} />
             </Sheet>
+            {!!d.files?.length && <FileList d={d} edit={edit} />}
             <History runs={d.runs} now={shown?.id ?? null} onPick={(id) => patchQuery({ run: id })} />
           </div>
         </div>

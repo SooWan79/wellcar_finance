@@ -1,12 +1,13 @@
 // 파일 올리기. 요청 하나의 크기에 한도가 있어 큰 파일은 여러 번에 나눠 보낸다.
 import { useState } from 'react';
-import type { ConnectorDetail, ConnectorView, FreshSheet, TableMapping } from '../../../core/api/contract.ts';
-import { dec, int } from '../../../core/format.ts';
+import type { ConnectorDetail, ConnectorView, FreshSheet, SourceFile, TableMapping } from '../../../core/api/contract.ts';
+import { dateTimeKo, dec, int, josa } from '../../../core/format.ts';
 import { api } from '../../lib/api.ts';
 import { go } from '../../lib/router.ts';
+import { useSession } from '../../lib/session.tsx';
 import { messageOf, refreshAll, toast, useAction } from '../../lib/store.ts';
-import { Btn, Dialog, Field, FileDrop, Icon, Notice, Progress, Select } from '../../ui/index.ts';
-import { targetOf } from './data.ts';
+import { Btn, Dialog, Field, FileDrop, Icon, Notice, Progress, Select, Sheet, ask } from '../../ui/index.ts';
+import { kinText, quoted, targetOf } from './data.ts';
 
 const MB = 1024 * 1024;
 /** 파일 하나의 한도와, base64로 부풀어도 60MB를 넘지 않는 한 번의 양 */
@@ -71,8 +72,13 @@ function place(mappings: TableMapping[], fresh: FreshSheet[], use: Record<string
 export function FreshDialog({ d, fresh, onClose }: { d: ConnectorDetail; fresh: FreshSheet[]; onClose: () => void }) {
   const known = fresh.filter((f) => f.same.length);
   const strange = fresh.filter((f) => !f.same.length);
+  // 같은 자료인데 열이 모자란 파일은 열 맞추기에서 할 일이 없다
+  const other = strange.filter((f) => !f.like);
   const [use, setUse] = useState<Record<string, Use>>(() => Object.fromEntries(known.map((f) => [f.table, 'add'])));
   const map = () => { onClose(); go('connect', { view: 'map' }, d.connector.id); };
+  const label = (target: string) => targetOf({ target } as TableMapping).label;
+  // 이름이 같은 앞 파일을 지우지 않은 까닭
+  const apart = (f: FreshSheet) => (f.apart ? ` 앞서 올린 ${josa(f.apart.file, '은', '는')} ${f.apart.was}, 이 파일은 ${f.apart.now}의 자료라 지우지 않고 함께 두었습니다.` : '');
   const [save, busy] = useAction(async () => {
     const next = place(d.mappings, known, use);
     if (JSON.stringify(next) !== JSON.stringify(d.mappings)) {
@@ -80,16 +86,35 @@ export function FreshDialog({ d, fresh, onClose }: { d: ConnectorDetail; fresh: 
       refreshAll();
       toast('올린 시트를 받을 곳을 정했습니다. 수집하면 새 자료가 들어옵니다.');
     }
-    if (strange.length) map(); else onClose();
+    if (other.length) map(); else onClose();
   });
+  const fresher = () => { onClose(); go('connect', { new: 1, entity: d.connector.entity_code, kind: 'file' }); };
   return (
     <Dialog open onClose={onClose} busy={busy} title="올린 시트를 어디에 쓸까요?" sub="파일은 올렸지만, 정하기 전에는 수집해도 이 시트를 읽지 않습니다."
-      foot={<><Btn onClick={onClose} disabled={busy}>나중에 정하기</Btn>{known.length ? <Btn kind="primary" busy={busy} onClick={() => void save()}>{strange.length ? '정하고 열 맞추기로 가기' : '이대로 정하기'}</Btn> : <Btn kind="primary" onClick={map}>열 맞추기로 가기</Btn>}</>}>
+      foot={<><Btn onClick={onClose} disabled={busy}>나중에 정하기</Btn>{known.length ? <Btn kind="primary" busy={busy} onClick={() => void save()}>{other.length ? '정하고 열 맞추기로 가기' : '이대로 정하기'}</Btn> : other.length ? <Btn kind="primary" onClick={map}>열 맞추기로 가기</Btn> : <Btn kind="primary" onClick={fresher}>새 연결 만들기</Btn>}</>}>
       <ul className="cn-fresh">
-        {known.map((f) => <li key={f.table}><Field label={`${f.table} (${int(f.rows)}행)`} hint={`지금 ${f.same.map((s) => targetOf({ target: s.target } as TableMapping).label).join(', ')}에 받는 ${f.same[0].source}의 열 이름과 같습니다.`}><Select value={use[f.table]} onPick={(v) => setUse({ ...use, [f.table]: v as Use })} options={[{ value: 'add', label: '이어 붙이기. 지금 받는 자료와 함께 받습니다' }, { value: 'swap', label: '바꾸기. 앞으로는 이 시트만 받습니다' }, { value: 'none', label: '쓰지 않기' }]} /></Field></li>)}
-        {strange.map((f) => <li key={f.table}><strong className="cn-strong">{f.table} ({int(f.rows)}행)</strong><p className="hint">지금 받는 표와 열 이름이 달라 열 맞추기에서 넣을 곳을 정해야 합니다.</p></li>)}
+        {known.map((f) => <li key={f.table}><Field label={`${f.table} (${int(f.rows)}행)`} hint={`지금 ${f.same.map((s) => label(s.target)).join(', ')}에 받는 ${kinText(f)}${apart(f)}`}><Select value={use[f.table]} onPick={(v) => setUse({ ...use, [f.table]: v as Use })} options={[{ value: 'add', label: '이어 붙이기. 지금 받는 자료와 함께 받습니다' }, { value: 'swap', label: '바꾸기. 앞으로는 이 시트만 받습니다' }, { value: 'none', label: '쓰지 않기' }]} /></Field></li>)}
+        {strange.map((f) => <li key={f.table}><strong className="cn-strong">{f.table} ({int(f.rows)}행)</strong><p className="hint">{f.like ? `지금 ${label(f.like.target)}에 받는 ${kinText(f)}` : '지금 받는 표와 열 이름이 달라 열 맞추기에서 넣을 곳을 정해야 합니다.'}{apart(f)}</p></li>)}
       </ul>
     </Dialog>
+  );
+}
+
+/** 파일 연결에 올려 둔 파일과 그 쓰임. 달마다 올리면 쌓이므로 여기에서 지운다 */
+export function FileList({ d, edit }: { d: ConnectorDetail; edit: boolean }) {
+  const { session } = useSession();
+  const files = d.files ?? [];
+  const labels = (f: SourceFile) => f.used.map((t) => targetOf({ target: t } as TableMapping).label).join(', ');
+  const [drop, busy] = useAction(async (f: SourceFile) => {
+    if (!(await ask({ title: `${quoted(f.name, '을', '를')} 지울까요?`, text: f.used.length ? `다음 수집부터 ${labels(f)}에서 이 파일의 자료가 빠집니다. 그 거래로 만든 알림 가운데 아무도 처리하지 않은 것은 닫힙니다.` : '어느 표에도 받지 않는 파일이라 지워도 받은 자료는 그대로입니다.', ok: '파일 지우기', danger: true }))) return;
+    await api.del(`/api/connectors/${d.connector.id}/files?name=${encodeURIComponent(f.name)}`);
+    refreshAll();
+    toast('파일을 지웠습니다.');
+  });
+  return (
+    <Sheet title={`올린 파일 ${int(files.length)}개`}>
+      <ul className="cn-unused cn-kept">{files.map((f) => <li key={f.name}><span><strong className="cn-strong">{f.name}</strong><small className="cn-under">{f.used.length ? `${labels(f)}에 받음` : '받지 않음'}, {sizeText(f.size)}, {dateTimeKo(f.uploaded_at, session.today)}에 올림</small></span>{edit && files.length > 1 && <Btn size="sm" kind="quiet" icon="trash" aria-label={`${f.name} 지우기`} disabled={busy} onClick={() => void drop(f)} />}</li>)}</ul>
+    </Sheet>
   );
 }
 

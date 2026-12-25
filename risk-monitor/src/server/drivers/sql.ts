@@ -98,6 +98,7 @@ export function sqlSource(d: Dialect, target: Target): SourceConnection {
   }
 
   return {
+    textOrder: true,
     ping: async () => ({ version: await guard(d.version()) }),
     tables: async () => [...await catalog()].map(([name, t]): SourceTable => ({ name, label: t.label || undefined, rows: t.rows != null && t.rows >= 0 ? Number(t.rows) : null, kind: t.view ? 'view' : 'table' })),
     async columns(name) {

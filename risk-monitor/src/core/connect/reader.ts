@@ -27,6 +27,9 @@ function columnsNeeded(m: TableMapping): string[][] {
   return out.map((s) => [...s]);
 }
 
+/** 매핑이 주 표에서 읽는 열. 거르는 열도 함께 읽는다 */
+export const mainColumns = (m: TableMapping): string[] => [...new Set([...columnsNeeded(m)[0], ...(m.filter ?? []).map((f) => f.column)])];
+
 type Index = Map<string, SourceRow>;
 
 async function loadIndex(source: SourceConnection, l: Lookup, columns: string[], keys?: string[]): Promise<Index> {
@@ -49,7 +52,7 @@ async function loadIndex(source: SourceConnection, l: Lookup, columns: string[],
   return index;
 }
 
-async function collect(parts: AsyncIterable<SourceRow[]>): Promise<SourceRow[][]> { const out: SourceRow[][] = []; for await (const p of parts) out.push(p); return out; }
+async function collect<T>(parts: AsyncIterable<T>): Promise<T[]> { const out: T[] = []; for await (const p of parts) out.push(p); return out; }
 
 export interface ReadPlan { batch: number; limit?: number; since?: string | number | null; /** 분개장을 묶은 결과를 여기에 적는다 */ pairs?: PairStats }
 
@@ -76,15 +79,15 @@ async function* joinedLines(source: SourceConnection, m: TableMapping, plan: Rea
   const place = (name: string): [number, string] => { let p = where.get(name); if (!p) { p = locate(m, name); where.set(name, p); } return p; };
 
   const mains = readAll();
-  async function* readAll(): AsyncGenerator<SourceRow[]> {
+  async function* readAll(): AsyncGenerator<{ rows: SourceRow[]; at: number }> {
     let left = plan.limit;
-    for (const name of [m.source, ...(m.more ?? [])]) {
+    for (const [at, name] of [m.source, ...(m.more ?? [])].entries()) {
       if (left === 0) return;
-      for await (const rows of source.read(name, { columns: need[0], where: mainFilters(m, plan.since), batch: plan.batch, limit: left })) { if (left != null) left -= rows.length; yield rows; }
+      for await (const rows of source.read(name, { columns: need[0], where: mainFilters(m, plan.since), batch: plan.batch, limit: left })) { if (left != null) left -= rows.length; yield { rows, at }; }
     }
   }
   // 접속 하나로는 두 표를 번갈아 읽을 수 없다. 미리 보기는 주 표를 다 읽은 뒤에 붙일 표를 읽는다
-  for await (const main of plan.limit ? await collect(mains) : mains) {
+  for await (const { rows: main, at } of plan.limit ? await collect(mains) : mains) {
     let rows: (SourceRow | undefined)[][] = main.map((r) => [r]);
     const get = (row: (SourceRow | undefined)[], name: string): SourceValue | undefined => { const [i, c] = place(name); return row[i]?.[c]; };
     for (const [i, l] of lookups.entries()) {
@@ -93,6 +96,6 @@ async function* joinedLines(source: SourceConnection, m: TableMapping, plan: Rea
       for (const r of rows) r[i + 1] = index.get(refs.map((f) => keyText(get(r, f))).join('\u0001'));
       if (l.required) rows = rows.filter((r) => r[i + 1]);
     }
-    yield { rows: rows.map((r) => (name) => get(r, name)), mains: rows.map((r) => r[0]!), read: main.length, dropped: main.length - rows.length };
+    yield { rows: rows.map((r) => (name) => get(r, name)), mains: rows.map((r) => r[0]!), read: main.length, dropped: main.length - rows.length, at };
   }
 }

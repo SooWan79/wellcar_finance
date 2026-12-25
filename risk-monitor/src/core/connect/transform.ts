@@ -6,11 +6,13 @@ import { josa } from '../format.ts';
 import { parseDate, parseDateTime, parseFlag, parseMonth, parseNumber, shiftDecimal, toText } from './parse.ts';
 import type { DateStyle } from './parse.ts';
 import { PER_HUNDRED, currencyUnit, times } from './fx.ts';
+import { numberMaker } from './made.ts';
 
 export const TRANSFORM_LABEL: Record<TransformName, string> = {
   none: '그대로', trim: '앞뒤 빈칸 없애기', number: '숫자로', int: '정수로', date: '날짜로', datetime: '일시로', month: '연월로', upper: '대문자로',
   flag: '예나 아니오로', code: '변환표로 바꾸기', concat: '이어 붙이기', fx_krw: '환율로 원화 계산', minus_sign: '뒤에 붙은 음수 기호 읽기', strip_zero: '앞자리 0 없애기',
-  sap_amount: 'SAP 금액 읽기', fx_rate: '100 단위 환율을 1 단위로',
+  sap_amount: 'SAP 금액 읽기', fx_rate: '100 단위 환율을 1 단위로', either: '두 열 가운데 금액이 있는 쪽 읽기', fx_either: '금액이 있는 쪽을 환율로 원화 계산', side: '출금 열과 입금 열로 가르기',
+  made: '내용으로 번호 지어 붙이기',
 };
 
 /** SAP는 금액을 늘 소수 둘째 자리까지로 저장한다. 소수가 없는 통화는 실제 금액의 100분의 1로 들어 있다 */
@@ -23,6 +25,8 @@ export interface ConvertEnv {
   rate(currency: string, month: string | null): number | null;
   /** 읽지 못한 값이 있을 때 알린다. 같은 종류끼리 모아 세기 위해 예시는 따로 준다. noRate는 환율이 없는 통화 */
   issue(text: string, example?: string, noRate?: string): void;
+  /** 이어 읽는 파일 가운데 지금 몇 번째를 읽는지 */
+  at?(): number;
 }
 
 export type Getter = (name: string) => SourceValue | undefined;
@@ -50,15 +54,23 @@ export function compileRow(table: TableDef, columns: Record<string, ColumnMappin
   const cols = table.columns;
   const at = (name: string) => cols.findIndex((c) => c.name === name);
   const steps = cols.map((c, i) => ({ c, i, m: columns[c.name] })).filter((s) => s.m && s.c.name !== 'entity_code');
-  // 원화 계산은 금액·통화·날짜를 읽은 뒤에 한다
-  const isFx = (m: ColumnMapping) => m.transform === 'fx_krw';
-  const plain = steps.filter((s) => !isFx(s.m));
+  // 원화 계산은 금액·통화·날짜를 읽은 뒤에 하고, 번호는 날짜를 읽은 뒤에 짓는다
+  const isFx = (m: ColumnMapping) => m.transform === 'fx_krw' || m.transform === 'fx_either';
+  const isMade = (m: ColumnMapping) => m.transform === 'made';
+  const plain = steps.filter((s) => !isFx(s.m) && !isMade(s.m));
   const fx = steps.filter((s) => isFx(s.m));
+  const made = steps.filter((s) => isMade(s.m)).map((s) => ({ ...s, next: numberMaker() }));
   const [amountAt, currencyAt, dateAt] = [at('amount'), at('currency'), at(table.dateColumn ?? '')];
   const entityAt = at('entity_code');
 
+  /** 날짜의 순서는 열마다 다를 수 있다 */
+  const styles = new Map(steps.flatMap(({ c, m }) => (m.order ? [[c.name, { ...style, order: m.order }]] : [])));
+  const styled = (c: ColumnDef): DateStyle => styles.get(c.name) ?? style;
+  /** 출금액과 입금액처럼 한쪽에만 적는 열 가운데 금액이 있는 쪽 */
+  const pick = (from: string[], get: Getter): { at: number; v: SourceValue | undefined } => { const at = from.findIndex((f) => !!parseNumber(get(f))); return { at, v: get(from[Math.max(at, 0)]) }; };
+
   const read = (c: ColumnDef, v: SourceValue | undefined): SqlValue => {
-    const out = coerce(c.type, v, style);
+    const out = coerce(c.type, v, styled(c));
     if (out === undefined) { env.issue(`${c.label} 값을 ${TYPE_NAME[c.type]}로 읽지 못해 비워 두었습니다`, toText(v) ?? ''); return null; }
     return out;
   };
@@ -76,7 +88,7 @@ export function compileRow(table: TableDef, columns: Record<string, ColumnMappin
       }
       case 'datetime': {
         const time = from[1] ? (toText(get(from[1])) ?? '').replace(/\D/g, '').padEnd(6, '0') : '';
-        const day = from[1] ? parseDate(v, style) : undefined;
+        const day = from[1] ? parseDate(v, styled(c)) : undefined;
         return read(c, day ? `${day} ${time.slice(0, 2)}:${time.slice(2, 4)}:${time.slice(4, 6)}` : v);
       }
       case 'month': {
@@ -85,6 +97,8 @@ export function compileRow(table: TableDef, columns: Record<string, ColumnMappin
         return y == null ? null : read(c, `${y}-${(toText(get(from[1])) ?? '').padStart(2, '0').slice(-2)}`);
       }
       case 'concat': return read(c, from.map((f) => toText(get(f)) ?? '').join(''));
+      case 'either': return read(c, pick(from, get).v);
+      case 'side': return ['출금', '입금'][pick(from, get).at] ?? null;
       case 'strip_zero': { const s = toText(v); return s && /^\d+$/.test(s) ? s.replace(/^0+(?=\d)/, '') : s; }
       case 'code': {
         if (from.every((f) => get(f) == null)) return null;
@@ -119,13 +133,14 @@ export function compileRow(table: TableDef, columns: Record<string, ColumnMappin
   };
 
   const toKrw = (c: ColumnDef, m: ColumnMapping, get: Getter, out: SqlValue[]): SqlValue => {
+    const either = m.transform === 'fx_either';
     const from = m.from ?? [];
-    const given = from.length ? read(c, get(from[0])) : out[amountAt];
+    const given = from.length ? read(c, either ? pick(from, get).v : get(from[0])) : out[amountAt];
     if (given == null) return null;
     const amount = from.length ? times(Number(given), m.factor) : Number(given);
-    const currency = (from.length ? (from[1] ? toText(get(from[1])) : null) : (out[currencyAt] as string | null))?.toUpperCase() ?? env.entity.currency;
+    const currency = (from.length ? (from[1] && !either ? toText(get(from[1])) : null) : (out[currencyAt] as string | null))?.toUpperCase() ?? env.entity.currency;
     if (currency === 'KRW') return Math.round(amount);
-    const day = from[2] ? parseDate(get(from[2]), style) : (out[dateAt] as string | null);
+    const day = from[2] && !either ? parseDate(get(from[2]), style) : (out[dateAt] as string | null);
     const rate = env.rate(currency, day ? day.slice(0, 7) : null);
     if (rate == null) { env.issue(`${currency} 환율이 없어 ${josa(c.label, '을', '를')} 비워 두었습니다`, day ?? '', currency); return null; }
     return Math.round(amount * rate);
@@ -136,6 +151,7 @@ export function compileRow(table: TableDef, columns: Record<string, ColumnMappin
     if (entityAt >= 0) out[entityAt] = env.entity.entity_code;
     for (const s of plain) out[s.i] = finish(s.c, s.m, convert(s.c, s.m, get, out));
     for (const s of fx) out[s.i] = toKrw(s.c, s.m, get, out);
+    for (const s of made) out[s.i] = finish(s.c, s.m, s.next((s.m.from ?? []).map(get), out[dateAt] as string | null, env.at?.()));
     return out;
   };
 }

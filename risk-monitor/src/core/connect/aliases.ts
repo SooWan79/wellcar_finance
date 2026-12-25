@@ -1,7 +1,6 @@
 // 원천에서 자주 보는 열 이름. 질문하기가 쓰는 동의어와 섞이지 않게 연결에서만 쓴다.
 // 사전의 이름과 낱말만 견줘서는 알아볼 수 없거나 다른 열과 헷갈리는 이름만 적는다.
-import { TABLE, hasEntity } from '../dict/tables.ts';
-import type { SourceColumn, TableMapping } from './types.ts';
+import { TABLE } from '../dict/tables.ts';
 
 /** 표준 열 이름 → 원천의 이름. '표.열'로 적으면 그 표에서만 쓴다 */
 export const ALIASES: Record<string, string[]> = {
@@ -18,7 +17,7 @@ export const ALIASES: Record<string, string[]> = {
   'employees.bank_account': ['급여계좌', '급여계좌번호', '계좌번호'],
   phone: ['휴대폰', '휴대폰번호', '휴대전화', '핸드폰', '전화번호', '연락처', '대표전화', 'mobile', 'cell phone', 'hp'],
   home_area: ['거주지', '거주지역', '주소', '자택주소'],
-  'vendors.vendor_id': ['거래처번호', '거래처코드', '업체코드', '업체번호', '공급사코드', '협력사코드'],
+  vendor_id: ['거래처번호', '거래처코드', '업체코드', '업체번호', '공급사코드', '협력사코드', '공급처코드', '구매처코드', '매입처코드', '공급업체코드', '공급자코드'],
   'vendors.vendor_name': ['상호', '상호명', '거래처명', '업체명', '회사명', '공급사명', '협력업체명'],
   biz_no: ['사업자등록번호', '사업자번호', '사업자 번호', '등록번호', 'brn', 'tax id'],
   ceo_name: ['대표자명', '대표자', '대표이사', '대표자성명'],
@@ -61,7 +60,7 @@ export const ALIASES: Record<string, string[]> = {
   inspected_by: ['검사자', '검수자', '입고자', '검사사번', '입고담당자'],
   'goods_receipts.result': ['판정', '검사결과', '검수결과', '합부판정', '합격여부'],
   defect_qty: ['불량수량', '불합격수량'],
-  vendor_invoice_no: ['거래처송장번호', '세금계산서번호', '승인번호', '계산서번호'],
+  vendor_invoice_no: ['거래처송장번호', '공급자송장번호', '세금계산서번호', '승인번호', '계산서번호'],
   'ap_invoices.invoice_id': ['송장번호', '매입전표번호', '매입번호', '전표번호'],
   invoice_date: ['작성일자', '세금계산서일자', '계산서일자', '증빙일자', '발행일자', '발행일', '계산서일', '증빙일', '송장일자', '송장일', 'bill date', 'document date'],
   posting_date: ['전기일자', '전기일', '회계일자', '전표일자', '기표일자', '회계일', '전표일', '기표일', '기장일자', '기장일', '매입일자', '매입일', 'gl date', 'accounting date', 'voucher date'],
@@ -134,11 +133,12 @@ export const ALIASES: Record<string, string[]> = {
   'departments.dept_name': ['부서명', '부서', '조직명'],
   account_code: ['계정코드', '계정과목코드', '계정번호'],
   account_name: ['계정명', '계정과목명', '계정과목'],
-  'bank_transactions.txn_at': ['거래일시', '거래일자', '거래일', '입출금일시', '입출금일자', '이체일시', '이체일자', 'transaction date'],
+  'bank_transactions.txn_id': ['거래번호', '거래고유번호', '거래일련번호', '이체번호'],
+  'bank_transactions.txn_at': ['거래일시', '거래일자', '거래일', '입출금일시', '입출금일자', '이체일시', '이체일자', '거래시각', 'transaction date'],
   'bank_transactions.account_no': ['계좌번호', '법인계좌', '당사계좌'],
-  'bank_transactions.direction': ['입출금구분', '입출금', '거래구분'],
+  'bank_transactions.direction': ['입출금구분', '입출금', '거래구분', '입출구분', '입금출금구분', '입금/출금'],
   'bank_transactions.amount_krw': ['거래금액', '금액'],
-  counterparty_name: ['상대예금주', '상대명', '거래상대', '받는분', '보낸분'],
+  counterparty_name: ['상대예금주', '상대계좌예금주', '상대계좌예금주명', '상대명', '거래상대', '거래상대방', '받는분', '보낸분', '의뢰인', '의뢰인수취인', '보낸분받는분', '보낸분/받는분'],
   counterparty_account: ['상대계좌', '상대계좌번호', '입금계좌번호'],
   'payroll.month': ['급여년월', '급여월', '귀속년월', '귀속월'],
   gross_pay_krw: ['지급총액', '급여총액', '총지급액', '지급합계'],
@@ -194,24 +194,3 @@ export function aliasesOf(table: string, column: string): string[] {
   if (TABLE[table].dateColumn === column) return [...names, '일자', '날짜'];
   return TABLE[table].columns.find((c) => c.name === column)?.ref === 'employees.emp_id' ? withNumber(names) : names;
 }
-
-// ───────────── 회사 코드 ─────────────
-
-const COMPANY = /^(z{0,2}bukrs(_vf)?|cd_company|co_?cd|company_?(code|cd|id|seq)?|comp_?(code|cd)|entity_?(code|cd|id)|corp_?(code|cd)|회사(코드)?|법인(코드)?)$/i;
-/** 회사 코드가 적힌 원천 열 */
-export const companyColumn = (columns: SourceColumn[]): string | undefined => columns.find((c) => [c.name, c.label ?? ''].some((x) => COMPANY.test(x.replace(/\s/g, ''))))?.name;
-
-/** 회사 코드 열을 잇고, 이 법인의 코드를 알면 그 회사의 행만 읽게 한다. 저절로 맞출 때와 사람이 직접 이을 때 함께 쓴다 */
-export function ofCompany(m: TableMapping, columns: SourceColumn[], company?: string): TableMapping {
-  const name = companyColumn(columns);
-  if (!name) return m;
-  return {
-    ...m, ...(company ? { filter: [...(m.filter ?? []), { column: name, values: [company] }] } : {}),
-    columns: { ...(hasEntity(TABLE[m.target]) ? { entity_code: { from: [name], transform: 'trim' as const, confidence: 90 } } : {}), ...m.columns },
-  };
-}
-
-/** 이 법인의 회사 코드로 거르고 있는지. 붙인 표로 거르는 것도 본다 */
-export const readsOnly = (m: TableMapping, company: string): boolean => [...(m.filter ?? []), ...(m.lookups ?? []).flatMap((l) => (l.required ? l.filter ?? [] : []))].some((f) => f.values.includes(company));
-/** 회사 코드 열이 있는데 거르지 않을 때 하는 말. 미리 보기와 적재 점검이 함께 쓴다 */
-export const looseCompany = (column: string, company: string): string => `회사 코드 열(${column})로 거르지 않아 다른 회사의 자료도 함께 들어올 수 있습니다. 이 표를 빼고 다시 이으면 회사 코드 ${company}인 자료만 읽습니다.`;
