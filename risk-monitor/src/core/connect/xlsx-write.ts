@@ -9,7 +9,7 @@ const esc = (s: string): string => s.replace(/[\u0000-\u0008\u000b\u000c\u000e-\
 
 // cellXfs 순서: 0 기본, 1 머리글, 2 날짜, 3 일시, 4 글자(수식으로 읽히지 않게)
 const STYLES = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="2"><numFmt numFmtId="164" formatCode="yyyy\\-mm\\-dd"/><numFmt numFmtId="165" formatCode="yyyy\\-mm\\-dd\\ hh:mm:ss"/></numFmts><fonts count="2"><font><sz val="11"/><name val="맑은 고딕"/></font><font><b/><sz val="11"/><name val="맑은 고딕"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="5"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/><xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="165" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="49" fontId="0" fillId="0" borderId="0" xfId="0" quotePrefix="1" applyNumberFormat="1"/></cellXfs></styleSheet>`;
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="2"><numFmt numFmtId="164" formatCode="yyyy\\-mm\\-dd"/><numFmt numFmtId="165" formatCode="yyyy\\-mm\\-dd\\ hh:mm:ss"/></numFmts><fonts count="2"><font><sz val="11"/><name val="맑은 고딕"/></font><font><b/><sz val="11"/><name val="맑은 고딕"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="7"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/><xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="165" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="49" fontId="0" fillId="0" borderId="0" xfId="0" quotePrefix="1" applyNumberFormat="1"/><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf><xf numFmtId="49" fontId="0" fillId="0" borderId="0" xfId="0" quotePrefix="1" applyNumberFormat="1" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf></cellXfs></styleSheet>`;
 
 function columnName(i: number): string {
   let s = '';
@@ -37,13 +37,17 @@ function cell(ref: string, v: string | number | null): string {
     const serial = (Date.UTC(+d[1], +d[2] - 1, +d[3], +(d[4] ?? 0), +(d[5] ?? 0), +(d[6] ?? 0)) - Date.UTC(1899, 11, 30)) / 86_400_000;
     return `<c r="${ref}" s="${d[4] ? 3 : 2}"><v>${serial}</v></c>`;
   }
-  const style = /^[=+\-@\t\r]/.test(v) ? ' s="4"' : '';
-  return `<c r="${ref}"${style} t="inlineStr"><is><t xml:space="preserve">${esc(v.slice(0, 32_767))}</t></is></c>`;
+  // 수식처럼 보이는 글은 글자로 적고, 줄이 여럿이면 칸 안에서 줄을 바꾼다
+  const formula = /^[=+\-@\t\r]/.test(v), lines = v.includes('\n');
+  const style = formula ? (lines ? 6 : 4) : lines ? 5 : 0;
+  return `<c r="${ref}"${style ? ` s="${style}"` : ''} t="inlineStr"><is><t xml:space="preserve">${esc(v.slice(0, 32_767))}</t></is></c>`;
 }
 
 function sheetXml(s: SheetData): string {
-  const width = (c: SheetData['columns'][number]): number => c.width ?? Math.min(40, Math.max(10, c.header.length * 2 + 2));
-  const cols = s.columns.map((c, i) => `<col min="${i + 1}" max="${i + 1}" width="${width(c)}" customWidth="1"/>`).join('');
+  // 폭은 앞쪽 200줄에서 가장 긴 값에 맞춘다. 한글은 두 칸을 차지한다
+  const wide = (v: string | number | null): number => String(v ?? '').split('\n').reduce((m, l) => Math.max(m, l.replace(/[^\x00-\xff]/g, '00').length), 0);
+  const width = (c: SheetData['columns'][number], i: number): number => c.width ?? Math.min(48, Math.max(10, wide(c.header) + 2, ...s.rows.slice(0, 200).map((r) => wide(r[i]) + 2)));
+  const cols = s.columns.map((c, i) => `<col min="${i + 1}" max="${i + 1}" width="${width(c, i)}" customWidth="1"/>`).join('');
   const head = s.columns.map((c, i) => `<c r="${columnName(i)}1" s="1" t="inlineStr"><is><t xml:space="preserve">${esc(c.header)}</t></is></c>`).join('');
   const body = s.rows.map((r, y) => `<row r="${y + 2}">${r.map((v, x) => cell(`${columnName(x)}${y + 2}`, v)).join('')}</row>`).join('');
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>

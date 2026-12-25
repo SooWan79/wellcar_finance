@@ -30,7 +30,7 @@ export function scoreRisk(e: Pick<Entity, 'industry' | 'entity_type' | 'country'
   score += inherent;
   if (inherent >= 15) reasons.push(`고유위험 ${inherent}점(발생가능성 ${r.likelihood}, 영향 ${r.impact})`);
   const auto = r.indicators.length + r.detectors.length;
-  if (auto) { score += 8; reasons.push(`지표 ${auto}개로 바로 상시 점검 가능`); }
+  if (auto) { score += 8; reasons.push(`연결된 지표 ${auto}개로 상시 점검 가능`); }
   if (r.type === '부정') { score += 4; reasons.push('부정 위험'); }
   return { risk: r, score: Math.min(100, score), reasons, mandatory: inherent >= 16 && (!r.overseas || overseas || supervises) };
 }

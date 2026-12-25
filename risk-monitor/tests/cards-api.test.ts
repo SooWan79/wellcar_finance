@@ -58,6 +58,16 @@ describe('데모 자료의 법인카드', () => {
       }
       assert.equal(s.hours.flat().reduce((n, h) => n + h.count, 0), mine.length);
       assert.ok(s.topPeople.length <= 10 && s.topMerchants.length <= 10);
+
+      // 법인별 합계와 사람 목록은 위의 합계를 나눈 것이다
+      const parts = (k: 'count' | 'amount' | 'flagged' | 'open' | 'unsettled'): number => s.entities.reduce((n, e) => n + e[k], 0);
+      near(parts('amount'), s.amount);
+      assert.deepEqual([parts('count'), parts('open'), parts('unsettled')], [s.count, s.flagged.open, s.unsettled.count]);
+      for (const e of s.entities) near(e.amount, sum(mine.filter((r) => r.entity_code === e.entity_code)), e.entity_code);
+      if (s.basis !== 'kri') assert.equal(parts('flagged'), s.flagged.count);
+      assert.ok(s.flagged.open <= s.flagged.count);
+      assert.ok(s.flaggedPeople.every((p, i, l) => p.flagged > 0 && (i === 0 || l[i - 1].flagged >= p.flagged)), '알림이 많은 사람부터 나와야 한다');
+      assert.equal(s.flaggedPeople.length, Math.min(10, s.flagged.people), '알림이 있는 사람만 나온다');
       const [p, m] = [s.topPeople[0], s.topMerchants[0]];
       near(p.amount, sum(mine.filter((r) => r.entity_code === p.entity_code && r.emp_id === p.emp_id)));
       near(m.amount, sum(mine.filter((r) => r.merchant_name === m.merchant_name)));

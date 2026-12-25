@@ -43,7 +43,7 @@ export function List({ d }: { d: CardSummary }) {
   const list = useScoped<Rows>('/api/cards/transactions', { ...params, page, size: SIZE });
 
   const rule = flag !== 'any' && flag !== 'all' ? d.rules.find((r) => r.id === flag)?.name ?? flag : null;
-  const people = [...(d.flaggedPeople ?? []), ...d.topPeople];
+  const people = [...d.flaggedPeople, ...d.topPeople];
   const person = emp && (people.find((p) => `${p.entity_code}|${p.emp_id}` === emp)?.emp_name ?? list.data?.rows.find((r) => `${r.entity_code}|${r.emp_id}` === emp)?.emp_name ?? `사번 ${emp.split('|').pop()}`);
   const picked: { label: string; off: Narrow }[] = [
     ...(rule ? [{ label: rule, off: { flag: null } }] : []),

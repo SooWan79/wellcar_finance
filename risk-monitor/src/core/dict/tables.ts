@@ -168,7 +168,7 @@ export const TABLES: TableDef[] = [
       c('gr_date', '입고일', 'date'), c('item_code', '품목코드', 'text', { ref: 'items.item_code' }), c('qty', '입고 수량', 'num'), by('inspected_by', '검수자'),
       c('result', '검수 결과', 'text', { enum: ['합격', '조건부', '불합격'] }), c('defect_qty', '불량 수량', 'num'),
     ],
-    indexes: [['entity_code', 'po_no']],
+    indexes: [['entity_code', 'po_no'], ['entity_code', 'gr_date']],
   },
   {
     name: 'ap_invoices', label: '매입 송장', group: 'P2P', desc: '거래처가 청구한 세금계산서와 송장', key: ['entity_code', 'invoice_id'], dateColumn: 'posting_date', amountColumn: 'amount_krw',

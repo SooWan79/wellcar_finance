@@ -95,7 +95,7 @@ function useShort<T>(rows: T[], n = 5): [T[], ReactNode] {
 }
 
 function People({ d }: { d: CardSummary }) {
-  const crowd = d.flaggedPeople ?? [];
+  const crowd = d.flaggedPeople;
   const [by, setBy] = useState<'flag' | 'amount'>(crowd.length ? 'flag' : 'amount');
   const [rows, more] = useShort(by === 'flag' && crowd.length ? crowd : d.topPeople);
   return (
@@ -129,7 +129,7 @@ function Merchants({ d }: { d: CardSummary }) {
 
 function Entities({ d }: { d: CardSummary }) {
   const { setScope } = useSession();
-  const [rows, more] = useShort(d.entities ?? []);
+  const [rows, more] = useShort(d.entities);
   return (
     <Sheet title="법인별 사용" sub="누르면 그 법인만 봅니다.">
       <Table label="법인별 카드 사용" rows={rows} rowKey={(r) => r.entity_code} onRow={(r) => { setScope(r.entity_code); window.scrollTo({ top: 0 }); }} cols={[

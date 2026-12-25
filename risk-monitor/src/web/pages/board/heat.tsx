@@ -50,7 +50,7 @@ export function Heat({ rows }: { rows: HeatRow[] }) {
   const groups = [{ name: '지주회사와 국내 계열사', rows: rows.filter((r) => r.entity.entity_type !== 'OVERSEAS') }, { name: '해외법인', rows: rows.filter((r) => r.entity.entity_type === 'OVERSEAS') }].filter((g) => g.rows.length);
   const high = live.filter((r) => r.total.level === 3).length;
   return (
-    <Sheet title={high ? `법인 ${int(live.length)}곳 가운데 ${int(high)}곳이 위험 단계입니다` : `법인 ${int(live.length)}곳의 업무 프로세스별 위험도`} sub="아직 닫지 않은 알림의 심각도와 지난 날짜로 매긴 점수(100점 만점)입니다. 칸을 누르면 그 알림을 엽니다.">
+    <Sheet title={high ? `법인 ${int(live.length)}곳 가운데 ${int(high)}곳이 위험 단계입니다` : `법인 ${int(live.length)}곳의 업무 프로세스별 위험도`} sub="아직 닫지 않은 알림의 심각도와 지난 날짜로 매긴 점수(100점 만점)입니다. 전체 점수는 그 법인에서 가장 높은 업무의 점수입니다.">
       <div className="bd-heat" ref={box} onPointerLeave={() => setTip(null)}>
         <div className="bd-scroll">
           <table aria-label="법인별, 업무 프로세스별 위험도">
