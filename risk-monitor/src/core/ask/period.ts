@@ -5,6 +5,8 @@ import type { Reading } from './text.ts';
 
 export type PeriodUnit = 'day' | 'week' | 'month' | 'quarter' | 'half' | 'year' | 'range';
 export interface Period {
+  /** 해마다 날짜가 바뀌는 명절을 말한 것이면 그 이름. 작년과 견줄 때 작년의 그 명절을 찾는다 */
+  feast?: string;
   from: string;
   /** 자료를 보는 마지막 날(오늘을 넘지 않음) */
   to: string;
@@ -30,7 +32,8 @@ export const recentDays = (n: number, today: string, say: string): Period => mak
 export function periodText(p: Period, today: string): string {
   const partial = isPartial(p);
   const month = p.unit === 'month' ? monthKo(p.from) : null;
-  if (p.from === p.to) return p.say === '오늘' || p.say === '어제' ? `${p.say}(${dateKo(p.from, today)})` : dateKo(p.from, today);
+  // '오늘'이나 '2025년 크리스마스'처럼 날짜가 아닌 이름으로 부른 하루는 며칠인지 함께 적는다
+  if (p.from === p.to) return p.say === '오늘' || p.say === '어제' || /^\d{4}년 \D+$/.test(p.say) ? `${p.say}(${dateKo(p.from, today)})` : dateKo(p.from, today);
   if (month && !partial) return p.say === month ? month : `${p.say}(${month})`;
   const span = `${dateKo(p.from)}부터 ${dateKo(p.to, p.from)}까지`;
   if (partial) return `${p.say}(${span})`;
@@ -102,6 +105,22 @@ export function readPeriod(t: Reading, today: string, ahead = false): Period | n
     const near = addDays(weekStart(today), day);
     const d = /주/.test(m[0]) ? addDays(near, m[1] === '지지난' ? -14 : /이번|금/.test(m[1]) ? 0 : -7) : near < today ? near : addDays(near, -7);
     return make(d, d, 'day', dateKo(d), today);
+  }
+  if (t.take(/(?:이번|요번|금주) ?주말(?:에|의)?/)) { const w = addDays(weekStart(today), 5); return make(w, addDays(w, 1), 'range', `${dateKo(w)}부터 ${dateKo(addDays(w, 1))}까지`, today); }
+  // '11월 둘째 주'. 한 달의 첫째 주는 목요일이 처음 든 주다
+  const wk = new RegExp(`(?:${YR})?(?:(\\d{1,2}) ?월|(이번 ?달|이달|당월)|(지난 ?달|저번 ?달|전월)) ?(?:의 ?)?(첫 ?째|첫 ?번째|첫|둘 ?째|두 ?번째|셋 ?째|세 ?번째|넷 ?째|네 ?번째|다섯 ?째|마지막|[1-5] ?(?:번 ?)?째|[1-5](?= ?주차)) ?주(?:차|간)?(?:에|의|동안)?(?![가-힣])`).exec(t.s);
+  if (wk && (!wk[2] || (+wk[2] >= 1 && +wk[2] <= 12))) {
+    const mm = wk[2] ? (yearOf(wk[1]) ? `${yearOf(wk[1])}-${p2(+wk[2])}` : near(+wk[2])) : wk[3] ? cur : back(1);
+    const word = wk[5].replace(/ /g, '');
+    const n = /^첫/.test(word) ? 1 : /^[둘두]/.test(word) ? 2 : /^[셋세]/.test(word) ? 3 : /^[넷네]/.test(word) ? 4 : /^다섯/.test(word) ? 5 : Number(/\d/.exec(word)?.[0] ?? 0);
+    const first = addDays(weekStart(addDays(monthStart(mm), 3)), 0);
+    const last = weekStart(addDays(monthEnd(mm), -3));
+    const mon = word === '마지막' ? last : addDays(first, 7 * (n - 1));
+    if (mon <= last) {
+      t.eat(wk.index, wk.index + wk[0].length);
+      const at = Math.round(diffDays(first, mon) / 7);
+      return make(mon, addDays(mon, 6), 'week', `${monthKo(mm)} ${['첫째', '둘째', '셋째', '넷째', '다섯째'][at]} 주`, today);
+    }
   }
   if (t.take(/(?:지난|저번) ?주말(?:에|의)?/)) { const w = addDays(weekStart(today), -2); return make(w, addDays(w, 1), 'range', `${dateKo(w)}부터 ${dateKo(addDays(w, 1))}까지`, today); }
   m = t.take(/(지난 ?달|저번 ?달|전월|이번 ?달|이달|(\d{1,2}) ?월) ?(?:의 ?)?(?:말일|마지막 ?날)(?! ?(?:까지|이전|전))/);

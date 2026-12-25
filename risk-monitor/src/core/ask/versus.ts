@@ -28,7 +28,7 @@ export const eatThan = (t: Reading, end: number): boolean => eatAt(t, end, THAN)
 export const isAmong = (t: Reading, end: number): boolean => AMONG.test(t.s.slice(end));
 
 /** 때와 곳은 이름 앞에 그대로 붙인다: '심야 카드 사용' */
-export const BEFORE: Record<string, string> = { workday: '평일', foreign: '외화', night: '심야', dawn: '새벽', weekend: '주말', holiday: '휴일', public_holiday: '공휴일', abroad: '해외' };
+export const BEFORE: Record<string, string> = { workday: '평일', foreign: '외화', night: '심야', dawn: '새벽', weekend: '주말', holiday: '휴일', public_holiday: '공휴일', abroad: '해외', domestic: '국내' };
 /** 조건으로 읽지만 값의 하나이기도 한 것. 같은 기준의 다른 값과 견줄 때는 값으로 본다 */
 export const AS_VALUE: Record<string, [DimKey, string]> = { manual: ['source', '수기'] };
 

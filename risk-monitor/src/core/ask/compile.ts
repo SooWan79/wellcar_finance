@@ -110,6 +110,8 @@ export function plainKey(key: string): string {
 const PER_SAY: Record<PerUnit, string> = { day: '하루 평균', week: '주 평균', month: '월평균', quarter: '분기 평균', year: '연평균' };
 export const measuresOf = (p: Plan): Measure[] => p.measures.map((k) => measureOf(k, p.base));
 /** 기간으로 거르지 않고 그날 있던 것을 세는 값인지. '올해 새로 등록한 고객 수'처럼 새로 생긴 것을 물었으면 등록한 날로 거른다 */
+/** 계약의 상태는 지금 상태다. '유효한 계약'을 최근에 시작한 것으로 좁히면 앞서 맺은 계약이 빠진다 */
+export const contractState = (p: Pick<Plan, 'base' | 'values' | 'dims'>): boolean => p.base === 'contracts' && (p.dims.includes('status') || p.values.some((v) => v.dim === 'status' && !v.not));
 export const standing = (m: Measure | undefined, p: Pick<Plan, 'conds'>): boolean => !!m?.then && !p.conds.some((c) => c.key === 'fresh' && !c.not);
 /** 달마다(분기마다, 해마다) 마지막 날. 아직 끝나지 않은 달은 기간의 끝날이다 */
 function stops(p: Period, unit: DimKey): string[] {
@@ -144,8 +146,8 @@ export const AGE: Record<string, string> = { ar_invoices: 'r.due_date', ap_invoi
 
 /** 뒤집어 물을 수 있는 조건과, 뺀 것을 부르는 말. 뜻이 분명하지 않은 것(곧 끝나는, 오래 쓰지 않은)은 뒤집지 않는다 */
 export const EXCEPT: Record<string, string> = {
-  workday: '평일', no_contract: '계약번호가 없는 건', auto_renew: '자동 갱신 계약', night: '심야', dawn: '새벽', weekend: '주말', holiday: '휴일', public_holiday: '공휴일', abroad: '해외 사용', no_receipt: '영수증이 없는 건', foreign: '외화 거래', related: '특수관계자', subcontract: '하도급 거래처', manual: '수기 전표', reversal: '역분개 전표', resigned: '퇴직자',
-  vendor_made: '{when} 등록한 거래처', customer_made: '{when} 등록한 고객', emp_made: '{when} 입사한 직원', new_vendor: '신규 거래처', new_customer: '신규 고객', closed_vendor: '휴폐업한 거래처', overdue: '연체된 건', ai_found: 'AI가 찾은 건', rule_found: 'Rule 지표가 찾은 건', self_approved: '작성자와 승인자가 같은 건', open_alert: '미해결 건', closed_alert: '종결된 건', working: '처리 중인 건',
+  workday: '평일', no_contract: '계약번호가 없는 건', auto_renew: '자동 갱신 계약', night: '심야', dawn: '새벽', weekend: '주말', holiday: '휴일', public_holiday: '공휴일', abroad: '해외 사용', domestic: '국내 사용', no_receipt: '영수증이 없는 건', foreign: '외화 거래', related: '특수관계자', subcontract: '하도급 거래처', manual: '수기 전표', reversal: '역분개 전표', resigned: '퇴직자',
+  vendor_made: '{when} 등록한 거래처', customer_made: '{when} 등록한 고객', emp_made: '{when} 입사한 직원', vendor_idle: '{when} 거래가 없는 거래처', customer_idle: '{when} 거래가 없는 고객', new_vendor: '신규 거래처', new_customer: '신규 고객', closed_vendor: '휴폐업한 거래처', overdue: '연체된 건', ai_found: 'AI가 찾은 건', rule_found: 'Rule 지표가 찾은 건', self_approved: '작성자와 승인자가 같은 건', open_alert: '미해결 건', closed_alert: '종결된 건', working: '처리 중인 건',
   advance: '가지급금 전표', disposed: '처분한 자산', has_defect: '불합격 건', no_approval: '승인 없는 건', no_memo: '적요가 없는 건', unsettled: '미정산 건', no_invoice: '송장 없는 건',
 };
 /** 빼고 본 것들의 이름. 답과 다시 쓴 질문에 적는다 */
@@ -188,7 +190,7 @@ class Query {
   }
   fill(sql: string, c?: CondUse): string {
     const n = c && (c.n ?? COND[c.key].n);
-    return (c?.ge ? sql.replace(/([<>]) (?=date\(\{today\}, '-\{n\}|\{n\})/g, '$1= ') : sql).replace(/\{today\}/g, lit(this.env.today)).replace(/\{n\}/g, String(n ?? '')).replace(/\{span:([\w.]+)\}/g, (_, col: string) => {
+    return (c?.ge ? sql.replace(/([<>]) (?=date\(\{today\}, '-\{n\}|\{n\})/g, '$1= ') : sql).replace(/\{today\}/g, lit(this.env.today)).replace(/\{n\}/g, String(n ?? '')).replace(/\{span:([^}]+)\}/g, (_, col: string) => {
       const { from, to } = c?.span ?? { from: '', to: this.env.today };
       return from === to ? `${col} = ${lit(to)}` : from ? `${col} BETWEEN ${lit(from)} AND ${lit(to)}` : `${col} <= ${lit(to)}`;
     }).replace(/\{h:([\w.]+)\}/g, (_, col: string) => {
@@ -306,7 +308,7 @@ export function compile(asked: Plan, env: CompileEnv): Compiled {
   const withs: string[] = [];
   const ruleId = p.base.startsWith('rule:') ? p.base.slice(5) : null;
   if (ruleId) withs.push(`hits AS (\n${ruleCte(ruleId, p.rule?.id === ruleId ? p.rule.params : ms[0]?.rule?.params ?? {}, { ...env, codes })}\n)`);
-  const head = (sql: string): string => (withs.length ? `WITH ${withs.join(',\n')}\n${sql}` : sql);
+  const head = (sql: string): string => (withs.length ? `WITH ${withs.join(',\n')}\n${sql}` : sql).replace(/\{today\}/g, lit(env.today));
 
   // ───── 내역 ─────
   if (p.kind === 'list') {

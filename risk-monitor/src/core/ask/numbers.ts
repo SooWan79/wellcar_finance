@@ -5,7 +5,8 @@ import type { Reading } from './text.ts';
 export interface Range { min?: number; max?: number; minStrict?: boolean; maxStrict?: boolean }
 
 const UNIT: Record<string, number> = { 조: 1e12, 천억: 1e11, 백억: 1e10, 십억: 1e9, 억: 1e8, 천만: 1e7, 백만: 1e6, 십만: 1e5, 만: 1e4, 천: 1e3 };
-const PART = '\\d+(?:\\.\\d+)? ?(?:조|천억|백억|십억|억|천만|백만|십만|만|천)';
+// '3천 이상'의 3천은 3천 원인지 3천만 원인지 알 수 없어 읽지 않는다. '3천 원'은 arabic이 먼저 '3000 원'으로 고친다
+const PART = '\\d+(?:\\.\\d+)? ?(?:조|천억|백억|십억|억|천만|백만|십만|만)';
 const MONEY = `(?:${PART}(?: ?${PART})*(?: ?\\d{1,4}(?= ?원))?|\\d{4,}(?= ?원))(?: ?원)?`;
 export function money(s: string): number {
   let sum = 0;
@@ -14,6 +15,48 @@ export function money(s: string): number {
   const tail = /\d+/.exec(rest);
   return Math.round(sum + (tail ? Number(tail[0]) : 0));
 }
+
+const DIGIT: Record<string, number> = { 일: 1, 이: 2, 삼: 3, 사: 4, 오: 5, 육: 6, 칠: 7, 팔: 8, 구: 9 };
+const STEP: Record<string, number> = { 천: 1000, 백: 100, 십: 10 };
+const BASE: Record<string, number> = { 조: 1e12, 억: 1e8, 만: 1e4 };
+/** '일억 오천만', '2천5백만'처럼 섞어 적은 수. 억 뒤에 '5천'만 적었으면 만을 빼고 부른 것이다 */
+function mixed(s: string): number {
+  let sum = 0;
+  let part = 0;
+  let n: number | null = null;
+  let last = '';
+  for (const [w] of s.matchAll(/\d+(?:\.\d+)?|[가-힣]/g)) {
+    if (/\d/.test(w)) n = Number(w);
+    else if (DIGIT[w]) n = DIGIT[w];
+    else if (STEP[w]) { part += (n ?? 1) * STEP[w]; n = null; }
+    else if (BASE[w]) { sum += (part + (n ?? 0) || 1) * BASE[w]; part = 0; n = null; last = w; }
+  }
+  return Math.round(sum + (part + (n ?? 0)) * (last === '억' && part ? 1e4 : 1));
+}
+const spelled = (n: number): string => {
+  const out: string[] = [];
+  let rest = n;
+  for (const [w, u] of Object.entries(BASE)) { const k = Math.floor(rest / u); if (k) { out.push(`${k}${w}`); rest -= k * u; } }
+  if (rest || !out.length) out.push(String(rest));
+  return out.join(' ');
+};
+const ONE = '(?:\\d+(?:\\.\\d+)?|[일이삼사오육칠팔구])';
+const STEPS = `(?:(?:${ONE} ?)?[천백십] ?)+(?:${ONE}(?! ?[월일년]))?`;
+/** 금액으로 볼 수 있는 자리. '이만'이나 '일만'처럼 다른 뜻이 있는 말을 숫자로 바꾸지 않게 뒤를 본다 */
+const WON = '원(?! ?대(?:의|인|에)?(?: |$))';
+const PRICED = `(?= ?(?:${WON}|(?:이 ?|을 ?)?(?:넘|초과)|이상|이하|미만|못 ?미치|안 ?(?:되|넘)|짜리|부터|까지|에서|~|-|보다|정도|가량))`;
+const START = '(?<![가-힣a-z0-9.])(?<!(?:몇|수) )';
+const AMOUNT = new RegExp(`${START}(?:(?:(?:${STEPS}|${ONE} ?)[조억만] ?)+(?:${STEPS})?${PRICED}|${STEPS}(?= ?${WON}))`, 'g');
+const COUNTED = new RegExp(`${START}((?:[일이삼사오육칠팔구]?[백십])+[일이삼사오육칠팔구]?) ?(개 ?월|퍼센트|프로(?![가-힣])|%|건|명|곳|회|번|년|일(?= ?(?:이|을)? ?(?:넘|이상|이내|안|동안|초과|지난|지나|경과|째|전)))`, 'g');
+const NATIVE: Record<string, number> = { 한: 1, 두: 2, 세: 3, 네: 4, 다섯: 5, 여섯: 6, 일곱: 7, 여덟: 8, 아홉: 9, 열: 10, 열한: 11, 열두: 12 };
+/** 한글로 적은 수를 숫자로 바꾼다: '천만 원 이상', '육십 일 넘게', '삼 개월', '밤 열 시 이후' */
+export const arabic = (s: string): string => s
+  .replace(AMOUNT, (m) => `${spelled(mixed(m))}${m.endsWith(' ') ? ' ' : ''}`)
+  .replace(new RegExp(`${START}(만|억)(?= ?(?:원|넘|이상|초과))`, 'g'), '1$1')
+  .replace(COUNTED, (_, n: string, u: string) => `${mixed(n)}${u}`)
+  .replace(new RegExp(`${START}([일이삼사오육칠팔구]) ?(개 ?월|퍼센트|프로(?![가-힣]))`, 'g'), (_, n: string, u: string) => `${DIGIT[n]}${u}`)
+  .replace(/(?<![가-힣])(열두|열한|한|두|세|네|다섯|여섯|일곱|여덟|아홉|열) ?시(?= ?(?:이후|넘|부터|이전|전|까지|에서|지나|~))/g, (_, n: string) => `${NATIVE[n]}시`)
+  .replace(/(?<![가-힣])(일|삼|사|오|유|칠|팔|구|시|십일|십이|이)월(?= ?(?:달|에|의|부터|까지|이후|매출|매입|카드|법인|지급|발주|전표|알림|급여|$))/g, (_, n: string) => `${({ 유: 6, 시: 10, 십일: 11, 십이: 12 } as Record<string, number>)[n] ?? DIGIT[n]}월`);
 
 const OVER = '(?:이|가|을|를|보다|도)? ?(이상|넘[가-힣]{1,3}|초과(?:하는|한|해)?|(?:큰|많은|높은|비싼)(?= |$)|부터)';
 const UNDER = '(?:이|가|을|를|보다|도)? ?(이하|미만|안 ?(?:되는|넘는)|못 ?미치는|(?:작은|적은|낮은)(?= |$)|아래|밑|까지)';

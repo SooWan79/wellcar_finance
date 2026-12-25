@@ -2,12 +2,14 @@
 // 이 때를 거래한 날로 읽으면 조건이 사라져 회사 전체 금액을 답하게 되므로, 거래의 기간보다 먼저 읽어 따로 둔다.
 import { addDays, addMonths, diffDays, monthEnd, monthOf } from '../time.ts';
 import { dateKo } from '../format.ts';
-import { readPeriod, recentDays } from './period.ts';
+import { readPeriod, recentDays, recentMonths } from './period.ts';
 import type { Period } from './period.ts';
 import { EATEN, Reading, endsWell } from './text.ts';
 
 export type MadeKey = 'vendor_made' | 'customer_made' | 'contract_made' | 'emp_made';
-export interface Made { key: MadeKey; span: Period; say: string; at: number; end: number }
+/** 그 기간에 거래가 한 번도 없는 곳 */
+export type IdleKey = 'vendor_idle' | 'customer_idle';
+export interface Made { key: MadeKey | IdleKey; span: Period; say: string; at: number; end: number }
 
 /** 그 대상을 모아 둔 표와, 답에 적을 이름 */
 export const MADE: Record<MadeKey, { master: string; who: string; day: string; one: string }> = {
@@ -100,6 +102,27 @@ export function readMade(t: Reading, today: string, on: (key: MadeKey) => boolea
   }
   return null;
 }
+const IDLE = '(?:휴면|장기 ?미거래|미거래|(?:거래|실적|거래 ?(?:실적|내역|이력|기록))(?:이|가|를|을|도)? ?(?:전혀 ?|아예 ?|한 ?번도 ?|하나도 ?|단 ?한 ?번도 ?)?(?:없는|없던|없었던|안 ?한|안 ?하는|안 ?했던|하지 ?않은|하지 ?않는|하지 ?않고 ?있는|끊긴|끊어진|멈춘))';
+/** '올해 거래가 없는 거래처', '1년 넘게 거래하지 않은 고객', '휴면 거래처'. 때를 말하지 않았으면 최근 12개월로 본다 */
+export function readIdle(t: Reading, today: string, on: (key: IdleKey) => boolean): Made | null {
+  for (const m of t.s.matchAll(new RegExp(`(?<![가-힣])(${IDLE} ?)(${VENDOR}|${CUSTOMER}|곳|데)`, 'g'))) {
+    if (!endsWell(t.s, m.index + m[0].length) && !/^(?:수|별)/.test(t.s.slice(m.index + m[0].length))) continue;
+    const head = t.s.slice(0, m.index);
+    const key: IdleKey | null = new RegExp(`^(?:${CUSTOMER})$`).test(m[2]) ? 'customer_idle' : !/^[곳데]$/.test(m[2]) ? 'vendor_idle' : new RegExp(`(?:${CUSTOMER})`).test(head) ? 'customer_idle' : new RegExp(`(?:${VENDOR})`).test(head) ? 'vendor_idle' : (['vendor_idle', 'customer_idle'] as const).find(on) ?? null;
+    if (!key) continue;
+    const long = new RegExp(`(?:최근 ?|지난 ?)?(\\d{1,3}|한|두|세|석|네|넉|다섯|여섯|일곱|여덟|아홉|열|반) ?(년|개 ?월|달|주일?|일)(?:이|을)? ?(?:넘게|넘도록|이상|째|동안|간|가까이)? *$`).exec(head);
+    const near = long ? null : before(head, today);
+    const n = long ? (long[1] === '반' ? 6 : NUM[long[1]] ?? Number(long[1])) : 0;
+    const span: Period = long ? { from: ago(today, n, long[1] === '반' ? '개월' : long[2]), to: today, end: today, unit: 'range', say: `최근 ${long[1] === '반' ? '6개월' : `${n}${/달|월/.test(long[2]) ? '개월' : long[2].replace('주일', '주')}`}` } : near?.span ?? { ...recentMonths(12, today), say: '' };
+    if (!span.from) return null;
+    const at = long ? long.index : near ? near.at : m.index;
+    const end = m.index + m[1].length;
+    const say = t.s.slice(at, end).trim();
+    t.eat(at, end);
+    return { key, span, say: `${say} ${m[2]}`, at, end };
+  }
+  return null;
+}
 /** '올해 신규 거래처 매입액'은 올해 등록한 곳의 올해 매입액이다. 달이나 주를 말했으면 거래한 때로 보고, 새 거래처는 정해 둔 날수로 본다 */
 export function readNew(t: Reading, p: Period): Made | null {
   if (!wide(p)) return null;
@@ -127,9 +150,14 @@ export function strayMade(s: string): { say: string; why: string } | null {
 /** '올해', '2026년 11월에', '최근 3개월 안에'처럼 '등록한' 앞에 올 말 */
 const madeWhen = (p: Period): string => (/^최근/.test(p.say) ? `${p.say} 안에` : /(?:부터|까지|올해|오늘|어제)$/.test(p.say) ? p.say : `${p.say}에`);
 /** '{when} 등록한 거래처의'를 채운다. '등록한 지 3개월 안 된'처럼 이미 다 적은 말은 그대로 쓴다 */
-export const madeLabel = (label: string, p: Period): string => (/^(?:등록|입사)한 지 /.test(p.say) ? label.replace(/\{when\} \S+/, p.say) : label.replace('{when}', madeWhen(p)));
+export const madeLabel = (label: string, p: Period): string => (/거래가 없는/.test(label) ? label.replace('{when} ', p.say ? `${/^최근/.test(p.say) ? `${p.say} 동안` : madeWhen(p)} ` : '') : /^(?:등록|입사)한 지 /.test(p.say) ? label.replace(/\{when\} \S+/, p.say) : label.replace('{when}', madeWhen(p)));
 /** 답 끝에 적을 말. 어느 날부터 어느 날까지 생긴 대상인지 밝힌다 */
-export const madeSay = (key: MadeKey, p: Period, not?: true): string => {
+export const madeSay = (key: MadeKey | IdleKey, p: Period, not?: true): string => {
+  if (key === 'vendor_idle' || key === 'customer_idle') {
+    const range = p.from === p.to ? dateKo(p.from) : `${dateKo(p.from)}부터 ${dateKo(p.to, p.from)}까지`;
+    const days = p.say ? range : `최근 12개월(${range}) 동안`;
+    return `${key === 'vendor_idle' ? '거래처는' : '고객은'} ${days} ${key === 'vendor_idle' ? '발주와 송장, 지급이' : '수주와 매출이'} 한 건도 없는 곳${not ? '을 빼고' : '만'} 보았습니다.`;
+  }
   const { who, day, one } = MADE[key];
   const range = !p.from ? `${dateKo(p.to)}까지인` : p.from === p.to ? `${dateKo(p.from)}인` : `${dateKo(p.from)}부터 ${dateKo(p.to, p.from)}까지인`;
   return not ? `${who} ${day} ${range} ${one}을 빼고 보았습니다.` : `${who} ${day} ${range} ${one}만 보았습니다.`;

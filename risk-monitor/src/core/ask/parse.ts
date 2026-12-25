@@ -7,10 +7,11 @@ import { addDays, addMonths, diffDays, monthEnd, monthOf, monthStart, weekStart 
 import { dateKo, josa, monthKo } from '../format.ts';
 import { COUNTRIES, MONEY_NAME, BASES, CONDS, COND, DIMS, MEASURES, VALUES } from './semantic.ts';
 import type { DimKey, ValueWord } from './semantic.ts';
-import { DUE, EXCEPT, baseOf, condSay, measureOf, plainKey, standing } from './compile.ts';
+import { DUE, EXCEPT, baseOf, condSay, contractState, measureOf, plainKey, standing } from './compile.ts';
 import { PERSONAL, readOne } from './each.ts';
 import type { One } from './each.ts';
-import { MADE, readMade, readNew, strayMade } from './made.ts';
+import { spaceOut } from './spacing.ts';
+import { MADE, readIdle, readMade, readNew, strayMade } from './made.ts';
 import type { MadeKey } from './made.ts';
 import { emptyPlan, isTime, rivalOf } from './plan.ts';
 import type { CondUse, Limit, NameUse, PerUnit, Plan, ValueUse } from './plan.ts';
@@ -295,9 +296,21 @@ const SMALL = '(?:낮은|적은|작은|짧은|적게|낮게|낮았|적었|작았
 const ASKS_GROUP = new RegExp(`(?:${BIG}|${SMALL}) ?(?:법인|회사|거래처|업체|고객사?|매출처|직원|사람|부서|팀|가맹점|품목|제품|창고|업종|계정)(?:들)?(?:은|는|이|가|을|를)?(?: ?(?:누구|어디|보여|알려|뽑아|찾아|조회)[가-힣 ]*)?$`);
 
 export function parse(question: string, env: ParseEnv, prev: Plan | null = null): Parsed {
+  const first = read(question, env, prev);
+  // 뜻을 알고 거절한 것은 다시 읽지 않는다
+  if (first.type !== 'unknown' || first.reason) return first;
+  const apart = spaceOut(normalize(question), env.entities);
+  const again = apart ? read(apart, env, prev) : first;
+  if (again.type === 'unknown') return again.reason ? again : first;
+  if (again.type === 'plan') again.plan.notes.push(`'${apart}'${josa(apart as string, '으로', '로').slice((apart as string).length)} 띄어 읽었습니다.`);
+  return again;
+}
+function read(question: string, env: ParseEnv, prev: Plan | null): Parsed {
   const text = normalize(question);
   const t = new Reading(text);
   const plan = emptyPlan();
+  /** '아니 심야만'처럼 앞에 한 말을 고쳐 말하는지. 앞 질문의 조건에 더하지 않고 바꾼다 */
+  const redo = /^\s*(?:아니(?:요|야|아니)?|아뇨|그게 ?아니(?:라|고)|그거 ?말고)[,.\s]/.test(question);
   // 알림을 보고 나서 '그중 구매만'이라고 하면 구매 자료가 아니라 구매 업무의 알림을 말한다
   const narrowing = !!prev && ALERT_BASES.has(prev.base) && /^(?:그 ?중|이 ?중|거기|여기)|만(?: ?(?:보여|알려|골라|추려|뽑아|봐|줘)[가-힣 ]*)?$/.test(text) && !/금액|액(?= |$)|내역|건수|얼마/.test(text);
   const alerts = narrowing || /알림|이상 ?거래|이상 ?징후|위험도|위험 ?점수|위험한|리스크|오탐|정탐|예외 ?승인|미해결|종결/.test(text) && !/^(?!.*알림).*(사고|클레임)/.test(text) && !/리스크 ?pool/.test(text);
@@ -305,6 +318,8 @@ export function parse(question: string, env: ParseEnv, prev: Plan | null = null)
   // ───── 언제 생긴 대상인지 ─────
   let made = readMade(t, env.today, (k) => !!prev && prev.base !== MADE[k].master && !!COND[k].on[prev.base]);
   const stray = strayMade(t.s);
+  /** '올해 거래가 없는 거래처', '휴면 고객' */
+  const idle = readIdle(t, env.today, (k) => prev?.base === COND[k].implies);
 
   // ───── 뜻을 묻는 말 ─────
   const asksMeaning = /^[가-힣a-z ]{2,14}(이|가|은|는|란|이란) ?(뭐|무엇|뭔)[가-힣]{0,4}$/.test(text) && !new RegExp(`${BIG}|${SMALL}|상위`).test(text) || /(뜻|의미|정의|개념)[가-힣]{0,3}( |$)|(이|)란 ?(뭐|무엇|무슨)|무슨 ?(말|뜻)|어떻게 ?(계산|구)/.test(text);
@@ -314,9 +329,9 @@ export function parse(question: string, env: ParseEnv, prev: Plan | null = null)
   let compareUnit: Period['unit'] | null = null;
   /** '적자 난 법인', '흑자인 달' */
   const lossWord = t.take(/(?<![가-힣])(적자|흑자)(?:가|를|인|난|본|낸|로|는)?(?: ?(?:발생한|난|본|낸|보는|나는|기록한))?/)?.[1] as '적자' | '흑자' | undefined;
-  const cmp = t.take(/(전월|지난 ?달|저번 ?달|전달|전 ?분기|지난 ?분기|직전 ?(?:달|분기)?|전기|전주|지난 ?주|전일)(?:과|와|이랑|랑)? ?(?:대비|비교해서?|비교하면|비교|비해서?|에 ?비해|보다)(?:로)?/);
+  const cmp = t.take(/(전월|지난 ?달|저번 ?달|전달|전 ?분기|지난 ?분기|직전 ?(?:달|분기)?|전기|전주|지난 ?주|전일)(?:과|와|이랑|랑|하고)? ?(?:대비|비교해서?|비교하면|비교|비해서?|에 ?비해|보다)(?:로)?/);
   if (cmp) { compare = 'prev'; compareUnit = /분기/.test(cmp[1]) ? 'quarter' : /주/.test(cmp[1]) ? 'week' : /일/.test(cmp[1]) ? 'day' : 'month'; }
-  const yoy = !cmp ? t.take(/(전년|작년|지난 ?해) ?(?:(동기|동월|같은 ?(?:기간|달|월|분기)|이 ?(?:맘때|때쯤?|무렵|시기)쯤?)(?:과|와|이랑|랑|에)?)? ?(?:대비|비교해서?|비교하면|비교|비해서?|에 ?비해|보다)(?:는|도)?(?:로)?|(?:yoy)/) : null;
+  const yoy = !cmp ? t.take(/((?<!재)(?:전년|작년)|지난 ?해)(?:(?:과|와|이랑|랑|하고)(?= ?(?:대비|비교|비해|비하)))? ?(?:(동기|동월|같은 ?(?:기간|달|월|분기)|이 ?(?:맘때|때쯤?|무렵|시기)쯤?)(?:과|와|이랑|랑|에)?)? ?(?:대비|비교해서?|비교하면|비교|비해서?|에 ?비해|보다)(?:는|도)?(?:로)?|(?:yoy)/) : null;
   if (yoy) { compare = 'yoy'; compareUnit = /동월|달|월|이 ?(?:맘때|때|무렵|시기)/.test(yoy[2] ?? '') ? 'month' : 'year'; }
   let delta: Plan['sort'];
   const grew = '(?<![가-힣])(?:증가|급증|늘어|늘었|늘은|늘고|늘(?= )|불어|불었|올라|올랐|오른|상승|뛰었|뛴|커진|커졌|많아진|많아졌)';
@@ -356,14 +371,51 @@ export function parse(question: string, env: ParseEnv, prev: Plan | null = null)
   const past = /(?:끝난|만료된|만료 ?계약|종료된|지난|넘은|넘긴) ?(?:계약|송장|채권|점검|알림)/.test(text);
   const byDue = !/매출 ?(?:로|을|를)? ?잡|발행|올린/.test(text) && /끝나는|끝날|끝난 ?계약|만료|만기|종료(?:되는|될|된| ?예정)|(?:기일|기한)(?:이|인|일이)? ?(?:돌아|다가|도래|되는|임박|가까|얼마|이번|다음|오늘|내일|올해|내년|\d)|(?:기일|기한)인|(?:지급|납부|회수|수금|점검|처리)(?:할|해야)|(?:지난 ?주|지난 ?달|이번 ?주|이번 ?달|어제|오늘|올해|작년|\d ?월)(?:에|의|중에?)? ?(?:지급 ?|회수 ?|처리 ?)?(?:기한|기일)(?:이|을)? ?(?:지난|넘은|넘긴|넘어간)|(?:지급|회수|수금|점검) ?예정|(?:줘|내|갚아|받아|마쳐|끝내|답해)야 ?(?:할|하는)|갚을 ?(?:돈|금액)|받을 ?(?:돈|금액)/.test(text);
   const ahead = (byDue || !!prev?.due) && !past;
+  /** '작년 같은 달'. 앞에 말한 때가 있으면 그때의 한 해 전이다 */
+  if (prev) t.take(/(?<![가-힣])(?<!(?:작년|전년|지난 ?해) ?(?:의 ?)?)(?:같은|동일한|그) ?(?:기간|때|시기)(?:에는|에|의|엔|은|는)?(?= |$)/);
+  const last = back.period ? null : t.take(/(?<![가-힣])(?:(?:작년|전년|지난 ?해) ?(?:의 ?)?(?:같은|동일한?) ?(달|월|기간|분기|반기|주|때|시기)|전년 ?동(월|기))(?:과|와|이랑|랑|에|은|는|엔|의|도)*(?= |$)/);
   const undated = t.s;
-  plan.period = back.period ?? readPeriod(t, env.today, ahead);
+  let feast = back.period ? null : readFeast(t, env);
+  /** 그해의 같은 명절 */
+  const feastIn = (name: string, year: number) => readFeast(new Reading(`${year}년 ${name}`), env);
+  // '추석 카드 사용액' 뒤의 '작년에는?'은 작년 추석을 묻는 말이다
+  const was = !feast && prev && !prev.assumed ? prev.period : null;
+  const nextYear = was?.feast ? /^(?:그럼 ?|그러면 ?)?(재작년|작년|전년|지난 ?해|올해|금년)(?: ?(?:같은 ?(?:때|시기|기간|명절)|이맘때))?(?:에는|에|은|는|엔|의|도)*(?: ?(?:어때|어땠[가-힣]*|얼마[가-힣]*))?$/.exec(text)?.[1] : undefined;
+  if (was?.feast && (nextYear || last)) { t.s = nextYear ? '' : t.s; feast = feastIn(was.feast, +env.today.slice(0, 4) - (/재작년/.test(nextYear ?? '') ? 2 : /올해|금년/.test(nextYear ?? '') ? 0 : 1)); }
+  if (feast && 'why' in feast) { reason = feast.why; refused.push(feast.word); }
+  plan.period = back.period ?? (feast && 'period' in feast ? feast.period : null) ?? readPeriod(t, env.today, ahead);
+  if (last && !was?.feast) {
+    const unit = last[1] ?? (last[2] === '월' ? '달' : '기간');
+    const from = plan.period ?? (prev && !prev.assumed ? prev.period : null);
+    const kind = ({ 달: 'month', 월: 'month', 분기: 'quarter', 반기: 'half', 주: 'week' } as Record<string, string>)[unit];
+    if (plan.period) { compare ??= 'yoy'; }
+    else if (from && (!kind || kind === from.unit)) {
+      const e = earlier(from, 'yoy');
+      // 끝난 때를 온전히 본다. 아직 끝나지 않은 달도 작년 것은 다 지났다. '같은 기간'만 지난 날수를 맞춘다
+      plan.period = kind === 'month' ? monthPeriod(monthOf(e.from), env.today) : { ...e, end: unit === '기간' ? e.to : e.end, to: unit === '기간' ? e.to : e.end, unit: kind && e.unit !== 'week' ? e.unit : 'range', say: from.unit === 'quarter' && unit !== '기간' ? `${e.from.slice(0, 4)}년 ${Math.ceil(+e.from.slice(5, 7) / 3)}분기` : `${dateKo(e.from)}부터 ${dateKo(unit === '기간' ? e.to : e.end, e.from)}까지` };
+    } else if (!from && (kind === 'month' || /때|시기/.test(unit))) plan.period = monthPeriod(addMonths(monthOf(env.today), -12), env.today, '작년 이맘때');
+    else { const said = last[0].trim().replace(/(?:과|와|이랑|랑|에|은|는|엔|의|도)+$/, ''); reason ??= `'${said}'${josa(said, '이', '가').slice(said.length)} 언제인지 알지 못했습니다. '2025년 11월 매출'처럼 때를 직접 적어 주세요.`; refused.push(said); }
+  }
+  // 명절은 해마다 날짜가 달라 작년 같은 날짜가 아니라 작년의 그 명절과 견준다
+  const held = plan.period ?? (compare === 'yoy' && prev && !prev.assumed ? prev.period : null);
+  // '작년 추석과 올해 추석', '추석과 설 연휴'처럼 명절 둘을 나란히 적은 것
+  const twin = feast && 'period' in feast ? readFeast(t, env) : null;
+  if (held?.feast && (compare === 'yoy' || twin)) {
+    const past = twin ?? feastIn(held.feast, +held.from.slice(0, 4) - 1);
+    if (past && 'period' in past && past.period.from !== held.from) {
+      const [b, a] = [held, past.period].sort((x, y) => (x.from < y.from ? -1 : 1));
+      plan.period = a; plan.against = b; compare = 'with';
+      const [n, m] = [a, b].map((x) => diffDays(x.from, x.end) + 1);
+      if (n !== m) plan.notes.push(`쉬는 날이 이어진 기간은 ${n}일과 ${m}일로 길이가 다릅니다.`);
+    } else { if (past && 'why' in past) reason ??= past.why; refused.push(held.say); }
+  }
   /** 기간을 적은 말이 끝난 자리들. 뒤에 붙은 '보다'를 볼 때 쓴다 */
   const dateEnds = [lastChange(undated, t.s)];
   // 날짜를 읽었는데 기간이 되지 않으면(끝이 처음보다 앞서면) 그 말을 알린다. 모른 체하면 최근 12개월로 답하게 된다
   if (!plan.period && t.s !== undated) refused.push([...undated].filter((c, i) => c !== t.s[i]).join('').trim());
   const only = t.s;
-  const second = plan.period ? readPeriod(t, env.today, ahead) : null;
+  const lead = plan.period;
+  const second = lead ? readPeriod(t, env.today, ahead) : null;
   if (plan.period && second) {
     dateEnds.push(lastChange(only, t.s));
     const [a, b] = plan.period.from > second.from ? [plan.period, second] : [second, plan.period];
@@ -371,10 +423,44 @@ export function parse(question: string, env: ParseEnv, prev: Plan | null = null)
     else if (earlier(a, 'yoy').from === b.from && a.unit === b.unit) { plan.period = a; compare = 'yoy'; }
     // '3월과 5월'처럼 떨어진 두 때는 그 둘만 견준다. 아직 끝나지 않은 때와 견주면 앞의 것도 같은 날수만 본다
     else if (a.unit === b.unit && a.unit !== 'range' && a.from !== b.from) { const cut = addDays(b.from, diffDays(a.from, a.to)); plan.period = a; compare = 'with'; plan.against = isPartial(a) && cut < b.end ? { ...b, to: cut } : b; }
+    // '이번 달 매출을 작년과 비교'의 작년은 작년 한 해가 아니라 작년 같은 때다
+    else if (/비교|대비|견주|견줘|차이|vs/.test(text) && a.unit !== b.unit) {
+      if (b.unit === 'year' && a.unit !== 'range' && +a.from.slice(0, 4) - 1 === +b.from.slice(0, 4)) { plan.period = a; compare = 'yoy'; }
+      else { reason ??= `길이가 다른 두 때(${b.say}, ${a.say})는 견주지 못합니다. '이번 달과 작년 12월 매출 비교'처럼 같은 길이로 적어 주세요.`; refused.push(b.say); }
+    }
     else { plan.period = { from: b.from, to: a.to, end: a.end, unit: 'range', say: `${b.say}부터 ${a.say}까지` }; if (!plan.dims.length && a.unit === b.unit && a.unit !== 'range') plan.dims.push(a.unit === 'half' ? 'quarter' : a.unit); plan.notes.push('두 기간 사이도 함께 보았습니다.'); }
+  }
+  // '8월, 9월, 10월 매출'처럼 이어진 때를 셋 넘게 적은 것. 띄엄띄엄 적은 셋은 한꺼번에 견주지 못한다
+  if (lead && second) {
+    const third = readPeriod(t, env.today, ahead);
+    if (third) {
+      const all = [lead, second, third];
+      for (let more = readPeriod(t, env.today, ahead); more; more = readPeriod(t, env.today, ahead)) all.push(more);
+      const list = [...new Map(all.map((x) => [x.from, x])).values()].sort((a, b) => (a.from < b.from ? -1 : 1));
+      const same = list.every((x) => x.unit === list[0].unit && x.unit !== 'range');
+      if (same && list.every((x, i) => !i || addDays(list[i - 1].end, 1) === x.from)) {
+        const [a, b] = [list[0], list[list.length - 1]];
+        plan.period = { from: a.from, to: b.to, end: b.end, unit: 'range', say: `${a.unit === 'week' ? dateKo(a.from) : a.say}부터 ${a.unit === 'week' ? dateKo(b.to, a.from) : b.say}까지` };
+        plan.dims = [a.unit === 'half' ? 'quarter' : a.unit as DimKey];
+        plan.notes = plan.notes.filter((x) => x !== '두 기간 사이도 함께 보았습니다.');
+      } else { reason ??= "떨어져 있는 때를 셋 넘게 한꺼번에 견주지는 못합니다. '8월부터 10월까지 월별 매출'처럼 이어서 적거나 두 때씩 나누어 물어봐 주세요."; refused.push(third.say); }
+      compare = undefined;
+      plan.against = undefined;
+    }
+  }
+  if (plan.period && plan.period.from > env.today && !ahead) { reason ??= `${josa(periodText({ ...plan.period, to: plan.period.end }, env.today), '은', '는')} 아직 오지 않은 때라 볼 자료가 없습니다. 지난 때로 바꾸어 물어봐 주세요.`; refused.push(plan.period.say); }
+  // 누적은 그해 처음부터 더한 값으로 본다. 달마다 쌓아 올린 값은 만들지 않는다
+  const running = t.take(/(?<![가-힣])(?:누적(?:된|으로|해서|해)?|누계(?:로)?)(?:의|은|는)?(?= |$|(?=매출|매입|지급|카드|발주|수주))/) !== null;
+  if (running && !plan.period && !prev?.period) { plan.period = readPeriod(new Reading('올해'), env.today); plan.notes.push('누적은 올해 1월 1일부터 오늘까지 더한 값으로 보았습니다.'); }
+  const rest = /(?<![가-힣])(?:그 ?)?나머지(?: ?(?:전부|모두|다))?(?:의|은|는|도|만|를|을)?(?= |$)/.exec(t.s);
+  if (rest) {
+    t.eat(rest.index, rest.index + rest[0].length);
+    if (!/(?:빼|뺀|말고|제외|아닌|외에?)/.test(t.s.slice(0, rest.index))) { reason ??= "무엇을 뺀 나머지인지 알지 못했습니다. '전자 빼고 법인별 매출'처럼 뺄 것을 적어 주세요."; refused.push('나머지'); }
   }
   const pct = readPct(t);
   const cash = readMoney(t);
+  const bareSum = cash ? null : /(?<![0-9.])\d+ ?천(?= ?(?:이상|넘|초과|이하|미만))/.exec(t.s)?.[0];
+  if (bareSum) { reason ??= `'${bareSum}'이 ${bareSum} 원인지 ${bareSum}만 원인지 알지 못했습니다. '${bareSum}만 원 이상'처럼 단위까지 적어 주세요.`; refused.push(bareSum); }
   const cashAhead = cash ? t.s.slice(cash.at) : '';
   const pctAhead = pct ? t.s.slice(pct.at) : '';
   const hours = readHours(t);
@@ -420,6 +506,10 @@ export function parse(question: string, env: ParseEnv, prev: Plan | null = null)
   // ───── 본사, 국내, 해외 ─────
   if (t.take(/(?:그룹|전사|전 ?법인|모든 ?법인|전체 ?법인|모든 ?계열사|전 ?계열사)(?: ?전체)?(?:의|에서)?(?![가-힣])/)) plan.entities = [];
   const flip = t.take(new RegExp(`(해외|국내) ?(?:법인|자회사|지사|계열사|회사)(?:들)?(?:만|은|는|을|를|이|가)? ?${DROP}(?![가-힣])`));
+  /** 카드와 출장에서 국내와 해외는 법인이 아니라 쓴 곳과 간 곳이다 */
+  const away = /카드|법카|결제|출장|긁/.test(text) || ['card_transactions', 'business_trips'].includes(prev?.base ?? '');
+  const side = flip ? null : t.take(/(?<![가-힣])(국내|해외)(?:만|(?:은|는)(?=\??$))(?: ?(?:따로 ?)?(?:보여|알려|골라|봐)[가-힣 ]*)?(?= |$)/);
+  if (side) { if (away) placed.push({ kind: 'cond', key: side[1] === '해외' ? 'abroad' : 'domestic', values: [], at: t.s.length, end: t.s.length, text: side[1] }); else plan.etype = side[1] === '해외' ? 'OVERSEAS' : 'KR'; }
   if (flip) plan.etype = flip[1] === '해외' ? 'KR' : 'OVERSEAS';
   else if (t.take(/해외 ?(?:법인|자회사|지사|계열사)(?:들)?(?:만|의|에서|은|는)?(?! ?별|마다)/)) plan.etype = 'OVERSEAS';
   else if (t.take(/국내 ?(?:법인|자회사|계열사|회사)(?:들)?(?:만|의|에서|은|는)?(?! ?별|마다)/)) plan.etype = 'KR';
@@ -468,7 +558,8 @@ export function parse(question: string, env: ParseEnv, prev: Plan | null = null)
     return true;
   });
   hits.unshift(...placed);
-  if (made) { const { key, at, end, say, span } = made; const i = hits.findIndex((h) => h.at > at); hits.splice(i < 0 ? hits.length : i, 0, { kind: 'cond', key, values: [], at, end, text: say, span }); }
+  for (const x of [made, idle]) if (x) { const { key, at, end, say, span } = x; const i = hits.findIndex((h) => h.at > at); hits.splice(i < 0 ? hits.length : i, 0, { kind: 'cond', key, values: [], at, end, text: say, span }); }
+  if (idle && plan.period) { reason ??= "거래가 없는 곳을 찾을 때는 언제 거래가 없었는지 한 때만 볼 수 있습니다. '올해 거래가 없는 거래처'처럼 적어 주세요."; refused.push(plan.period.say); }
   // 달마다 나누어 보라고 했으면 말한 두 때의 사이도 함께 본다
   if (compare === 'with' && plan.period && plan.against && (trend || by.some((ks) => ks.some(isTime)))) {
     plan.period = { from: plan.against.from, to: plan.period.to, end: plan.period.end, unit: 'range', say: `${plan.against.say}부터 ${plan.period.say}까지` };
@@ -703,7 +794,7 @@ export function parse(question: string, env: ParseEnv, prev: Plan | null = null)
   // 휴가 중인지는 오늘로 본다. 말한 기간이 오늘이면 같은 말이고, 다른 때면 답할 수 없다
   if (plan.period && conds.some((c) => c.key === 'on_leave' || c.key === 'parental_now')) { if (plan.period.from === env.today) plan.period = null; else refused.push(plan.period.say); }
 
-  if (follows && prev) return merge(prev, plan);
+  if (follows && prev) return merge(redo && (conds.length || hits.some((h) => h.kind === 'value')) ? { ...prev, conds: [], values: [] } : prev, plan);
 
   if (!plan.base) return { type: 'unknown', words: own(unknown), plan: null, near: hits.map((h) => (h.kind === 'value' ? h.values[0].implies : h.kind === 'cond' ? COND[h.key].implies : MEASURES[h.key]?.base)).find(Boolean) };
 
@@ -1058,6 +1149,7 @@ export function parse(question: string, env: ParseEnv, prev: Plan | null = null)
     const m = p.measures[0] ? measureOf(p.measures[0], p.base) : undefined;
     const base = baseOf(p, m);
     const groups = p.dims.filter((d) => !isTime(d));
+    if (running && p.dims.some(isTime)) { reason ??= "때마다 쌓아 올린 누적 값은 아직 만들지 못합니다. '올해 월별 매출 추이'처럼 때마다의 값을 보거나 '올해 매출'처럼 한 번에 더한 값을 물어봐 주세요."; refused.push('누적'); }
     if (noCancel) { if (/'취소'/.test(BASES[p.base]?.where ?? '') || p.base === 'card_transactions') p.notes.push(`취소된 ${josa(p.base === 'card_transactions' ? '결제' : base.noun, '은', '는')} 처음부터 빼고 봅니다.`); else refused.push(noCancel[0].trim()); }
     if (approves && !p.dims.includes('approver') && p.kind === 'agg' && !base.dims.approver) refused.push('누가 승인');
     else if (asksWho && !approves && !whoDim(base) && !headNoun.length) refused.push('누가');
@@ -1220,6 +1312,11 @@ export function parse(question: string, env: ParseEnv, prev: Plan | null = null)
     extra.base = next.base;
     if (id && next.rule) { next.rule.params = { ...next.rule.params, ...ruleParams(id, ruleDays ?? days?.n ?? null, cash?.r ?? null) }; extra.rule = next.rule; days = null; }
     readSlots(extra, base);
+    // '지난달 매출' 뒤의 '작년에는?'은 한 해로도, 작년 같은 달로도 읽힌다. 한 해로 답하고 다른 쪽을 묻는 법을 알린다
+    if (now.period?.unit === 'year' && before.period && !before.assumed && !measures.length && /^(?:month|quarter)$/.test(before.period.unit)) {
+      const [y, m] = [now.period.from.slice(0, 4), +before.period.from.slice(5, 7)];
+      next.notes.push(`${now.period.say} 한 해를 모두 보았습니다. 앞에서 본 때와 견주려면 '${y}년 ${before.period.unit === 'month' ? `${m}월` : `${Math.ceil(m / 3)}분기`}은?'이라고 물어봐 주세요.`.replace('분기은', '분기는').replace("분기는?'이라고", "분기는?'이라고"));
+    }
     if (now.period) { next.period = next.due && now.period.end >= env.today && now.period.unit !== 'range' ? { ...now.period, to: now.period.end } : now.period; next.assumed = undefined; if (next.due) next.due = now.period.end < env.today ? 'past' : 'next'; }
     if (fresh && next.base === 'risk_alerts' && next.period && !next.assumed) next.by = 'found';
     if (now.entities.length) { next.entities = now.entities; next.etype = undefined; next.without = now.without; }
@@ -1234,7 +1331,7 @@ export function parse(question: string, env: ParseEnv, prev: Plan | null = null)
     }
     if (now.entities.length === 1) next.dims = next.dims.filter((d) => d !== 'entity');
     // 새로 말한 조건은 더하고, 같은 기준의 값은 바꾼다
-    next.conds = [...next.conds.filter((c) => !extra.conds.some((x) => x.key === c.key) && !(extra.conds.some((x) => x.key.startsWith('overdue')) && c.key.startsWith('overdue')) && !(c.key === 'unsettled' && extra.conds.some((x) => x.key === 'unsettled_n'))), ...extra.conds];
+    next.conds = [...next.conds.filter((c) => !extra.conds.some((x) => x.key === c.key || RIVALS.some((g) => g.includes(x.key) && g.includes(c.key))) && !(extra.conds.some((x) => x.key.startsWith('overdue')) && c.key.startsWith('overdue')) && !(c.key === 'unsettled' && extra.conds.some((x) => x.key === 'unsettled_n'))), ...extra.conds];
     next.values = [...next.values.filter((v) => !extra.values.some((x) => x.dim === v.dim)), ...extra.values];
     next.names = [...next.names.filter((v) => !extra.names.some((x) => x.dim === v.dim)), ...extra.names];
     // 한 가지만 골랐으면 그 기준으로 나눈 표는 한 줄뿐이다
@@ -1371,6 +1468,8 @@ const MASTER_DIM: Record<string, DimKey> = { vendors: 'vendor', customers: 'cust
 /** 매출에서 '거래처'라고 하면 고객을, 매입에서 '고객'이라고 하면 거래처를 뜻한다 */
 const SWAP: Partial<Record<DimKey, DimKey>> = { vendor: 'customer', customer: 'vendor' };
 const pickDim = (ks: DimKey[], base: ReturnType<typeof baseOf>): DimKey => ks.find((k) => base.dims[k]) ?? ks.map((k) => SWAP[k]).find((k): k is DimKey => !!k && !!base.dims[k]) ?? ks[0];
+/** 함께 걸면 남는 것이 없는 조건들. 이어 물을 때 한쪽을 말하면 다른 쪽을 바꾼다 */
+const RIVALS = [['abroad', 'domestic'], ['workday', 'weekend', 'holiday', 'public_holiday']];
 /** 추이를 어떤 간격으로 볼지 */
 function timeUnit(p: Plan, monthly: boolean): DimKey {
   if (monthly || !p.period) return 'month';
@@ -1395,7 +1494,7 @@ function finish(p: Plan, env: ParseEnv, h: Hints): string | undefined {
   if (m?.perEntity && !p.dims.includes('entity') && p.entities.length !== 1) { p.dims = [...p.dims.slice(0, 1), 'entity']; p.notes.push('법인끼리 더하거나 평균 낼 수 없는 값이라 법인별로 보았습니다.'); }
 
   // '올해 등록한 거래처 수'는 거래한 때를 따로 말하지 않았으면 등록한 날이 곧 기간이다
-  const born = p.conds.find((c) => c.span && !c.not && MADE[c.key as MadeKey].master === p.base);
+  const born = p.conds.find((c) => c.span && !c.not && MADE[c.key as MadeKey]?.master === p.base);
   if (born?.span?.from && p.base !== 'employees' && (!p.period || p.assumed || (p.period.from === born.span.from && p.period.to === born.span.to))) {
     p.period = born.span;
     p.assumed = undefined;
@@ -1409,7 +1508,7 @@ function finish(p: Plan, env: ParseEnv, h: Hints): string | undefined {
   const flows = all.length > 1 && all.some((x) => !x.now && !x.latest);
   // 달마다 센 직원 수에는 볼 기간이 있어야 한다
   const each = p.dims.some(isTime) && all.some((x) => standing(x, p));
-  const now = !p.due && !each && (p.conds.some((c) => COND[c.key].now) || p.base.startsWith('rule:') || (p.base === 'contracts' && p.conds.length > 0) || (!flows && (!!m?.now || isMasterOf(p.base) || p.base === 'user_accounts' || p.base === 'user_roles'))) && m?.key !== 'hire_count';
+  const now = !p.due && !each && (p.conds.some((c) => COND[c.key].now) || p.base.startsWith('rule:') || (p.base === 'contracts' && p.conds.length > 0) || contractState(p) || (!flows && (!!m?.now || isMasterOf(p.base) || p.base === 'user_accounts' || p.base === 'user_roles'))) && m?.key !== 'hire_count';
   if (p.compare) {
     if (!p.period || p.assumed) {
       const cur = monthOf(today);
@@ -1508,6 +1607,31 @@ function readBack(t: Reading, prev: Plan | null, today: string): { period?: Peri
   const e = earlier({ ...p, to: p.end > today && p.unit === 'range' ? p.to : p.end }, 'prev');
   // 다시 물었을 때도 같은 날로 읽히는 말로 적는다
   return { period: { ...e, to: e.end, say: ['month', 'quarter', 'year'].includes(e.unit) ? e.say : e.unit === 'half' ? `${e.from.slice(0, 4)}년 ${e.from.slice(5, 7) === '01' ? '상' : '하'}반기` : e.from === e.to ? dateKo(e.from) : `${dateKo(e.from)}부터 ${dateKo(e.end, e.from)}까지` } };
+}
+/** 우리말로 부르는 명절과 기념일. 뒤의 이름은 휴일표에 적힌 것이다 */
+const FEAST: [string, string][] = [['추석|한가위', '추석 연휴'], ['설날|구정|설(?= ?(?:연휴|명절))', '설 연휴'], ['크리스마스|성탄절', '성탄절'], ['삼일절|3\\.?1절', '삼일절'], ['어린이날', '어린이날'], ['부처님 ?오신 ?날|석가 ?탄신일', '부처님오신날'], ['현충일', '현충일'], ['광복절', '광복절'], ['개천절', '개천절'], ['한글날', '한글날'], ['신정|새해 ?첫 ?날', '신정']];
+/** '추석 연휴', '작년 크리스마스'를 휴일표의 날짜로 바꾼다. 연휴는 앞뒤로 이어진 주말과 대체공휴일까지 본다 */
+function readFeast(t: Reading, env: ParseEnv): { period: Period; word: string } | { why: string; word: string } | null {
+  for (const [words, name] of FEAST) {
+    const m = t.take(new RegExp(`(?:((?:20)?\\d{2} ?년|재작년|작년|지난 ?해|올해|금년|지난) ?(?:의 ?)?)?(?<![가-힣])(${words})( ?(?:연휴|명절))?(?: ?(?:기간|당일|때|날|휴일))?(?: ?(?:동안|중에?))?(?:에는|에도|에|의|은|는|과|와|이랑|랑|하고|보다)?(?= |$|\u0001)`));
+    if (!m) continue;
+    const y = +env.today.slice(0, 4);
+    const year = !m[1] || m[1] === '지난' ? null : /재작년/.test(m[1]) ? y - 2 : /작년|지난/.test(m[1]) ? y - 1 : /올해|금년/.test(m[1]) ? y : +(/\d+/.exec(m[1]) as RegExpExecArray)[0].padStart(4, '20');
+    const word = `${m[2]}${m[3] ?? ''}`;
+    const all = env.mart.all<{ d: string; n: string }>("SELECT holiday_date AS d, holiday_name AS n FROM holidays WHERE country = 'KR' ORDER BY 1");
+    const days = all.filter((x) => x.n === name && (year ? x.d.startsWith(String(year)) : x.d <= env.today)).map((x) => x.d);
+    const from0 = year ? days[0] : days.length ? days.filter((d) => diffDays(d, days[days.length - 1]) < 10)[0] : undefined;
+    if (!from0) return { word, why: `${year ? `${year}년 ` : ''}${josa(word, '이', '가')} 며칠인지 휴일표에서 찾지 못했습니다. 날짜를 직접 적어 물어봐 주세요.` };
+    if (from0 > env.today) return { word, why: `${year}년 ${josa(word, '은', '는')} 아직 오지 않았습니다. 지난 때로 바꾸어 물어봐 주세요.` };
+    let [a, b] = [from0, all.filter((x) => x.n === name && x.d >= from0 && diffDays(from0, x.d) < 10).at(-1)?.d ?? from0];
+    if (m[3] || / 연휴$/.test(name)) {
+      const off = (d: string): boolean => [0, 6].includes(new Date(`${d}T00:00:00Z`).getUTCDay()) || all.some((x) => x.d === d);
+      while (off(addDays(a, -1))) a = addDays(a, -1);
+      while (off(addDays(b, 1))) b = addDays(b, 1);
+    }
+    return { word, period: { from: a, to: b > env.today ? env.today : b, end: b, unit: a === b ? 'day' : 'range', say: `${a.slice(0, 4)}년 ${word}`, feast: word } };
+  }
+  return null;
 }
 const firstDate = (env: ParseEnv, table: string, date: string, only = '1 = 1'): string | null => env.mart.get<{ m: string | null }>(`SELECT min(${date.split('.')[1]}) AS m FROM ${table} WHERE entity_code IN (SELECT value FROM json_each(:codes)) AND ${only}`, { codes: JSON.stringify(env.codes) })?.m ?? null;
 const endOf = (m: string): string => { const n = addMonths(m, 1); return new Date(Date.UTC(+n.slice(0, 4), +n.slice(5, 7) - 1, 0)).toISOString().slice(0, 10); };

@@ -8,7 +8,7 @@ import { dateKo, dateTimeKo, dec, int, josa, monthKo, pct, show, won } from '../
 import { monthOf, weekStart } from '../time.ts';
 import { COND, DIMS, MEASURES } from './semantic.ts';
 import type { DimKey, Measure } from './semantic.ts';
-import { AGE, DUE, LIST_LIMIT, additive, baseOf, condSay, dimLabel, exceptOf, measureOf, measuresOf, plainKey, shareOfCond, standing } from './compile.ts';
+import { AGE, DUE, LIST_LIMIT, additive, baseOf, condSay, contractState, dimLabel, exceptOf, measureOf, measuresOf, plainKey, shareOfCond, standing } from './compile.ts';
 import type { Compiled } from './compile.ts';
 import { RULE_WORDS, ruleDay } from './rules.ts';
 import { isTime, rivalOf, seen } from './plan.ts';
@@ -17,7 +17,7 @@ import { isPartial, periodText } from './period.ts';
 import { BEFORE } from './versus.ts';
 import { oneSay } from './each.ts';
 import { madeSay } from './made.ts';
-import type { MadeKey } from './made.ts';
+import type { IdleKey, MadeKey } from './made.ts';
 
 export interface AnswerEnv {
   today: string;
@@ -73,9 +73,9 @@ const measureUnit = (m: Measure, p: Plan): string => m.unit ?? (m.key.endsWith('
 // ───── 질문을 다시 쓰기 ─────
 /** 해석기가 그대로 알아듣는 조건 이름 */
 const COND_SAY: Record<string, string> = {
-  vendor_made: '{when} 등록한 거래처의', customer_made: '{when} 등록한 고객의', contract_made: '{when} 체결한 계약의', emp_made: '{when} 입사한 직원의',
+  vendor_made: '{when} 등록한 거래처의', customer_made: '{when} 등록한 고객의', contract_made: '{when} 체결한 계약의', emp_made: '{when} 입사한 직원의', vendor_idle: '{when} 거래가 없는 거래처의', customer_idle: '{when} 거래가 없는 고객의',
   clock: '{h}', dup_invoice: '송장번호가 중복된', injury: '산재', workday: '평일', unsettled_n: '{n}일 넘은 미정산', no_contract: '계약번호가 없는', paid_late: '지급 기일보다 {n}일 넘게 늦게 지급한', paid_early: '지급 기일보다 {n}일 넘게 먼저 지급한', collected_late: '회수 기일보다 {n}일 넘게 늦게 수금한', auto_renew: '자동 갱신', late_report: '{n}일 넘게 늦게 보고한', hired: '입사한', parental_now: '육아휴직 중인', on_leave: '휴가 중인',
-  night: '심야', dawn: '새벽', weekend: '주말', holiday: '휴일', public_holiday: '공휴일', abroad: '해외에서', no_receipt: '영수증이 없는', unsettled: '미정산', no_approval: '승인 없는', overdue: '기한이 지난', overdue_n: '기한이 {n}일 넘게 지난',
+  night: '심야', dawn: '새벽', weekend: '주말', holiday: '휴일', public_holiday: '공휴일', abroad: '해외에서', domestic: '국내에서', no_receipt: '영수증이 없는', unsettled: '미정산', no_approval: '승인 없는', overdue: '기한이 지난', overdue_n: '기한이 {n}일 넘게 지난',
   new_vendor: '신규 거래처', new_customer: '신규 고객', closed_vendor: '휴폐업한 거래처', related: '특수관계자', subcontract: '하도급', manual: '수기', reversal: '역분개', resigned: '퇴직자', open_alert: '미해결', working: '처리 중인', closed_alert: '종결된',
   ai_found: 'AI가 찾은', rule_found: 'Rule 지표가 찾은', no_po: '발주가 있는', expiring: '{n}일 안에 만료되는', ends: '끝나는', ended: '만료된', fresh: '신규', foreign: '외화', no_invoice: '송장 없는', due_in: '{n}일 안에 기한이 돌아오는', due_open: '기한이 돌아오는', self_approved: '작성자와 승인자가 같은', no_memo: '적요가 비어 있는', active_account: '활성', unused_account: '{n}일 넘게 로그인하지 않은', disposed: '처분한', cheap_sale: '장부가보다 싸게 판', open_advance: '정리 안 된 가지급금', advance: '가지급금', has_defect: '불합격',
 };
@@ -604,7 +604,7 @@ export function writeAnswer(asked: Plan, c: Compiled, r: ResultSet, cols: Result
       if (p.compare && isPartial(p.period)) tail.push('아직 끝나지 않은 기간이라 지난 날수만큼만 비교했습니다.');
     } else if (m?.latest && base.dateType !== 'month' && !p.dims.some(isTime)) tail.push('가장 최근 값으로 보았습니다.');
     else if (ms.length > 1 && !ms.every((x) => x.now) && ms.some((x) => x.now)) tail.push(`${topic(ms.filter((x) => x.now).map((x) => x.label).join(', '))} ${dateKo(env.today, env.today)} 현재의 상태입니다.`);
-    else if (m?.now || p.conds.some((x) => COND[x.key].now)) tail.push(`${dateKo(env.today, env.today)} 현재의 상태입니다.`);
+    else if (m?.now || p.conds.some((x) => COND[x.key].now) || contractState(p)) tail.push(`${dateKo(env.today, env.today)} 현재의 상태입니다.`);
     if (rule) {
       const cfg = env.cfg();
       const codes = p.entities.length ? p.entities : [...env.names.keys()];
@@ -614,7 +614,8 @@ export function writeAnswer(asked: Plan, c: Compiled, r: ResultSet, cols: Result
     }
     // 나눈 수에 들지 않은 것을 밝힌다. 카드를 쓰지 않은 직원까지 넣은 평균으로 읽으면 값이 작게 보인다
     for (const d of ones) { const x = ms.find((y) => oneOf(y.key) === d) as Measure; const n = measureOf(plainKey(x.key), x.base); tail.push(`${subject(/(?:^|:)count:/.test(x.key) || n.sql === 'COUNT(*)' ? nounOf(x, baseOf(p, x).noun) : n.label)} 없는 ${topic(oneSay(d, x.base))} 세지 않았습니다.`); }
-    for (const c of p.conds) if (c.span) tail.push(madeSay(c.key as MadeKey, c.span, c.not));
+    for (const c of p.conds) if (c.span) tail.push(madeSay(c.key as MadeKey | IdleKey, c.span, c.not));
+    if (ms.some((x) => plainKey(x.key) === 'collect_rate')) tail.push('회수 기일이 아직 되지 않은 매출도 들어 있어 최근 매출일수록 회수율이 낮게 나옵니다.');
     if (ms.some((x) => x.key === 'overtime_avg')) tail.push('한 사람이 한 달에 한 시간의 평균입니다.');
     const each = p.dims.find(isTime);
     if (p.period && each && ms.some((x) => standing(x, p))) tail.push(`${topic(ms.filter((x) => standing(x, p)).map((x) => x.label).join(', '))} ${each === 'day' ? '그날' : `${EVERY[each]}마다 마지막 날에`} 있던 수입니다.`);
@@ -626,7 +627,7 @@ export function writeAnswer(asked: Plan, c: Compiled, r: ResultSet, cols: Result
     if (p.conds.some((x) => x.key === 'injury') && !rule) tail.push('산재에는 다친 사람이 없는 아차사고를 넣지 않았습니다.');
     if (p.conds.some((x) => x.key === 'on_leave')) tail.push('육아휴직 중인 직원은 넣지 않았습니다.');
     if (p.dims.includes('country') && !base.dims.country?.label && !rule) tail.push('국가는 법인이 있는 나라로 나누었습니다.');
-    if (p.conds.some((x) => x.key === 'abroad') && !rule) tail.push(`해외는 ${base.table === 'card_transactions' ? '카드를 쓴' : '출장을 간'} 직원의 법인이 있는 나라 밖을 뜻합니다.`);
+    for (const k of ['abroad', 'domestic']) if (p.conds.some((x) => x.key === k) && !rule) tail.push(`${k === 'abroad' ? '해외는' : '국내는'} ${base.table === 'card_transactions' ? '카드를 쓴' : '출장을 간'} 직원의 법인이 있는 나라 ${k === 'abroad' ? '밖' : '안'}을 뜻합니다.`);
     // 매출 전표의 금액만 그렇다. 월별 재무의 매출은 반품을 뺀 값이다
     const told = (d: 'dept' | 'emp'): boolean => p.dims.includes(d) || p.names.some((n) => n.dim === d) || (d === 'dept' && ones.includes(d));
     // 알림은 거래 상대나 사람이 적힌 것만 이름으로 묶인다
