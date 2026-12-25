@@ -1,0 +1,15 @@
+/* 기준을 고치는 칸(지표, AI 탐지기) */
+.fl-label { font-size: 13px; font-weight: 500; color: var(--ink2); }
+.fl-words { display: flex; flex-wrap: wrap; gap: 6px; }
+.fl-words li { display: inline-flex; align-items: center; gap: 2px; padding: 2px 3px 2px 10px; border-radius: 6px; background: var(--l0w); min-height: 32px; font-size: 13.5px; }
+.fl-words button { display: grid; place-items: center; width: 26px; height: 26px; border: 0; padding: 0; background: none; border-radius: 5px; color: var(--ink2); } .fl-words button:hover { background: var(--line); color: var(--ink); }
+.fl-add { display: flex; gap: 8px; } .fl-add .input { flex: 1; min-width: 0; }
+.fl-limits { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; } .fl-limits label { display: grid; gap: 5px; justify-items: start; } .fl-limits .numbox { width: 100%; } .fl-limits .numbox .input { min-width: 0; }
+.field > .seg { justify-self: start; }
+.fl-bad { color: var(--red); }
+.fl-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: start; }
+.fl-foot { margin-right: auto; }
+.fl-switch { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+@media (max-width: 760px) { .kr-head .notice, .eg-ai-tab > .notice { flex-wrap: wrap; } .kr-head .notice > div, .eg-ai-tab > .notice > div { flex-basis: calc(100% - 40px); } .kr-head .notice > :last-child:not(:first-child), .eg-ai-tab > .notice > :last-child:not(:first-child) { margin-left: auto; } .fl-pair { grid-template-columns: minmax(0, 1fr); } .fl-words button { width: 40px; height: 40px; } .fl-words li { padding-right: 0; } .fl-limits { gap: 8px; } .fl-limits .numbox { gap: 4px; } .fl-limits .input { padding: 6px 8px; } .dlg-foot .fl-foot { flex: 0 0 auto; } }
+/* 접어 둔 내용은 자리도 차지하지 않게 한다. 접힌 버튼이 이름 없이 남지 않는다 */
+.kr-ents .fold:not([open]) > div, .kr-sql .fold:not([open]) > div, .eg-one .fold:not([open]) > div, .eg-fold .fold:not([open]) > div { display: none; }

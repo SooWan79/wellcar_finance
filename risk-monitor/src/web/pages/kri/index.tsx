@@ -1,6 +1,10 @@
-import { PAGES } from '../../shell/nav.ts';
-import { Empty, PageHead } from '../../ui/index.ts';
+// 리스크 지표. #kri는 목록, #kri-<번호>는 상세
+import { useRoute } from '../../lib/router.ts';
+import { Detail } from './detail.tsx';
+import { List } from './list.tsx';
+import './kri.css';
 
-export default function Page() {
-  return <><PageHead title={PAGES.kri.name} /><Empty title="아직 만들지 않은 화면입니다" icon={PAGES.kri.icon} /></>;
+export default function Kri() {
+  const { id } = useRoute();
+  return id ? <Detail key={id} id={id} /> : <List />;
 }

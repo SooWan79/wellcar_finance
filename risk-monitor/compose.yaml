@@ -1,0 +1,26 @@
+# 인터넷 주소와 HTTPS까지 한 번에 켤 때 쓴다. 인증서는 Caddy가 알아서 받고 갱신한다.
+#   1. 도메인의 A 레코드를 이 서버로 돌린다
+#   2. 이 폴더에 .env 파일을 만들고 두 줄을 적는다
+#        RM_DOMAIN=risk.example.com
+#        RM_SECRET=길고 무작위인 글자(16자 이상, 잃어버리면 저장한 DB 비밀번호를 풀 수 없다)
+#   3. docker compose up -d --build
+#   4. docker compose logs app 에서 처음 사용 설정 코드를 확인한다
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    environment:
+      RM_TRUST_PROXY: "1"
+      RM_SECRET: ${RM_SECRET:?.env 파일에 RM_SECRET을 적어 주세요}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+    volumes: ["data:/data"]
+  web:
+    image: caddy:2
+    restart: unless-stopped
+    command: caddy reverse-proxy --from ${RM_DOMAIN:?.env 파일에 RM_DOMAIN을 적어 주세요} --to app:8080
+    ports: ["80:80", "443:443"]
+    volumes: ["caddy:/data"]
+    depends_on: [app]
+volumes:
+  data:
+  caddy:
