@@ -74,19 +74,18 @@ export function openSqlJsDb(SQL: SqlJsStatic, data?: Uint8Array | null): Db {
       } finally { st.free(); }
     },
     tx(fn) {
-      const name = `sp${depth}`;
-      raw.run(depth === 0 ? 'BEGIN' : `SAVEPOINT ${name}`);
-      depth += 1;
+      const at = depth;
+      const name = `sp${at}`;
+      raw.run(at === 0 ? 'BEGIN' : `SAVEPOINT ${name}`);
+      depth = at + 1;
       try {
         const out = fn();
-        depth -= 1;
-        raw.run(depth === 0 ? 'COMMIT' : `RELEASE ${name}`);
+        raw.run(at === 0 ? 'COMMIT' : `RELEASE ${name}`);
         return out;
       } catch (e) {
-        depth -= 1;
-        if (depth === 0) raw.run('ROLLBACK'); else { raw.run(`ROLLBACK TO ${name}`); raw.run(`RELEASE ${name}`); }
+        try { if (at === 0) raw.run('ROLLBACK'); else { raw.run(`ROLLBACK TO ${name}`); raw.run(`RELEASE ${name}`); } } catch { /* 이미 되돌려졌다. node.ts와 같다 */ }
         throw e;
-      }
+      } finally { depth = at; }
     },
     columns: (table) => (raw.exec(`PRAGMA table_info(${table})`)[0]?.values ?? []).map((r) => String(r[1])),
     raw(sql, p, maxRows = 1000) {

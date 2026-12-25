@@ -9,7 +9,7 @@ import { openSqlJsDb } from '../core/db/sqljs.ts';
 import { bootDemo } from '../core/demo/boot.ts';
 import { runDetection } from '../core/detect/engine.ts';
 import { getSetting } from '../core/sys/schema.ts';
-import { nowKst, todayKst } from '../core/time.ts';
+import { demoNow, demoToday } from '../core/time.ts';
 import type { LlmProvider } from '../core/llm/types.ts';
 import { demoAuth } from './auth.ts';
 import { browserOcr, fitImage } from './ocr.ts';
@@ -29,9 +29,9 @@ export async function startDemo(llm: () => LlmProvider | null, report: Report): 
   const mart = openSqlJsDb(SQL, saved?.mart);
   const sys = openSqlJsDb(SQL, saved?.sys);
 
-  let day = saved ? mart.get<{ value: string }>("SELECT value FROM mart_meta WHERE key = 'today'")?.value ?? todayKst() : todayKst();
+  let day = saved ? mart.get<{ value: string }>("SELECT value FROM mart_meta WHERE key = 'today'")?.value ?? demoToday() : demoToday();
   /** 자료를 만든 날에 시계를 맞춘다. 며칠 뒤에 다시 열어도 '오늘' 자료가 있다 */
-  const now = (): string => `${day} ${nowKst().slice(11)}`;
+  const now = (): string => demoNow(day);
   const newId = (p: string): string => `${p}-${crypto.randomUUID().slice(0, 8)}`;
   const seal = (s: string): string => `demo:${encodeURIComponent(s)}`;
 
@@ -40,7 +40,7 @@ export async function startDemo(llm: () => LlmProvider | null, report: Report): 
   const alone = <T,>(work: () => Promise<T>): Promise<T> => { const p = chain.then(work); chain = p.catch(() => {}); return p; };
 
   const boot = async (onProgress?: Report): Promise<void> => {
-    day = todayKst();
+    day = demoToday();
     await bootDemo({ mart, sys, today: day, now, newId, seal, hash: async () => '', password: '', onProgress, pause });
   };
 

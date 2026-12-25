@@ -46,6 +46,17 @@ for (const today of ['2026-12-25', '2027-02-28', '2027-04-01']) describe(`${toda
     }
   });
 
+  test('오늘의 기록은 모두 아침 아홉 시 전의 것이다', () => {
+    const late: string[] = [];
+    for (const db of [a.mart, a.sys]) for (const { t } of db.all<{ t: string }>("SELECT name AS t FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")) {
+      for (const c of db.columns(t)) {
+        const at = db.get<{ v: string | null }>(`SELECT max(${c}) AS v FROM ${t} WHERE typeof(${c}) = 'text' AND ${c} GLOB '2[0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9] [0-9][0-9]:*'`)?.v;
+        if (at && at >= `${today} 09:00:00`) late.push(`${t}.${c} ${at}`);
+      }
+    }
+    assert.deepEqual(late, []);
+  });
+
   test('알림의 처리 상태는 마지막 기록과 같고, 기록은 알림이 생긴 뒤부터 어제 저녁까지다', () => {
     const steps = a.mart.all<{ alert_id: string; at: string; meta: string }>("SELECT alert_id, at, meta FROM alert_events WHERE kind = '상태변경' ORDER BY alert_id, at, event_id");
     assert.ok(steps.length > 200);

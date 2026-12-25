@@ -3,8 +3,10 @@ import { fork } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import { join } from 'node:path';
 import { ApiError } from '../core/context.ts';
+import type { AppContext } from '../core/context.ts';
 import { GuardError } from '../core/ask/sqlguard.ts';
 import type { ExecuteOptions } from '../core/ask/execute.ts';
+import { closeRuns } from '../core/services/detectors.ts';
 import type { ResultSet } from '../core/types.ts';
 import type { IndicatorPreview, RunEvent, RunSummary } from '../core/api/contract.ts';
 import type { DetectJob, PreviewTask, QueryJob } from './child.ts';
@@ -76,8 +78,8 @@ interface JobKind {
   heapMb: number;
   /** 프로세스가 도중에 죽었을 때 알릴 말 */
   died: string;
-  /** 이보다 오래 걸리면 끊고 알린다 */
-  limit?: { ms: number; message: string };
+  /** 이보다 오래 걸리면 끊고 알린다. label은 그때 하던 일 */
+  limit: { ms: number; message: (label: string | null) => string };
 }
 
 /** 일감을 하나씩 차례로 맡는 프로세스. 도중에 죽으면 다음 일감에서 새로 띄운다 */
@@ -85,6 +87,7 @@ class JobRunner<J extends { id: number }, R> {
   private child: ChildProcess | null = null;
   private chain: Promise<unknown> = Promise.resolve();
   private seq = 0;
+  private closed = false;
   private kind: JobKind;
   private files: { mart: string; sys: string };
   constructor(kind: JobKind, files: { mart: string; sys: string }) { this.kind = kind; this.files = files; }
@@ -105,13 +108,16 @@ class JobRunner<J extends { id: number }, R> {
     this.seq += 1;
     const id = this.seq;
     return new Promise((ok, no) => {
-      const timer = limit && setTimeout(() => { off(); this.child = null; p.kill('SIGKILL'); no(new ApiError(503, limit.message, role)); }, limit.ms);
+      let label: string | null = null;
+      const timer = setTimeout(() => { off(); this.child = null; p.kill('SIGKILL'); no(new ApiError(503, limit.message(label), role)); }, limit.ms);
       const off = () => { clearTimeout(timer); p.off('message', onMessage); p.off('exit', onExit); };
-      const onExit = () => { off(); no(new ApiError(500, died, role)); };
+      const onExit = () => { off(); no(new ApiError(500, this.closed ? '서버가 꺼져 중단됐습니다.' : died, role)); };
       const onMessage = (m: Reply) => {
         if (!('id' in m) || m.id !== id) return;
-        if ('event' in m) { onEvent?.(m.event); return; }
+        if ('event' in m) { if (m.event.t === 'progress') label = m.event.label; onEvent?.(m.event); return; }
         off();
+        // 저장 공간이 차는 것 같은 오류 뒤에는 열어 둔 DB를 믿을 수 없다. 다음 일감은 새 프로세스가 맡는다
+        if (!m.ok && (m.status ?? 500) >= 500) { this.child = null; p.kill(); }
         if (m.ok) ok(m.result as R); else no(new ApiError(m.status ?? 500, m.message, m.code ?? role));
       };
       p.on('message', onMessage);
@@ -119,13 +125,25 @@ class JobRunner<J extends { id: number }, R> {
       p.send({ id, ...job });
     });
   }
-  close(): void { this.child?.kill(); this.child = null; }
+  close(): void { this.closed = true; this.child?.kill(); this.child = null; }
 }
 
 type Files = { mart: string; sys: string };
-/** 탐지 실행기 */
-export const detectRunner = (files: Files) => new JobRunner<DetectJob, RunSummary>({ role: 'detect', heapMb: 1536, died: '탐지 작업이 도중에 멈췄습니다. 다시 실행해 주세요.' }, files);
+/** 탐지 실행기. 끝나지 않는 지표 하나가 그날 점검과 다음 점검까지 붙잡지 않게 시간을 넉넉히 정해 둔다 */
+export const detectRunner = (files: Files, ms = 30 * 60_000) => new JobRunner<DetectJob, RunSummary>({
+  role: 'detect', heapMb: 1536, died: '점검하던 프로그램이 도중에 멈췄습니다. 다시 실행해 주세요.',
+  limit: { ms, message: (label) => `점검이 ${Math.max(1, Math.round(ms / 60_000))}분 안에 끝나지 않아 멈췄습니다.${label ? ` '${label}' 단계에서 멈췄습니다. 직접 만든 지표라면 조건을 줄이거나 지운 뒤 다시 실행해 주세요.` : ' 다시 실행해 주세요.'}` },
+}, files);
+/** 점검을 맡기고, 프로그램이 죽거나 멈추면 누가 시작했든 '실행중' 기록을 실패로 바꾼다. 저장 공간이 차서 바꾸지 못하면 될 때까지 되풀이한다 */
+export async function runDetect(ctx: Pick<AppContext, 'sys' | 'now'>, runner: ReturnType<typeof detectRunner>, job: Omit<DetectJob, 'id'>, onEvent?: (e: RunEvent) => void): Promise<RunSummary> {
+  try { return await runner.run(job, onEvent); } catch (e) {
+    const at = ctx.now();
+    const close = (before: string | null): void => { try { closeRuns(ctx, e instanceof Error ? e.message : String(e), before); } catch { setTimeout(() => { close(at); }, 5000).unref(); } };
+    close(null);
+    throw e;
+  }
+}
 /** 기준을 바꾸기 전에 세어 보는 계산 */
 export const previewRunner = (files: Files, ms = 60_000) => new JobRunner<PreviewTask, IndicatorPreview>({
-  role: 'preview', heapMb: 1024, died: '미리 계산하다 멈췄습니다. 다시 시도해 주세요.', limit: { ms, message: '자료가 많아 미리 계산하지 못했습니다. 저장한 뒤 점검을 돌리면 결과를 볼 수 있습니다.' },
+  role: 'preview', heapMb: 1024, died: '미리 계산하다 멈췄습니다. 다시 시도해 주세요.', limit: { ms, message: () => '자료가 많아 미리 계산하지 못했습니다. 저장한 뒤 점검을 돌리면 결과를 볼 수 있습니다.' },
 }, files);

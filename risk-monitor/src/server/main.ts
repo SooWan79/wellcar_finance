@@ -15,13 +15,13 @@ import { runDueSyncs } from '../core/services/connectors.ts';
 import { nothingToRun } from '../core/services/detectors.ts';
 import { seedBasics } from '../core/services/setup.ts';
 import { createSystemSchema, getSetting } from '../core/sys/schema.ts';
-import { todayKst } from '../core/time.ts';
+import { demoToday } from '../core/time.ts';
 import { won } from '../core/format.ts';
 import { SEVERITY_LABEL } from '../core/types.ts';
 import type { AlertRow } from '../core/types.ts';
 import { serverAuth } from './auth.ts';
 import { backupFiles } from './backup.ts';
-import { QueryRunner, detectRunner, previewRunner } from './children.ts';
+import { QueryRunner, detectRunner, previewRunner, runDetect } from './children.ts';
 import { connectClaude } from './claude.ts';
 import { makeClock } from './clock.ts';
 import { loadConfig } from './config.ts';
@@ -59,7 +59,7 @@ const ctx: AppContext = {
   async detect({ onEvent, ...opts }) {
     const idle = nothingToRun(ctx, opts);
     if (idle) return idle;
-    const summary = await detects.run({ opts, frozenDay: demoDay }, onEvent);
+    const summary = await runDetect(ctx, detects, { opts, frozenDay: demoDay }, onEvent);
     if (summary.created || summary.reopened) void announce(summary.started_at);
     return summary;
   },
@@ -86,12 +86,12 @@ async function announce(since: string): Promise<void> {
 if (cfg.demo) {
   const { bootDemo } = await import('../core/demo/boot.ts');
   ctx.resetDemo = async (onProgress) => {
-    const day = todayKst();
+    const day = demoToday();
     demoDay = day;
     await bootDemo({ mart, sys, today: day, now: clock.now, newId, seal: box.seal, hash: hashPassword, password: cfg.demoPassword, onProgress, pause: () => new Promise((ok) => { setImmediate(ok); }) });
   };
   demoDay = mart.get<{ value: string }>("SELECT value FROM mart_meta WHERE key = 'today'")?.value ?? null;
-  if (demoDay !== todayKst()) {
+  if (demoDay !== demoToday()) {
     console.log('가상 그룹의 자료를 만드는 중입니다.');
     await ctx.resetDemo();
   }
@@ -122,6 +122,8 @@ const large = tooLarge(30);
 const uploads = tooLarge(60);
 web.use('/api/*', (c, next) => (c.req.path === '/api/connectors/upload' ? uploads : c.req.path === '/api/docs' ? large : small)(c, next));
 web.route('/', api);
+// 붙인 앱의 '없는 주소' 답은 쓰이지 않는다. 그대로 두면 아래의 첫 화면이 대신 나간다
+web.all('/api/*', (c) => c.json({ error: { code: 'not_found', message: '없는 주소입니다.' } }, 404));
 const root = relative(process.cwd(), cfg.webDir) || '.';
 web.use('/assets/*', serveStatic({ root, onFound: (_p, c) => { c.header('Cache-Control', 'public, max-age=31536000, immutable'); } }));
 // 새 버전을 올리면 예전 조각 파일이 사라진다. 첫 화면을 대신 주면 브라우저가 까닭을 알 수 없다

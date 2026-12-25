@@ -2,7 +2,7 @@
 // 자료 만들기 → 사용자·Pool·연결 → 탐지 → 석 달치 처리 이력 → 문서·대시보드 순이다.
 import type { Db } from '../db/types.ts';
 import { runDetection, refreshScores } from '../detect/engine.ts';
-import { createSystemSchema } from '../sys/schema.ts';
+import { createSystemSchema, setSetting } from '../sys/schema.ts';
 import { generateDemo } from './generate.ts';
 import { seedPools } from './pools.ts';
 import { seedAsk } from './seed/ask.ts';
@@ -65,6 +65,8 @@ export async function bootDemo(o: BootOptions): Promise<void> {
     await pause?.();
     await run();
   }
+  // 오늘 아침 점검까지 마친 자료다. 서버가 켜지자마자 예약 점검을 또 돌지 않게 한다
+  setSetting(sys, 'job:detect', today);
   // 끝까지 마쳤을 때만 적는다. 도중에 멈췄으면 다음에 켤 때 처음부터 다시 만든다
   mart.run("INSERT INTO mart_meta (key, value) VALUES ('today', :today) ON CONFLICT (key) DO UPDATE SET value = excluded.value", { today });
   o.onProgress?.({ done: 100, total: 100, label: '준비를 마쳤습니다' });

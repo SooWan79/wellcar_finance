@@ -94,7 +94,7 @@ export async function ask(ctx: AppContext, tree: EntityNode[], user: User, codes
   send({ t: 'done', threadId: saveTurn(ctx, user, threadId, turn, a.plan, codes, pii), turn });
 }
 
-export const listThreads = (ctx: AppContext, user: User): AskThread[] => ctx.sys.all<AskThread & Record<string, never>>('SELECT id, title, updated_at FROM ask_threads WHERE user_id = :uid ORDER BY updated_at DESC, id DESC LIMIT 100', { uid: user.id }).map((r) => ({ ...r }));
+export const listThreads = (ctx: AppContext, user: User): AskThread[] => ctx.sys.all<AskThread & Record<string, never>>('SELECT id, title, updated_at FROM ask_threads WHERE user_id = :uid ORDER BY updated_at DESC, rowid DESC LIMIT 100', { uid: user.id }).map((r) => ({ ...r }));
 
 export function readThread(ctx: AppContext, user: User, mine: string[], id: string): { thread: AskThread; turns: AskTurn[] } {
   const thread = ownThread(ctx.sys, user, id);

@@ -5,7 +5,7 @@ import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import type { AppContext } from '../context.ts';
 import { ApiError, forbidden } from '../context.ts';
 import type { User } from '../types.ts';
-import { publicError, treeOf } from './kit.ts';
+import { publicError, treeOf, worthLogging } from './kit.ts';
 import type { Env } from './kit.ts';
 import { buildSession } from '../services/session.ts';
 import { mountRoutes } from './routes/index.ts';
@@ -23,7 +23,7 @@ export function createApp(ctx: AppContext, auth: AuthAdapter): Hono<Env> {
   const app = new Hono<Env>();
   app.onError((e, c) => {
     const p = publicError(e);
-    if (p.code === 'internal') console.error(e);
+    if (worthLogging(p)) console.error(e);
     return c.json({ error: { code: p.code, message: p.message } }, p.status as ContentfulStatusCode);
   });
   app.notFound((c) => c.json({ error: { code: 'not_found', message: '없는 주소입니다.' } }, 404));

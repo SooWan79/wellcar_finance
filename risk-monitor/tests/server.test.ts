@@ -1,8 +1,9 @@
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { createApp } from '../src/core/api/app.ts';
 import { treeOf } from '../src/core/api/kit.ts';
 import { ApiError } from '../src/core/context.ts';
@@ -10,12 +11,14 @@ import type { PreviewJob } from '../src/core/services/preview.ts';
 import { openNodeDb } from '../src/core/db/node.ts';
 import { GuardError } from '../src/core/ask/sqlguard.ts';
 import { backupFiles } from '../src/server/backup.ts';
-import { QueryRunner, detectRunner, previewRunner } from '../src/server/children.ts';
+import { QueryRunner, detectRunner, previewRunner, runDetect } from '../src/server/children.ts';
 import { hashPassword, loadKey, sealer, verifyPassword } from '../src/server/crypto.ts';
 import { weakPassword } from '../src/core/auth/password.ts';
 import { serverAuth } from '../src/server/auth.ts';
-import { isDue } from '../src/server/scheduler.ts';
+import { isDue, nextTry, startScheduler } from '../src/server/scheduler.ts';
 import { testApp } from './helpers/app.ts';
+import { getSetting, setSetting } from '../src/core/sys/schema.ts';
+import { nowKst } from '../src/core/time.ts';
 import { fixture } from './helpers/fixture.ts';
 import { writeFileSync } from 'node:fs';
 
@@ -61,6 +64,31 @@ test('탐지는 작업 프로세스에서 차례로 돌고 진행 상황을 알�
   } finally { d.close(); }
 });
 
+test('점검하던 프로그램이 죽거나 너무 오래 걸리면 누가 시작했든 기록이 곧바로 실패가 된다', async () => {
+  const f = files();
+  const sys = openNodeDb(f.sys);
+  const last = () => sys.get<{ status: string; error: string | null }>('SELECT status, error FROM detect_runs ORDER BY rowid DESC')!;
+  const now = () => '2026-12-24 10:00:00';
+  // 끝나지 않는 지표를 넣어 두고, 그 지표를 계산하는 동안 끄거나 기다린다
+  const stuck = `INSERT INTO custom_indicators (id, name, process, sql, severity, entities) VALUES ('USR-99', '끝나지 않는 지표', 'P2P', 'WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 9000000000) SELECT count(*) AS n FROM c', 2, '["*"]')`;
+  sys.run(stuck);
+  const d = detectRunner(f);
+  try {
+    const pid = (): number => (d as unknown as { child: { pid: number } | null }).child!.pid;
+    const died = runDetect({ sys, now }, d, { opts: { trigger: '예약' }, frozenDay: '2026-12-24' }, (e) => { if (e.t === 'progress' && e.label === '끝나지 않는 지표') process.kill(pid(), 'SIGKILL'); });
+    await assert.rejects(died, /도중에 멈췄습니다/);
+    assert.deepEqual({ ...last() }, { status: '실패', error: '점검하던 프로그램이 도중에 멈췄습니다. 다시 실행해 주세요.' });
+    sys.run("DELETE FROM custom_indicators WHERE id = 'USR-99'");
+    assert.equal((await runDetect({ sys, now }, d, { opts: { trigger: '예약' }, frozenDay: '2026-12-24' })).status, '완료', '바로 다시 돌릴 수 있다');
+  } finally { d.close(); }
+  sys.run(stuck);
+  const slow = detectRunner(f, 6000);
+  try {
+    await assert.rejects(runDetect({ sys, now }, slow, { opts: { trigger: '예약' }, frozenDay: '2026-12-24' }), /'끝나지 않는 지표' 단계에서 멈췄습니다/);
+    assert.equal(last().status, '실패');
+  } finally { slow.close(); sys.close(); }
+});
+
 test('저장하기 전의 계산은 다른 프로세스가 맡고, 오래 걸리면 끊는다', async () => {
   const f = files();
   const t = testApp();
@@ -99,6 +127,91 @@ test('백업은 최근 것만 남긴다', async () => {
   for (let i = 1; i <= 4; i += 1) await backupFiles([f.mart, f.sys], to, `2026-12-0${i}`, 3);
   assert.deepEqual(readdirSync(to).sort(), ['2026-12-02', '2026-12-03', '2026-12-04']);
   assert.equal(openNodeDb(join(to, '2026-12-04', 'mart.db'), { readOnly: true }).get<{ n: number }>('SELECT count(*) AS n FROM entities')?.n, 4);
+});
+
+test('쓰다 만 백업은 남기지 않고, 온전한 백업을 밀어내지도 않는다', async () => {
+  const f = files();
+  const to = join(dir, 'backups-bad');
+  for (const d of ['01', '02', '03']) await backupFiles([f.mart, f.sys], to, `2026-12-${d}`, 3);
+  await assert.rejects(backupFiles([f.mart, join(dir, '없는 파일.db')], to, '2026-12-04', 3));
+  assert.deepEqual(readdirSync(to).sort(), ['2026-12-01', '2026-12-02', '2026-12-03']);
+  // 예전 판이 남긴, 파일 하나뿐인 폴더는 며칠 치에 세지 않는다
+  mkdirSync(join(to, '2026-12-05'));
+  writeFileSync(join(to, '2026-12-05', 'mart.db'), '');
+  await backupFiles([f.mart, f.sys], to, '2026-12-06', 3);
+  assert.deepEqual(readdirSync(to).sort(), ['2026-12-02', '2026-12-03', '2026-12-05', '2026-12-06']);
+  // 같은 날 다시 하면 새것으로 바꾼다
+  await backupFiles([f.mart, f.sys], to, '2026-12-06', 3);
+  assert.deepEqual(readdirSync(join(to, '2026-12-06')).sort(), ['mart.db', 'system.db']);
+});
+
+test('예약 작업은 실패하면 한 시간 뒤에, 서버가 꺼져 끊겼으면 켜자마자 다시 한다', () => {
+  const at = (now: string, t: Parameters<typeof nextTry>[3], last: string | null = '2026-12-23') => nextTry(`2026-12-24 ${now}`, '06:30', last, t, 2);
+  const tried = (n: number, failed: boolean) => ({ day: '2026-12-24', n, at: '2026-12-24 06:30:10', failed });
+  assert.equal(at('06:29:59', null), 'wait');
+  assert.equal(at('06:30:00', null), 'run');
+  assert.equal(at('06:31:00', tried(1, false)), 'run', '도중에 꺼졌다');
+  assert.equal(at('07:30:00', tried(1, true)), 'wait');
+  assert.equal(at('07:30:10', tried(1, true)), 'run');
+  assert.equal(at('09:00:00', tried(2, false)), 'stop', '정한 횟수를 다 썼다');
+  assert.equal(at('09:00:00', tried(1, false), '2026-12-24'), 'wait', '오늘 몫을 마쳤다');
+  assert.equal(at('06:30:00', { ...tried(2, true), day: '2026-12-23' }), 'run', '어제 기록은 보지 않는다');
+});
+
+test('자동 백업이 실패하면 관리자에게 알리고, 다른 예약 작업은 그대로 한다', async () => {
+  const t = testApp();
+  const { ctx } = t;
+  const admins = t.sys.all<{ id: string }>("SELECT id FROM users WHERE role = 'admin' AND active = 1").map((u) => u.id);
+  const noted = () => t.sys.all<{ user_id: string; title: string; body: string }>("SELECT user_id, title, body FROM notifications WHERE title LIKE '%실패%' OR title LIKE '%마치지 못%' ORDER BY id");
+  let clock = '2026-12-24 07:00:00';
+  let detected = 0;
+  let backups = 0;
+  let broken = true;
+  ctx.now = () => clock;
+  ctx.today = () => clock.slice(0, 10);
+  ctx.detect = async () => { detected += 1; return {} as Awaited<ReturnType<typeof ctx.detect>>; };
+  // 켜자마자 한 번 도는 것으로 시각마다의 동작을 본다
+  const tick = async (): Promise<void> => { const stop = startScheduler(ctx, { sync: async () => {}, backup: async () => { backups += 1; if (broken) throw Object.assign(new Error('database or disk is full'), { errcode: 13 }); } }); await new Promise((r) => setTimeout(r, 30)); stop(); };
+  await tick();
+  assert.deepEqual([backups, detected], [1, 1]);
+  assert.deepEqual(noted().map((x) => x.user_id).sort(), admins.sort());
+  assert.match(noted()[0].body, /저장 공간이 찼습니다/);
+  await tick();
+  assert.deepEqual([backups, detected], [1, 1], '한 시간이 지나야 다시 한다. 마친 점검은 또 하지 않는다');
+  clock = '2026-12-24 08:00:30'; broken = false;
+  await tick();
+  await tick();
+  assert.equal(backups, 2);
+  assert.equal(getSetting(t.sys, 'job:backup', null), '2026-12-24');
+  assert.equal(noted().length, admins.length, '알림은 되풀이하지 않는다');
+});
+
+test('서버가 켜져 있던 동안 끊긴 예약 점검은 다시 켤 때 한 번 더 한다. 없는 API 주소는 404다', { timeout: 60_000 }, async () => {
+  const f = files();
+  const day = nowKst().slice(0, 10);
+  const sys = openNodeDb(f.sys);
+  setSetting(sys, 'detectAt', '00:00');
+  setSetting(sys, 'job:detect', '2026-01-01');
+  setSetting(sys, 'job:detect:try', { day, n: 1, at: nowKst(), failed: false });
+  setSetting(sys, 'job:backup', day);
+  sys.run("INSERT INTO detect_runs (id, started_at, trigger, scope, status, stats) VALUES ('cut', :at, '예약', '[\"*\"]', '실행중', '{}')", { at: nowKst() });
+  const port = 18000 + Math.floor(Math.random() * 2000);
+  const p = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', join(import.meta.dirname, '../src/server/main.ts')], { env: { ...process.env, RM_DEMO: '', RM_DATA_DIR: dirname(f.mart), PORT: String(port), HOST: '127.0.0.1' }, stdio: 'ignore' });
+  try {
+    const until = async (ok: () => boolean | Promise<boolean>): Promise<void> => { for (let i = 0; i < 300; i += 1) { if (await ok()) return; await new Promise((r) => setTimeout(r, 100)); } assert.fail('기다려도 끝나지 않습니다'); };
+    await until(() => getSetting(sys, 'job:detect', null) === day);
+    const runs = sys.all<{ trigger: string; status: string }>('SELECT trigger, status FROM detect_runs ORDER BY rowid').map((r) => `${r.trigger} ${r.status}`);
+    assert.deepEqual(runs, ['예약 실패', '예약 완료']);
+    assert.equal(getSetting<{ n: number } | null>(sys, 'job:detect:try', null)?.n, 2);
+    sys.run("INSERT INTO users (id, login, name, role, scope, pass_hash, active, created_at) VALUES ('admin', 'admin', '관리자', 'admin', '[\"*\"]', :h, 1, '2026-01-01')", { h: await hashPassword('long enough 1') });
+    const url = `http://127.0.0.1:${port}/api`;
+    await until(() => fetch(url).then(() => true, () => false));
+    const login = await fetch(`${url}/login`, { method: 'POST', headers: { 'x-requested-with': 'risk-monitor', 'content-type': 'application/json' }, body: JSON.stringify({ login: 'admin', password: 'long enough 1' }) });
+    assert.equal(login.status, 200);
+    const r = await fetch(`${url}/nowhere`, { headers: { cookie: login.headers.get('set-cookie')!.split(';')[0] } });
+    assert.equal(r.status, 404);
+    assert.equal((await r.json() as { error: { code: string } }).error.code, 'not_found');
+  } finally { const gone = new Promise((ok) => p.once('exit', ok)); p.kill(); await gone; sys.close(); }
 });
 
 test('예약 시각이 지나면 하루에 한 번만 돈다', () => {

@@ -44,14 +44,15 @@ if (role === 'query') {
   const sys = openNodeDb(sysFile);
   process.on('message', (m: DetectJob) => {
     const clock = makeClock(m.frozenDay);
-    const env = { mart, sys, now: clock.now, today: clock.today, newId: (p: string) => `${p}-${randomUUID().slice(0, 8)}` };
+    const env = { mart, sys, now: clock.now, today: clock.today, newId: (p: string) => `${p}-${randomUUID().slice(0, 8)}`,
+      // 사이사이 쉬어야 본체가 사라진 것을 알고 멈춘다
+      pause: () => new Promise<void>((ok) => { setImmediate(ok); }) };
     runDetection(env, { ...m.opts, onEvent: (event) => send({ id: m.id, event }) }).then(
       (summary) => send({ id: m.id, ok: true, result: summary }),
       (e: unknown) => {
-        const message = e instanceof Error ? e.message : String(e);
         console.error(e);
-        sys.run("UPDATE detect_runs SET status = '실패', finished_at = :at, error = :error WHERE status = '실행중'", { at: clock.now(), error: message });
-        send({ id: m.id, ok: false, message: `탐지를 끝내지 못했습니다. (${message})` });
+        const p = publicError(e);
+        send({ id: m.id, ok: false, ...p, ...(p.code === 'internal' ? { message: `점검을 끝내지 못했습니다. (${e instanceof Error ? e.message : String(e)})` } : {}) });
       },
     );
   });

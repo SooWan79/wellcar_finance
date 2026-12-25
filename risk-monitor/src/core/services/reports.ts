@@ -40,7 +40,7 @@ function visible(scope: string, tree: EntityNode[], user: User): boolean {
 
 export function listReports(ctx: AppContext, tree: EntityNode[], user: User): AgentReportItem[] {
   return ctx.sys.all<{ id: string; scope: string; title: string; goal: string; headline: string; scope_label: string; created_at: string; engine: string; author: string }>(`SELECT id, scope, title, goal, created_at, json_extract(payload, '$.headline') AS headline, json_extract(payload, '$.scope_label') AS scope_label, json_extract(payload, '$.engine') AS engine, json_extract(payload, '$.author') AS author
-    FROM agent_reports ORDER BY created_at DESC, id DESC LIMIT 500`).filter((r) => visible(r.scope, tree, user)).slice(0, 200).map(({ scope: _, ...r }) => r);
+    FROM agent_reports ORDER BY created_at DESC, rowid DESC LIMIT 500`).filter((r) => visible(r.scope, tree, user)).slice(0, 200).map(({ scope: _, ...r }) => r);
 }
 
 function find(ctx: AppContext, tree: EntityNode[], user: User, id: string): { user_id: string; payload: string } {

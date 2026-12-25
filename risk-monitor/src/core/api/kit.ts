@@ -12,6 +12,7 @@ import type { Action } from '../auth/permissions.ts';
 import { allowedCodes, entityTree, resolveScope } from '../scope.ts';
 import { LlmError } from '../llm/types.ts';
 import { GuardError } from '../ask/sqlguard.ts';
+import { DISK_FULL, diskFull } from '../db/full.ts';
 
 export interface Env { Variables: { ctx: AppContext; user: User; tree: EntityNode[]; ip: string } }
 export type Ctx = Context<Env>;
@@ -81,8 +82,12 @@ export function publicError(e: unknown): { status: number; code: string; message
   if (e instanceof ApiError) return { status: e.status, code: e.code, message: e.message };
   if (e instanceof GuardError) return { status: 400, code: 'sql', message: e.message };
   if (e instanceof LlmError) return { status: e.code === 'rate_limited' ? 429 : e.code === 'cancelled' ? 499 : 502, code: `llm_${e.code}`, message: e.message };
+  if (diskFull(e)) return { status: 507, code: 'disk_full', message: DISK_FULL };
   return { status: 500, code: 'internal', message: '처리하는 중에 문제가 생겼습니다. 잠시 뒤 다시 해 보시고, 계속되면 관리자에게 알려 주세요.' };
 }
+
+/** 서버 기록에 남길 오류인지. 사용자가 고칠 수 있는 잘못은 남기지 않는다 */
+export const worthLogging = (p: { code: string }): boolean => p.code === 'internal' || p.code === 'disk_full';
 
 /** 진행 상황을 한 줄에 하나씩 JSON으로 흘려보낸다. 도중 오류는 {t:'error'} 한 줄로 끝난다 */
 export function ndjson<E extends { t: string }>(c: Ctx, run: (send: (e: E) => void, signal: AbortSignal) => Promise<void>): Response {
@@ -96,7 +101,7 @@ export function ndjson<E extends { t: string }>(c: Ctx, run: (send: (e: E) => vo
     const send = (e: E) => { chain = chain.then(() => s.write(`${JSON.stringify(e)}\n`)).catch(() => {}); };
     try { await run(send, ac.signal); } catch (e) {
       const p = publicError(e);
-      if (p.code === 'internal') console.error(e);
+      if (worthLogging(p)) console.error(e);
       send({ t: 'error', message: p.message } as unknown as E);
     }
     await chain;

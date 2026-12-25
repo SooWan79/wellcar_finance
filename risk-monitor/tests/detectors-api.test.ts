@@ -160,13 +160,26 @@ describe('탐지 실행', () => {
     release();
     assert.equal((await first).status, 200);
 
-    // 작업이 도중에 죽어 기록이 '실행중'으로 남은 경우
-    a.ctx.detect = async () => { a.sys.run("INSERT INTO detect_runs (id, started_at, trigger, scope, status, stats) VALUES ('dead', :now, '직접 실행', '[\"*\"]', '실행중', '{}')", { now: a.ctx.now() }); throw new Error('죽음'); };
+    a.ctx.detect = async () => { throw new Error('죽음'); };
     const dead = await a.lines<{ t: string }>('risk', 'POST', '/api/runs', {});
     assert.equal(dead.events.at(-1)?.t, 'error');
-    assert.equal(a.sys.get<{ status: string }>("SELECT status FROM detect_runs WHERE id = 'dead'")?.status, '실패');
     a.ctx.detect = real;
     assert.equal((await a.call('risk', 'POST', '/api/runs', {})).status, 200);
+
+    // 시작하기 전에 작업 기록을 쓰지 못해도 자리를 붙잡고 있지 않는다
+    a.sys.exec("CREATE TRIGGER no_audit BEFORE INSERT ON audit_log BEGIN SELECT raise(ABORT, 'database or disk is full'); END");
+    assert.equal((await a.call('risk', 'POST', '/api/runs', {})).status, 507);
+    a.sys.exec('DROP TRIGGER no_audit');
+    assert.equal((await a.call('risk', 'POST', '/api/runs', {})).status, 200);
+  });
+
+  it('계산하다 오류가 나면 누가 시작했든 그 기록이 실패로 남는다', async () => {
+    const a = testApp();
+    a.mart.exec('DROP TABLE risk_scores');
+    await assert.rejects(a.ctx.detect({ trigger: '예약' }));
+    const r = a.sys.get<{ status: string; error: string }>('SELECT status, error FROM detect_runs ORDER BY rowid DESC')!;
+    assert.equal(r.status, '실패');
+    assert.match(r.error, /문제가 생겼습니다/);
   });
 
   it('다른 곳에서 시작한 실행도 막지만, 한 시간 넘은 기록은 멈춘 것으로 본다', async () => {

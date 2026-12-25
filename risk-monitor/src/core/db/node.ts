@@ -47,19 +47,19 @@ export function openNodeDb(path: string, opts: NodeDbOptions = {}): Db {
       });
     },
     tx(fn) {
-      const name = `sp${depth}`;
-      raw.exec(depth === 0 ? 'BEGIN IMMEDIATE' : `SAVEPOINT ${name}`);
-      depth += 1;
+      const at = depth;
+      const name = `sp${at}`;
+      raw.exec(at === 0 ? 'BEGIN IMMEDIATE' : `SAVEPOINT ${name}`);
+      depth = at + 1;
       try {
         const out = fn();
-        depth -= 1;
-        raw.exec(depth === 0 ? 'COMMIT' : `RELEASE ${name}`);
+        raw.exec(at === 0 ? 'COMMIT' : `RELEASE ${name}`);
         return out;
       } catch (e) {
-        depth -= 1;
-        raw.exec(depth === 0 ? 'ROLLBACK' : `ROLLBACK TO ${name}; RELEASE ${name}`);
+        // 저장 공간이 차면 SQLite가 먼저 모두 되돌려 놓아 여기서 되돌릴 것이 없다. 그 오류가 본래 까닭을 가리지 않게 한다
+        try { raw.exec(at === 0 ? 'ROLLBACK' : `ROLLBACK TO ${name}; RELEASE ${name}`); } catch { /* 이미 되돌려졌다 */ }
         throw e;
-      }
+      } finally { depth = at; }
     },
     columns: (table) => (raw.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((r) => r.name),
     raw(sql, p, maxRows = 1000) {

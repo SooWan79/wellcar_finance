@@ -10,6 +10,13 @@ export function nowKst(d: Date = new Date()): string {
   return `${iso(k)} ${pad(k.getUTCHours())}:${pad(k.getUTCMinutes())}:${pad(k.getUTCSeconds())}`;
 }
 export const todayKst = (d: Date = new Date()): string => nowKst(d).slice(0, 10);
+/** 가상 자료가 '오늘'로 삼을 날. 자료에는 그날 아침에 받고, 점검하고, 보고서를 쓴 기록까지 들어 있다. 아홉 시 전에 만들면 그 기록이 앞날의 것이 되므로 어제를 오늘로 본다 */
+export const demoToday = (d: Date = new Date()): string => todayKst(new Date(d.getTime() - 9 * 3_600_000));
+/** 가상 자료의 지금. 날짜는 자료를 만든 날에 멈춰 있고 시각만 흐른다. 자정을 넘기면 0시로 되돌아가지 않고 그날의 끝에 머문다. 나중에 한 일이 먼저 한 일보다 앞서 보이지 않게 하기 위해서다 */
+export function demoNow(day: string, d: Date = new Date()): string {
+  const n = nowKst(d);
+  return n.slice(0, 10) > day ? `${day} 23:59:59` : `${day}${n.slice(10)}`;
+}
 
 export function addDays(s: string, n: number): string {
   const d = utc(s);

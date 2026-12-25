@@ -10,7 +10,7 @@ import { allowedCodes, descendants } from '../scope.ts';
 import { DETECTORS, INDICATOR, INDICATORS } from '../detect/catalog.ts';
 import { DetectConfig, defaults, fillLogic, levelOf, paramText } from '../detect/config.ts';
 import type { CustomIndicator } from '../detect/config.ts';
-import { displaySql, endedMonth, metricValues, prepareTemp, refreshScores, runRule } from '../detect/engine.ts';
+import { CUSTOM_MAX, displaySql, endedMonth, metricValues, prepareTemp, refreshScores, runRule } from '../detect/engine.ts';
 import { RULE } from '../detect/rules/index.ts';
 import type { ParamValues, RuleRow } from '../detect/rules/types.ts';
 import { readyIn, sqlTables } from '../detect/ready.ts';
@@ -382,9 +382,6 @@ function metricPreview(meta: IndicatorMeta, before: Map<string, Hit>, after: Map
 
 // ───────────── 질문에서 만든 지표 ─────────────
 
-/** 엔진이 한 번에 받는 최대 줄 수. 넘으면 나머지를 놓친다 */
-const MAX_ROWS = 500;
-
 /** 원장 번호와 날짜로 쓸 열을 엔진과 같은 순서로 고른다 */
 function pickColumns(columns: string[], tables: string[]): { table: TableDef; key: string; date: string | undefined; money: string | undefined } | null {
   const hit = TABLES.filter((t) => !t.hidden && t.group !== 'RESULT').map((t) => ({ table: t, key: t.key[t.key.length - 1] })).find((x) => x.key !== 'entity_code' && columns.includes(x.key) && tables.includes(x.table.name));
@@ -398,7 +395,7 @@ async function tryCustom(ctx: AppContext, sql: string, codes: string[]): Promise
   let guarded; let result;
   try {
     guarded = guardSql(sql, { codes, pii: false });
-    result = await ctx.query(sql, { codes, pii: false, maxRows: MAX_ROWS });
+    result = await ctx.query(sql, { codes, pii: false, maxRows: CUSTOM_MAX });
   } catch (e) { throw badRequest(e instanceof GuardError ? e.message : explainSqlError(e)); }
   const { columns, rows } = result;
   const main = guarded.tables.map((n) => TABLE[n]).filter((t) => t.group !== 'RESULT').sort((a, b) => Number(a.group === 'MASTER') - Number(b.group === 'MASTER'))[0];
@@ -411,7 +408,7 @@ async function tryCustom(ctx: AppContext, sql: string, codes: string[]): Promise
   if (!picked) fixes.push(`어느 거래인지 가리킬 수 있게 번호 열을 이름을 바꾸지 말고 더해 주세요. ${main.label} 자료라면 ${mainKey} 열입니다.`);
   if (!dateColumn(columns)) fixes.push(`언제 일어난 일인지 알 수 있게 날짜 열을 이름을 바꾸지 말고 더해 주세요.${main.dateColumn && describeColumn(main.dateColumn).format !== 'month' ? ` ${main.label} 자료라면 ${main.dateColumn} 열입니다.` : ''}`);
   if (fixes.length || !picked) throw badRequest(`이 조회는 아직 지표로 쓸 수 없습니다. ${fixes.join(' ')} 건수나 합계로 묶은 결과가 아니라 거래 한 건이 한 줄로 나와야 합니다.`);
-  if (result.truncated) throw badRequest(`조건에 맞는 건이 ${MAX_ROWS}건을 넘습니다. 금액이나 기간 조건을 더해 꼭 확인할 건만 남겨 주세요.`);
+  if (result.truncated) throw badRequest(`조건에 맞는 건이 ${CUSTOM_MAX}건을 넘습니다. 금액이나 기간 조건을 더해 꼭 확인할 건만 남겨 주세요.`);
 
   const party = columns.find((c) => /_name$|이름|거래처|직원|가맹점/.test(c));
   const out = rows.map((r): RuleRow => {
