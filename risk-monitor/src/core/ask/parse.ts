@@ -3,14 +3,14 @@
 import type { Db } from '../db/types.ts';
 import type { EntityNode } from '../api/contract.ts';
 import { INDICATOR } from '../detect/catalog.ts';
-import { addMonths, diffDays, monthOf } from '../time.ts';
-import { josa, monthKo } from '../format.ts';
-import { BASES, CONDS, COND, DIMS, MEASURES, VALUES } from './semantic.ts';
+import { addMonths, diffDays, monthOf, monthStart } from '../time.ts';
+import { dateKo, josa, monthKo } from '../format.ts';
+import { MONEY_NAME, BASES, CONDS, COND, DIMS, MEASURES, VALUES } from './semantic.ts';
 import type { DimKey, ValueWord } from './semantic.ts';
-import { baseOf, measureOf } from './compile.ts';
+import { DUE, baseOf, measureOf } from './compile.ts';
 import { emptyPlan, isTime } from './plan.ts';
 import type { CondUse, Limit, NameUse, Plan, ValueUse } from './plan.ts';
-import { earlier, monthPeriod, readPeriod, recentMonths } from './period.ts';
+import { earlier, monthPeriod, periodText, readPeriod, recentDays, recentMonths } from './period.ts';
 import type { Period } from './period.ts';
 import { readDays, readHours, readMoney, readPct, readScore, readTimes, readTop } from './numbers.ts';
 import type { Range } from './numbers.ts';
@@ -230,8 +230,12 @@ export function parse(question: string, env: ParseEnv, prev: Plan | null = null)
   }
 
   // ───── 기간과 숫자 ─────
-  plan.period = readPeriod(t, env.today);
-  const second = plan.period ? readPeriod(t, env.today) : null;
+  // '이번 달에 끝나는 계약'의 이번 달은 시작한 달이 아니라 끝나는 달이다
+  const past = /(?:끝난|만료된|만료 ?계약|종료된|지난|넘은|넘긴) ?(?:계약|송장|채권|점검|알림)/.test(text);
+  const byDue = !/매출 ?(?:로|을|를)? ?잡|발행|올린/.test(text) && /끝나는|끝날|끝난 ?계약|만료|만기|종료(?:되는|될|된| ?예정)|(?:기일|기한)(?:이|인|일이)? ?(?:돌아|다가|도래|되는|임박|가까|얼마|이번|다음|오늘|내일|올해|내년|\d)|(?:기일|기한)인|(?:지급|납부|회수|수금|점검|처리)(?:할|해야)|(?:지난 ?주|지난 ?달|이번 ?주|이번 ?달|어제|오늘|올해|작년|\d ?월)(?:에|의|중에?)? ?(?:지급 ?|회수 ?|처리 ?)?(?:기한|기일)(?:이|을)? ?(?:지난|넘은|넘긴|넘어간)|(?:지급|회수|수금|점검) ?예정|(?:줘|내|갚아|받아|마쳐|끝내|답해)야 ?(?:할|하는)|갚을 ?(?:돈|금액)|받을 ?(?:돈|금액)/.test(text);
+  const ahead = (byDue || !!prev?.due) && !past;
+  plan.period = readPeriod(t, env.today, ahead);
+  const second = plan.period ? readPeriod(t, env.today, ahead) : null;
   if (plan.period && second) {
     const [a, b] = plan.period.from > second.from ? [plan.period, second] : [second, plan.period];
     if (earlier(a, 'prev').from === b.from && a.unit === b.unit) { plan.period = a; compare = 'prev'; }
@@ -312,7 +316,12 @@ export function parse(question: string, env: ParseEnv, prev: Plan | null = null)
   const avgWord = t.take(/평균(?: ?금액)?(?:은|이|의)?/);
   const eachWord = /비교|각각|견줘|견주/.test(text);
   const asks = /누가|누구/.test(t.s) ? '명' : /어디(?!서)|어느 ?곳/.test(t.s) ? '곳' : null;
-  const recent = new RegExp('최근|최신|가장 ?최근|새로').test(t.s);
+  // '가장 최근'의 '가장'은 금액이 아니라 날짜의 순서다
+  const newest = t.take(/(?:가장|제일|맨) ?(?:최근|최신|마지막)(?:에|의|으로)?|(?<![가-힣])마지막(?:에|으로)? ?(?=\u0001|(?:나간 |들어온 |올린 |낸 )?(?:지급|송장|전표|발주|이체|입금|알림|계약|거래))/) !== null;
+  const recent = newest || /최근|최신|새로/.test(t.s);
+  // '새로 만든 계정', '새로 맺은 계약'은 기간을 말하지 않았어도 최근 한 달을 뜻한다. 알림은 최근 것부터 보여 주면 된다
+  if (t.take(/(?<![가-힣])새로(?= |$|\u0001|[가-힣])/) !== null && !alerts && !plan.period) plan.period = recentDays(30, env.today, '최근 한 달');
+  const oldest = !recent && t.take(/(?:(?:가장|제일|맨) ?)?(?:오래 ?된|묵은|맨 ?처음|먼저 ?(?:생긴|발생한|잡힌|나간))(?: ?순(?:서)?(?:대로|으로)?)?/) !== null;
   const ranked = new RegExp(`${WORST} ?[가-힣]{0,3} ?|${BIG}|${SMALL}|순위|랭킹|상위|하위|순(?:서)?(?:대로|으로)|순(?= |$)`).test(t.s);
   const small = new RegExp(`${SMALL}(?! ?순서)|하위|오름차순`).test(t.s);
   const unitNoun = new RegExp(`(?:${BIG}|${SMALL}) ?(곳|데|사람|업체)(?=[은는이가 \u0001]|$)`).exec(t.s)?.[1];
@@ -392,6 +401,10 @@ export function parse(question: string, env: ParseEnv, prev: Plan | null = null)
   if (rule) plan.base = `rule:${rule}`;
   else if (measures.length) plan.base = MEASURES[measures[0]].base;
   else if (implied.length) plan.base = implied[0];
+  // '다음 주에 점검해야 하는 곳'은 자료 이름을 말하지 않았어도 할 일의 이름으로 안다
+  else if (byDue && !follows && /점검/.test(text)) plan.base = 'safety_inspections';
+  else if (byDue && !follows && /회수|수금|받(?:아야|을)/.test(text)) plan.base = 'ar_invoices';
+  else if (byDue && !follows && /지급|납부|갚|[줘내]야/.test(text)) plan.base = 'ap_invoices';
   else if (alerts) plan.base = 'risk_alerts';
   else if (!follows && useNames.length) { measures = [NAME_BASE[useNames[0].dims[0].dim]]; plan.base = MEASURES[measures[0]].base; }
   else if (!follows && headNoun.length) {
@@ -423,6 +436,24 @@ export function parse(question: string, env: ParseEnv, prev: Plan | null = null)
     if (other) plan.base = other;
   }
 
+  // 기한을 물으면서 기간을 말했으면 그 기간에 기한이 드는 것을 찾는다. 앞으로 올 날까지 본다
+  const timed = by.some((ks) => ks.some(isTime));
+  if (byDue && !plan.period && timed && !compare && DUE[plan.base]) {
+    const from = monthStart(monthOf(env.today));
+    const to = endOf(addMonths(monthOf(env.today), 11));
+    plan.period = past ? recentMonths(12, env.today) : { from, to, end: to, unit: 'range', say: '앞으로 12개월' };
+    plan.assumed = true;
+  }
+  if (byDue && plan.period && !compare && DUE[plan.base]) {
+    // 이미 끝난 것을 물었으면 오늘까지만, 끝날 것을 물었으면 그 기간의 마지막 날까지 본다
+    plan.due = past || plan.period.end < env.today ? 'past' : 'next';
+    if (plan.due === 'next' && plan.period.unit !== 'range') plan.period = { ...plan.period, to: plan.period.end };
+    if (plan.due === 'next' && plan.period.from === env.today && /까지$|안에$/.test(plan.period.say) && plan.base !== 'contracts') plan.notes.push('기한이 이미 지난 것은 빼고 보았습니다.');
+    const soon = conds.some((c) => c.key === 'due_in') || (!conds.length && !MEASURES[measures[0]]?.now);
+    conds = conds.filter((c) => c.key !== 'expiring' && c.key !== 'due_in' && c.key !== 'ended');
+    if (plan.base === 'contracts') { if (!conds.some((c) => c.key === 'ends')) conds.push({ key: 'ends' }); } else if (soon) conds.push({ key: 'due_open' });
+  }
+
   fill(plan);
   const bad = unknown.filter((w) => w.length > 1 || /[a-z0-9]/.test(w));
   if (days) bad.push(`${days.n}일`);
@@ -434,7 +465,11 @@ export function parse(question: string, env: ParseEnv, prev: Plan | null = null)
   function fill(p: Plan): void {
     const id = p.base.startsWith('rule:') ? p.base.slice(5) : null;
     const base = id ? ruleBase(id) : baseOf(p);
-    if (id) p.rule = { id, params: ruleParams(id, ruleDays, cash?.r ?? null) };
+    if (id) {
+      p.rule = { id, params: ruleParams(id, ruleDays, cash?.r ?? null) };
+      // 지표가 이미 보고 있는 조건을 한 번 더 말한 것은 그냥 지나간다('퇴사자 계정 중 활성인 것')
+      conds = conds.filter((c) => !RULE_HAS[id]?.includes(c.key));
+    }
     readSlots(p, base);
 
     // 기준: '별'이 붙은 말, 순위를 물은 이름, 견주려고 나란히 적은 이름
@@ -457,16 +492,21 @@ export function parse(question: string, env: ParseEnv, prev: Plan | null = null)
       else { const v = p.values.find((x, i) => p.values.some((y, j) => j !== i && y.dim === x.dim)); if (v && base.dims[v.dim]) p.dims.push(v.dim); else { const n = p.names.find((x, i) => x.names.length > 1 || p.names.some((y, j) => j !== i && y.dim === x.dim)); if (n && base.dims[n.dim]) p.dims.push(n.dim); } }
     }
     if (p.entities.length > 1 && !p.dims.includes('entity') && !where.family && /[와과랑,]|하고|및/.test(text) && !p.dims.some((d) => !isTime(d)) && !list0) p.dims.push('entity');
+    // 고객을 고객별로 묶으면 한 줄씩이라 뜻이 없다. 한도가 큰 고객을 물었으면 고객 목록을 큰 것부터 보여 준다
+    const self = MASTER_DIM[p.base];
+    const own = !!self && !!measures[0] && !!MEASURES[measures[0]]?.row && p.dims.length === 1 && p.dims[0] === self;
+    if (own) p.dims = [];
     if (trend && !p.dims.some(isTime)) p.dims.unshift(timeUnit(p, base.dateType === 'month'));
     p.dims.sort((a, b) => Number(isTime(b)) - Number(isTime(a)));
     p.dims = p.dims.slice(0, 2);
 
     // 목록인지 합계인지
     const m0 = measures[0];
-    const picky = p.limits.some((l) => l.on === 'row' || l.on === 'value') || p.conds.length > 0 || p.values.length > 0 || (p.names.length > 0 && !(m0 && MEASURES[m0].format === 'krw'));
+    const picky = p.limits.some((l) => l.on === 'row' || l.on === 'value') || p.conds.length > 0 || p.values.length > 0 || (p.names.length > 0 && (!(m0 && MEASURES[m0].format === 'krw') || PAPER.test(text)));
     p.share = shareWord || undefined;
     p.compare = compare;
     if (p.dims.length || p.share || compare) p.kind = 'agg';
+    else if (own || oldest) p.kind = 'list';
     else if (countWord) p.kind = 'agg';
     else if (id) p.kind = totalWord || avgWord ? 'agg' : 'list';
     else if (list0 && !(strong.length && MEASURES[m0].ratio && !MEASURES[m0].row)) p.kind = 'list';
@@ -487,7 +527,7 @@ export function parse(question: string, env: ParseEnv, prev: Plan | null = null)
     const put = (v: ValueUse): void => { if (!p.values.some((x) => x.dim === v.dim && x.value === v.value)) p.values.push(v); };
     for (const h of hits) if (h.kind === 'value') {
       const v = h.values.find((x) => x.on[p.base]) ?? h.values.find((x) => base.dims[x.dim]) ?? h.values[0];
-      put({ dim: v.dim, value: v.value, say: h.text.replace(/(에서|으로|인|의)$/, '') });
+      put({ dim: v.dim, value: v.value, say: v.dim === 'grade' ? `${v.value}등급` : v.dim === 'currency' ? MONEY_NAME[String(v.value)] ?? String(v.value) : v.on.vendor_changes ? `${String(v.value).replace('번호', '')} 변경` : h.text.replace(/(에서|으로|인|의)$/, '') });
     }
     for (const n of useNames) {
       const d = n.dims.find((x) => base.dims[x.dim]) ?? n.dims[0];
@@ -525,7 +565,7 @@ export function parse(question: string, env: ParseEnv, prev: Plan | null = null)
   }
 
   /** 말하지 않은 것을 정한다 */
-  function settle(p: Plan): void { finish(p, env, { delta, small, ranked, recent, compareUnit, unitTop: top?.unit ?? null }); }
+  function settle(p: Plan): void { finish(p, env, { delta, small, ranked, recent, compareUnit, unitTop: top?.unit ?? null, oldest, newest }); }
 
   /** 앞 질문의 해석을 이어받아 바꾼다 */
   function merge(before: Plan, now: Plan): Parsed {
@@ -542,7 +582,7 @@ export function parse(question: string, env: ParseEnv, prev: Plan | null = null)
     extra.base = next.base;
     if (id && next.rule) { next.rule.params = { ...next.rule.params, ...ruleParams(id, ruleDays ?? days?.n ?? null, cash?.r ?? null) }; extra.rule = next.rule; days = null; }
     readSlots(extra, base);
-    if (now.period) { next.period = now.period; next.assumed = undefined; }
+    if (now.period) { next.period = next.due && now.period.end >= env.today && now.period.unit !== 'range' ? { ...now.period, to: now.period.end } : now.period; next.assumed = undefined; if (next.due) next.due = now.period.end < env.today ? 'past' : 'next'; }
     if (now.entities.length) { next.entities = now.entities; next.etype = undefined; }
     if (now.etype) { next.etype = now.etype; next.entities = []; }
     // 새로 말한 조건은 더하고, 같은 기준의 값은 바꾼다
@@ -592,7 +632,7 @@ export function parse(question: string, env: ParseEnv, prev: Plan | null = null)
       if (/금액/.test(text) && base.sum && measures[0] === base.count) measures = [base.sum];
       next.measures = pickMeasures(next, base);
     } else if (next.kind === 'list') next.measures = next.measures.slice(0, 1);
-    finish(next, env, { delta, small, ranked, recent, compareUnit, unitTop: top?.unit ?? null, keep: true });
+    finish(next, env, { delta, small, ranked, recent, compareUnit, unitTop: top?.unit ?? null, oldest, newest, keep: true });
 
     const changed = JSON.stringify({ ...next, notes: [] }) !== JSON.stringify({ ...before, notes: [] });
     const bad = unknown.filter((w) => w.length > 1);
@@ -605,6 +645,15 @@ export function parse(question: string, env: ParseEnv, prev: Plan | null = null)
 }
 
 const isMasterOf = (base: string): boolean => ['vendors', 'customers', 'employees'].includes(base);
+/** '바른결 송장'처럼 서류 이름으로 끝나면 합계가 아니라 그 서류들을 보자는 말이다 */
+const PAPER = /(?:송장|전표|발주서?|수주|계약서?|이체|거래) ?(?:들|을|를|은|는|만|좀)* ?(?:보여|찾아|조회|알려)?[가-힣 ]*[?.]?$/;
+/** 지표의 뜻에 이미 들어 있는 조건 */
+const RULE_HAS: Record<string, string[]> = {
+  'ITG-01': ['active_account', 'resigned'], 'ITG-02': ['active_account'], 'ITG-03': ['active_account', 'unused_account'], 'HRM-01': ['resigned'], 'CRD-11': ['resigned'], 'P2P-06': ['self_approved'], 'R2R-04': ['self_approved', 'no_approval', 'manual'],
+  'O2C-04': ['no_approval'], 'P2P-09': ['new_vendor'], 'P2P-10': ['closed_vendor'], 'CMP-01': ['subcontract', 'overdue'], 'CMP-03': ['related'], 'CRD-08': ['unsettled', 'no_receipt'], 'CTR-02': ['expiring'],
+};
+/** 대장 자료에서 한 줄이 뜻하는 것 */
+const MASTER_DIM: Record<string, DimKey> = { vendors: 'vendor', customers: 'customer', employees: 'emp' };
 /** 매출에서 '거래처'라고 하면 고객을, 매입에서 '고객'이라고 하면 거래처를 뜻한다 */
 const SWAP: Partial<Record<DimKey, DimKey>> = { vendor: 'customer', customer: 'vendor' };
 const pickDim = (ks: DimKey[], base: ReturnType<typeof baseOf>): DimKey => ks.find((k) => base.dims[k]) ?? ks.map((k) => SWAP[k]).find((k): k is DimKey => !!k && !!base.dims[k]) ?? ks[0];
@@ -615,7 +664,7 @@ function timeUnit(p: Plan, monthly: boolean): DimKey {
   return n <= 35 ? 'day' : n <= 62 ? 'week' : 'month';
 }
 
-interface Hints { delta: Plan['sort']; small: boolean; ranked: boolean; recent: boolean; compareUnit: Period['unit'] | null; unitTop: string | null; keep?: boolean }
+interface Hints { oldest?: boolean; newest?: boolean; delta: Plan['sort']; small: boolean; ranked: boolean; recent: boolean; compareUnit: Period['unit'] | null; unitTop: string | null; keep?: boolean }
 /** 기간, 순서처럼 말하지 않은 것을 정한다. 정한 것은 답에 밝힌다 */
 function finish(p: Plan, env: ParseEnv, h: Hints): void {
   const m = p.measures[0] ? measureOf(p.measures[0], p.base) : undefined;
@@ -628,7 +677,7 @@ function finish(p: Plan, env: ParseEnv, h: Hints): void {
   if (m?.perEntity && !p.dims.includes('entity') && p.entities.length !== 1) { p.dims = [...p.dims.slice(0, 1), 'entity']; p.notes.push('법인끼리 더하거나 평균 낼 수 없는 값이라 법인별로 보았습니다.'); }
 
   // 이름만 적은 기간의 모든 자료를 볼지, 지금 상태를 볼지
-  const now = !!m?.now || p.conds.some((c) => COND[c.key].now) || isMasterOf(p.base) || p.base === 'user_accounts' || p.base.startsWith('rule:') || (p.base === 'contracts' && p.conds.length > 0);
+  const now = !p.due && (!!m?.now || p.conds.some((c) => COND[c.key].now) || isMasterOf(p.base) || p.base === 'user_accounts' || p.base.startsWith('rule:') || (p.base === 'contracts' && p.conds.length > 0));
   if (p.compare) {
     if (!p.period || p.assumed) {
       const cur = monthOf(today);
@@ -641,12 +690,27 @@ function finish(p: Plan, env: ParseEnv, h: Hints): void {
   else if (p.assumed && now) { p.period = null; p.assumed = undefined; }
   // 분기로 볼 때 앞 분기가 잘리지 않게
   if (p.assumed && p.period && p.dims.includes('quarter')) p.period = recentQuarters(today);
-  else if (p.assumed && p.period && !p.dims.includes('quarter') && p.period.say !== '최근 12개월') p.period = recentMonths(12, today);
+  else if (p.assumed && p.period && !p.due && !p.dims.includes('quarter') && p.period.say !== '최근 12개월') p.period = recentMonths(12, today);
+  // '올해 신규 거래처'는 올해 등록한 거래처다. 최근 180일이라는 기본값을 함께 걸면 상반기에 등록한 곳이 빠진다
+  if (p.period && !p.assumed && ['vendors', 'customers'].includes(p.base)) p.conds = p.conds.map((c) => (c.key === 'new_vendor' || c.key === 'new_customer' ? { key: 'fresh' } : c));
 
   if (p.period && !p.assumed && base.date && !p.base.startsWith('rule:')) {
     const first = firstDate(env, base.table, base.date);
     const from = p.compare ? earlier(p.period, p.compare).from : p.period.from;
-    if (first && monthOf(from) < monthOf(first)) p.notes.push(`자료가 ${monthKo(first)}부터 있어 ${p.compare ? '비교한 기간의 값' : '그 앞의 값'}은 들어 있지 않거나 일부만 들어 있습니다.`);
+    if (first && monthOf(from) < monthOf(first)) {
+      const back = p.compare === 'yoy' || p.period.unit === 'year' ? 12 : 0;
+      const start = back ? monthStart(addMonths(monthOf(first), back)) : null;
+      if (start && start <= p.period.to) {
+        // 한쪽은 한 해, 다른 쪽은 석 달 치면 몇 배로 늘어난 것처럼 보인다. 두 쪽 모두 자료가 있는 달만 견준다
+        p.compare = 'yoy';
+        p.period = { ...p.period, from: start, end: p.period.to, unit: 'range', say: `${monthKo(start)}부터 ${dateKo(p.period.to, start)}까지` };
+        p.lead = `자료가 ${monthKo(first)}부터 있어, 두 해 모두 자료가 있는 기간으로 맞춰 비교했습니다.`;
+      } else if (p.compare) {
+        const before = earlier(p.period, p.compare);
+        p.lead = before.to < first ? `자료가 ${monthKo(first)}부터 있어 ${josa(periodText(before, today), '과', '와')}는 비교할 수 없습니다.` : `자료가 ${monthKo(first)}부터 있어 비교할 기간은 일부만 들어 있습니다. 늘고 준 값을 그대로 읽으시면 안 됩니다.`;
+      }
+      else p.notes.push(`자료가 ${monthKo(first)}부터 있어 그 앞의 값은 들어 있지 않거나 일부만 들어 있습니다.`);
+    }
   }
 
   if (p.period && base.dateType === 'month' && !p.compare) {
@@ -654,7 +718,9 @@ function finish(p: Plan, env: ParseEnv, h: Hints): void {
     if (last && last < monthOf(p.period.to) && last >= monthOf(p.period.from)) p.notes.push(`${monthKo(last)}까지 마감한 자료입니다.`);
   }
 
-  if (h.delta && p.compare) p.sort = h.delta;
+  p.newest = h.newest && p.kind === 'list' ? true : undefined;
+  if (h.oldest && p.kind === 'list') p.sort = 'oldest';
+  else if (h.delta && p.compare) p.sort = h.delta;
   else if (!h.keep || !p.sort) {
     const late = p.conds.some((c) => c.key.startsWith('overdue'));
     const big = p.limits.some((l) => l.on !== 'count');

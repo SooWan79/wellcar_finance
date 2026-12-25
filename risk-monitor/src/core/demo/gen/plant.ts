@@ -355,7 +355,7 @@ export const giftCard: Planter = (c, s) => eachSwipe(c, s, 'CRD-10', (d) => ({ s
 export const unsettled: Planter = (c, s) => {
   const rows = c.rng.shuffle(c.w.list('card_transactions', c.code).filter((t) => inside({ ...s, from: addDays(s.from, -31), to: addDays(s.to, -31) }, t.used_at) && Number(t.amount_krw) >= 55_000 && t.approval_status === '승인' && t.purpose !== '접대비' && t.settlement_status === '정산완료' && !c.w.truth.some((x) => x.type === 'card_transactions' && x.entity === c.code && x.id() === t.txn_id))).slice(0, s.n);
   rows.forEach((t, i) => {
-    if (i % 2) t.receipt_attached = 0; else Object.assign(t, { purpose: '미정산', memo: null, settlement_status: '미정산', settled_date: null });
+    if (i % 2) t.receipt_attached = 0; else Object.assign(t, { purpose: null, memo: null, settlement_status: '미정산', settled_date: null });
     c.w.plant(s.id, 'CRD-08', 'card_transactions', t, `${nameOf(c, t.emp_id)}의 ${t.merchant_name} ${i % 2 ? '영수증이 없는 건' : '오래 정산하지 않은 건'}`);
   });
   return rows.length;

@@ -79,7 +79,7 @@ export const INDICATORS: IndicatorMeta[] = [
     { params: [days('days', '마감 여유', 10, { max: 60 }), krw('min_krw', '최소 금액', 1_000_000)], tables: ['journal_entries'] }),
   ex('R2R-03', '끝자리가 반듯한 고액 수기 전표', 1, '천만 원 단위로 딱 떨어지는 {min_krw} 이상 수기 전표', '추정이나 끼워 맞춘 금액은 끝자리가 반듯한 경우가 많습니다.',
     { params: [krw('min_krw', '최소 금액', 50_000_000)], tables: ['journal_entries'] }),
-  ex('R2R-04', '작성자와 승인자가 같은 전표', 3, '작성자가 직접 승인했거나 승인자가 없는 {min_krw} 이상 수기 전표', '검토 없는 수기 전표는 내부회계관리제도의 중대한 취약점입니다.',
+  ex('R2R-04', '작성자와 승인자가 같은 전표', 3, '작성자가 직접 승인했거나 승인자가 없는 {min_krw} 이상 수기 전표', '검토 없는 수기 전표는 내부회계관리제도 평가에서 미비점으로 지적되고, 금액과 빈도에 따라 중요한 취약점이 될 수 있습니다.',
     { params: [krw('min_krw', '최소 금액', 1_000_000)], tables: ['journal_entries'] }),
   ex('R2R-05', '의심스러운 적요', 2, '적요에 "{words}" 같은 말이 들어간 {min_krw} 이상 수기 전표', '무엇을 왜 고쳤는지 설명하지 않는 전표는 근거를 확인해야 합니다.',
     { params: [list('words', '찾을 말', ['임시', '차이 조정', '맞춤', '지시', '대표님', '원인불명', '추후 정리']), krw('min_krw', '최소 금액', 5_000_000)], tables: ['journal_entries'] }),
@@ -113,8 +113,8 @@ export const INDICATORS: IndicatorMeta[] = [
     { tables: ['payroll', 'employees'] }),
   ex('HRM-02', '한 계좌로 받는 여러 명의 급여', 4, '두 명 이상의 급여가 같은 계좌로 들어간 달', '실제로 없는 직원을 만들어 급여를 빼돌리는 유령 직원의 흔적입니다.',
     { tables: ['payroll', 'employees'] }),
-  ex('HRM-03', '연장근로 한도 초과', 2, '한 달 연장근로가 {hours}시간을 넘은 직원', '주 12시간 연장근로 한도를 넘으면 근로기준법 위반입니다.',
-    { params: [int('hours', '월 연장근로', 52, '시간', { max: 200, help: '주 12시간 × 4.345주 ≒ 52시간' })], thresholds: { warn: 2, alert: 5, critical: 10 }, tables: ['payroll', 'employees'] }),
+  ex('HRM-03', '연장근로 한도 초과', 2, '한 달 연장근로가 {hours}시간을 넘은 직원', '한국의 연장근로 한도는 한 주 12시간입니다. 월 합계가 이 기준을 넘으면 한도를 넘긴 주가 있었을 수 있어 주별 기록을 확인해야 합니다.',
+    { params: [int('hours', '월 연장근로', 52, '시간', { max: 200, help: '주 12시간 × 4.345주 ≒ 52시간입니다. 해외법인에는 현지 법의 월 한도를 넣습니다(예: 중국 36시간, 베트남 원칙 40시간).' })], thresholds: { warn: 2, alert: 5, critical: 10 }, tables: ['payroll', 'employees'] }),
   me('HRM-04', '월 퇴직률', '그달 퇴사자 ÷ 월초 재직 인원', '퇴직이 몰리면 업무 공백과 함께 정보 유출 위험도 커집니다.', [3, 5, 8], { unit: '%', format: 'pct', tables: ['employees'] }),
   // ───────────── 법인카드 ─────────────
   ex('CRD-01', '휴일 사용', 2, '주말이나 공휴일에 {min_krw} 이상 사용한 건({exempt} 업종은 제외)', '업무와 관계없는 개인 사용이 가장 많이 나오는 시간입니다.',
@@ -133,8 +133,8 @@ export const INDICATORS: IndicatorMeta[] = [
     { params: [list('exempt', '제외 업종', ['소프트웨어', '온라인쇼핑', '항공'])], tables: ['card_transactions', 'business_trips', 'entities'] }),
   ex('CRD-08', '장기 미정산과 증빙 누락', 1, '사용한 지 {days}일이 지나도 정산하지 않았거나 영수증이 없는 {min_krw} 이상 건', '증빙이 없으면 비용으로 인정받지 못하고 개인 사용을 숨길 수 있습니다.',
     { params: [days('days', '경과일', 30), krw('min_krw', '최소 금액', 50_000, { step: 10000 })], thresholds: { warn: 3, alert: 6, critical: 12 }, tables: ['card_transactions'] }),
-  ex('CRD-09', '접대비 1인당 한도 초과', 3, '접대비가 1인당 {per_person}을 넘거나 참석자 수를 적지 않은 건', '공직자나 의료인, 언론인이 끼면 청탁금지법이나 업계 규약 위반이 될 수 있습니다.',
-    { params: [krw('per_person', '1인당 한도', 50_000, { step: 5000, help: '청탁금지법 시행령의 음식물 가액 한도는 5만 원입니다(2024년 8월 27일부터).' })], tables: ['card_transactions'] }),
+  ex('CRD-09', '접대비 1인당 기준 초과', 3, '접대비(기업업무추진비)가 1인당 {per_person}을 넘거나 참석자 수를 적지 않은 건', '상대가 공직자, 언론인, 교직원이면 청탁금지법, 의료인이면 업계 규약 위반이 될 수 있습니다. 일반 거래처와의 식사는 회사 규정으로 판단합니다.',
+    { params: [krw('per_person', '1인당 기준', 50_000, { step: 5000, help: '청탁금지법 시행령이 공직자 등에게 허용하는 음식물 가액은 5만 원입니다(2024년 8월 27일부터). 일반 거래처에는 회사 규정의 금액을 넣습니다.' })], tables: ['card_transactions'] }),
   ex('CRD-10', '상품권과 현금성 구매', 3, '상품권 등 현금처럼 쓸 수 있는 것을 {min_krw} 이상 산 건', '상품권은 현금화가 쉬워 비자금과 리베이트에 자주 쓰입니다.',
     { params: [krw('min_krw', '최소 금액', 100_000, { step: 10000 }), list('categories', '대상 업종', ['상품권'])], tables: ['card_transactions'] }),
   ex('CRD-11', '퇴직자나 휴직자 카드 사용', 4, '퇴사일 뒤나 휴직 중에 사용한 건', '회수하지 않은 카드가 계속 쓰이고 있다는 뜻입니다.',
@@ -165,7 +165,7 @@ export const INDICATORS: IndicatorMeta[] = [
   ex('CTR-04', '계약 단가를 넘은 발주', 3, '계약 단가보다 {pct} 넘게 비싸게 낸 발주', '협상한 단가를 지키지 않으면 그 차이가 그대로 손실입니다.',
     { params: [pct('pct', '허용 차이', 2)], tables: ['purchase_orders', 'contracts'] }),
   // ───────────── 컴플라이언스 ─────────────
-  ex('CMP-01', '하도급 대금 지급 지연', 3, '하도급 거래처의 물건을 받은 날부터 {days}일이 지나 지급했거나 아직 지급하지 않은 건(국내 법인)', '하도급법은 받은 날부터 60일 안에 지급하도록 하고, 늦으면 지연이자를 물립니다.',
+  ex('CMP-01', '하도급 대금 지급 지연', 3, '하도급 거래처의 물건을 받은 날부터 {days}일이 지나 지급했거나 아직 지급하지 않은 건(국내 법인, 입고 기록이 있는 거래)', '하도급법은 받은 날부터 60일 안에 지급하도록 하고, 늦으면 지연이자를 물립니다. 발주자에게 기성금이나 준공금을 받았으면 15일 안에 줘야 하는데, 이 지표는 60일 기한만 봅니다.',
     { params: [days('days', '지급 기한', 60)], tables: ['goods_receipts', 'ap_invoices', 'payments', 'vendors'] }),
   ex('CMP-02', '제재나 주의 명단 거래', 4, '이름이 제재나 주의 명단과 같은 거래처나 고객', '제재 대상과 거래하면 과징금과 금융거래 제한을 받을 수 있습니다.',
     { tables: ['vendors', 'customers', 'watchlist'] }),
@@ -176,7 +176,7 @@ export const INDICATORS: IndicatorMeta[] = [
     { tables: ['safety_incidents'] }),
   ex('EHS-02', '안전 점검 미이행', 2, '예정일에서 {days}일이 지나도 끝내지 않은 안전 점검', '점검을 건너뛴 사업장에서 사고가 나면 관리 책임을 피하기 어렵습니다.',
     { params: [days('days', '여유', 7, { max: 60 })], tables: ['safety_inspections'] }),
-  me('EHS-03', '연 재해율', '최근 12개월 휴업재해와 중대재해 건수 ÷ 재직 인원', '재해율이 업종 평균을 넘으면 감독 대상이 되고 입찰에서 불리해집니다.', [1, 2, 3], { unit: '%', format: 'pct', tables: ['safety_incidents', 'employees'] }),
+  me('EHS-03', '연 재해 발생률', '최근 12개월 휴업재해와 중대재해 건수 ÷ 재직 인원(사내 기준)', '재해가 잦아지면 안전관리 체계를 다시 봐야 합니다. 정부 통계의 재해율은 다친 사람 수로 계산하므로 이 값과 바로 견주지 않습니다.', [1, 2, 3], { unit: '%', format: 'pct', tables: ['safety_incidents', 'employees'] }),
   // ───────────── 법인관리 ─────────────
   ex('SUB-01', '내부거래 잔액 불일치', 3, '두 법인 장부의 채권과 채무가 {min_krw} 이상, {pct} 넘게 다른 달', '맞지 않는 내부거래는 연결결산을 막고 자금 유용을 가릴 수 있습니다.',
     { params: [krw('min_krw', '최소 차이', 10_000_000), pct('pct', '허용 차이', 1)], tables: ['intercompany_balances', 'entities'] }),
@@ -189,14 +189,14 @@ export const INDICATORS: IndicatorMeta[] = [
 const sens = (def: number): IndicatorParam => ({ key: 'cut', label: '알림 기준 점수', type: 'int', default: def, min: 50, max: 99, step: 1, unit: '점', help: '낮추면 더 많이 잡고, 높이면 확실한 것만 잡습니다.' });
 
 export const DETECTORS: DetectorMeta[] = [
-  { id: 'AI-PAY', name: '지급과 송장 이상 패턴', process: 'P2P', method: 'Isolation Forest', logic: '거래처별 평소 금액, 요일, 시각, 지급 간격, 승인자를 익혀 여러 특징이 한꺼번에 어긋난 지급을 찾습니다.', why: '한 가지 기준에는 걸리지 않지만 합쳐 보면 이상한 지급을 잡습니다.', params: [sens(80)], tables: ['payments', 'ap_invoices', 'vendors'] },
+  { id: 'AI-PAY', name: '지급과 송장 이상 패턴', process: 'P2P', method: 'Isolation Forest', logic: '거래처별 평소 금액, 지급 간격, 승인자와 법인 전체의 지급 요일, 시각을 익혀 여러 특징이 한꺼번에 어긋난 지급을 찾습니다.', why: '한 가지 기준에는 걸리지 않지만 합쳐 보면 이상한 지급을 잡습니다.', params: [sens(80)], tables: ['payments', 'ap_invoices', 'vendors'] },
   { id: 'AI-CRD', name: '법인카드 사용 패턴', process: 'CRD', method: '본인과 동료 비교', logic: '본인의 평소 사용과 같은 직무 동료의 사용을 함께 견주어 업종, 금액, 시각, 장소가 벗어난 건을 찾습니다.', why: '규정에는 맞지만 그 사람답지 않은 사용을 찾아냅니다.', params: [sens(80)], tables: ['card_transactions', 'employees'] },
   { id: 'AI-JNL', name: '드문 전표 조합', process: 'R2R', method: '희귀도 점수', logic: '차변과 대변 계정의 조합, 작성자, 입력 시각이 평소에 거의 없던 전표에 높은 점수를 줍니다.', why: '회계 부정은 평소에 쓰지 않는 계정 조합으로 나타나는 경우가 많습니다.', params: [sens(85)], tables: ['journal_entries', 'accounts'] },
   { id: 'AI-BEN', name: '첫 자리 숫자 분포', process: 'P2P', method: '벤포드 법칙', logic: '금액 첫 자리의 분포가 자연스러운 분포에서 크게 벗어난 거래처나 직원을 찾습니다.', why: '사람이 지어낸 금액은 첫 자리 숫자가 고르게 나오거나 특정 숫자에 몰립니다.', params: [sens(75), int('min_n', '최소 거래 수', 60, '건', { min: 30, max: 1000 })], tables: ['ap_invoices', 'card_transactions'] },
   { id: 'AI-TRD', name: '지표 흐름 급변', process: 'SUB', method: '시계열 예측 오차', logic: '법인별 월 지표의 흐름을 예측하고, 예측 범위를 크게 벗어난 달을 찾습니다.', why: '기준값은 넘지 않았지만 갑자기 방향이 바뀐 지표를 먼저 알려 줍니다.', params: [sens(80)], tables: ['monthly_financials', 'ap_invoices', 'card_transactions', 'ar_invoices'] },
-  { id: 'AI-DUP', name: '비슷한 송장과 거래처', process: 'P2P', method: '문자열 유사도', logic: '번호 한 글자, 공백, 법인 표기만 다른 송장과 거래처를 짝지어 찾습니다.', why: '번호를 살짝 바꾼 이중 청구는 똑같은 것만 찾는 규칙을 빠져나갑니다.', params: [sens(80)], tables: ['ap_invoices', 'vendors'] },
-  { id: 'AI-NET', name: '임직원과 거래처 연결망', process: 'CMP', method: '관계 그래프', logic: '전화번호, 주소, 계좌, 예금주, 등록자와 승인자를 이어 임직원과 거래처, 거래처끼리의 숨은 연결을 찾습니다.', why: '겉으로는 남남인 업체들이 한 사람에게 이어지는 경우를 드러냅니다.', params: [sens(75)], tables: ['vendors', 'employees', 'purchase_orders'] },
-  { id: 'AI-PEER', name: '법인 간 비교', process: 'SUB', method: '동종 법인 편차', logic: '규모를 맞춘 비율로 법인끼리 견주어 혼자만 동떨어진 비용과 회전율을 찾습니다.', why: '해외법인의 이상은 그 법인만 봐서는 보이지 않고 다른 법인과 견줘야 보입니다.', params: [sens(80)], tables: ['monthly_financials', 'card_transactions', 'payments', 'inventory_adjustments'] },
+  { id: 'AI-DUP', name: '비슷한 송장과 거래처', process: 'P2P', method: '문자열 유사도', logic: '닮은 글자, 앞의 0, 공백과 기호, 끝에 붙은 글자, 법인 표기만 다른 송장과 거래처를 짝지어 찾습니다. 이어진 번호는 짝으로 보지 않습니다.', why: '번호를 살짝 바꾼 이중 청구는 똑같은 것만 찾는 규칙을 빠져나갑니다.', params: [sens(80)], tables: ['ap_invoices', 'vendors'] },
+  { id: 'AI-NET', name: '임직원과 거래처 연결망', process: 'CMP', method: '관계 그래프', logic: '전화번호, 계좌, 예금주와 대표자 이름으로 임직원과 거래처를, 여기에 주소까지 더해 거래처끼리의 숨은 연결을 찾습니다. 그 직원이 등록이나 승인을 맡았으면 점수를 높입니다.', why: '겉으로는 남남인 업체들이 한 사람에게 이어지는 경우를 드러냅니다.', params: [sens(75)], tables: ['vendors', 'employees', 'purchase_orders'] },
+  { id: 'AI-PEER', name: '법인 간 비교', process: 'SUB', method: '동종 법인 편차', logic: '매출 대비 접대비, 판매관리비, 카드 사용액과 재고 감액, 현금 지급 비중을 비슷한 법인끼리 견주어 혼자만 높은 법인을 찾습니다.', why: '해외법인의 이상은 그 법인만 봐서는 보이지 않고 다른 법인과 견줘야 보입니다.', params: [sens(80)], tables: ['monthly_financials', 'card_transactions', 'payments', 'inventory_adjustments'] },
   { id: 'AI-TXT', name: '적요와 메모 읽기', process: 'R2R', method: '문장 분석', logic: '적요와 정산 메모에서 말과 계정이 어울리지 않거나 근거를 흐리는 표현을 찾습니다.', why: '사람이 남긴 글에는 숫자에 없는 단서가 있습니다.', params: [sens(80)], tables: ['journal_entries', 'card_transactions', 'payments'] },
 ];
 

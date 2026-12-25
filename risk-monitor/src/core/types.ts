@@ -90,7 +90,7 @@ export interface LibraryRisk {
 
 // ───────────── 지표(Rule) ─────────────
 
-export type ValueFormat = 'krw' | 'num' | 'int' | 'pct' | 'days' | 'hours' | 'date' | 'datetime' | 'text' | 'month';
+export type ValueFormat = 'krw' | 'num' | 'int' | 'pct' | 'days' | 'hours' | 'date' | 'datetime' | 'text' | 'month' | 'flag';
 
 export interface IndicatorParam {
   key: string;

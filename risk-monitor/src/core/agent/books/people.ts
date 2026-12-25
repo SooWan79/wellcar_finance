@@ -264,12 +264,12 @@ FROM d JOIN entities e ON e.entity_code = d.entity_code ORDER BY d.n DESC`,
       findings.push(finding(after ? `${big.법인}에서 퇴사한 분의 계정으로 자료 ${int(big.건수)}건이 내려받아졌습니다` : `${big.법인}에서 자료 ${int(big.건수)}건을 한 번에 내려받은 기록이 있습니다`,
         `${after ? `${josa(big.이름 ?? '이 직원', '은', '는')} ${q.day(big.퇴사일)}에 퇴사했는데, ${days}일 뒤인 ` : `${big.이름 ?? '이 직원'}의 계정으로 `}${dateTimeKo(big.접속일시, q.today)}에 ${big.시스템} 자료를 내려받은 기록이 있습니다. ${hour < 6 || hour >= 22 ? '업무 시간이 아닌 밤에 있었던 일입니다. ' : ''}${big.평소건수 ? `이 법인에서 한 번에 받는 자료는 보통 ${int(big.평소건수)}건쯤입니다. ` : ''}본인이 썼는지, 다른 사람이 계정을 썼는지는 접속 기록만으로 알 수 없습니다. 개인정보가 들어 있다면 신고 기한이 있어 가장 먼저 확인합니다.`,
         4, null, [...down.ids, ...(trace?.ids ?? []), ...(after ? alive.ids : [])], q.alertIds({ refs: [{ table: 'access_logs', entity: big.entity_code, id: big.log_id }, ...alive.rows.filter((x) => x.emp_id === big.emp_id && x.entity_code === big.entity_code).map((x) => ({ table: 'user_accounts', entity: x.entity_code, id: x.account_id }))] })));
-      q.act(big.entity_code, 'ITG', 1, `${big.이름 ?? '해당'} 계정을 바로 잠그고, 내려받은 ${int(big.건수)}건에 개인정보가 있는지 확인한 뒤 신고할 일인지 정합니다.`);
+      q.act(big.entity_code, 'ITG', 1, `${big.이름 ?? '해당'} 계정을 바로 잠그고 접속 기록을 보존한 뒤, 내려받은 ${int(big.건수)}건에 개인정보가 있는지 확인해 신고할 일인지 정합니다.`);
     }
     const rest = alive.rows.filter((x) => !(big && x.entity_code === big.entity_code && x.emp_id === big.emp_id));
     if (rest.length) {
       const old = maxBy(rest, (x) => x.지난날수)!;
-      findings.push(finding(`퇴사한 분의 계정 ${rest.length}개가 ${big && after ? '더 ' : ''}살아 있습니다`, `${names(rest.map((x) => x.법인))}입니다. 가장 오래된 것은 ${old.법인} ${old.이름}의 ${old.시스템} 계정으로, 퇴사한 지 ${old.지난날수}일이 지났습니다. ${rest.some((x) => x.퇴사뒤접속 > 0) ? '퇴사한 뒤에 쓴 기록이 있는 계정도 섞여 있습니다.' : '퇴사한 뒤에 쓴 기록은 아직 없지만, 밖에서 회사 자료를 볼 수 있는 상태입니다.'}`, 3, null, alive.ids, q.alertIds({ refs: rest.map((x) => ({ table: 'user_accounts', entity: x.entity_code, id: x.account_id })) })));
+      findings.push(finding(`퇴사한 분의 계정 ${rest.length}개가 ${big && after ? '더 ' : ''}살아 있습니다`, `${names(rest.map((x) => x.법인))}입니다. 가장 오래된 것은 ${old.법인} ${old.이름}의 ${old.시스템} 계정으로, 퇴사한 지 ${old.지난날수}일이 지났습니다. ${rest.some((x) => x.퇴사뒤접속 > 0) ? '퇴사한 뒤에 쓴 기록이 있는 계정도 섞여 있습니다.' : '퇴사한 뒤에 쓴 기록은 아직 없지만, 계정이 살아 있어 회사 자료를 볼 수 있을지도 모릅니다.'}`, 3, null, alive.ids, q.alertIds({ refs: rest.map((x) => ({ table: 'user_accounts', entity: x.entity_code, id: x.account_id })) })));
       q.act(old.entity_code, 'ITG', 1, `${names(rest.map((x) => x.이름), '명')}의 계정 ${rest.length}개를 잠그고, 퇴사 처리와 계정 정리가 같은 날 끝나게 절차를 잇습니다.`);
     }
     if (sod.rows.length) {

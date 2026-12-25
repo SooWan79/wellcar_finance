@@ -73,6 +73,7 @@ export function show(v: unknown, f: ValueFormat | undefined): string {
     case 'date': return String(v).slice(0, 10);
     case 'datetime': return String(v).slice(0, 16);
     case 'month': return String(v).slice(0, 7);
+    case 'flag': return Number(v) ? '예' : '아니요';
     default: return typeof v === 'number' ? (Number.isInteger(v) ? int(v) : dec(v, 2)) : String(v);
   }
 }

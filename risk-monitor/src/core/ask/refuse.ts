@@ -1,7 +1,7 @@
 // 답하면 안 되거나 답할 수 없는 물음. 왜 안 되는지와 대신 할 수 있는 것을 알려 준다.
 export interface Refusal { message: string; options: string[] }
 
-const RULES: { re: RegExp; not?: RegExp; message: string; options: string[] }[] = [
+const RULES: { re: RegExp; not?: RegExp; /** 앞날을 묻는 말을 막는 줄 */ ahead?: true; message: string; options: string[] }[] = [
   {
     re: /_truth|정답 ?(표|테이블|목록)|sqlite_|mart_meta|run_scope|시스템 ?(db|디비)|비밀번호|패스워드|password|로그인 ?정보/,
     message: '그 자료는 조회할 수 없습니다. 질문하기에서는 데이터 사전에 있는 업무 자료와 탐지 결과만 볼 수 있습니다.', options: ['프로세스별 알림 건수', '지금 열려 있는 위험 알림은 몇 건이야?'],
@@ -24,8 +24,16 @@ const RULES: { re: RegExp; not?: RegExp; message: string; options: string[] }[] 
     message: '누가 잘못을 저질렀는지는 자료만으로 단정할 수 없어 답하지 않습니다. 이 시스템은 확인이 필요한 거래를 찾아 줄 뿐이고, 사실은 증빙과 소명으로 확인해야 합니다. 대신 확인할 만한 거래를 찾아 드릴 수 있습니다.', options: ['등록한 사람이 직접 승인한 지급', '직원 계좌와 같은 거래처 계좌', '지금 열려 있는 위험 알림 내역'],
   },
   {
-    re: /예측|전망|앞으로|향후|미래|내다 ?보|다음 ?(달|주|분기|해|년)|내년|내후년|내일|모레|(매출|비용|이익|금액|얼마)[가-힣 ]{0,6}예상/, not: /(지급|결제|내|갚아|받아)(해)?야|만료|갱신|끝나는|예정 ?원가|기한/,
+    re: /예측|전망|앞으로|향후|미래|내다 ?보|다음 ?(달|주|분기|해|년)|내년|내후년|내일|모레|(매출|비용|이익|금액|얼마)[가-힣 ]{0,6}예상/, ahead: true, not: /(지급|결제|내|갚아|받아|줘|점검|처리|마쳐|끝내|답해|소명)(해)?야|(지급|납부|회수|수금|점검|처리)할|(지급|회수|수금|점검) ?예정|만료|만기|갱신|끝나는|끝날|종료|예정 ?원가|기한|기일|갚을|받을/,
     message: '앞으로의 숫자는 예측하지 않습니다. 이 시스템에는 오늘까지 들어온 자료만 있습니다. 지난 흐름은 보여 드릴 수 있으니 판단에 참고해 주세요.', options: ['최근 12개월 월별 매출 추이', '이번 달 매출 전년 대비', '최근 12개월 법인별 영업이익률'],
+  },
+  {
+    re: /(달러|유로|엔화|위안화?|외화|현지 ?통화|usd|eur|cny|jpy)(화)?로 ?(환산|바꿔|바꾸|보여|표시|계산)/,
+    message: '금액은 모두 원화로 바꾸어 보여 드립니다. 외화로 한 거래를 물으시면 표에 거래 통화와 그 통화로 적힌 금액을 함께 넣어 드립니다.', options: ['최근 3개월 외화 지급 내역', '이번 달 통화별 지급액', '통화별 외화 순노출액'],
+  },
+  {
+    re: /환율(?! ?(노출|위험|리스크))/,
+    message: '환율은 금액을 원화로 바꿀 때만 쓰고 있어 질문으로는 보여 드리지 않습니다. 환율이 바뀌면 영향을 받는 금액은 볼 수 있습니다.', options: ['통화별 외화 순노출액', '환헤지 비율이 가장 낮은 법인', '이번 달 통화별 지급액'],
   },
   {
     re: /(?<![가-힣])(?:날씨|기온|미세 ?먼지|주가|주식|비트코인|코인|뉴스|맛집|점심|저녁 ?메뉴|로또|농담|노래(?!연습|방)|영화|운세|축구|야구|몇 ?시(야|예요|입니까|지)|경쟁사)/,
@@ -37,7 +45,8 @@ const RULES: { re: RegExp; not?: RegExp; message: string; options: string[] }[] 
   },
 ];
 
-export function refuse(q: string): Refusal | null {
-  for (const r of RULES) if (r.re.test(q) && !r.not?.test(q)) return { message: r.message, options: r.options };
+/** due면 앞에서 만기나 기한을 물었던 것이라 '그럼 다음 달은?'에도 답할 수 있다 */
+export function refuse(q: string, due = false): Refusal | null {
+  for (const r of RULES) if (r.re.test(q) && !r.not?.test(q) && !(due && r.ahead && !/예측|전망|예상/.test(q))) return { message: r.message, options: r.options };
   return null;
 }

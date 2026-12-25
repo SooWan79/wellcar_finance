@@ -3,7 +3,7 @@ import type { ChartSpec, ResultSet, ValueFormat } from '../types.ts';
 import type { ResultColumn } from '../api/contract.ts';
 import type { DetectConfig } from '../detect/config.ts';
 import { addDays, monthOf } from '../time.ts';
-import { BASES, COND, DIMS, MEASURES, VALUES, timeDims } from './semantic.ts';
+import { CURRENCY, BASES, COND, DIMS, MEASURES, VALUES, timeDims } from './semantic.ts';
 import type { Base, Col, DimKey, Measure } from './semantic.ts';
 import type { Limit, Plan } from './plan.ts';
 import { isTime } from './plan.ts';
@@ -41,6 +41,8 @@ const ORDERED: DimKey[] = ['weekday', 'hour', 'severity', 'grade'];
 const BLANK: Partial<Record<DimKey, string>> = { assignee: '담당자 없음', approver: '승인자 없음', item: '품목 정보 없음', item_group: '품목 정보 없음', contract_method: '발주 정보 없음', dept: '부서 정보 없음', verdict: '아직 끝나지 않음' };
 /** 카드 내역과 건수는 취소한 결제와 취소 전표를 모두 뺀다. 합계만 음수 전표를 더해 상쇄한다 */
 const LIST_WHERE: Record<string, string> = { card_transactions: "t.approval_status <> '취소' AND t.amount_krw > 0" };
+/** 법인마다 따로 있지만 몇 곳뿐이라 열 개에서 자르지 않는 기준 */
+const FEW = new Set<DimKey>(['warehouse', 'line', 'site']);
 /** 법인마다 마지막으로 결산한 달이 다르다 */
 const PER_ENTITY_LATEST = new Set(['monthly_financials']);
 
@@ -54,11 +56,18 @@ export function measureOf(key: string, base: string): Measure {
 }
 export const measuresOf = (p: Plan): Measure[] => p.measures.map((k) => measureOf(k, p.base));
 
+/** 기간을 만기나 기한으로 재는 물음에서 볼 날짜 */
+export const DUE: Record<string, { sql: string; label: string }> = { contracts: { sql: 'ct.end_date', label: '끝나는 날' }, ap_invoices: { sql: 'i.due_date', label: '지급 기일' }, ar_invoices: { sql: 'r.due_date', label: '회수 기일' }, risk_alerts: { sql: 'a.due_date', label: '처리 기한' }, safety_inspections: { sql: 'sp.planned_date', label: '점검 예정일' } };
+
+/** '가장 오래된'을 어느 날짜로 잴지. 받을 돈과 줄 돈은 기한부터, 나머지는 자료의 날짜부터 잰다 */
+export const AGE: Record<string, string> = { ar_invoices: 'r.due_date', ap_invoices: 'i.due_date', user_accounts: 'ua.last_login_date', employees: 'u.hire_date' };
+
 /** 날짜를 따로 재는 측정값이면 시간 기준도 그 날짜로 바꾼다 */
-export function baseOf(p: Pick<Plan, 'base' | 'rule'>, m?: Measure): Base {
+export function baseOf(p: Pick<Plan, 'base' | 'rule' | 'due'>, m?: Measure): Base {
   const id = p.base.startsWith('rule:') ? p.base.slice(5) : null;
   const b = id ? ruleBase(id, m?.rule?.amount) : BASES[p.base];
-  return m?.date ? { ...b, date: m.date.sql, dateType: m.date.type, dateLabel: m.date.label, dims: { ...b.dims, ...timeDims(m.date.sql, m.date.type) } } : b;
+  const d = p.due && DUE[p.base] ? { ...DUE[p.base], type: 'date' as const } : m?.date;
+  return d ? { ...b, date: d.sql, dateType: d.type, dateLabel: d.label, dims: { ...b.dims, ...timeDims(d.sql, d.type) } } : b;
 }
 /** 지표의 기준값으로 돌릴 때 법인마다 다른 기준을 지킨다 */
 function ruleCte(id: string, over: Record<string, number>, env: CompileEnv): string {
@@ -100,7 +109,7 @@ class Query {
     const { base } = this;
     return [`FROM ${base.table.startsWith('rule:') ? 'hits' : base.table} ${base.a}`, ...[...this.joins].map((k) => base.joins[k].sql)].join('\n');
   }
-  cond(): string { return this.where.length ? `\nWHERE ${this.where.map((w) => (/ OR /.test(w) && !/^\(.*\)$/s.test(w) ? `(${w})` : w)).join('\n  AND ')}` : ''; }
+  cond(): string { return this.where.length ? `\nWHERE ${[...new Set(this.where)].map((w) => (/ OR /.test(w) && !/^\(.*\)$/s.test(w) ? `(${w})` : w)).join('\n  AND ')}` : ''; }
 }
 const isMaster = (b: Base, d: DimKey): boolean => !b.dims[d]?.joins;
 
@@ -147,7 +156,7 @@ function condSql(p: Plan, x: Query): string[] {
     const on = COND[c.key].on[table];
     if (!on) throw new PlanError(`${noun} 자료에는 '${COND[c.key].label.replace('{n}', String(c.n ?? COND[c.key].n ?? ''))}'이라는 조건을 걸 수 없습니다.`);
     x.need(on.joins);
-    out.push(x.fill(on.sql, c.n ?? COND[c.key].n));
+    if (on.sql) out.push(x.fill(on.sql, c.n ?? COND[c.key].n));
   }
   const by = new Map<string, (string | number)[]>();
   for (const v of p.values) {
@@ -196,13 +205,17 @@ export function compile(p: Plan, env: CompileEnv): Compiled {
     if (wide && !p.entities.some((_, __, a) => a.length === 1)) cols.splice(base.date && cols[0].includes(base.date.split('.')[1]) ? 1 : 0, 0, 'e.short_name AS 법인');
     const extra = (sql: string, label: string, format: ValueFormat): void => { cols.splice(Math.max(2, cols.length - 1), 0, `${sql} AS ${q(label)}`); hints[label] = { format }; };
     if (m?.row && !cols.includes(m.row)) extra(/[*/]/.test(m.row) ? `round(${m.row})` : m.row, m.key === 'overdue_ar' ? '못 받은 금액' : m.label, m.format);
+    // 통화를 가려 물었으면 그 통화로 얼마였는지도 보여 준다
+    const cur = p.values.some((v) => v.dim === 'currency') || p.conds.some((c) => c.key === 'foreign') ? CURRENCY.find(([t]) => t === base.table)?.[1] : undefined;
+    if (cur && base.table !== 'fx_exposures') cols.splice(Math.max(2, cols.length - 1), 0, `${cur}.currency`, `${cur}.amount`);
     const due = p.conds.some((c) => c.key.startsWith('overdue')) || m?.key === 'overdue_ar' || m?.key === 'late_inspection';
     const dueCol = { ap_invoices: 'i.due_date', ar_invoices: 'r.due_date', safety_inspections: 'sp.planned_date', risk_alerts: 'a.due_date', contracts: 'ct.end_date' }[base.table];
     if (due && dueCol) extra(`CAST(julianday(${lit(env.today)}) - julianday(${dueCol}) AS INTEGER)`, '지난 날수', 'days');
     const limit = Math.min(p.top ?? LIST_LIMIT, 1000);
     const money = m?.row ?? base.amount;
     const date = base.date ? `${base.date} DESC` : null;
-    const order = p.sort === 'recent' || !money ? (base.order && p.sort !== 'recent' ? base.order : date) : p.sort === 'desc' ? `${money} DESC` : p.sort === 'asc' ? `${money}` : base.order ?? date;
+    const age = AGE[base.table] ?? base.date;
+    const order = p.sort === 'oldest' && age ? age : p.sort === 'recent' || !money ? (base.order && p.sort !== 'recent' ? base.order : date) : p.sort === 'desc' ? `${money} DESC` : p.sort === 'asc' ? `${money}` : base.order ?? date;
     const sql = head(`SELECT ${cols.join(', ')}\n${x.from()}${x.cond()}\nORDER BY ${order ?? cols[0].split(' AS ')[0]}\nLIMIT ${limit}`);
     const t = new Query(base, env);
     filters(p, t, m, p.period, { list: true });
@@ -319,7 +332,7 @@ export function compile(p: Plan, env: CompileEnv): Compiled {
       orderBy = [...(!bestTimes && (time.length || !p.sort) ? natural : []), delta ? `${main.ratio ? '차이' : '증감'} ${p.sort === 'delta_up' ? 'DESC' : 'ASC'}` : rank(cols[0].name)].join(', ');
     }
   }
-  const limit = time.length && !bestTimes ? 500 : p.top ?? (p.sort && !having.length && others.some((d) => DIMS[d].local || d === 'merchant' || d === 'account') ? 10 : 100);
+  const limit = time.length && !bestTimes ? 500 : p.top ?? (p.sort && !having.length && others.some((d) => (DIMS[d].local && !FEW.has(d)) || d === 'merchant' || d === 'account') ? 10 : 100);
   const sql = head(`${body}${dims.length ? `\nORDER BY ${orderBy}\nLIMIT ${limit}` : ''}`);
 
   // 자르기 전의 합계. 더할 수 없는 비율도 같은 식으로 전체 값을 구한다

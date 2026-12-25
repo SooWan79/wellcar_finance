@@ -412,7 +412,7 @@ export const SOURCE_TABLES = TABLES.filter((t) => t.group !== 'RESULT' && t.name
 export const hasEntity = (t: TableDef): boolean => t.columns.some((x) => x.name === 'entity_code');
 export const column = (table: string, name: string): ColumnDef | undefined => TABLE[table]?.columns.find((x) => x.name === name);
 
-const FORMAT: Record<ColType, ValueFormat> = { text: 'text', int: 'int', num: 'num', krw: 'krw', pct: 'pct', flag: 'int', date: 'date', datetime: 'datetime', month: 'month' };
+const FORMAT: Record<ColType, ValueFormat> = { text: 'text', int: 'int', num: 'num', krw: 'krw', pct: 'pct', flag: 'flag', date: 'date', datetime: 'datetime', month: 'month' };
 export const formatOf = (t: ColType): ValueFormat => FORMAT[t];
 
 /** 결과 열 이름만 보고 라벨과 형식을 짐작한다(대화형 SQL 결과 표 머리글) */

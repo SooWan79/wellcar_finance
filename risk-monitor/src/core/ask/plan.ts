@@ -18,6 +18,8 @@ export interface Plan {
   period: Period | null;
   /** 말하지 않아 정한 기간인지 */
   assumed?: boolean;
+  /** 기간을 거래한 날이 아니라 만기나 기한으로 재는지(다음 주에 지급할 송장, 올해 끝나는 계약) */
+  due?: 'next' | 'past';
   /** 비워 두면 볼 수 있는 모든 법인 */
   entities: string[];
   etype?: 'HQ' | 'DOMESTIC' | 'OVERSEAS' | 'KR';
@@ -26,11 +28,15 @@ export interface Plan {
   names: NameUse[];
   limits: Limit[];
   top?: number;
-  sort?: 'desc' | 'asc' | 'recent' | 'delta_up' | 'delta_down';
+  /** '가장 최근 지급'처럼 맨 끝의 한 건을 물었다. 그 건을 답에서 먼저 말한다 */
+  newest?: true;
+  sort?: 'desc' | 'asc' | 'recent' | 'oldest' | 'delta_up' | 'delta_down';
   /** true면 조건이 있을 때 전체 가운데 그 조건의 몫을, 'each'면 묶음마다의 몫을 본다 */
   share?: boolean | 'each';
   compare?: 'prev' | 'yoy';
   rule?: { id: string; params: Record<string, number> };
+  /** 값보다 먼저 알려야 할 말(견줄 자료가 모자란 때처럼 그냥 읽으면 잘못 알게 되는 것) */
+  lead?: string;
   /** 결과를 읽을 때 알아 둘 말 */
   notes: string[];
 }

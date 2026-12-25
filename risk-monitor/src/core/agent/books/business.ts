@@ -136,8 +136,8 @@ FROM ar_invoices a JOIN entities e ON e.entity_code = a.entity_code WHERE a.stat
       q.act(late[0].entity_code, 'O2C', 7, `${late[0].법인}의 90일 넘은 채권 ${late[0].석달넘은건수}건마다 고객에게 잔액을 확인받고, 대손충당금을 다시 계산합니다.`);
     }
     if (early.rows.length) {
-      findings.push(finding(`출하한 달보다 앞서 잡은 매출이 ${early.rows.length}건 있습니다`, `${names(early.rows.map((x) => x.법인))}에서 ${early.rows.length > 1 ? '모두 ' : ''}${won(sum(early.rows, (x) => x.매출금액))}입니다. 물건이 나간 달과 매출을 잡은 달이 달라 두 달의 실적이 함께 틀어집니다. 도착 기준이 아닌 다른 인도 조건이었는지 계약서를 보면 가릴 수 있습니다.`, 3, sum(early.rows, (x) => x.매출금액), early.ids, q.alertIds({ refs: ar(early.rows.map((x) => ({ entity_code: x.entity_code, id: x.ar_id })), 'ar_invoices') })));
-      q.act(early.rows[0].entity_code, 'O2C', 5, `출하보다 앞서 잡은 매출 ${early.rows.filter((x) => x.entity_code === early.rows[0].entity_code).length}건의 인도 조건을 확인하고, 맞지 않으면 매출을 다음 달로 옮깁니다.`);
+      findings.push(finding(`출하한 달보다 앞서 잡은 매출이 ${early.rows.length}건 있습니다`, `${names(early.rows.map((x) => x.법인))}에서 ${early.rows.length > 1 ? '모두 ' : ''}${won(sum(early.rows, (x) => x.매출금액))}입니다. 물건이 나간 달과 매출을 잡은 달이 달라 두 달의 실적이 함께 틀어집니다. 고객이 요청해 맡아 둔 거래였는지는 계약서와 고객의 보관 요청서를 보면 가릴 수 있습니다.`, 3, sum(early.rows, (x) => x.매출금액), early.ids, q.alertIds({ refs: ar(early.rows.map((x) => ({ entity_code: x.entity_code, id: x.ar_id })), 'ar_invoices') })));
+      q.act(early.rows[0].entity_code, 'O2C', 5, `출하보다 앞서 잡은 매출 ${early.rows.filter((x) => x.entity_code === early.rows[0].entity_code).length}건의 계약서와 보관 요청서를 확인하고, 근거가 없으면 물건이 고객에게 넘어간 달로 매출을 옮깁니다.`);
     }
     if (cut.rows.length) findings.push(finding(`승인 없이 15% 넘게 깎아 준 수주가 ${cut.rows.length}건 있습니다`, `${names(cut.rows.map((x) => x.법인))}에서 ${cut.rows.length > 1 ? '모두 ' : ''}${won(sum(cut.rows, (x) => x.수주금액))}입니다. ${cut.rows.length > 1 ? '할인율이 가장 높은 건은' : '할인율은'} ${pct(Math.max(...cut.rows.map((x) => x.할인율)))}입니다. 영업 담당자 스스로 정한 할인이라 까닭이 남아 있는지 확인해야 합니다.`, 2, sum(cut.rows, (x) => x.수주금액), cut.ids, q.alertIds({ refs: ar(cut.rows.map((x) => ({ entity_code: x.entity_code, id: x.so_no })), 'sales_orders') })));
     if (!findings.length) findings.push(finding('이 범위에는 살펴볼 매출 자료가 없습니다', '매출과 채권 자료가 아직 들어오지 않았습니다. 데이터 연결 화면에서 수집 상태를 확인해 주세요.', 1, null, []));
@@ -240,7 +240,7 @@ SELECT a.entity_code, e.short_name AS 법인, round(100.0 * a.d / nullif(a.t, 0)
       const all = who?.rows.length === 1;
       const steady = q0 && q0.앞불량률 != null && q0.이번불량률 <= q0.앞불량률 * 1.2;
       findings.push(finding(`${worst.법인}에서 재고 ${won(sum(top, (x) => x.줄인금액))}이 큰 조정 ${top.length}건으로 줄었습니다`,
-        `${names(top.map((x) => x.품목), '개 품목')}입니다. 까닭은 ${names([...new Set(top.map((x) => x.까닭))])}로 적혀 있습니다. ${one?.작성자 ? `${all ? '이 기간의 조정은 모두' : '가장 많은 조정을'} ${josa(one.직위 ? `${one.작성자} ${one.직위}` : one.작성자, '이', '가')} 작성했습니다. ` : ''}${steady ? `같은 때 불량률은 ${pct(q0.이번불량률)}로 크게 달라지지 않아, 불량 때문에 버린 것으로는 설명되지 않습니다. ` : ''}폐기 확인서와 사진, 고철이나 폐기물 매각 대금이 있는지 확인해야 합니다.`,
+        `${names(top.map((x) => x.품목), '개 품목')}입니다. 까닭은 ${names([...new Set(top.map((x) => x.까닭))])}로 적혀 있습니다. ${one?.작성자 ? `${all ? '이 기간의 조정은 모두' : '가장 많은 조정을'} ${josa(one.직위 ? `${one.작성자} ${one.직위}` : one.작성자, '이', '가')} 작성했습니다. ` : ''}${steady ? `같은 때 불량률은 ${pct(q0.이번불량률)}로 크게 달라지지 않아, 생산 불량이 늘어서 버렸을 가능성은 낮아 보입니다. ` : ''}폐기 확인서와 사진, 고철이나 폐기물 매각 대금이 있는지 확인해야 합니다.`,
         3, sum(top, (x) => x.줄인금액), [...(big?.ids ?? []), ...loss.ids, ...(why?.ids ?? []), ...(who?.ids ?? []), ...(q0 ? bad.ids : [])], q.alertIds({ refs: top.map((x) => ({ table: 'inventory_adjustments', entity: x.entity_code, id: x.adj_id })) })));
       q.act(worst.entity_code, 'INV', 5, `${worst.법인}의 ${josa(names(top.map((x) => x.창고)), '을', '를')} 작성자가 아닌 사람이 다시 세고, 큰 조정 ${top.length}건의 폐기 확인서와 사진을 받습니다.`);
     } else if (worst) {
@@ -262,7 +262,13 @@ SELECT a.entity_code, e.short_name AS 법인, round(100.0 * a.d / nullif(a.t, 0)
       q.act(n.entity_code, 'INV', 5, `${n.법인} ${n.품목}의 입출고 전표를 맞춰 보고 빠진 기록을 넣습니다.`);
     }
     const slow = turn.rows.filter((x) => x.월 === month && x.회전일수 >= 75).sort((a, b) => b.회전일수 - a.회전일수);
-    if (slow.length && findings.length < 5) findings.push(finding(`${slow[0].법인}의 재고가 팔리기까지 ${int(slow[0].회전일수)}일이 걸립니다`, `재고 회전일수가 75일을 넘은 곳은 ${names(slow.map((x) => x.법인))}입니다. 재고가 쌓이는 속도가 파는 속도보다 빠르다는 뜻이라 현금도 그만큼 묶입니다.`, slow[0].회전일수 >= 90 ? 3 : 2, null, turn.ids, q.alertIds({ indicators: ['INV-04'], limit: 4 })));
+    // 회전일수가 길다는 것만으로는 재고가 쌓이고 있다고 말할 수 없다. 앞선 달과 견준 흐름을 함께 말한다
+    const was = slow.length ? turn.rows.find((x) => x.법인 === slow[0].법인 && x.월 < month) : undefined;
+    const gap = was ? slow[0].회전일수 - was.회전일수 : 0;
+    const drift = !was ? '업종이나 제품 특성상 원래 긴 곳인지 함께 봐야 합니다.'
+      : gap >= 5 ? `${monthKo(was.월)}의 ${int(was.회전일수)}일보다 길어져, 파는 것보다 많이 사들이고 있지 않은지 봐야 합니다.`
+        : gap <= -5 ? `${monthKo(was.월)}의 ${int(was.회전일수)}일보다는 짧아졌습니다.` : `${monthKo(was.월)}에도 ${int(was.회전일수)}일로 비슷해, 업종이나 제품 특성상 원래 긴 곳인지 확인하면 됩니다.`;
+    if (slow.length && findings.length < 5) findings.push(finding(`${slow[0].법인}의 재고가 팔리기까지 ${int(slow[0].회전일수)}일이 걸립니다`, `재고 회전일수가 75일을 넘은 곳은 ${names(slow.map((x) => x.법인))}입니다. 그만큼 오래 현금이 재고에 묶인다는 뜻입니다. ${drift}`, slow[0].회전일수 >= 90 ? 3 : 2, null, turn.ids, q.alertIds({ indicators: ['INV-04'], limit: 4 })));
     if (!findings.length) findings.push(finding('재고에서 눈에 띄는 점을 찾지 못했습니다', '줄인 조정, 움직이지 않는 재고, 음수 재고를 모두 봤지만 해당하는 것이 없었습니다.', 1, null, turn.ids));
 
     return {

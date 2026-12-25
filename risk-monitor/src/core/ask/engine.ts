@@ -54,7 +54,7 @@ const compileEnv = (env: EngineEnv) => ({ today: env.today, codes: env.codes, us
 
 /** 해석기가 되묻지 않고 답할 수 있는 질문인지 */
 export function answerable(q: string, env: EngineEnv, prev: Plan | null = null): Plan | null {
-  if (refuse(normalize(q))) return null;
+  if (refuse(normalize(q), !!prev?.due)) return null;
   const r = parse(q, parseEnv(env), prev);
   if (r.type !== 'plan') return null;
   try { compile(r.plan, compileEnv(env)); return r.plan; } catch (e) { if (e instanceof PlanError) return null; throw e; }
@@ -79,7 +79,7 @@ const reply = (text: string, options: string[], plan: Plan | null = null): Answe
 
 /** 답하지 않을 물음이면 까닭과 대신 할 수 있는 것을 돌려준다. 모델이 있어도 먼저 거친다 */
 export function refusal(q: string, env: EngineEnv, prev: Plan | null): Answer | null {
-  const r = refuse(normalize(q));
+  const r = refuse(normalize(q), !!prev?.due);
   return r && reply(r.message, fillUp(r.options.filter((o) => answerable(o, env)), env, 3), prev);
 }
 

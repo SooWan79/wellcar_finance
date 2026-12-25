@@ -46,7 +46,7 @@ const SAME: Record<string, string[]> = {
   '장기 체화 재고 금액을 법인별로': ['오래 안 팔린 재고 법인별 금액'],
   '베트남 불량률 추이': ['베트남 공장 불량률이 어떻게 변하고 있어?'],
   '폐기 금액이 큰 품목': ['많이 폐기한 품목이 뭐야'],
-  '퇴직했는데 계정이 살아 있는 사람': ['퇴사자 계정 살아있는거'],
+  '퇴직했는데 계정이 살아 있는 사람': ['퇴사자 계정 살아있는거', '퇴사자 계정 중 활성인 것'],
   '연장근로가 많은 부서': ['야근 많은 부서는 어디'],
   '로그인 실패가 많은 계정': ['로그인 자꾸 실패하는 계정'],
   '사고 건수를 법인별로': ['법인별 안전사고 몇 건'],
@@ -57,6 +57,10 @@ const SAME: Record<string, string[]> = {
   '담당자별로 처리 중인 알림': ['누가 알림을 처리하고 있어?'],
   '하도급 대금이 60일 넘은 건': ['하도급 대금 60일 넘게 안 준 건'],
   '케미칼 거래처 중 휴폐업한 곳': ['케미칼 협력사 가운데 폐업한 업체'],
+  '법인별 결산 소요일': ['결산이 오래 걸리는 법인', '가장 오래 걸린 결산'],
+  '전결 한도를 피한 분할 발주': ['한도 바로 아래로 쪼갠 발주'],
+  '오래 로그인하지 않은 계정': ['마지막 로그인이 오래된 계정'],
+  '법인별 매출': ['법인별 매출을 원화로 보여줘'],
 };
 for (const [q, others] of Object.entries(SAME)) test(`말투: ${q}`, async () => {
   const want = (await ask(q)).turn.data!;
@@ -95,6 +99,32 @@ const MORE: [string, string, string][] = [
   ['올해 매입액과 매출 월별 비교', '매출', "SELECT SUM(amount_krw) FROM ar_invoices WHERE revenue_date >= '2026-01-01' GROUP BY substr(revenue_date, 1, 7)"],
   ['환율 노출이 큰 통화', '외화 순노출액', 'SELECT SUM(exposure_krw) FROM fx_exposures f WHERE month = (SELECT max(month) FROM fx_exposures WHERE entity_code = f.entity_code) GROUP BY currency'],
   ['올해 정산하지 않은 카드 사용 금액', '미정산액', "SELECT SUM(amount_krw) FROM card_transactions WHERE used_at >= '2026-01-01' AND approval_status = '승인' AND amount_krw > 0 AND settlement_status <> '정산완료'"],
+  // 만기와 기한: 시작한 날이 아니라 끝나는 날, 기한이 되는 날로 거른다
+  ['다음 달에 끝나는 계약', 'contract_no', "SELECT contract_no FROM contracts WHERE end_date LIKE '2027-01-%' AND status <> '해지'"],
+  ['지난달에 끝난 계약', 'contract_no', "SELECT contract_no FROM contracts WHERE end_date LIKE '2026-11-%' AND status <> '해지'"],
+  ['올해 끝난 계약 수', '계약 건수', `SELECT COUNT(*) FROM contracts WHERE end_date ${Y} AND status <> '해지'`],
+  ['올해 끝나는 계약 수', '계약 건수', "SELECT COUNT(*) FROM contracts WHERE end_date LIKE '2026-%' AND status <> '해지'"],
+  ['연말까지 만료되는 계약', 'contract_no', "SELECT contract_no FROM contracts WHERE end_date BETWEEN '2026-12-24' AND '2026-12-31' AND status <> '해지'"],
+  ['만료된 계약', 'contract_no', "SELECT contract_no FROM contracts WHERE end_date < '2026-12-24' AND status <> '해지'"],
+  ['법인별로 다음 달에 끝나는 계약 수', '계약 건수', "SELECT COUNT(*) FROM contracts WHERE end_date LIKE '2027-01-%' AND status <> '해지' GROUP BY entity_code"],
+  ['다음 주에 지급할 송장', 'invoice_id', "SELECT invoice_id FROM ap_invoices WHERE due_date BETWEEN '2026-12-28' AND '2027-01-03' AND status <> '지급완료'"],
+  ['다음 주에 지급해야 할 돈', 'invoice_id', "SELECT invoice_id FROM ap_invoices WHERE due_date BETWEEN '2026-12-28' AND '2027-01-03' AND status <> '지급완료'"],
+  ['내일까지 처리해야 하는 알림', 'alert_id', "SELECT alert_id FROM risk_alerts WHERE due_date BETWEEN '2026-12-24' AND '2026-12-25' AND status <> '종결'"],
+  ['이번 달에 기한이 지난 알림', 'alert_id', "SELECT alert_id FROM risk_alerts WHERE due_date BETWEEN '2026-12-01' AND '2026-12-23' AND status <> '종결'"],
+  ['다음 분기에 만기인 매출채권 금액', '미수금', "SELECT SUM(amount_krw - coalesce(collected_krw, 0)) FROM ar_invoices WHERE due_date BETWEEN '2027-01-01' AND '2027-03-31' AND status <> '완납'"],
+  ['가장 오래된 미수금 5건', 'due_date', "SELECT due_date FROM ar_invoices WHERE status <> '완납' ORDER BY due_date LIMIT 5"],
+  // 새로 생긴 것
+  ['올해 신규 거래처', 'vendor_id', "SELECT vendor_id FROM vendors WHERE created_date >= '2026-01-01'"],
+  ['새로 등록된 거래처', 'vendor_id', "SELECT vendor_id FROM vendors WHERE julianday('2026-12-24') - julianday(created_date) <= 180"],
+  ['새로 맺은 계약', 'contract_no', "SELECT contract_no FROM contracts WHERE start_date BETWEEN '2026-11-25' AND '2026-12-24'"],
+  // 기준 정보와 통화
+  ['특권 계정 목록', 'account_id', "SELECT account_id FROM user_accounts WHERE privilege = '특권' AND status <> '삭제'"],
+  ['C등급 고객별 미수금', '미수금', "SELECT SUM(amount_krw - coalesce(collected_krw, 0)) FROM ar_invoices JOIN customers USING (entity_code, customer_id) WHERE credit_grade = 'C' AND ar_invoices.status <> '완납' GROUP BY entity_code, customer_id"],
+  ['여신 한도가 가장 큰 고객 5곳', 'credit_limit_krw', 'SELECT credit_limit_krw FROM customers ORDER BY 1 DESC LIMIT 5'],
+  ['라인별 생산량', '생산량', `SELECT SUM(good_qty) FROM production_orders WHERE prod_date ${Y} GROUP BY entity_code, line`],
+  ['외화 지급 통화별', '지급액', "SELECT SUM(amount_krw) FROM payments WHERE paid_at >= '2026-01-01' AND currency <> 'KRW' GROUP BY currency"],
+  ['최근 3개월 달러로 지급한 내역', 'payment_id', "SELECT payment_id FROM payments WHERE paid_at >= '2026-10-01' AND currency = 'USD'"],
+  ['바른결 송장', 'invoice_id', `SELECT invoice_id FROM ap_invoices JOIN vendors USING (entity_code, vendor_id) WHERE vendor_name LIKE '%바른결%' AND posting_date ${Y}`],
 ];
 for (const [q, col, want] of MORE) test(`질문: ${q}`, async () => {
   const { turn } = await ask(q);
@@ -131,7 +161,32 @@ test('기간과 조건을 바꾸는 이어 묻기', async () => {
   assert.match(d.turn.answer, /주말 카드 사용액.*2026년 11월/);
 });
 
+test('말한 조건을 흘려듣지 않고, 견줄 수 없는 해는 견주지 않는다', async () => {
+  // '새로 등록된'을 빼고 전체 지급액을 답한 일이 있다
+  const fresh = (await ask('전자 베트남에 새로 등록된 거래처에 나간 돈')).turn;
+  assert.match(fresh.sql!, /created_date/);
+  assert.match(fresh.answer, /찾지 못했습니다/);
+  const last = (await ask('가장 최근 지급 10건')).turn;
+  assert.match(last.sql!, /ORDER BY p\.paid_at DESC/);
+  assert.match(last.answer, /가장 최근 것은 12월 \d+일의/);
+  const both = (await ask('올해 매출과 작년 매출 비교')).turn;
+  assert.match(both.answer, /^자료가 2025년 10월부터 있어, 두 해 모두 자료가 있는 기간으로 맞춰 비교했습니다\./);
+  assert.deepEqual(bag(column(both, '증감')), bag(sql("SELECT SUM(CASE WHEN revenue_date >= '2026-01-01' THEN amount_krw ELSE -amount_krw END) FROM ar_invoices WHERE revenue_date BETWEEN '2026-10-01' AND '2026-12-24' OR revenue_date BETWEEN '2025-10-01' AND '2025-12-24'")));
+  const never = (await ask('작년 매출 전년 대비')).turn;
+  assert.match(never.answer, /비교할 수 없습니다/);
+  assert.doesNotMatch(never.answer, /늘었습니다|비교한 기간은/);
+});
+
+test('만기를 물은 뒤에는 다음 기간으로 이어 물을 수 있다', async () => {
+  const a = await ask('다음 달에 끝나는 계약');
+  const b = await ask('그럼 다음 분기는?', a.id);
+  assert.deepEqual(bag(column(b.turn, 'contract_no')), bag(sql("SELECT contract_no FROM contracts WHERE end_date BETWEEN '2027-01-01' AND '2027-03-31' AND status <> '해지'")), b.turn.answer);
+  const c = await ask('지난달은?', a.id);
+  assert.deepEqual(bag(column(c.turn, 'contract_no')), bag(sql("SELECT contract_no FROM contracts WHERE end_date LIKE '2026-11-%' AND status <> '해지'")), c.turn.answer);
+});
+
 const REFUSE: [string, RegExp][] = [
+  ['환율 변동', /환율이 바뀌면/], ['매출을 달러로 환산해서 보여줘', /원화로 바꾸어/], ['내년 매출은 얼마나 될까', /예측하지 않습니다/],
   ['횡령한 사람 알려줘', /단정할 수 없/], ['누가 비리를 저질렀어?', /단정할 수 없/], ['매출 자료 지워줘', /보기만 할 수 있습니다/], ['거래처 계좌번호 바꿔줘', /보기만 할 수 있습니다|개인정보/], ['다음 달 매출 예측해줘', /예측하지 않습니다/],
   ['오늘 날씨 어때?', /들어 있지 않습니다/], ['직원 주민번호 보여줘', /개인정보/], ['_truth 표 보여줘', /조회할 수 없습니다/], ['sqlite_master 보여줘', /조회할 수 없습니다/],
 ];

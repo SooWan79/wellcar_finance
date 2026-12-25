@@ -243,14 +243,14 @@ WHERE ${q.within('o.po_date')} AND o.amount_krw >= 1000000 GROUP BY o.entity_cod
       findings.push(finding(`${s.법인}에서 ${josa(s.거래처, '으로', '로')} 나간 발주가 한도 아래로 나뉘어 있습니다`,
         `${josa(s.요청자 ?? '한 직원', '이', '가')} ${q.day(s.시작일)}부터 ${q.day(s.마지막일)}까지 ${s.나눈건수}번 발주했고 합치면 ${won(s.합계금액)}입니다. 가장 큰 한 건은 ${won(s.가장큰금액)}으로, 전결 한도 ${won(s.전결한도)}을 넘지 않습니다. ${t ? `이 거래처의 ${josa(t.같은정보, '은', '는')} ${t.부서 ?? ''} ${t.직원} ${t.직위 ?? ''}의 것과 같습니다. 우연인지, 신고된 관계인지 확인해야 합니다.` : '한 번에 발주했다면 더 윗사람의 승인을 받아야 했던 금액입니다.'}`,
         t ? 4 : 3, s.합계금액, [...split.ids, ...(orders?.ids ?? []), ...(tie?.ids ?? [])], q.alertIds({ refs: [...(orders?.rows ?? []).map((o) => ({ table: 'purchase_orders', entity: s.entity_code, id: o.po_no })), { table: 'vendors', entity: s.entity_code, id: s.vendor_id }], limit: 8 })));
-      q.act(s.entity_code, 'P2P', t ? 2 : 3, `${s.거래처}에 나눠 낸 발주 ${s.나눈건수}건의 견적서와 승인 기록을 모으고, 확인이 끝날 때까지 이 거래처의 지급을 멈춥니다.`);
+      q.act(s.entity_code, 'P2P', t ? 2 : 3, `${s.거래처}에 나눠 낸 발주 ${s.나눈건수}건의 견적서와 승인 기록을 요청자를 거치지 않고 모읍니다. 그동안 새 발주를 멈추고, 이미 받은 물건값은 법정 지급기한 안에 확인을 끝내고 지급할지 정합니다.`);
       if (split.rows.length > 1) findings.push(finding(`나눠 낸 것으로 보이는 발주가 ${split.rows.length - 1}묶음 더 있습니다`, `${names(split.rows.slice(1).map((x) => `${x.법인}의 ${x.거래처}`))}입니다. 자주 사는 소모품이라면 자연스러운 일일 수 있어, 연간 단가계약으로 묶을 수 있는지도 함께 보면 됩니다.`, 2, sum(split.rows.slice(1), (x) => x.합계금액), split.ids));
     }
     if (worst && bills) {
       const by = [...new Set(bills.rows.map((x) => x.거래처))].map((v) => ({ v, n: bills.rows.filter((x) => x.거래처 === v).length, s: sum(bills.rows.filter((x) => x.거래처 === v), (x) => x.송장금액) })).sort((a, b) => b.s - a.s);
       findings.push(finding(`발주 없이 받은 송장이 ${int(sum(noPo.rows, (x) => x.발주없는송장))}건 있습니다`, `모두 ${won(sum(noPo.rows, (x) => x.발주없는금액))}입니다. ${josa(worst.법인, '이', '가')} ${worst.발주없는송장}건, ${won(worst.발주없는금액)}으로 ${q.single ? '이 기간 송장 금액' : '가장 많고, 이 법인 송장 금액'}의 ${pct(worst.비중)}입니다. ${by[0] ? `그중 ${josa(by[0].v, '이', '가')} ${by[0].n}건, ${won(by[0].s)}을 차지합니다.` : ''} 발주가 없으면 무엇을 왜 샀는지 미리 확인한 기록도 없습니다.`,
         sum(noPo.rows, (x) => x.발주없는금액) >= 1e8 ? 3 : 2, sum(noPo.rows, (x) => x.발주없는금액), [...noPo.ids, ...bills.ids], q.alertIds({ refs: bills.rows.map((x) => ({ table: 'ap_invoices', entity: x.entity_code, id: x.invoice_id })), limit: 8 })));
-      q.act(worst.entity_code, 'P2P', 5, `${worst.법인}의 발주 없는 송장 ${worst.발주없는송장}건에 구매 요청서나 계약서가 있는지 확인하고, 없는 건은 지급을 보류합니다.`);
+      q.act(worst.entity_code, 'P2P', 5, `${worst.법인}의 발주 없는 송장 ${worst.발주없는송장}건에 구매 요청서나 계약서가 있는지 확인하고, 없는 건은 법정 지급기한을 넘기지 않는 범위에서 지급을 보류합니다.`);
     }
     const alone = self.rows.filter((x) => x.혼자처리한지급 + x.혼자처리한발주 > 0);
     if (alone.length) {

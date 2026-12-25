@@ -53,7 +53,7 @@ export function swipe(c: Ctx, s: Staff, o: Swipe): Rec {
   const done = settled != null && settled <= w.yesterday;
   return w.add('card_transactions', {
     entity_code: c.code, card_id: s.card?.card_id ?? null, emp_id: s.id, used_at: o.at, merchant_name: merchant, merchant_biz_no: merchantNo(country, merchant), merchant_category: o.category, country, city: online ? '온라인' : o.city ?? PLACE[c.code].city,
-    amount, currency: cur, amount_krw: Math.round(amount * rate), approval_status: o.canceled ? '취소' : '승인', purpose: done || o.purpose === '접대비' ? o.purpose : '미정산', memo: done ? o.memo ?? rng.pick(PLACE_MEMO[o.category] ?? CARD_MEMO[o.purpose]) : null,
+    amount, currency: cur, amount_krw: Math.round(amount * rate), approval_status: o.canceled ? '취소' : '승인', purpose: done || o.purpose === '접대비' ? o.purpose : null, memo: done ? o.memo ?? rng.pick(PLACE_MEMO[o.category] ?? CARD_MEMO[o.purpose]) : null,
     attendees: o.attendees ?? null, receipt_attached: o.receipt === false ? 0 : 1, settlement_status: done ? '정산완료' : '미정산', settled_date: done ? settled : null,
   });
 }

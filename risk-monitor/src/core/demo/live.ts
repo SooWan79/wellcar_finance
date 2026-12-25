@@ -88,7 +88,7 @@ const APPLY: Record<string, Apply> = {
       ORDER BY c.emp_id DESC`, { day: when.slice(0, 10) });
     insert(db, 'card_transactions', {
       entity_code: 'KR40', txn_id: ref, card_id: card.card_id, emp_id: card.emp_id, used_at: when, merchant_name: '블루문라운지', merchant_biz_no: '418-22-70913', merchant_category: '유흥주점', country: 'KR', city: '서울',
-      amount: 468000, currency: 'KRW', amount_krw: 468000, approval_status: '승인', purpose: '미정산', receipt_attached: 0, settlement_status: '미정산',
+      amount: 468000, currency: 'KRW', amount_krw: 468000, approval_status: '승인', purpose: null, receipt_attached: 0, settlement_status: '미정산',
     });
   },
   // 지난주에 지급한 송장을 한 번 더 지급한다

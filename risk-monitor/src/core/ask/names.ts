@@ -84,7 +84,7 @@ export class Names {
     return out;
   }
 
-  /** 이름의 일부만 말했을 때. 너무 흔한 말이면 이름으로 보지 않는다 */
+  /** 이름의 일부만 말했을 때. 너무 흔한 말이면 이름으로 보지 않는다. 두 글자는 '결산'이 '바른결산업용품'에 걸리지 않도록 이름의 첫머리만 본다 */
   partial(word: string): { say: string; dims: { dim: Kind; names: string[] }[] } | null {
     for (const w of stems(word)) {
       const key = nameKey(w);
@@ -92,7 +92,7 @@ export class Names {
       const dims: { dim: Kind; names: string[] }[] = [];
       for (const { dim } of SOURCES) {
         if (dim === 'indicator') continue;
-        const names = [...new Set(this.list(dim).filter((k) => (dim === 'emp' && !/[a-z]/.test(key) ? k.key === key : k.key.includes(key))).map((k) => k.name))];
+        const names = [...new Set(this.list(dim).filter((k) => (dim === 'emp' && !/[a-z]/.test(key) ? k.key === key : key.length < 3 ? k.key.startsWith(key) : k.key.includes(key))).map((k) => k.name))];
         if (names.length && names.length <= 30) dims.push({ dim, names });
       }
       if (dims.length) return { say: w, dims };

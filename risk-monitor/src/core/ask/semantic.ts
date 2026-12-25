@@ -211,16 +211,16 @@ export const BASES: Record<string, Base> = Object.fromEntries([
   }),
   define({
     table: 'inventory_balances', a: 'n', noun: '재고', unit: '건', date: 'n.month', dateType: 'month', dateLabel: '월말', amount: 'n.value_krw', sum: 'stock', count: 'stock_items',
-    join: { m: D.m('n') }, dims: { ...ITEM('n'), warehouse: { sql: 'n.warehouse' } }, list: ['n.month', 'm.item_name', 'm.item_group', 'n.warehouse', 'n.qty', 'n.value_krw', 'n.last_movement_date', 'n.item_code'], listJoins: ['m'],
+    join: { m: D.m('n') }, dims: { ...ITEM('n'), warehouse: { sql: 'n.warehouse', key: 'n.entity_code, n.warehouse' } }, list: ['n.month', 'm.item_name', 'm.item_group', 'n.warehouse', 'n.qty', 'n.value_krw', 'n.last_movement_date', 'n.item_code'], listJoins: ['m'],
   }),
   define({
     table: 'inventory_adjustments', a: 'y', noun: '재고 조정', unit: '건', date: 'y.adj_date', dateLabel: '조정한 날', amount: 'abs(y.value_krw)', sum: 'adjust_amount', count: 'adjust_count',
-    join: { m: D.m('y'), u: D.u('y', 'created_by'), d: D.d(''), w: D.w('y') }, dims: { ...ITEM('y'), ...EMP('y', 'created_by'), ...APPROVER('y'), warehouse: { sql: 'y.warehouse' }, reason: { sql: 'y.reason' } },
+    join: { m: D.m('y'), u: D.u('y', 'created_by'), d: D.d(''), w: D.w('y') }, dims: { ...ITEM('y'), ...EMP('y', 'created_by'), ...APPROVER('y'), warehouse: { sql: 'y.warehouse', key: 'y.entity_code, y.warehouse' }, reason: { sql: 'y.reason' } },
     list: ['y.adj_date', 'm.item_name', 'y.warehouse', 'y.qty_diff', 'y.value_krw', 'y.reason', 'u.emp_name AS 작성자', 'w.emp_name AS 승인자', 'y.adj_id'], listJoins: ['m', 'u', 'w'],
   }),
   define({
     table: 'production_orders', a: 'q', noun: '생산', unit: '건', date: 'q.prod_date', dateLabel: '생산한 날', sum: 'defect_rate', count: 'production_count',
-    join: { m: D.m('q') }, dims: { ...ITEM('q'), line: { sql: 'q.line' } }, list: ['q.prod_date', 'm.item_name', 'q.line', 'q.planned_qty', 'q.good_qty', 'q.defect_qty', 'q.prod_no'], listJoins: ['m'],
+    join: { m: D.m('q') }, dims: { ...ITEM('q'), line: { sql: 'q.line', key: 'q.entity_code, q.line' } }, list: ['q.prod_date', 'm.item_name', 'q.line', 'q.planned_qty', 'q.good_qty', 'q.defect_qty', 'q.prod_no'], listJoins: ['m'],
   }),
   define({
     table: 'quality_claims', a: 'z', noun: '클레임', unit: '건', date: 'z.claim_date', dateLabel: '접수한 날', amount: 'z.claim_amount_krw', sum: 'claim_amount', count: 'claim_count',
@@ -252,7 +252,7 @@ export const BASES: Record<string, Base> = Object.fromEntries([
   define({
     table: 'card_transactions', a: 't', noun: '카드 사용', unit: '건', date: 't.used_at', dateType: 'datetime', dateLabel: '사용한 날', amount: 't.amount_krw', sum: 'card', count: 'card_count',
     join: { u: D.u('t'), d: D.d('') },
-    dims: { ...EMP('t'), merchant: { sql: 't.merchant_name' }, category: { sql: 't.merchant_category' }, purpose: { sql: 't.purpose' }, city: { sql: 't.city' }, status: { sql: 't.settlement_status' }, currency: { sql: 't.currency' } },
+    dims: { ...EMP('t'), merchant: { sql: 't.merchant_name' }, category: { sql: 't.merchant_category' }, purpose: { sql: "coalesce(t.purpose, '미정산')" }, city: { sql: 't.city' }, status: { sql: 't.settlement_status' }, currency: { sql: 't.currency' } },
     list: ['t.used_at', 'u.emp_name', 'd.dept_name', 't.merchant_name', 't.merchant_category', 't.amount_krw', 't.purpose', 't.attendees', 't.receipt_attached', 't.settlement_status', 't.txn_id'], listJoins: ['u', 'd'],
   }),
   define({
@@ -272,11 +272,11 @@ export const BASES: Record<string, Base> = Object.fromEntries([
   }),
   define({
     table: 'safety_incidents', a: 'si', noun: '사고', unit: '건', date: 'si.occurred_at', dateType: 'datetime', dateLabel: '사고가 난 날', count: 'incident_count',
-    dims: { site: { sql: 'si.site' }, severity: { sql: 'si.severity' }, cause: { sql: 'si.cause' }, status: { sql: 'si.status' } }, list: ['si.occurred_at', 'si.site', 'si.severity', 'si.cause', 'si.lost_days', 'si.status', 'si.reported_date', 'si.incident_id'],
+    dims: { site: { sql: 'si.site', key: 'si.entity_code, si.site' }, severity: { sql: 'si.severity' }, cause: { sql: 'si.cause' }, status: { sql: 'si.status' } }, list: ['si.occurred_at', 'si.site', 'si.severity', 'si.cause', 'si.lost_days', 'si.status', 'si.reported_date', 'si.incident_id'],
   }),
   define({
     table: 'safety_inspections', a: 'sp', noun: '안전 점검', unit: '건', date: 'sp.planned_date', dateLabel: '점검 예정일', count: 'inspection_count',
-    join: { u: D.u('sp', 'inspector_id'), d: D.d('') }, dims: { site: { sql: 'sp.site' }, ...EMP('sp', 'inspector_id') }, list: ['sp.planned_date', 'sp.site', 'u.emp_name AS 점검자', 'sp.done_date', 'sp.findings', 'sp.inspection_id'], listJoins: ['u'],
+    join: { u: D.u('sp', 'inspector_id'), d: D.d('') }, dims: { site: { sql: 'sp.site', key: 'sp.entity_code, sp.site' }, ...EMP('sp', 'inspector_id') }, list: ['sp.planned_date', 'sp.site', 'u.emp_name AS 점검자', 'sp.done_date', 'sp.findings', 'sp.inspection_id'], listJoins: ['u'],
   }),
   define({
     table: 'intercompany_balances', a: 'ic', noun: '내부거래 잔액', unit: '건', date: 'ic.month', dateType: 'month', dateLabel: '월말', amount: 'ic.amount_krw', sum: 'interco', count: 'interco_count',
@@ -324,6 +324,7 @@ const M: MeasureIn[] = [
   ['return_amount', '반품액', 'sales_returns', 'SUM(x.amount_krw)', 'krw', ['반품액', '반품 금액', '반품된 금액'], '매출로 잡은 뒤 되돌아온 금액의 합계입니다.', { loose: ['반품'] }],
   ['return_count', '반품 건수', 'sales_returns', 'COUNT(*)', 'int', ['반품 건수', '반품 횟수'], '매출로 잡은 뒤 되돌아온 횟수입니다.'],
   ['return_rate', '반품률', 'ar_invoices', '100.0 * SUM(coalesce(b.returned_krw, 0)) / SUM(r.amount_krw)', 'pct', ['반품률', '반품 비율', '반품율', '반품 비중'], '매출액 가운데 나중에 반품된 금액의 비율입니다. 매출로 잡은 날을 기준으로 봅니다.', { ratio: true, joins: ['b'], parts: [['반품액', 'SUM(coalesce(b.returned_krw, 0))', 'krw'], ['매출', 'SUM(r.amount_krw)', 'krw']] }],
+  ['credit_limit', '여신 한도', 'customers', 'SUM(c.credit_limit_krw)', 'krw', ['(여신|신용|외상) ?한도( ?(금액|액|총액))?'], '고객마다 외상으로 팔 수 있게 정해 둔 한도입니다.', { now: true, row: 'c.credit_limit_krw' }],
   ['customer_count', '고객 수', 'customers', 'COUNT(*)', 'int', ['고객 수', '고객사 수'], '등록된 고객의 수입니다.', { now: true, unit: '곳' }],
   // 법인카드. 취소는 두 가지 모양으로 온다: 원래 건이 '취소'로 바뀌거나, 음수 전표가 따로 온다. 음수 전표는 더해야 상쇄된다
   ['card', '카드 사용액', 'card_transactions', 'SUM(t.amount_krw)', 'krw', ['(법인 ?)?카드 (사용 |이용 |결제 )?(금액|총액)', '(법인 ?)?카드 ?(사용|이용|결제)액', '(법인 ?)?카드값', '(법인 ?)?카드로 쓴 (돈|금액)', '사용액', '결제액', '사용 금액', '결제 금액', '쓴 (돈|금액)'], '취소한 결제를 뺀 법인카드 사용 금액의 합계입니다.', { where: "(t.approval_status <> '취소' OR t.amount_krw < 0)", loose: ['(법인 ?)?카드 (사용|이용|결제|지출|경비)', '법인 ?카드', '카드', '법카', '결제', '경비', '회식'] }],
@@ -354,7 +355,7 @@ const M: MeasureIn[] = [
   // 재고와 생산
   ['stock', '재고 금액', 'inventory_balances', 'SUM(n.value_krw)', 'krw', ['재고 ?(금액|자산|잔액|액)', '재고 규모'], '가장 최근 월말에 남아 있는 재고 금액입니다.', { latest: true, loose: ['재고'] }],
   ['stock_items', '재고 품목 수', 'inventory_balances', 'COUNT(DISTINCT n.entity_code || n.item_code)', 'int', ['재고 (품목 )?(수|건수)'], '가장 최근 월말에 재고가 있는 품목의 수입니다.', { latest: true }],
-  ['slow_stock', '체화 재고', 'rule:INV-01', 'SUM(x.value_krw)', 'krw', ['(장기 )?체화 ?재고( ?금액|액)?', '(장기|악성|부진|묵은|오래된|안 팔리는|움직이지 않는|멈춘) 재고( ?금액|액)?', '장기 ?재고'], '정한 기간보다 오래 들어오거나 나간 기록이 없는 재고의 금액입니다. 말하지 않으면 180일로 봅니다.', { now: true, rule: { id: 'INV-01', params: { min_krw: 0 }, amount: 'value_krw' } }],
+  ['slow_stock', '체화 재고', 'rule:INV-01', 'SUM(x.value_krw)', 'krw', ['(장기 )?체화 ?재고( ?금액|액)?', '(장기|악성|부진|묵은|오래된|안 팔리는|안 움직(이는|인)|움직이지 않(는|은)|움직임이 없는|멈춘) 재고( ?금액|액)?', '장기 ?재고'], '정한 기간보다 오래 들어오거나 나간 기록이 없는 재고의 금액입니다. 말하지 않으면 180일로 봅니다.', { now: true, rule: { id: 'INV-01', params: { min_krw: 0 }, amount: 'value_krw' } }],
   ['adjust_amount', '재고 조정액', 'inventory_adjustments', 'SUM(abs(y.value_krw))', 'krw', ['재고 조정 ?(금액|액)'], '실사 차이, 폐기, 파손으로 늘리거나 줄인 재고 금액을 크기로 더한 값입니다.', { loose: ['재고 조정', '실사 차이'] }],
   ['adjust_count', '재고 조정 건수', 'inventory_adjustments', 'COUNT(*)', 'int', ['재고 조정 (건수|횟수)'], '재고를 고친 횟수입니다.'],
   ['scrap', '폐기액', 'inventory_adjustments', 'SUM(-y.value_krw)', 'krw', ['(재고 )?폐기 ?(금액|액|손실|비용)'], '폐기로 줄인 재고 금액의 합계입니다. 폐기를 되돌려 재고를 다시 늘린 조정은 빼고 셉니다.', { where: "y.reason = '폐기'", loose: ['(재고 )?폐기'] }],
@@ -385,7 +386,7 @@ const M: MeasureIn[] = [
   ['download_count', '다운로드 건수', 'access_logs', 'COUNT(*)', 'int', ['다운로드 ?(건수|횟수)', '내려받은 횟수'], '자료를 내려받은 기록의 수입니다.', { where: "al.action = '다운로드'", loose: ['다운로드', '내려받은 기록', '자료 반출'] }],
   ['download_rows', '내려받은 자료 건수', 'access_logs', 'SUM(al.record_count)', 'int', ['(내려받은|다운로드한|반출한) 자료 ?(건수|수|양)?', '다운로드 ?(량|양)', '반출 ?(건수|량)'], '한 번에 내려받은 자료 수를 모두 더한 값입니다.', { where: "al.action = '다운로드'", row: 'al.record_count' }],
   ['log_count', '접속 기록 건수', 'access_logs', 'COUNT(*)', 'int', ['접속 (기록 )?건수', '로그인 (건수|횟수)'], '접속 기록의 수입니다.', { loose: ['접속 ?기록', '접속 ?로그', '로그인( 기록)?', '로그'] }],
-  ['account_count', '계정 수', 'user_accounts', 'COUNT(*)', 'int', ['계정 ?(수|개수|건수)', '아이디 수'], '지우지 않은 시스템 계정의 수입니다.', { where: "ua.status <> '삭제'", now: true, unit: '개', loose: ['(시스템 |활성 |특권 )?계정', '아이디'] }],
+  ['account_count', '계정 수', 'user_accounts', 'COUNT(*)', 'int', ['계정 ?(수|개수|건수)', '아이디 수'], '지우지 않은 시스템 계정의 수입니다.', { where: "ua.status <> '삭제'", now: true, unit: '개', loose: ['(시스템 )?계정', '아이디'] }],
   ['privileged_ratio', '특권 계정 비중', 'user_accounts', "100.0 * SUM(CASE WHEN ua.privilege = '특권' THEN 1 ELSE 0 END) / COUNT(*)", 'pct', ['특권 ?계정 ?(비중|비율)'], '쓸 수 있는 계정 가운데 특권 계정이 차지하는 비율입니다.', { where: "ua.status = '활성'", ratio: true, now: true, parts: [['특권 계정', "SUM(CASE WHEN ua.privilege = '특권' THEN 1 ELSE 0 END)", 'int'], ['활성 계정', 'COUNT(*)', 'int']] }],
   // 계약, 안전, 법인관리
   ['contract_amount', '계약 금액', 'contracts', 'SUM(ct.amount_krw)', 'krw', ['계약 ?(금액|액|규모)'], '계약서에 적힌 금액의 합계입니다.'],
@@ -405,7 +406,7 @@ const M: MeasureIn[] = [
   // 비율형 지표가 달마다 계산해 둔 값을 그대로 쓴다
   ...([
     ['O2C-06', 'pct', ['(특수 ?관계(자|인|사)|관계 ?회사) ?매출 ?(비중|비율)'], '최근 3개월 매출 가운데 특수관계자 고객이 차지하는 비율입니다.'],
-    ['O2C-07', 'days', ['(매출 ?채권 ?|채권 ?)?회수 ?(일수|기간)', '채권 ?회전 ?일수'], '받지 못한 매출채권을 최근 3개월 매출로 나눠 며칠 치인지 센 값입니다.'],
+    ['O2C-07', 'days', ['(매출 ?채권 ?|채권 ?)?회수 ?(일수|기간)', '(매출 ?)?채권 ?회전 ?(일수|기간|일|율|률)?'], '받지 못한 매출채권을 최근 3개월 매출로 나눠 며칠 치인지 센 값입니다.'],
     ['INV-04', 'days', ['재고 ?회전 ?(일수|기간|율|률)?'], '월말 재고를 최근 3개월 매출원가로 나눠 며칠 치인지 센 값입니다.'],
     ['TRY-04', 'num', ['현금 ?보유 ?개월( ?수)?', '(몇 달|몇 개월) (버틸|견딜) ?(수 있는)? ?현금'], '현금성 자산을 최근 3개월 평균 월 비용으로 나눠 몇 달 치인지 센 값입니다.'],
     ['HRM-04', 'pct', ['(월 )?(퇴직|퇴사|이직) ?(률|율)'], '그달 퇴사한 사람을 월초 재직 인원으로 나눈 비율입니다.'],
@@ -452,12 +453,12 @@ export const DIMS: Record<DimKey, Dim> = {
   assignee: { label: '담당자', words: ['담당자', '처리 ?담당자', '맡은 사람'], unit: '명', desc: '알림을 맡은 사람' },
   source: { label: '구분', words: ['탐지 ?방법', '입력 ?방식', '전표 ?(유형|종류|구분)'], desc: '알림은 탐지 방법, 전표는 입력 방식' },
   verdict: { label: '종결 사유', words: ['종결 ?(사유|결과)', '처리 ?결과', '판정'], desc: '정탐, 오탐, 예외승인, 조건해소' },
-  warehouse: { label: '창고', words: ['창고', '저장소', '보관 ?장소'], unit: '곳', desc: '재고를 두는 곳' },
+  warehouse: { label: '창고', words: ['창고', '저장소', '보관 ?장소'], unit: '곳', desc: '재고를 두는 곳', local: true },
   reason: { label: '사유', words: ['(반품|조정|폐기) ?사유', '사유', '이유', '자산 ?구분', '바꾼 항목', '행동'], desc: '반품이나 재고 조정의 까닭' },
-  line: { label: '라인', words: ['생산 ?라인', '라인'], unit: '개', desc: '생산 라인' },
+  line: { label: '라인', words: ['생산 ?라인', '라인'], unit: '개', desc: '생산 라인', local: true },
   system: { label: '시스템', words: ['시스템'], unit: '개', desc: 'ERP, 그룹웨어 같은 업무 시스템' },
   privilege: { label: '권한 구분', words: ['권한 ?(구분|종류)', '권한'], desc: '일반 계정과 특권 계정' },
-  site: { label: '사업장', words: ['사업장', '공장', '작업장'], unit: '곳', desc: '사고나 점검이 있었던 곳' },
+  site: { label: '사업장', words: ['사업장', '공장', '작업장'], unit: '곳', desc: '사고나 점검이 있었던 곳', local: true },
   cause: { label: '원인', words: ['(사고|클레임)? ?원인'], unit: '개', desc: '사고나 클레임의 원인' },
   project: { label: '공사', words: ['공사 ?현장', '공사', '프로젝트', '현장'], unit: '곳', desc: '건설 공사와 프로젝트', local: true },
   currency: { label: '통화', words: ['통화', '외화 ?종류'], unit: '개', desc: '거래 통화' },
@@ -504,6 +505,8 @@ export const CONDS: Cond[] = [
   { key: 'abroad', words: ['해외 ?에서', '외국 ?에서', '해외 ?(사용|결제|이용|카드)', '국외에서'], label: '법인이 있는 나라 밖에서', implies: 'card_transactions', on: { card_transactions: { sql: "t.country <> '' AND t.country <> e.country", joins: ['e'] } } },
   { key: 'no_receipt', words: ['영수증(이|을)? ?(없는|없이|안 붙인|붙이지 않은|첨부하지 않은|안 낸|누락된?|빠진|미첨부)', '무영수증', '증빙(이|을)? ?(없는|없이|누락된?|빠진|미첨부)'], label: '영수증을 붙이지 않은', implies: 'card_transactions', on: { card_transactions: { sql: 'coalesce(t.receipt_attached, 0) = 0' } } },
   { key: 'unsettled', words: ['미정산', '정산(을|이)? ?(안 (한|된)|하지 않은|되지 않은|못 한)'], label: '아직 정산하지 않은', implies: 'card_transactions', on: { card_transactions: { sql: "t.settlement_status <> '정산완료'" } } },
+  { key: 'foreign', words: ['외화(로|의)?(?! ?(순 ?)?노출)', '외국 ?돈(으로)?'], label: '원화가 아닌 통화로 한', on: { ap_invoices: { sql: "i.currency <> 'KRW'" }, payments: { sql: "p.currency <> 'KRW'" }, sales_orders: { sql: "s.currency <> 'KRW'" }, ar_invoices: { sql: "r.currency <> 'KRW'" } } },
+  { key: 'no_invoice', words: ['(송장|세금 ?계산서|계산서|청구서|인보이스)(이|가|도|을|를)? ?(없이|없는|없던|안 ?받고|누락된?)( ?(나간|지급한|지급된|보낸|처리한))?(?! ?송장)'], label: '송장이 연결되지 않은', implies: 'payments', on: { payments: { sql: "coalesce(p.invoice_id, '') = ''" } } },
   { key: 'no_approval', words: ['승인(이|을|자가|자)? ?(없는|없이|안 (받은|된)|받지 않은|누락된?)', '미승인', '결재(가|를)? ?(없는|없이|안 받은)'], label: '승인자가 없는', on: { purchase_orders: { sql: "coalesce(o.approver_id, '') = ''" }, ap_invoices: { sql: "coalesce(i.approved_by, '') = ''" }, payments: { sql: "coalesce(p.approved_by, '') = ''" }, journal_entries: { sql: "coalesce(j.approved_by, '') = ''" }, sales_orders: { sql: "coalesce(s.approver_id, '') = ''" }, bank_transactions: { sql: "coalesce(k.approved_by, '') = ''" }, inventory_adjustments: { sql: "coalesce(y.approved_by, '') = ''" } } },
   { key: 'overdue', now: true, words: [`(지급 ?|회수 ?|점검 ?|처리 ?|수금 ?)?${LATE}`, '연체(된|한|중인|돼|되어)?( ?있는)?', '기한 ?초과', '밀린', '지연된', '늦은', '기한(이|을)? ?(지났는데|넘겼는데)'], label: '기한이 지난', on: {
     ap_invoices: { sql: "i.status <> '지급완료' AND i.due_date < {today}" }, ar_invoices: { sql: "r.status <> '완납' AND r.due_date < {today}" }, safety_inspections: { sql: 'sp.done_date IS NULL AND sp.planned_date < {today}' },
@@ -521,11 +524,24 @@ export const CONDS: Cond[] = [
   { key: 'resigned', words: ['(퇴직자|퇴사자|퇴직한 (직원|사람)|퇴사한 (직원|사람))(가|의|이)?'], label: '퇴직자의', implies: 'employees', dim: 'emp', on: onEmp("u.status = '퇴직'") },
   { key: 'open_alert', now: true, words: ['(지금 |현재 |아직 )?(열려 ?있는|열린|미해결(된|인)?|미처리(된|인)?|미종결(된|인)?|남아 ?있는|남은|처리(하지| ?안) ?(않은|된|한)|처리되지 않은|끝나지 않은|종결(되지|하지) 않은|해결(되지|하지) 않은)'], label: '아직 끝나지 않은', on: { risk_alerts: { sql: "a.status <> '종결'" }, safety_incidents: { sql: "si.status <> '완료'" }, quality_claims: { sql: "z.status NOT IN ('보상완료', '기각')" } } },
   { key: 'working', now: true, words: ['처리 ?중(인)?', '진행 ?중(인)?', '확인하고 있는', '처리하고 있(는|어요?|나요?|지|습니까)'], label: '처리하고 있는', on: { risk_alerts: { sql: "a.status IN ('확인중', '소명요청', '소명완료', '조치중')" }, safety_incidents: { sql: "si.status <> '완료'" } } },
-  { key: 'closed_alert', words: ['(종결|처리|해결) ?(된|한|완료된|완료한)', '끝난', '닫힌', '닫은'], label: '처리를 끝낸', on: { risk_alerts: { sql: "a.status = '종결'" }, safety_incidents: { sql: "si.status = '완료'" }, quality_claims: { sql: "z.status IN ('보상완료', '기각')" } } },
+  { key: 'closed_alert', words: ['(종결|처리|해결) ?(된|한|완료된|완료한)', '끝난(?! ?계약)', '닫힌', '닫은'], label: '처리를 끝낸', on: { risk_alerts: { sql: "a.status = '종결'" }, safety_incidents: { sql: "si.status = '완료'" }, quality_claims: { sql: "z.status IN ('보상완료', '기각')" } } },
   { key: 'ai_found', words: ['ai ?(가|로)? ?(찾은|탐지한|탐지|발견한|잡은)', '인공지능이 (찾은|잡은)'], label: 'AI가 찾은', implies: 'risk_alerts', on: { risk_alerts: { sql: "a.source = 'AI'" } } },
   { key: 'rule_found', words: ['((rule|룰|규칙) ?지표|rule|룰|규칙|지표)(이|가|로|으로)? ?(찾은|탐지한|발견한|잡은)', 'rule ?지표'], label: 'Rule 지표가 찾은', implies: 'risk_alerts', on: { risk_alerts: { sql: "a.source = 'RULE'" } } },
   { key: 'no_po', words: ['발주(서|번호)?(가|이)? ?(있는|있던)'], label: '발주가 있는', on: { ap_invoices: { sql: "coalesce(i.po_no, '') <> ''" } } },
-  { key: 'expiring', n: 90, now: true, words: ['(곧 )?만료(가|를)? ?(되는|될|임박한|예정인?|앞둔|다가온|다가오는)', '곧 끝나는', '갱신해야 하는'], label: '{n}일 안에 끝나는', implies: 'contracts', on: { contracts: { sql: "ct.status = '유효' AND ct.end_date BETWEEN {today} AND date({today}, '+{n} days')" } } },
+  { key: 'self_approved', words: ['(등록|작성|요청|신청|입력|기안|발의|변경)(자|한 ?사람|한 ?직원)?(와|과|이|가|랑|하고)? ?승인(자|한 ?사람|한 ?직원)?(가|이|는)? ?(같은|동일한|똑같은|겹치는)', '(등록|작성|요청|신청|입력|기안|발의|변경)한 ?(사람|직원)이 ?(직접|스스로|그대로)? ?승인(한|된|까지 ?한)?', '(본인|자기|스스로|셀프)(이|가)? ?승인(한|된|하는)?'], label: '올린 사람이 직접 승인한', on: {
+    purchase_orders: { sql: 'o.approver_id = o.requester_id' }, ap_invoices: { sql: 'i.approved_by = i.created_by' }, payments: { sql: 'p.approved_by = p.created_by' }, journal_entries: { sql: 'j.approved_by = j.created_by' }, bank_transactions: { sql: 'k.approved_by = k.initiated_by' },
+    inventory_adjustments: { sql: 'y.approved_by = y.created_by' }, vendor_changes: { sql: 'h.approved_by = h.changed_by' }, sales_orders: { sql: 's.approver_id = s.salesperson_id' } } },
+  { key: 'no_memo', words: ['(적요|메모|비고)(가|이|을|를|도)? ?(비어 ?있는|비어 ?있던|비운|없는|안 ?(적은|적힌|쓴|써진)|적지 ?않은|쓰지 ?않은|적히지 ?않은|빈|빠진|누락된)', '(적요|메모) ?누락'], label: '적요가 비어 있는', on: { journal_entries: { sql: "trim(coalesce(j.description, '')) = ''" }, payments: { sql: "trim(coalesce(p.memo, '')) = ''" }, card_transactions: { sql: "trim(coalesce(t.memo, '')) = ''" }, bank_transactions: { sql: "trim(coalesce(k.memo, '')) = ''" } } },
+  { key: 'due_in', n: 30, now: true, words: ['(지급|납부|회수|수금|점검|처리)(할|해야 ?(할|하는))( ?예정인?)?', '(줘|내|갚아|받아|마쳐|끝내|답해)야 ?(할|하는)', '((지급|회수|처리|수금) ?)?(만기|기일|기한)(가|이|일이)? ?(돌아오는|돌아올|다가오는|다가온|도래하는|도래할|되는|임박한|가까운|얼마 ?안 ?남은)', '만기(인|가 ?된)', '(지급|회수|수금|점검) ?예정(인|된)?', '((지급|회수|처리|수금) ?)?(만기|기일|기한)(이|가|인)'], label: '{n}일 안에 기한이 돌아오는', on: {
+    ap_invoices: { sql: "i.status <> '지급완료' AND i.due_date BETWEEN {today} AND date({today}, '+{n} days')" }, ar_invoices: { sql: "r.status <> '완납' AND r.due_date BETWEEN {today} AND date({today}, '+{n} days')" },
+    safety_inspections: { sql: "sp.done_date IS NULL AND sp.planned_date BETWEEN {today} AND date({today}, '+{n} days')" }, risk_alerts: { sql: "a.status <> '종결' AND a.due_date BETWEEN {today} AND date({today}, '+{n} days')" } } },
+  // 기한이 드는 기간을 말했을 때(다음 주에 지급할 송장). 날짜는 기간으로 거르고 여기서는 아직 끝나지 않은 것만 남긴다
+  { key: 'due_open', words: [], label: '기한이 돌아오는', on: { ap_invoices: { sql: "i.status <> '지급완료'" }, ar_invoices: { sql: "r.status <> '완납'" }, safety_inspections: { sql: 'sp.done_date IS NULL' }, risk_alerts: { sql: "a.status <> '종결'" } } },
+  { key: 'ends', words: [], label: '끝나는', on: { contracts: { sql: "ct.status <> '해지'" } } },
+  { key: 'ended', now: true, words: ['(이미 ?)?(끝난|종료된|만료된|만기 ?된|만료)(?= ?계약)'], label: '이미 끝난', implies: 'contracts', on: { contracts: { sql: "ct.status <> '해지' AND ct.end_date < {today}" } } },
+  // '올해 신규 거래처'처럼 등록한 기간을 말했을 때. 날짜는 기간으로 거르므로 따로 걸 조건이 없다
+  { key: 'fresh', words: [], label: '새로 등록한', on: { vendors: { sql: '' }, customers: { sql: '' } } },
+  { key: 'expiring', n: 90, now: true, words: ['(곧 )?만료(가|를)? ?(되는|될|임박한|예정인?|앞둔|다가온|다가오는)', '(곧 )?(끝나는|끝날|종료되는|종료될|종료 ?예정인?)( ?예정인?)?', '갱신해야 하는'], label: '{n}일 안에 끝나는', implies: 'contracts', on: { contracts: { sql: "ct.status = '유효' AND ct.end_date BETWEEN {today} AND date({today}, '+{n} days')" } } },
   { key: 'active_account', now: true, words: ['활성( ?상태인| ?상태의)?', '쓸 수 있는', '사용 중인'], label: '지금 쓸 수 있는', on: { user_accounts: { sql: "ua.status = '활성'" } } },
   { key: 'unused_account', n: 90, now: true, words: ['(오래|오랫동안|장기간) ?(로그인하지|쓰지|사용하지|접속하지) ?않은', '(장기 )?미사용', '휴면'], label: '{n}일 넘게 로그인하지 않은', implies: 'user_accounts', on: { user_accounts: { sql: "ua.status = '활성' AND coalesce(ua.last_login_date, ua.created_date) < date({today}, '-{n} days')" } } },
   { key: 'disposed', words: ['처분(한|된)?', '매각(한|된)?', '팔아 ?버린'], label: '처분한', implies: 'fixed_assets', on: { fixed_assets: { sql: "coalesce(fa.disposed_date, '') <> ''" } } },
@@ -542,12 +558,20 @@ const vendorValue: ValueWord['on'] = { ...same('v.category', V_TABLES.map(([t]) 
 const vendorStatus: ValueWord['on'] = { ...same('v.status', V_TABLES.map(([t]) => t), ['v']), vendors: { sql: 'v.status' }, customers: { sql: 'c.status' } };
 const itemGroup: ValueWord['on'] = same('m.item_group', ['purchase_orders', 'sales_orders', 'inventory_balances', 'inventory_adjustments', 'production_orders', 'quality_claims', 'goods_receipts', 'ap_invoices', 'ar_invoices'], ['m']);
 const position: ValueWord['on'] = { ...same('u.position', [CARD, 'payroll', 'user_accounts', 'access_logs', 'leaves', 'business_trips'], ['u']), employees: { sql: 'u.position' } };
+/** 통화를 문장에서 부르는 말 */
+export const MONEY_NAME: Record<string, string> = { USD: '달러', EUR: '유로', CNY: '위안', VND: '베트남 동', JPY: '엔', INR: '루피', IDR: '루피아', KRW: '원화' };
+/** 거래 통화를 적은 자료와 그 별칭 */
+export const CURRENCY: [string, string][] = [['ap_invoices', 'i'], ['payments', 'p'], ['sales_orders', 's'], ['ar_invoices', 'r'], ['fx_exposures', 'fx']];
 export const VALUES: ValueWord[] = [
   ...val('category', { [CARD]: { sql: 't.merchant_category' } }, ['일반음식점', '유흥주점', '노래연습장', '골프장', '숙박', '주유', '마트', '편의점', '백화점', '상품권', '온라인쇼핑', '사무용품', '귀금속', '주차',
     ['카페', ['카페', '커피숍', '커피']], ['일반음식점', ['음식점', '식당', '식사']], ['유흥주점', ['유흥 ?(업소|업종|업)?', '룸살롱', '술집', '주점']], ['노래연습장', ['노래방']], ['골프장', ['골프']], ['사우나와 마사지', ['사우나', '마사지', '안마']], ['택시와 대중교통', ['택시', '대중교통', '택시 ?대중교통']],
     ['항공', ['항공(권|료)?', '비행기']], ['숙박', ['호텔', '숙박(업|비)?']], ['주유', ['주유소', '주유비', '기름값']], ['병원과 약국', ['병원', '약국', '병원 ?약국']], ['온라인쇼핑', ['온라인 ?쇼핑', '인터넷 ?쇼핑']], ['택배와 물류', ['택배']], ['귀금속', ['귀금속', '금은방']]], CARD),
   ...val('purpose', { [CARD]: { sql: 't.purpose' } }, ['회의비', '복리후생비', '여비교통비', '소모품비', '통신비', '차량유지비', '교육훈련비', ['접대비', ['접대비', '접대']]], CARD),
   ...val('contract_method', { purchase_orders: { sql: 'o.contract_method' }, ap_invoices: { sql: 'po.contract_method', joins: ['po'] } }, [['수의계약', ['수의 ?계약(한|된|으로 (한|맺은|낸))?']], ['경쟁입찰', ['경쟁 ?입찰', '입찰']], '단가계약'], 'purchase_orders'),
+  ...val('grade', { customers: { sql: 'c.credit_grade' }, ...same('c.credit_grade', ['ar_invoices', 'sales_orders', 'sales_returns', 'quality_claims'], ['c']) }, ['A', 'B', 'C', 'D', 'E'].map((x) => [x, [`((신용|고객|여신) ?)?등급(이|은)? ?${x.toLowerCase()}(인|급)?`, `((신용|고객) ?)?${x.toLowerCase()} ?등급(인|의)?`]] as [string, string[]]), 'customers'),
+  // '원화'는 '원화로 보여 줘'처럼 보여 달라는 단위로도 쓰여 값으로 보지 않는다
+  ...val('currency', Object.fromEntries(CURRENCY.map(([t, a]) => [t, { sql: `${a}.currency` }])), [['USD', ['usd(로)?', '(미국? ?)?달러(화)?(로)?', '미화(로)?']], ['EUR', ['eur(로)?', '유로(화)?(로)?']], ['CNY', ['cny(로)?', 'rmb', '위안(화)?(으로|로)?', '인민폐']],
+    ['VND', ['vnd(로)?', '베트남 ?동(으로)?', '동화(로)?']], ['JPY', ['jpy(로)?', '엔화(로)?']], ['INR', ['inr(로)?', '루피(화)?(로)?']], ['IDR', ['idr(로)?', '루피아(로)?']], ['KRW', ['krw(로)?']]]),
   ...val('method', { payments: { sql: 'p.method' } }, [['현금', ['현금(으로)?']], ['계좌이체', ['계좌 ?이체(로)?']], '어음'], 'payments'),
   ...val('status', { ap_invoices: { sql: 'i.status' } }, [['보류', ['(지급 )?보류(된|한|중인)?']], ['지급완료', ['지급 ?완료(된|한)?']]], 'ap_invoices'),
   ...val('status', { ar_invoices: { sql: 'r.status' } }, ['부분수금', '완납'], 'ar_invoices'),
@@ -568,7 +592,7 @@ export const VALUES: ValueWord[] = [
   ...val('status', { employees: { sql: 'u.status' } }, [['재직', ['재직( ?중인)?']], ['휴직', ['휴직( ?중인|자)?']], ['퇴직', ['퇴직(한)?', '퇴사(한)?']]], 'employees'),
   ...val('reason', { inventory_adjustments: { sql: 'y.reason' } }, [['실사차이', ['실사 ?차이(로)?']], ['파손', ['파손(된|으로)?']], '샘플', ['단위오류', ['단위 ?오류']]], 'inventory_adjustments'),
   ...val('reason', { access_logs: { sql: 'al.action' } }, [['권한변경', ['권한 ?변경(한)?']]], 'access_logs'),
-  ...val('reason', { vendor_changes: { sql: 'h.field' } }, [['계좌번호', ['계좌(번호)?( ?변경)?']], '주소', '대표자'], 'vendor_changes'),
+  ...val('reason', { vendor_changes: { sql: 'h.field' } }, [['계좌번호', ['계좌(번호)?( ?변경)?', '(바꾼|바뀐|변경한|변경된|교체한|교체된) ?(거래처 ?)?계좌(번호)?', '계좌(번호)?(를|가|을)? ?(바꾼|바뀐|변경한|변경된|교체한|교체된|고친)( ?적이? ?있는)?']], ['주소', ['주소(를|가)? ?(바꾼|바뀐|변경한|변경된)', '주소']], ['대표자', ['대표(자|이사)?(를|가|이)? ?(바꾼|바뀐|변경한|변경된)', '대표자']]], 'vendor_changes'),
   ...val('system', { user_accounts: { sql: 'ua.system_name' }, access_logs: { sql: 'al.system_name' } }, [['ERP', ['erp']], '그룹웨어', ['고객정보', ['고객 ?정보']], ['설계도면', ['설계 ?도면']], ['급여', ['급여 ?시스템']]]),
   ...val('privilege', { user_accounts: { sql: 'ua.privilege' } }, [['특권', ['특권']]], 'user_accounts'),
   ...val('leave_type', { leaves: { sql: 'l1.leave_type' } }, ['병가', '육아휴직', '연차'], 'leaves'),
