@@ -1,6 +1,6 @@
 // 위에 뜨는 것: 창, 옆 서랍, 메뉴, 확인 묻기, 알림 띠
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
-import type { ReactNode } from 'react';
+import type { KeyboardEvent, ReactNode } from 'react';
 import { closeToast, store, toasts } from '../lib/store.ts';
 import { Btn, cx } from './basic.tsx';
 import type { BtnProps } from './basic.tsx';
@@ -38,7 +38,7 @@ export function Dialog({ open, onClose, title, sub, children, foot, size = 'md',
   useEffect(() => { const d = ref.current; return () => { if (d?.open) { d.close(); queueMicrotask(() => giveBack(from.current)); } }; }, []);
   const down = useRef(false);
   return (
-    <dialog ref={ref} tabIndex={-1} className={cx('dlg', side ? 'dlg-side' : 'dlg-mid', `dlg-${size}`)} aria-labelledby={id} onCancel={(e) => { e.preventDefault(); if (!busy) onClose(); }} onMouseDown={(e) => { down.current = e.target === ref.current; }} onClick={(e) => { if (down.current && e.target === ref.current && !busy) onClose(); }}>
+    <dialog ref={ref} tabIndex={-1} className={cx('dlg', side ? 'dlg-side' : 'dlg-mid', `dlg-${size}`)} aria-labelledby={id} onCancel={(e) => { if (e.target !== e.currentTarget) return; /* 파일 고르기를 그만둔 것도 올라온다 */ e.preventDefault(); if (!busy) onClose(); }} onMouseDown={(e) => { down.current = e.target === ref.current; }} onClick={(e) => { if (down.current && e.target === ref.current && !busy) onClose(); }}>
       {open && (
         <div className="dlg-box">
           <div className="dlg-head"><div><h2 id={id}>{title}</h2>{sub && <p>{sub}</p>}</div><Btn kind="quiet" icon="close" aria-label="닫기" disabled={busy} onClick={onClose} /></div>
@@ -50,16 +50,33 @@ export function Dialog({ open, onClose, title, sub, children, foot, size = 'md',
   );
 }
 
+/** 창을 띄우지 않고 화면 안에서 버튼 자리에 펼치는 양식. 열리면 첫 칸으로(휴대폰은 제목으로), Esc로 닫고, 닫히면 눌렀던 버튼으로 초점을 옮긴다.
+ * back은 돌아갈 자리의 선택자. 앞의 것이 없으면 다음 것으로 간다 */
+export function useInline<T extends HTMLElement = HTMLFormElement>(onEsc: (() => void) | undefined, back: string[]) {
+  const ref = useRef<T>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || !onEsc) return;
+    el.querySelector<HTMLElement>(onPhone() ? 'h2, h3' : 'input:not(:disabled), select:not(:disabled), textarea:not(:disabled)')?.focus({ preventScroll: true });
+    // 닫히면서 버튼이 다시 그려진 다음에 옮긴다
+    return () => { setTimeout(() => { if (!el.isConnected) giveBack(back.map((s) => document.querySelector(s)).find((x) => x) ?? null); }); };
+  }, []);
+  const onKeyDown = (e: KeyboardEvent) => { if (e.key === 'Escape' && !e.nativeEvent.isComposing && onEsc) { e.preventDefault(); e.stopPropagation(); onEsc(); } };
+  return { ref, onKeyDown };
+}
+
 // ───────────── 확인 묻기 ─────────────
-interface Ask { title: string; text?: ReactNode; ok: string; danger?: boolean; done: (v: boolean) => void }
+interface Ask { title: string; text?: ReactNode; ok: string; /** 그대로 두는 버튼. 비우면 '그만두기' */ cancel?: string; danger?: boolean; done: (v: boolean) => void }
 const asks = store<Ask | null>(null);
-/** 되돌리기 어려운 일 앞에서 묻는다. if (!(await ask({...}))) return; danger면 Enter로 바로 실행되지 않게 '그만두기'에 초점을 둔다 */
+/** 되돌리기 어려운 일 앞에서 묻는다. if (!(await ask({...}))) return; danger면 Enter로 바로 실행되지 않게 그대로 두는 버튼에 초점을 둔다 */
 export const ask = (o: Omit<Ask, 'done'>): Promise<boolean> => new Promise((done) => asks.set({ ...o, done }));
+/** 적던 것을 버릴지 묻는다. 무엇을 하다 만 것인지만 넘긴다 */
+export const askDiscard = (title: string, text = '저장하지 않은 내용은 사라집니다.'): Promise<boolean> => ask({ title, text, ok: '버리기', cancel: '계속 고치기', danger: true });
 export function AskHost() {
   const a = asks.use();
   const end = (v: boolean) => { asks.set(null); a?.done(v); };
   return (
-    <Dialog open={!!a} onClose={() => end(false)} title={a?.title ?? ''} size="sm" foot={<><Btn onClick={() => end(false)} data-focus={a?.danger || undefined}>그만두기</Btn><Btn kind={a?.danger ? 'danger' : 'primary'} onClick={() => end(true)} data-focus={!a?.danger || undefined}>{a?.ok ?? '확인'}</Btn></>}>
+    <Dialog open={!!a} onClose={() => end(false)} title={a?.title ?? ''} size="sm" foot={<><Btn onClick={() => end(false)} data-focus={a?.danger || undefined}>{a?.cancel ?? '그만두기'}</Btn><Btn kind={a?.danger ? 'danger' : 'primary'} onClick={() => end(true)} data-focus={!a?.danger || undefined}>{a?.ok ?? '확인'}</Btn></>}>
       {a?.text && <div className="dlg-text">{a.text}</div>}
     </Dialog>
   );
@@ -106,7 +123,7 @@ export function Popover({ button, children, align = 'left', width, className }: 
   useEffect(() => {
     if (!open) return;
     const out = (e: PointerEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
-    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); setOpen(false); toButton(); } };
+    const esc = (e: globalThis.KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); setOpen(false); toButton(); } };
     document.addEventListener('pointerdown', out);
     document.addEventListener('keydown', esc, true);
     return () => { document.removeEventListener('pointerdown', out); document.removeEventListener('keydown', esc, true); };

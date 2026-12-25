@@ -7,7 +7,9 @@ import { DETECTORS, INDICATOR, INDICATORS } from '../detect/catalog.ts';
 import { DetectConfig, levelOf } from '../detect/config.ts';
 import { dealSql } from '../detect/deal.ts';
 import { entityScore, riskScore, scoreLevel } from '../detect/engine.ts';
+import { readyIn, sqlTables } from '../detect/ready.ts';
 import { isState } from '../detect/refs.ts';
+import { PROCESSES } from '../library/axes.ts';
 import { addDays, addMonths, diffDays, monthEnd, monthOf, monthsBetween, weekStart } from '../time.ts';
 import { alertItems, alertTotals } from './alert-items.ts';
 import { headlineFor, pickHeadline, quietHeadline } from './headline.ts';
@@ -17,17 +19,22 @@ const MONTHS = 13;
 const TODO = 8;
 const IN_SCOPE = 'entity_code IN (SELECT value FROM json_each(:codes))';
 
-/** 켜 둔 지표와 탐지기. 법인별 프로세스와 모두 합친 가짓수를 센다 */
-interface Monitored { processes: Map<string, Set<ProcessCode>>; indicators: Set<string>; detectors: Set<string> }
+/** 실제로 점검하는 지표와 탐지기. 켜 두었어도 바탕 자료가 들어오지 않은 것은 점검한 것으로 세지 않고, 그런 것뿐인 업무를 empty에 적는다 */
+interface Monitored { processes: Map<string, Set<ProcessCode>>; empty: Map<string, ProcessCode[]>; indicators: Set<string>; detectors: Set<string> }
 
-function monitored(cfg: DetectConfig, nodes: EntityNode[]): Monitored {
-  const out: Monitored = { processes: new Map(), indicators: new Set(), detectors: new Set() };
-  const rules = [...INDICATORS, ...cfg.customs.map((c) => ({ id: c.id, process: c.process as ProcessCode }))];
-  for (const e of nodes) {
-    const set = new Set<ProcessCode>();
-    out.processes.set(e.entity_code, set);
-    if (e.status !== '운영') continue;
-    for (const [list, ids] of [[rules, out.indicators], [DETECTORS, out.detectors]] as const) for (const m of list) if (cfg.active(m.id, e.entity_code)) { set.add(m.process); ids.add(m.id); }
+function monitored(ctx: AppContext, cfg: DetectConfig, nodes: EntityNode[]): Monitored {
+  const out: Monitored = { processes: new Map(), empty: new Map(), indicators: new Set(), detectors: new Set() };
+  const rules = [...INDICATORS, ...cfg.customs.map((c) => ({ id: c.id, process: c.process as ProcessCode, tables: sqlTables(c.sql) }))];
+  const live = nodes.filter((e) => e.status === '운영').map((e) => e.entity_code);
+  const ready = readyIn(ctx, [...rules, ...DETECTORS].flatMap((m) => m.tables), live);
+  for (const code of live) {
+    const [set, waiting] = [new Set<ProcessCode>(), new Set<ProcessCode>()];
+    for (const [list, ids] of [[rules, out.indicators], [DETECTORS, out.detectors]] as const) for (const m of list) {
+      if (!cfg.active(m.id, code)) continue;
+      if (m.tables.every((t) => ready(t, code))) { set.add(m.process); ids.add(m.id); } else waiting.add(m.process);
+    }
+    out.processes.set(code, set);
+    out.empty.set(code, PROCESSES.map((p) => p.code).filter((p) => waiting.has(p) && !set.has(p)));
   }
   return out;
 }
@@ -69,7 +76,7 @@ function heatRows(ctx: AppContext, nodes: EntityNode[], codes: string, on: Monit
     const cells = [...seen].map((p) => [p, cell(`${code}|${p}`)] as const);
     const score = entityScore(cells.map(([, c]) => c.score));
     const total: HeatCell = { score, level: scoreLevel(score), open: cells.reduce((n, [, c]) => n + c.open, 0), prev: entityScore(cells.map(([, c]) => c.prev ?? 0)) };
-    return { entity, cells: Object.fromEntries(cells), total };
+    return { entity, cells: Object.fromEntries(cells), empty: (on.empty.get(code) ?? []).filter((p) => !seen.has(p)), total };
   });
 }
 
@@ -142,7 +149,7 @@ export function buildDashboard(ctx: AppContext, nodes: EntityNode[]): Dashboard 
   const list = nodes.map((e) => e.entity_code);
   const codes = JSON.stringify(list);
   const cfg = new DetectConfig(sys, nodes);
-  const on = monitored(cfg, nodes);
+  const on = monitored(ctx, cfg, nodes);
 
   const top = pickHeadline(ctx, list);
   const open = "a.status <> '종결'";
@@ -166,7 +173,7 @@ export function buildDashboard(ctx: AppContext, nodes: EntityNode[]): Dashboard 
   const days = mart.get<{ d: number | null }>(`SELECT avg(julianday(closed_at) - julianday(detected_at)) AS d FROM risk_alerts WHERE ${IN_SCOPE} AND status = '종결' AND verdict IS NOT '조건해소' AND closed_at >= :from`, { codes, from: addDays(today, -90) })?.d;
 
   return {
-    headline: top ? headlineFor(ctx, top) : quietHeadline(ctx, { codes: list, running: nodes.some((e) => e.status === '운영'), indicators: on.indicators.size, detectors: on.detectors.size }),
+    headline: top ? headlineFor(ctx, top) : quietHeadline(ctx, { codes: list, running: nodes.some((e) => e.status === '운영'), indicators: on.indicators.size, detectors: on.detectors.size, waiting: [...on.empty.values()].some((l) => l.length > 0) }),
     heat: heatRows(ctx, nodes, codes, on), todo, severity, trend: [...weeks.values()],
     flow: ALERT_STATUSES.map((status) => ({ status, count: flow.get(status) ?? 0 })),
     ...breaches(ctx, nodes, codes, cfg), sources: sources(ctx, nodes, codes), avgCloseDays: days == null ? null : Math.round(days * 10) / 10,

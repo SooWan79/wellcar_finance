@@ -3,7 +3,7 @@
 import type { Db } from '../db/types.ts';
 import type { EntityNode } from '../api/contract.ts';
 import { INDICATOR } from '../detect/catalog.ts';
-import { addMonths, diffDays, monthOf, monthStart } from '../time.ts';
+import { addMonths, diffDays, monthEnd, monthOf, monthStart } from '../time.ts';
 import { dateKo, josa, monthKo } from '../format.ts';
 import { MONEY_NAME, BASES, CONDS, COND, DIMS, MEASURES, VALUES } from './semantic.ts';
 import type { DimKey, ValueWord } from './semantic.ts';
@@ -689,7 +689,7 @@ function finish(p: Plan, env: ParseEnv, h: Hints): void {
   } else if (!p.period && base.date && !now && !(m?.latest && !p.dims.some(isTime))) { p.period = recentMonths(12, today); p.assumed = true; }
   else if (p.assumed && now) { p.period = null; p.assumed = undefined; }
   // 분기로 볼 때 앞 분기가 잘리지 않게
-  if (p.assumed && p.period && p.dims.includes('quarter')) p.period = recentQuarters(today);
+  if (p.assumed && p.period && p.dims.includes('quarter')) p.period = p.due === 'next' ? comingQuarters(p.period) : p.due ? p.period : recentQuarters(today);
   else if (p.assumed && p.period && !p.due && !p.dims.includes('quarter') && p.period.say !== '최근 12개월') p.period = recentMonths(12, today);
   // '올해 신규 거래처'는 올해 등록한 거래처다. 최근 180일이라는 기본값을 함께 걸면 상반기에 등록한 곳이 빠진다
   if (p.period && !p.assumed && ['vendors', 'customers'].includes(p.base)) p.conds = p.conds.map((c) => (c.key === 'new_vendor' || c.key === 'new_customer' ? { key: 'fresh' } : c));
@@ -732,5 +732,11 @@ function finish(p: Plan, env: ParseEnv, h: Hints): void {
 const firstDate = (env: ParseEnv, table: string, date: string): string | null => env.mart.get<{ m: string | null }>(`SELECT min(${date.split('.')[1]}) AS m FROM ${table} WHERE entity_code IN (SELECT value FROM json_each(:codes))`, { codes: JSON.stringify(env.codes) })?.m ?? null;
 const endOf = (m: string): string => { const n = addMonths(m, 1); return new Date(Date.UTC(+n.slice(0, 4), +n.slice(5, 7) - 1, 0)).toISOString().slice(0, 10); };
 const quarterOf = (today: string): Period => readPeriod(new Reading('이번 분기'), today) as Period;
+/** 앞으로 끝나는 것을 분기로 볼 때 마지막 분기가 잘리지 않게 그 분기 끝까지 본다 */
+const comingQuarters = (p: Period): Period => {
+  const at = (d: string) => +d.slice(0, 4) * 4 + Math.floor((+d.slice(5, 7) - 1) / 3);
+  const to = monthEnd(`${p.to.slice(0, 4)}-${String(Math.ceil(+p.to.slice(5, 7) / 3) * 3).padStart(2, '0')}`);
+  return { ...p, to, end: to, say: `앞으로 ${at(to) - at(p.from) + 1}개 분기` };
+};
 const recentQuarters = (today: string): Period => { const n = (+today.slice(5, 7) - 1) % 3; const p = recentMonths(n + 10, today); return { ...p, say: '최근 4개 분기' }; };
 const lastMonth = (env: ParseEnv, table: string, col: string): string | null => env.mart.get<{ m: string | null }>(`SELECT max(${col.split('.')[1]}) AS m FROM ${table} WHERE entity_code IN (SELECT value FROM json_each(:codes))`, { codes: JSON.stringify(env.codes) })?.m ?? null;

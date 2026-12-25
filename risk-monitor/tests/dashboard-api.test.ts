@@ -4,7 +4,9 @@ import { after, before, describe, test } from 'node:test';
 import { TOPICS } from '../src/core/agent/widgets.ts';
 import type { AlertItem, AlertList, Dashboard } from '../src/core/api/contract.ts';
 import { guardSql } from '../src/core/ask/sqlguard.ts';
-import { DETECTORS, INDICATORS } from '../src/core/detect/catalog.ts';
+import { DETECTORS, INDICATOR, INDICATORS } from '../src/core/detect/catalog.ts';
+import { TABLE } from '../src/core/dict/tables.ts';
+import { BASE_RISKS } from '../src/core/library/index.ts';
 import { alertItems } from '../src/core/services/alert-items.ts';
 import { HEADLINE_IDS, sentenceOf, subOf } from '../src/core/services/headline.ts';
 import { testApp } from './helpers/app.ts';
@@ -213,8 +215,17 @@ test('자료도 점검 기록도 없는 시스템', async () => {
   assert.equal(r.json.heat.length, 4);
   assert.deepEqual([r.json.todo, r.json.sources, r.json.breaches], [[], [], []]);
   assert.ok(r.json.trend.every((t) => t.closed === 0));
-  // Pool에 리스크를 담았지만 아직 한 번도 돌리지 않은 때
+  // Pool에 리스크를 담았지만 자료가 없는 때. 점검하지 않는 업무를 '정상'으로 보이지 않는다
+  const kr10 = (d: Dashboard) => d.heat.find((h) => h.entity.entity_code === 'KR10')!;
   a.sys.run("INSERT INTO pool_items (entity_code, risk_id, status) VALUES ('KR10', 'R-P2P-01', '적용')");
+  const waiting = (await a.call<Dashboard>('admin', 'GET', '/api/dashboard')).json;
+  assert.equal(waiting.headline.before, '점검할 자료가 아직 없습니다.');
+  assert.deepEqual([kr10(waiting).cells, kr10(waiting).empty], [{}, ['P2P']]);
+  // 자료까지 들어왔지만 아직 한 번도 돌리지 않은 때
+  const need = new Set(BASE_RISKS.find((x) => x.id === 'R-P2P-01')!.indicators.flatMap((id) => INDICATOR[id].tables));
+  for (const t of need) if (!a.mart.get(`SELECT 1 FROM ${t}`)) a.mart.run(`INSERT INTO ${t} (${['entity_code', ...TABLE[t].key.filter((k) => k !== 'entity_code')].join(', ')}) VALUES (${['entity_code', ...TABLE[t].key.filter((k) => k !== 'entity_code')].map((k) => (k === 'entity_code' ? "'KR10'" : "'X1'")).join(', ')})`);
+  const fed = (await a.call<Dashboard>('admin', 'GET', '/api/dashboard')).json;
+  assert.deepEqual([Object.keys(kr10(fed).cells), kr10(fed).empty], [['P2P'], []]);
   assert.equal((await a.call<Dashboard>('admin', 'GET', '/api/dashboard')).json.headline.before, '아직 점검한 기록이 없습니다.');
 });
 

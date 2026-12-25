@@ -1,4 +1,4 @@
-// 결산과 회계(R2R)와 법인관리(SUB) 지표가 논리 문장대로 걸리는지 확인한다. 기준일은 2026-12-24(목)
+// 결산과 회계(R2R)와 자회사 관리(SUB) 지표가 논리 문장대로 걸리는지 확인한다. 기준일은 2026-12-24(목)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fixture } from './helpers/fixture.ts';

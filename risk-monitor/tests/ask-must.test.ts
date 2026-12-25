@@ -21,6 +21,8 @@ const CASES: Case[] = [
   ['계좌를 바꾼 지 30일 안에 지급한 건', ['payment_id'], "SELECT p.payment_id FROM payments p JOIN vendor_changes c ON c.entity_code = p.entity_code AND c.vendor_id = p.vendor_id WHERE c.field = '계좌번호' AND p.payee_account = c.new_value AND p.paid_at >= c.changed_at AND julianday(date(p.paid_at)) - julianday(date(c.changed_at)) <= 30 AND p.amount_krw >= 10000000 GROUP BY p.entity_code, p.payment_id", '집합', /확인이 필요한 건은 21건/],
   ['등록한 사람이 직접 승인한 지급', ['payment_id'], 'SELECT payment_id FROM payments WHERE created_by = approved_by AND amount_krw >= 1000000', '집합'],
   ['전자와 케미칼의 분기별 매입액 비교', ['매입액'], `SELECT SUM(amount_krw) FROM ap_invoices WHERE entity_code IN ('KR10', 'KR20') AND posting_date ${YEAR} GROUP BY (substr(posting_date, 6, 2) + 2) / 3, entity_code`, '집합', /전자, 케미칼/],
+  // 앞으로 끝나는 것은 마지막 분기가 잘리지 않아야 앞선 분기와 견줄 수 있다
+  ['분기별로 끝나는 계약 금액', ['분기', '계약 금액'], "SELECT substr(end_date, 1, 4) || '년 ' || ((substr(end_date, 6, 2) + 2) / 3) || '분기', SUM(amount_krw) FROM contracts WHERE status <> '해지' AND end_date BETWEEN '2026-12-01' AND '2027-12-31' GROUP BY 1 ORDER BY 1", '순서', /앞으로 5개 분기/],
   ['발주 없이 들어온 송장', ['invoice_id'], "SELECT invoice_id FROM ap_invoices WHERE coalesce(po_no, '') = '' AND amount_krw >= 5000000", '집합'],
   ['지급 기한이 지난 미지급 송장', ['invoice_id'], "SELECT invoice_id FROM ap_invoices WHERE status IN ('미지급', '보류') AND due_date < '2026-12-24'", '집합', /88억 7,109만 원/],
   ['수의계약 비중이 높은 법인은?', ['수의계약 비중'], `SELECT 100.0 * SUM(amount_krw * (contract_method = '수의계약')) / SUM(amount_krw) FROM purchase_orders WHERE po_date ${YEAR} AND status <> '취소' GROUP BY entity_code ORDER BY 1 DESC`, '순서', /건설이 20\.3%/],

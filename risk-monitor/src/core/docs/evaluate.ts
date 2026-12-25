@@ -103,7 +103,7 @@ export function evaluate(env: CompareEnv, s: DocState, o: EvaluateOptions): Eval
   }
 
   out.entity_code ??= o.codes.length === 1 ? o.codes[0] : null;
-  if (found.candidates.length) out.findings.push({ level: 1, text: `비슷한 거래가 ${int(found.candidates.length)}건 있지만 어느 것인지 확실하지 않습니다. 맞는 것을 골라 주세요.` });
+  if (found.candidates.length) out.findings.push({ level: 1, text: found.candidates.length === 1 ? '비슷한 거래가 1건 있습니다. 이 거래가 맞는지 확인해 주세요.' : `비슷한 거래가 ${int(found.candidates.length)}건 있지만 어느 것인지 확실하지 않습니다. 맞는 것을 골라 주세요.` });
   else out.findings.push({ level: 2, text: NONE[s.kind]! });
   out.findings.push(...docFindings(env, d, null, lineTotal, o.codes), ...reuse(env, s.kind, out, null, o));
   out.findings.sort((a, b) => b.level - a.level);

@@ -5,7 +5,8 @@ import type { KeyboardEvent, PointerEvent, ReactNode, RefObject } from 'react';
 import type { ResultColumn } from '../../core/api/contract.ts';
 import { dec, int, pct, show, won, wonShort } from '../../core/format.ts';
 import type { ChartSpec, Level, ResultSet, ValueFormat } from '../../core/types.ts';
-import { cx } from './basic.tsx';
+import { LIB_PROCESSES } from '../../core/library/axes.ts';
+import { Btn, cx } from './basic.tsx';
 import { Icon } from './icon.tsx';
 import { DataGrid } from './table.tsx';
 
@@ -30,6 +31,8 @@ export function tickText(s: string, i: number): string {
   if (/^\d{4}-\d{2}-\d{2}/.test(s)) return `${+s.slice(5, 7)}/${+s.slice(8, 10)}`;
   return s;
 }
+/** 이어지는 때인지. 때는 이름을 몇 개 걸러도 읽히지만, 법인이나 업무는 하나라도 빠지면 무엇인지 알 수 없다 */
+const isTime = (labels: string[]): boolean => labels.every((s) => /^\d{4}-\d{2}(-\d{2})?/.test(s) || /^\d{1,2}(~\d{1,2})?시$/.test(s));
 const headText = (s: string): string => (/^\d{4}-\d{2}$/.test(s) ? `${s.slice(0, 4)}년 ${+s.slice(5)}월` : /^\d{4}-\d{2}-\d{2}/.test(s) ? `${s.slice(0, 4)}년 ${+s.slice(5, 7)}월 ${+s.slice(8, 10)}일` : s);
 
 export function niceTicks(min: number, max: number, n = 4): number[] {
@@ -55,7 +58,7 @@ export function useWidth(ref: RefObject<HTMLElement | null>, first = 640): numbe
   return w;
 }
 // 글자 폭 어림: 한글은 한 글자가 크기만큼, 숫자와 영문은 절반 남짓
-const textW = (s: string, size = 12): number => [...s].reduce((a, c) => a + (c.charCodeAt(0) > 0x2e80 ? size : size * 0.58), 0);
+export const textW = (s: string, size = 12): number => [...s].reduce((a, c) => a + (c.charCodeAt(0) > 0x2e80 ? size : size * 0.58), 0);
 
 interface PlotProps {
   /** 무엇을 그린 차트인지 한 문장(읽어 주는 프로그램과 표의 이름) */
@@ -237,6 +240,47 @@ export function HBars({ rows, format, label, color = PENCIL, max }: { rows: HBar
   );
 }
 
+/** 눕힌 막대. 이름을 하나도 빼지 않고, 계열이 여럿이면 이름마다 막대를 겹쳐 놓는다 */
+function SideBars({ title, labels, series, format, refs = [], stacked }: PlotProps & { stacked?: boolean }) {
+  const [all, setAll] = useState(false);
+  const colors = series.map((s, i) => s.color ?? (series.length === 1 ? PENCIL : SERIES[i % SERIES.length]));
+  const sum = (i: number) => series.reduce((a, s) => a + (s.values[i] ?? 0), 0);
+  const ends = [0, ...(stacked ? labels.map((_, i) => sum(i)) : series.flatMap((s) => s.values.map((v) => v ?? 0)))];
+  const [lo, top] = [Math.min(...ends), Math.max(...ends)];
+  // 자료보다 훨씬 높은 기준선까지 담으면 막대가 모두 짧아진다
+  const near = refs.filter((r) => top <= 0 || r.value <= top * 2.2);
+  const hi = Math.max(top, ...near.map((r) => r.value));
+  const at = (v: number) => `${((v - lo) / (hi - lo || 1)) * 100}%`;
+  const wide = (v: number) => `${Math.max(0.5, (Math.abs(v) / (hi - lo || 1)) * 100)}%`;
+  const shown = all ? labels.length : Math.min(labels.length, 20);
+  return (
+    <div className="chart">
+      {series.length > 1 && <div className="chart-bar"><ul className="legend">{series.map((s, i) => <li key={s.name}><i className="key-box" style={{ background: colors[i] }} />{s.name}</li>)}</ul></div>}
+      <ul className="hbars hbars-side" aria-label={title}>
+        {labels.slice(0, shown).map((l, i) => (
+          <li key={i} title={stacked ? series.filter((s) => s.values[i]).map((s) => `${s.name} ${fullText(s.values[i], format)}`).join(', ') : undefined}><div>
+            <span className="hb-label">{headText(l)}</span>
+            <span className="hb-lines">{stacked
+              ? <span className="hb-track"><span className="hb-fill" style={{ width: wide(sum(i)) }}>{series.map((s, k) => (s.values[i] ? <i key={s.name} style={{ flexGrow: s.values[i]!, background: colors[k] }} /> : null))}</span></span>
+              : series.map((s, k) => <span key={s.name} className="hb-track">{s.values[i] != null && <i style={{ left: at(Math.min(0, s.values[i]!)), width: wide(s.values[i]!), background: colors[k] }} />}{near.map((r) => <s key={r.label} style={{ left: at(r.value) }} />)}</span>)}</span>
+            <span className="hb-lines">{stacked ? <span className="hb-value">{fullText(sum(i), format)}</span> : series.map((s) => <span key={s.name} className="hb-value">{series.length > 1 && <span className="sr">{s.name} </span>}{fullText(s.values[i], format)}</span>)}</span>
+          </div></li>
+        ))}
+      </ul>
+      {refs.length > 0 && <p className="hint">{refs.map((r) => `${r.label} 기준은 ${fullText(r.value, format)}`).join(', ')}입니다.{near.length > 0 && ' 막대 위의 세로 눈금이 그 자리입니다.'}</p>}
+      {shown < labels.length && <Btn size="sm" kind="quiet" onClick={() => setAll(true)}>나머지 {int(labels.length - shown)}개도 보기</Btn>}
+    </div>
+  );
+}
+/** 이름이 모두 들어갈 때만 세운 막대로, 하나라도 빠질 것 같으면 눕힌 막대로 그린다 */
+function Bars(p: PlotProps & { stacked?: boolean }) {
+  const box = useRef<HTMLDivElement>(null);
+  const w = useWidth(box);
+  const room = (w - 72) / Math.max(1, p.labels.length);
+  const side = !isTime(p.labels) && (p.labels.length > 8 || p.labels.some((l) => textW(l) + 10 > room));
+  return <div ref={box}>{side ? <SideBars {...p} /> : <Columns {...p} />}</div>;
+}
+
 /** 표 안의 작은 추이. 끝점 색이 지금 단계다 */
 export function Spark({ values, level = 0, limit, width = 92, height = 26, label }: { values: (number | null)[]; level?: Level; limit?: number | null; width?: number; height?: number; label?: string }) {
   const nums = values.filter((v): v is number => v != null);
@@ -257,7 +301,9 @@ export function Spark({ values, level = 0, limit, width = 92, height = 26, label
   );
 }
 
-/** 칸 색으로 크기를 보이는 표(요일×시간 등). 한 가지 색의 짙기만 쓴다 */
+// 자료 사전은 카드 업무를 조금 다르게 부른다
+const SHORT = new Map([...LIB_PROCESSES.map((p) => [p.name, p.short] as const), ['법인카드', '카드']]);
+/** 칸 색으로 크기를 보이는 표(요일×시간 등). 한 가지 색의 짙기만 쓴다. 탭으로 한 번 들어와 화살표로 칸을 옮긴다 */
 export function HeatGrid({ rows, cols, values, format, label, onPick, mark, cell = 26, unit, numbers, picked }: { rows: string[]; cols: string[]; values: (number | null)[][]; format?: ValueFormat; label: string; onPick?: (r: number, c: number) => void; /** 예외가 있는 칸에 빨간 점을 찍는다 */ mark?: (r: number, c: number) => number; cell?: number; /** 값 뒤에 붙일 단위 */ unit?: string; /** 칸 안에 값을 적는다. 빈 칸은 누를 수 없게 한다 */ numbers?: boolean; /** 지금 고른 칸인지 */ picked?: (r: number, c: number) => boolean }) {
   const flat = values.flat().filter((v): v is number => v != null && v > 0).sort((a, b) => a - b);
   // 큰 값 하나가 나머지를 모두 옅게 만들지 않도록 순위로 단계를 나눈다
@@ -267,18 +313,40 @@ export function HeatGrid({ rows, cols, values, format, label, onPick, mark, cell
   const box = useRef<HTMLDivElement>(null);
   const w = useWidth(box);
   const long = rows.some((r) => textW(r, 12.5) > 50);
-  const every = Math.ceil((Math.max(...cols.map((c) => textW(c, 11))) + 4) / Math.max(1, (w - (long ? 116 : 60)) / cols.length));
+  const room = Math.max(1, (w - (long ? 116 : 60)) / cols.length);
+  const need = Math.max(...cols.map((c) => textW(c))) + 4;
+  const time = isTime(cols);
+  const every = time ? Math.ceil(need / room) : 1;
+  // 업무 이름은 정해 둔 짧은 이름으로 줄이고, 그 밖의 긴 이름은 줄을 바꿔 다 적는다
+  const head = (c: string, i: number): string => (time ? (i % every === 0 ? c : '') : need > room ? SHORT.get(c) ?? c : c);
+  const able = (r: number, c: number): boolean => !!onPick && (values[r]?.[c] ?? 0) > 0;
+  const [spot, setSpot] = useState<[number, number] | null>(null);
+  const first = useMemo(() => {
+    const list = rows.flatMap((_, r) => cols.map((__, c) => [r, c] as [number, number])).filter(([r, c]) => able(r, c));
+    return list.find(([r, c]) => picked?.(r, c)) ?? list[0] ?? null;
+  }, [rows, cols, values, picked]); // eslint-disable-line react-hooks/exhaustive-deps
+  const stop = spot && able(...spot) ? spot : first;
+  const move = (e: KeyboardEvent, r: number, c: number) => {
+    const step = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: cols.length, ArrowUp: -cols.length }[e.key];
+    if (!step) return;
+    e.preventDefault();
+    // 값이 없는 칸은 건너뛴다
+    for (let k = r * cols.length + c + step; k >= 0 && k < rows.length * cols.length; k += step) {
+      const to: [number, number] = [Math.floor(k / cols.length), k % cols.length];
+      if (able(...to)) { setSpot(to); box.current?.querySelector<HTMLElement>(`[data-at="${to}"]`)?.focus(); return; }
+    }
+  };
   const over = (r: number, c: number, el: HTMLElement) => { const [a, b] = [el.getBoundingClientRect(), box.current!.getBoundingClientRect()]; setTip({ r, c, x: a.left - b.left + a.width / 2, y: a.bottom - b.top + 4 }); };
   return (
     <div className="heatgrid-box" ref={box} onPointerLeave={() => setTip(null)}>
-      <table className={cx('heatgrid', numbers && 'heatgrid-n', long && 'heatgrid-long')} aria-label={label}>
-        <thead><tr><td />{cols.map((c, i) => <th key={c + i} scope="col">{i % every === 0 ? c : ''}</th>)}</tr></thead>
+      <table className={cx('heatgrid', numbers && 'heatgrid-n', long && 'heatgrid-long', !time && 'heatgrid-names')} aria-label={onPick ? `${label}. 화살표 키로 칸을 옮길 수 있습니다.` : label}>
+        <thead><tr><td />{cols.map((c, i) => <th key={c + i} scope="col" aria-label={c} title={head(c, i) === c ? undefined : c}>{head(c, i)}</th>)}</tr></thead>
         <tbody>{rows.map((r, ri) => (
           <tr key={r + ri}><th scope="row">{r}</th>{cols.map((c, ci) => {
             const v = values[ri]?.[ci] ?? null;
             const m = mark?.(ri, ci) ?? 0;
             const none = numbers && !v;
-            return <td key={ci}><button type="button" tabIndex={onPick && !none ? 0 : -1} disabled={none || undefined} aria-pressed={picked && !none ? picked(ri, ci) : undefined} className={`q${step(v)}`} style={{ height: cell }} aria-label={`${r} ${c} ${unitText(v, format, unit)}${m ? `, 예외 ${m}건` : ''}`} onPointerEnter={(e) => over(ri, ci, e.currentTarget)} onFocus={(e) => over(ri, ci, e.currentTarget)} onBlur={() => setTip(null)} onClick={() => onPick?.(ri, ci)}>{numbers && v ? show(v, format) : null}{m > 0 && <i />}</button></td>;
+            return <td key={ci}><button type="button" tabIndex={stop?.[0] === ri && stop[1] === ci ? 0 : -1} data-at={`${ri},${ci}`} onKeyDown={(e) => move(e, ri, ci)} disabled={none || undefined} aria-pressed={picked && !none ? picked(ri, ci) : undefined} className={`q${step(v)}`} style={{ height: cell }} aria-label={`${r} ${c} ${unitText(v, format, unit)}${m ? `, 예외 ${m}건` : ''}`} onPointerEnter={(e) => over(ri, ci, e.currentTarget)} onFocus={(e) => { over(ri, ci, e.currentTarget); if (able(ri, ci)) setSpot([ri, ci]); }} onBlur={() => setTip(null)} onClick={() => onPick?.(ri, ci)}>{numbers && v ? show(v, format) : null}{m > 0 && <i />}</button></td>;
           })}</tr>
         ))}</tbody>
       </table>
@@ -350,7 +418,6 @@ export function shape(spec: ChartSpec, result: ResultSet, columns: ResultColumn[
   return { labels: result.rows.map((r) => String(r[xi] ?? '-')), series: ys.map((i) => ({ name: columns[i]?.label ?? result.columns[i], values: result.rows.map((r) => num(r[i])) })), format };
 }
 
-/** 저장된 차트 정의와 결과로 알맞은 차트를 그린다. 그릴 수 없으면 표로 보인다 */
 /** 교차표의 줄과 칸. SQL이 정한 차례대로 모두 보인다(월요일부터, 적은 법인을 '그 외'로 묶지 않고) */
 function cross(spec: ChartSpec, result: ResultSet): { rows: string[]; cols: string[]; values: (number | null)[][] } | null {
   const [x, y, v] = [spec.x, spec.series, spec.y?.[0]].map((n) => result.columns.indexOf(n ?? ''));
@@ -362,6 +429,7 @@ function cross(spec: ChartSpec, result: ResultSet): { rows: string[]; cols: stri
   return { rows, cols, values: rows.map((r) => cols.map((c) => cell.get(`${r}\u0001${c}`) ?? null)) };
 }
 
+/** 저장된 차트 정의와 결과로 알맞은 차트를 그린다. 그릴 수 없으면 표로 보인다 */
 export function ChartView({ spec, result, columns, title, height = 240, refs }: { spec: ChartSpec; result: ResultSet; columns: ResultColumn[]; title: string; height?: number; refs?: RefLine[] }) {
   const data = useMemo(() => (spec.type === 'table' ? null : shape(spec, result, columns)), [spec, result, columns]);
   if (!result.rows.length) return <p className="none">조건에 맞는 자료가 없습니다.</p>;
@@ -375,13 +443,11 @@ export function ChartView({ spec, result, columns, title, height = 240, refs }: 
   if (!data || !data.labels.length || spec.type === 'heat') return <DataGrid result={result} columns={columns} label={title} maxHeight={height + 60} />;
   const p = { title, labels: data.labels, series: data.series, format: data.format, height, refs };
   if (spec.type === 'line') return <Lines {...p} area />;
-  if (spec.type === 'hbar' && data.series.length === 1) return <HBars label={title} format={data.format} rows={data.labels.slice(0, 20).map((l, i) => ({ key: `${i}`, label: l, value: data.series[0].values[i] ?? 0 }))} />;
+  if (spec.type === 'hbar') return <SideBars {...p} stacked={!!spec.series && data.series.length > 1} />;
   if (spec.type === 'scatter') {
     const [xi, yi] = [result.columns.indexOf(spec.x ?? ''), result.columns.indexOf(spec.y?.[0] ?? '')];
     const ni = result.columns.findIndex((_, i) => i !== xi && i !== yi && typeof result.rows[0][i] === 'string');
     if (xi >= 0 && yi >= 0) return <Scatter title={title} height={height + 60} xLabel={columns[xi].label} yLabel={columns[yi].label} xFormat={columns[xi].format} yFormat={columns[yi].format} dots={result.rows.filter((r) => typeof r[xi] === 'number' && typeof r[yi] === 'number').map((r, i) => ({ key: `${i}`, name: ni >= 0 ? String(r[ni]) : int(i + 1), x: Number(r[xi]), y: Number(r[yi]) }))} />;
   }
-  // 이름이 길거나 칸이 많으면 눕힌 막대가 읽기 쉽다
-  if (data.series.length === 1 && !/^\d{4}-/.test(data.labels[0]) && (data.labels.length > 14 || data.labels.some((l) => textW(l) > 90))) return <HBars label={title} format={data.format} rows={data.labels.slice(0, 20).map((l, i) => ({ key: `${i}`, label: l, value: data.series[0].values[i] ?? 0 }))} />;
-  return <Columns {...p} stacked={!!spec.series && data.series.length > 1} />;
+  return <Bars {...p} stacked={!!spec.series && data.series.length > 1} />;
 }

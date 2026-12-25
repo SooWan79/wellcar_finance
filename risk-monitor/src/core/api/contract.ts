@@ -57,7 +57,8 @@ export interface Headline {
   action: string;
 }
 export interface HeatCell { score: number; level: Level; open: number; prev: number }
-export interface HeatRow { entity: EntityNode; cells: Partial<Record<ProcessCode, HeatCell>>; total: HeatCell }
+/** cells에 없는 업무는 점검하지 않는다. 그 가운데 empty는 지표를 담았지만 바탕 자료가 들어오지 않은 업무다 */
+export interface HeatRow { entity: EntityNode; cells: Partial<Record<ProcessCode, HeatCell>>; empty: ProcessCode[]; total: HeatCell }
 export interface MetricBreach { indicator_id: string; name: string; process: ProcessCode; entity_code: string; short_name: string; value: number; prev: number | null; level: Level; unit: string; format: ValueFormat; limit: number; spark: { month: string; value: number | null }[] }
 export interface SourceHealth { entity_code: string; short_name: string; name: string; status: string; last_sync_at: string | null; message: string | null }
 export interface Dashboard {

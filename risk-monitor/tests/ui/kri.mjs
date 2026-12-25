@@ -115,7 +115,7 @@ export default {
       await ui.page.waitForSelector('dialog[open] .fl-bad');
       ui.ok(await ui.$('dialog[open] .btn-primary').isDisabled(), '잘못된 기준을 저장할 수 있습니다');
       await ui.page.keyboard.press('Escape');
-      await ui.page.waitForSelector('text=고친 내용을 버릴까요?');
+      await ui.page.waitForSelector('text=고친 기준을 버릴까요?');
       await ui.click('dialog[open] button:has-text("버리기")');
       ui.ok(await ui.count('dialog[open]') === 0, '창이 닫히지 않았습니다');
     }],

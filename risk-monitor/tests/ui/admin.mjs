@@ -85,6 +85,24 @@ export default {
         ui.ok(await days.inputValue() === String(was.alertWindowDays), '되돌려지지 않았습니다');
       }
     }],
+    ['저장하지 않은 설정은 다른 메뉴에 다녀와도 남고, 남았다고 알린다', async (ui) => {
+      await ui.goto('#admin?tab=settings');
+      const days = ui.$('main input[aria-label="알림을 만드는 기간"]');
+      const was = await days.inputValue();
+      await days.fill('61'); await days.blur();
+      await ui.goto('#board');
+      ui.ok(await ui.count('.toast:has-text("저장하지 않은")') === 1, '떠날 때 알리지 않습니다');
+      await ui.goto('#admin?tab=settings');
+      ui.ok(await days.inputValue() === '61' && (await ui.text('main')).includes('아직 저장하지 않아'), `고치던 값이 사라졌습니다: ${await days.inputValue()}`);
+      await ui.click('main button:has-text("되돌리기")');
+      ui.ok(await days.inputValue() === was, '되돌려지지 않았습니다');
+    }],
+    ['역할은 어디서나 같은 이름이고, 맡은 법인의 조사가 맞다', async (ui) => {
+      await ui.goto('#admin?tab=users');
+      const main = await ui.text('main');
+      ui.ok(main.includes('리스크 관리자') && !/리스크관리실(?![장 ])/.test(main), '역할 이름이 다릅니다');
+      ui.ok(/전자과 하위|전자와 하위 \d+곳/.test(main) && !/케미칼와|전자과/.test(main), '조사가 맞지 않습니다');
+    }],
     ['작업 기록을 찾고 쪽을 넘긴다', async (ui) => {
       await ui.goto('#admin?tab=audit');
       ui.ok(await ui.count('.ad-day li') > 0, '기록이 없습니다');
@@ -102,7 +120,7 @@ export default {
       const next = ui.$('main button[aria-label*="다음"]');
       if (await next.count() && await next.first().isEnabled()) { await next.first().click(); await ui.settle(); ui.ok((await ui.hash).includes('page=2'), '쪽이 주소에 없습니다'); }
     }],
-    ['감사와 리스크관리실에는 볼 수 있는 갈래만 보인다', async (ui) => {
+    ['감사와 리스크 관리자에게는 볼 수 있는 갈래만 보인다', async (ui) => {
       for (const who of ['황보람', '서민영']) {
         await ui.as(who);
         await ui.goto('#admin?tab=users');

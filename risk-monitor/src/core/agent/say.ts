@@ -17,7 +17,7 @@ export const quote = (t: string, withFinal: string, without: string): string => 
 export const SEVERITY_SQL = (col: string): string => `CASE ${col} WHEN 4 THEN '위험' WHEN 3 THEN '경고' WHEN 2 THEN '주의' ELSE '참고' END`;
 
 export const PROCESS_NAME: Record<ProcessCode, string> = {
-  P2P: '구매와 지급', O2C: '매출과 채권', R2R: '결산과 회계', INV: '재고와 생산', TRY: '자금', HRM: '인사와 급여', CRD: '법인카드', ITG: 'IT와 보안', CTR: '계약', CMP: '컴플라이언스', EHS: '안전', SUB: '법인 관리',
+  P2P: '구매와 지급', O2C: '매출과 채권', R2R: '결산과 회계', INV: '재고와 생산', TRY: '자금', HRM: '인사와 급여', CRD: '법인카드', ITG: 'IT와 보안', CTR: '계약', CMP: '준법', EHS: '안전', SUB: '자회사 관리',
 };
 export const PROCESS_SQL = (col: string): string => `CASE ${col} ${Object.entries(PROCESS_NAME).map(([k, v]) => `WHEN ${lit(k)} THEN ${lit(v)}`).join(' ')} END`;
 

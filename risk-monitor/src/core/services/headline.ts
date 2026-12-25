@@ -118,7 +118,7 @@ const SENTENCE: Record<string, (f: Found) => Parts> = {
   'CTR-02': pay('계약서에 서명하기 전에', '을 발주했습니다.'),
   'CTR-03': (f) => [`${josa(f.e, '이', '가')} 맺은 계약 하나가 자동 갱신 없이 `, dateKo(f.text('계약 만료일')), '에 끝납니다.'],
   'CTR-04': (f) => [`${f.e}에서 계약 단가보다 비싸게 발주해 `, won(f.num('더 내는 금액')), '을 더 내게 됐습니다.'],
-  // 컴플라이언스
+  // 준법
   'CMP-01': (f) => [`${f.e}에서 하도급 대금 `, f.money, /^\d/.test(f.text('지급을 마친 날')) ? '을 기한보다 늦게 지급했습니다.' : '이 기한이 지나도록 다 지급되지 않았습니다.'],
   'CMP-02': (f) => (!f.a.amount_krw ? [`${f.e}에 등록된 ${f.a.ref_type === 'customers' ? '고객' : '거래처'}의 이름이 `, '주의 명단', '에 오른 이름과 같습니다.']
     : f.a.ref_type === 'customers' ? [`${josa(f.e, '이', '가')} 주의 명단과 이름이 같은 고객에게 최근 1년 동안 `, f.money, '어치를 팔았습니다.'] : [`${josa(f.e, '이', '가')} 주의 명단과 이름이 같은 거래처에 최근 1년 동안 `, f.money, '을 지급했습니다.']),
@@ -127,7 +127,7 @@ const SENTENCE: Record<string, (f: Found) => Parts> = {
   'EHS-01': (f) => [`${f.e} 사업장에서 `, f.text('사고 등급'), `${josa(f.text('사고 등급'), '이', '가').slice(-1)} 발생했습니다.`],
   'EHS-02': (f) => [`${f.e}에서 안전 점검이 예정일을 `, f.text('지난 날수'), ' 넘기고도 끝나지 않았습니다.'],
   'EHS-03': (f) => [`${f.e}에서 최근 12개월 동안 휴업재해와 중대재해가 `, `${f.text('휴업재해와 중대재해')}건`, ' 발생했습니다.'],
-  // 법인관리
+  // 자회사 관리
   'SUB-01': (f) => [`${josa(f.e, '과', '와')} ${f.text('상대 법인')}의 내부거래 잔액이 `, f.money, ' 다르게 적혀 있습니다.'],
   'SUB-02': (f) => (/^\d/.test(f.text('결산을 끝낸 날')) ? [`${josa(f.e, '이', '가')} ${f.month} 결산을 끝내는 데 `, f.text('걸린 날'), '이 걸렸습니다.'] : [`${f.e}의 ${f.month} 결산이 월말에서 `, f.text('걸린 날'), '이 지나도록 끝나지 않았습니다.']),
   'SUB-03': pay('현금으로'),
@@ -195,10 +195,11 @@ export function headlineFor(ctx: AppContext, a: AlertItem): Headline {
 }
 
 /** 열린 알림이 없을 때. mark는 비어 있다 */
-export function quietHeadline(ctx: AppContext, o: { codes: string[]; running: boolean; indicators: number; detectors: number }): Headline {
+export function quietHeadline(ctx: AppContext, o: { codes: string[]; running: boolean; indicators: number; detectors: number; waiting: boolean }): Headline {
   const quiet = (before: string, sub: string): Headline => ({ alertId: null, before, mark: '', after: '', sub, action: '지난 알림 보기' });
   if (!o.codes.length) return quiet('회사를 먼저 등록해 주세요.', '법인을 등록하고 점검할 리스크와 자료를 정하면 운영을 시작할 수 있습니다.');
   if (!o.running) return quiet('지금은 점검하지 않는 법인입니다.', '법인 상태를 운영으로 바꾸면 리스크 Pool에 담은 지표로 점검을 시작합니다.');
+  if (!o.indicators && !o.detectors && o.waiting) return quiet('점검할 자료가 아직 없습니다.', '데이터 연결에서 자료를 받으면 리스크 Pool에 담은 지표로 점검합니다.');
   if (!o.indicators && !o.detectors) return quiet('켜 둔 지표가 없습니다.', '리스크 Pool에 리스크를 담으면 연결된 지표로 점검을 시작합니다.');
   const run = ctx.sys.get<{ at: string }>(`SELECT finished_at AS at FROM detect_runs r WHERE status = '완료'
     AND EXISTS (SELECT 1 FROM json_each(r.scope) s WHERE s.value = '*' OR s.value IN (SELECT value FROM json_each(:codes))) ORDER BY started_at DESC, rowid DESC LIMIT 1`, { codes: JSON.stringify(o.codes) });

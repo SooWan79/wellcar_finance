@@ -26,9 +26,9 @@ export const CHAINS: (Axis<ChainCode> & { kind: 'primary' | 'support' })[] = [
   { code: 'FINANCE', name: '재무, 회계, 자금', short: '재무', kind: 'support', desc: '결산, 지급, 자금 운용' },
   { code: 'HR', name: '인사와 노무', short: '인사', kind: 'support', desc: '채용, 급여, 근로시간' },
   { code: 'ITSEC', name: 'IT와 정보보안', short: 'IT', kind: 'support', desc: '접근 권한, 시스템 변경, 정보 유출' },
-  { code: 'LEGAL', name: '법무와 컴플라이언스', short: '준법', kind: 'support', desc: '계약, 공정거래, 반부패' },
+  { code: 'LEGAL', name: '법무와 준법', short: '준법', kind: 'support', desc: '계약, 공정거래, 반부패' },
   { code: 'ESG', name: '안전, 환경, ESG', short: '안전', kind: 'support', desc: '산업안전, 환경, 공시' },
-  { code: 'GOV', name: '경영관리와 법인관리', short: '경영', kind: 'support', desc: '계열사와 해외법인 통제' },
+  { code: 'GOV', name: '경영관리와 자회사 관리', short: '경영', kind: 'support', desc: '계열사와 해외법인 통제' },
 ];
 
 /** 상시모니터링 프로세스. 상황판 열 순서와 같다 */
@@ -42,9 +42,9 @@ export const PROCESSES: Axis<ProcessCode>[] = [
   { code: 'CRD', name: '법인카드와 경비', short: '카드', desc: '카드 사용, 경비 정산' },
   { code: 'ITG', name: 'IT와 보안', short: 'IT', desc: '계정, 권한, 정보 반출' },
   { code: 'CTR', name: '계약과 법무', short: '계약', desc: '계약 체결, 갱신, 이행' },
-  { code: 'CMP', name: '컴플라이언스', short: '준법', desc: '하도급, 제재, 특수관계자' },
+  { code: 'CMP', name: '준법', short: '준법', desc: '하도급, 제재, 특수관계자' },
   { code: 'EHS', name: '안전과 환경', short: '안전', desc: '산업재해, 안전 점검' },
-  { code: 'SUB', name: '법인관리', short: '법인', desc: '계열사와 해외법인의 결산과 내부거래' },
+  { code: 'SUB', name: '자회사 관리', short: '자회사', desc: '계열사와 해외법인의 결산과 내부거래' },
 ];
 
 /** 라이브러리 전용 프로세스(자동 지표 없이 수기로 평가하는 것 포함) */

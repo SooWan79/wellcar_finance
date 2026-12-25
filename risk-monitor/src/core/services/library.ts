@@ -11,7 +11,7 @@ import { BASE_RISKS, allRisks, riskMap } from '../library/index.ts';
 import { getSetting, setSetting } from '../sys/schema.ts';
 
 export type RiskInput = Omit<LibraryRisk, 'id' | 'custom'>;
-const RISK_TYPES: RiskType[] = ['부정', '재무보고', '운영', '컴플라이언스', '전략'];
+const RISK_TYPES: RiskType[] = ['부정', '재무보고', '운영', '준법', '전략'];
 /** 한 항목에 이을 수 있는 지표와 탐지기의 수 */
 const MAX_LINKS = 20;
 

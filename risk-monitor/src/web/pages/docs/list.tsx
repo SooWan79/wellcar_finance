@@ -1,7 +1,7 @@
 // 올린 증빙 목록. 지금 자료에서 센 사실로 시작하고, 그 아래에서 바로 올린다.
 import { useEffect, useState } from 'react';
 import type { DocItem, DocStatus, Page } from '../../../core/api/contract.ts';
-import { dateTimeKo, int, won } from '../../../core/format.ts';
+import { dateTimeKo, int, josa, won } from '../../../core/format.ts';
 import { href, patchQuery, go, useRoute } from '../../lib/router.ts';
 import { useScoped, useSession } from '../../lib/session.tsx';
 import { usePhone, useSettled } from '../../lib/store.ts';
@@ -93,7 +93,7 @@ export function List() {
     <div className="dc">
       <div className="dc-first"><Lead c={counts} preparing={preparing} /></div>
       {j && <p className="notice dc-busy" role="status"><span className="spin" /><span>{j.name} 파일을 읽고 있습니다. {j.stages.at(-1)}</span></p>}
-      {preparing && counts.all > 0 && <div className="notice notice-warn"><div>{scopeLabel}는 원장 자료를 아직 연결하지 않아 증빙을 올려도 견줄 거래가 없습니다.</div><a href={href('connect')}>데이터 연결 보기</a></div>}
+      {preparing && counts.all > 0 && <div className="notice notice-warn"><div>{josa(scopeLabel, '은', '는')} 원장 자료를 아직 연결하지 않아 증빙을 올려도 견줄 거래가 없습니다.</div><a href={href('connect')}>데이터 연결 보기</a></div>}
       {act && !preparing && <UploadArea />}
       {counts.all > 0 ? (
         <Sheet className="dc-list">

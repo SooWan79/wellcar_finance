@@ -42,6 +42,29 @@ export default {
       await ui.page.waitForFunction(() => !document.querySelector('dialog[open]'), undefined, { timeout: 5000 });
       ui.ok((await now(ui)).includes('사용자 추가'), `창을 연 버튼으로 돌아오지 않습니다: ${await now(ui)}`);
     }],
+    ['창 안의 파일 고르기를 그만둬도 창은 열려 있다', async (ui) => {
+      await ui.goto('#admin');
+      await ui.click('main button:has-text("사용자 추가")');
+      // 파일을 고르는 칸은 고르기를 그만둘 때 위로 번지는 cancel 이벤트를 낸다
+      await ui.$('dialog[open] input').first().evaluate((e) => e.dispatchEvent(new Event('cancel', { bubbles: true, cancelable: true })));
+      await ui.page.waitForTimeout(200);
+      ui.ok(await ui.count('dialog[open]') === 1, '창이 닫혔습니다');
+      await ui.page.keyboard.press('Escape');
+      await ui.page.waitForFunction(() => !document.querySelector('dialog[open]'), undefined, { timeout: 5000 });
+    }],
+    ['법인 고르기는 손자 법인까지 세고, 낮은 화면에서도 메뉴가 다 보인다', async (ui) => {
+      await ui.goto('#board'); await ui.click('.scope-btn');
+      const [top] = await ui.$('.scope-tree small').allInnerTexts();
+      const n = await ui.count('.scope-tree li');
+      const texts = await ui.$('.scope-tree small').allInnerTexts();
+      ui.ok(/^법인 \d+곳$/.test(top) && texts.includes(`하위 ${n - 2}곳 포함`), `세는 말이나 수가 다릅니다(${n}): ${texts.join(', ')}`);
+      await ui.page.keyboard.press('Escape');
+      const size = ui.page.viewportSize();
+      await ui.page.setViewportSize({ width: 1200, height: 760 });
+      const [seen, all] = await ui.$('.side').evaluate((e) => [e.clientHeight, e.scrollHeight]);
+      await ui.page.setViewportSize(size);
+      ui.ok(all <= seen, `왼쪽 메뉴가 ${all - seen}px 잘립니다`);
+    }, 'wide'],
     ['본문 바로가기로 메뉴를 건너뛴다', async (ui) => {
       await ui.goto('#board');
       await ui.page.reload();

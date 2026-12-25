@@ -9,7 +9,7 @@ import { goTo, href } from '../../lib/router.ts';
 import { useSession } from '../../lib/session.tsx';
 import { useApi, useMedia } from '../../lib/store.ts';
 import { AlertLines } from '../../views/alerts.tsx';
-import { Btn, Check, Circle, Dialog, Empty, Icon, LinkBtn, Load, Sev, Sheet, SourceTag, StatusTag, Tag } from '../../ui/index.ts';
+import { Btn, Check, Circle, Dialog, Empty, Icon, LinkBtn, Load, Notice, Sev, Sheet, SourceTag, StatusTag, Tag } from '../../ui/index.ts';
 import { ActPanel, Answer, StatusView, useActs, wantsAnswer } from './act.tsx';
 import { enter, trail } from './data.ts';
 import { Explain } from './explain.tsx';
@@ -111,6 +111,7 @@ function Body({ d, set, reload }: { d: AlertDetail; set: (d: AlertDetail) => voi
         <Lead d={d} />
         {narrow && answer && <Answer d={d} acts={acts} />}
         {narrow && acts.notice}
+        {narrow && !open && acts.form.dirty && <Notice tone="warn" action={<Btn size="sm" onClick={() => setOpen(true)}>이어서 쓰기</Btn>}>저장하지 않은 처리 내용이 있습니다.</Notice>}
         <Why d={d} />
         {/* 직접 등록한 건은 원장에서 온 것이 아니고, 적은 값은 위에 이미 있다 */}
         {d.alert.source !== 'MANUAL' && <Ledger records={d.records} params={d.params} />}
@@ -125,7 +126,7 @@ function Body({ d, set, reload }: { d: AlertDetail; set: (d: AlertDetail) => voi
         <>
           <div className="al-dock" role="region" aria-label="처리">
             {can && !answer && <Btn kind="primary" busy={acts.busy} onClick={() => start(can)}>{moveLabel(d.alert.status, can)}</Btn>}
-            <Btn onClick={() => { acts.choose(null); setOpen(true); }}>{can || answer ? '다른 처리' : '처리하기'}</Btn>
+            <Btn onClick={() => { if (!acts.form.dirty) acts.choose(null); setOpen(true); }}>{can || answer ? '다른 처리' : '처리하기'}</Btn>
           </div>
           <Dialog open={open} busy={acts.busy} onClose={() => setOpen(false)} title="알림 처리">{panel}</Dialog>
         </>

@@ -26,6 +26,15 @@ export default {
       await ui.$('.ag-books button').nth(1).click();
       ui.ok(await ui.$('.ag-goal textarea').inputValue() === '', '다시 누르면 비워져야 합니다');
     }],
+    ['막대 차트에 법인 이름이 하나도 빠지지 않는다', async (ui) => {
+      if (!live(ui)) return;
+      const at = (await api(ui, '/api/agent/reports')).find((r) => r.title === '그룹 리스크 주간 브리핑');
+      await ui.goto(`#report-${at.id}`);
+      const chart = ui.$('.hbars-side').first();
+      const names = await chart.locator('.hb-label').allInnerTexts();
+      ui.ok(names.length >= 10 && names.every((n) => n.trim()), `막대의 이름이 빠졌습니다: ${names.join(', ')}`);
+      ui.ok(await chart.locator('.hb-track').count() === names.length * 2, '두 계열의 막대가 모두 있지 않습니다');
+    }],
     ['단계가 하나씩 나오고 근거가 보이며, 단계를 누르면 그때의 근거가 나온다', async (ui) => {
       await start(ui, '바뀐 계좌로 나간 지급 추적');
       await ui.$('.ag-step').nth(1).waitFor();

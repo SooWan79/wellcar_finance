@@ -147,7 +147,9 @@ function Entities({ d }: { d: CardSummary }) {
 function Trend({ d }: { d: CardSummary }) {
   const { session } = useSession();
   const live = d.trend.length > 0 && d.trend[d.trend.length - 1].month === session.today.slice(0, 7);
-  const last = d.trend.filter((t) => t.month !== session.today.slice(0, 7)).slice(-12);
+  const done = d.trend.filter((t) => t.month !== session.today.slice(0, 7)).slice(-12);
+  // 카드 자료가 들어오기 시작한 달부터 센다
+  const last = done.slice(Math.max(0, done.findIndex((t) => t.amount > 0)));
   const avg = last.length ? last.reduce((s, t) => s + t.amount, 0) / last.length : 0;
   return (
     <Sheet title={avg ? `한 달에 평균 ${josa(won(avg), '을', '를')} 씁니다` : '월별 사용액'} sub={live ? '마지막 칸은 아직 끝나지 않은 이번 달입니다.' : undefined}>

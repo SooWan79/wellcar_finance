@@ -8,7 +8,7 @@ import { addDays } from '../time.ts';
 import { LIVE_EVENTS, SCENARIOS } from './scenarios.ts';
 
 /** 법인마다 담는 항목 수. 거래가 많고 업종이 복잡할수록 많다. 준비 중인 법인(IN14)은 비워 둔다 */
-const SIZE: Record<string, number> = { HQ01: 36, KR10: 54, KR20: 50, KR30: 54, KR40: 48, KR50: 48, KR60: 44, VN11: 50, CN12: 46, US13: 40, DE21: 38, ID61: 40 };
+const SIZE: Record<string, number> = { HQ01: 38, KR10: 56, KR20: 52, KR30: 57, KR40: 50, KR50: 49, KR60: 45, VN11: 51, CN12: 47, US13: 41, DE21: 39, ID61: 41 };
 
 /** 추천됐지만 이 회사에는 맞지 않아 뺀 항목과 그 까닭 */
 const EXCLUDED: Record<string, [string, string][]> = {

@@ -1,13 +1,13 @@
 // 위젯 하나: 제목, 한 줄 설명, 차트나 표, 메뉴. 틀린 위젯은 그 자리에 까닭과 고칠 방법을 보인다.
 import { useState } from 'react';
-import type { ReactNode } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
 import type { SqlResult, Widget } from '../../../core/api/contract.ts';
 import { int, josa } from '../../../core/format.ts';
 import { go, href } from '../../lib/router.ts';
 import { resultSheet, saveSheets } from '../../lib/sheet.ts';
 import { useSession } from '../../lib/session.tsx';
 import { useAction } from '../../lib/store.ts';
-import { Btn, DataGrid, Dialog, Icon, LinkBtn, Menu, Skeleton, fullText } from '../../ui/index.ts';
+import { Btn, DataGrid, Dialog, Icon, LinkBtn, Menu, Skeleton, fullText, textW } from '../../ui/index.ts';
 import { ResultView, SqlText } from '../../views/result.tsx';
 
 /** 순위에서 바로 보일 줄 수. 나란히 놓인 차트와 높이가 비슷해진다 */
@@ -23,7 +23,8 @@ function Figure({ w, data }: { w: Widget; data: SqlResult }) {
   const unit = /(건수|알림수)$/.test(col?.name ?? '') ? '건' : /(명수|인원)$/.test(col?.name ?? '') ? '명' : '';
   // 자료가 아직 없는 법인의 0은 '없다'가 아니라 '모른다'이다
   if (v == null || (!v && entity(scope)?.status === '준비')) return <p className="none">아직 자료가 들어오지 않아 숫자를 알 수 없습니다.</p>;
-  return <div className="bo-num"><strong>{typeof v === 'number' ? fullText(v, col?.format ?? w.chart.format) : '-'}{typeof v === 'number' && unit}</strong>{w.note && <p>{w.note}</p>}</div>;
+  const text = typeof v === 'number' ? fullText(v, col?.format ?? w.chart.format) + unit : '-';
+  return <div className="bo-num"><strong style={{ '--em': textW(text, 1) } as CSSProperties}>{text}</strong>{w.note && <p>{w.note}</p>}</div>;
 }
 /** 숫자 위젯의 설명은 숫자 아래에 적어, 나란히 놓인 숫자의 높이를 맞춘다 */
 export const Title = ({ w }: { w: Pick<Widget, 'title' | 'note'> & { chart?: Widget['chart'] } }) => <div><h2>{w.title}</h2>{w.note && w.chart?.type !== 'number' && <p>{w.note}</p>}</div>;

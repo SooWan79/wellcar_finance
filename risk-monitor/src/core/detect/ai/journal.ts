@@ -137,7 +137,7 @@ function scoreEntity(list: Entry[], books: Map<string, Book>, accountOf: (c: str
     ];
     out.push({
       entity_code: entity, ref_type: 'journal_entries', ref_id: r.je_no, event_date: r.entry_at.slice(0, 10), score,
-      title: `${d} / ${c}, 드문 계정 조합`,
+      title: `${josa(d, '과', '와')} ${c}, 드문 계정 조합`,
       summary: `${dateKo(r.posting_date)} 전표에서 차변 ${josa(d, '과', '와')} 대변 ${josa(c, '으로', '로')} ${josa(won(r.amount_krw), '을', '를')} 처리했습니다. 이 조합은 전체 전표 ${int(book.n)}건 가운데 ${p.n}건뿐이라 거래 내용을 확인할 필요가 있습니다.`,
       party: who, amount: r.amount_krw, facts, factors: toFactors(reasons), pattern: `pair:${r.debit}/${r.credit}|${topReason(reasons).key}`,
     });

@@ -76,7 +76,7 @@ export const TABLES: TableDef[] = [
     columns: [c('month', '월', 'month', { required: true }), c('currency', '통화', 'text', { required: true }), c('rate_krw', '원화 환율', 'num', { required: true })],
   },
   {
-    name: 'holidays', label: '휴일', group: 'MASTER', desc: '국가별 공휴일. 주말은 따로 적지 않는다', key: ['country', 'holiday_date'], dateColumn: 'holiday_date',
+    name: 'holidays', label: '휴일', group: 'MASTER', desc: '국가별 공휴일. 주말은 따로 적지 않습니다', key: ['country', 'holiday_date'], dateColumn: 'holiday_date',
     columns: [c('country', '국가코드', 'text', { required: true }), c('holiday_date', '날짜', 'date', { required: true }), c('holiday_name', '휴일 이름', 'text', { synonyms: ['휴일명', '공휴일명'] })],
   },
   {
@@ -366,7 +366,7 @@ export const TABLES: TableDef[] = [
     name: 'safety_inspections', label: '안전 점검', group: 'EHS', desc: '사업장별 정기 안전 점검 계획과 결과', key: ['entity_code', 'inspection_id'], dateColumn: 'planned_date',
     columns: [ENT, c('inspection_id', '점검번호', 'text', { required: true }), c('site', '사업장'), c('planned_date', '점검 예정일', 'date'), c('done_date', '점검 완료일', 'date'), by('inspector_id', '점검자'), c('findings', '지적 건수', 'int')],
   },
-  // ───────────── 법인관리 ─────────────
+  // ───────────── 자회사 관리 ─────────────
   {
     name: 'intercompany_balances', label: '내부거래 잔액', group: 'SUB', desc: '계열사끼리 주고받을 돈. 같은 거래를 양쪽 장부에서 각각 적는다', key: ['entity_code', 'month', 'counterparty_code', 'side'], dateColumn: 'month', amountColumn: 'amount_krw', synonyms: ['내부거래', '계열사 거래', '관계사 채권채무'],
     columns: [ENT, c('month', '월', 'month', { required: true }), c('counterparty_code', '상대 법인코드', 'text', { ref: 'entities.entity_code', required: true }), c('side', '채권 채무 구분', 'text', { enum: ['채권', '채무'], required: true }), c('amount_krw', '잔액(원)', 'krw')],
@@ -377,7 +377,7 @@ export const TABLES: TableDef[] = [
     synonyms: ['알림', '이상거래', '예외', '위반', '리스크 건', '적발'],
     columns: [
       c('alert_id', '알림번호', 'text', { required: true }), ENT, c('source', '탐지 방법', 'text', { enum: ['RULE', 'AI', 'DOC', 'MANUAL'], desc: 'RULE Rule 지표, AI AI 탐지, DOC 증빙 대사, MANUAL 직접 등록' }), c('indicator_id', '지표나 탐지기 번호'), c('indicator_name', '지표 이름', 'text', { synonyms: ['지표', '리스크 지표', '탐지 유형'] }),
-      c('process', '업무 프로세스', 'text', { enum: ['P2P', 'O2C', 'R2R', 'INV', 'TRY', 'HRM', 'CRD', 'ITG', 'CTR', 'CMP', 'EHS', 'SUB'], desc: 'P2P 구매와 지급, O2C 매출과 채권, R2R 결산과 회계, INV 재고와 생산, TRY 자금, HRM 인사와 급여, CRD 법인카드, ITG IT와 보안, CTR 계약, CMP 컴플라이언스, EHS 안전, SUB 법인관리' }),
+      c('process', '업무 프로세스', 'text', { enum: ['P2P', 'O2C', 'R2R', 'INV', 'TRY', 'HRM', 'CRD', 'ITG', 'CTR', 'CMP', 'EHS', 'SUB'], desc: 'P2P 구매와 지급, O2C 매출과 채권, R2R 결산과 회계, INV 재고와 생산, TRY 자금, HRM 인사와 급여, CRD 법인카드, ITG IT와 보안, CTR 계약, CMP 준법, EHS 안전, SUB 자회사 관리' }),
       c('severity', '심각도', 'int', { desc: '4 위험, 3 경고, 2 주의, 1 참고', synonyms: ['등급', '위험도'] }), c('score', '점수', 'num'), c('title', '알림 제목'), c('summary', '알림 설명'), c('event_date', '발생일', 'date'), c('detected_at', '탐지 일시', 'datetime'),
       c('amount_krw', '관련 금액(원)', 'krw'), c('party', '상대 이름', 'text', { desc: '거래처, 직원, 가맹점 이름' }), c('ref_type', '근거 표'), c('ref_id', '근거 번호'), c('evidence', '근거 자료(JSON)'),
       c('status', '처리 상태', 'text', { enum: ['신규', '확인중', '소명요청', '소명완료', '조치중', '종결'] }), c('verdict', '종결 사유', 'text', { enum: ['정탐', '오탐', '예외승인', '조건해소'] }), c('assignee_id', '담당자'), c('due_date', '처리 기한', 'date'), c('closed_at', '종결 일시', 'datetime'), c('updated_at', '수정 일시', 'datetime'), c('dedupe_key', '중복 방지 키'),

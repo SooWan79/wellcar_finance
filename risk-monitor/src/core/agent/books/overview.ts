@@ -60,7 +60,7 @@ async function metrics(q: Inquiry, month: string, fields: ProcessCode[]): Promis
     sql: `SELECT k.entity_code, k.indicator_id, e.short_name AS 법인, ${METRIC_SQL('k.indicator_id')} AS 지표, ${VALUE_SQL('p')} AS 앞달, ${VALUE_SQL('k')} AS 이번값, ${LEVEL_SQL('k.level')} AS 단계, ${LEVEL_SQL('coalesce(p.level, 0)')} AS 앞단계
 FROM kri_values k JOIN entities e ON e.entity_code = k.entity_code LEFT JOIN kri_values p ON p.entity_code = k.entity_code AND p.indicator_id = k.indicator_id AND p.month = ${lit(addMonths(month, -1))}
 WHERE k.month = ${lit(month)} AND k.level >= 1 AND k.indicator_id IN ${inList(ids)} ORDER BY k.level - coalesce(p.level, 0) DESC, k.level DESC, 법인, 지표 LIMIT 30`,
-    hints: { 앞달: { label: '앞달 값', format: 'num' }, 이번값: { label: '이번 값', format: 'num' }, 앞단계: { label: '앞달 단계' } }, chart: { type: 'table' },
+    hints: { 앞달: { label: '그 앞달 값', format: 'num' }, 이번값: { label: '이번 값', format: 'num' }, 앞단계: { label: '그 앞달 단계' } }, chart: { type: 'table' },
     tell: (r) => {
       const up = r.filter(rose);
       if (!r.length) return '기준을 넘은 비율 지표는 없습니다.';

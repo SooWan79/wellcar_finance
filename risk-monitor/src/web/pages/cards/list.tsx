@@ -8,7 +8,7 @@ import { patchQuery, useRoute } from '../../lib/router.ts';
 import { useScoped, useSession } from '../../lib/session.tsx';
 import { saveSheets } from '../../lib/sheet.ts';
 import { toast, useAction, useSettled } from '../../lib/store.ts';
-import { Btn, Empty, Icon, Load, Pager, SearchBox, Segment, Select, Sev, Sheet, Table } from '../../ui/index.ts';
+import { Btn, Empty, Icon, Load, Pager, SearchBox, Segment, Select, Sev, Sheet, Table, Tag } from '../../ui/index.ts';
 import { TxnDialog } from './detail.tsx';
 import { DAYS, dayText, narrow, place, purposeOf, team, who } from './text.ts';
 import type { Narrow } from './text.ts';
@@ -84,7 +84,7 @@ export function List({ d }: { d: CardSummary }) {
             { key: 'at', label: '쓴 때', render: (t) => <span className="cd-two"><span>{dayText(t.used_at, session.today)}</span><small>{t.used_at.length > 10 ? t.used_at.slice(11, 16) : '시각 없음'}</small></span> },
             { key: 'who', label: '쓴 사람', render: (t) => <span className="cd-two"><span>{who(t)}</span><small>{team(t)}</small></span> },
             { key: 'shop', label: '가맹점', phone: 'title', wrap: true, render: (t) => <span className="cd-two"><strong>{t.merchant_name}</strong><small>{[t.merchant_category, place(t)].filter(Boolean).join(', ')}</small></span> },
-            { key: 'flags', label: flag === 'all' ? '알림' : '걸린 까닭', wrap: true, render: (t) => (t.flags.length ? <span className="cd-flags">{t.flags.map((f) => <span key={f.alert_id} className={f.status === '종결' ? 'done' : undefined}><Sev value={f.severity} />{f.name}</span>)}</span> : <span className="muted">없음</span>) },
+            { key: 'flags', label: flag === 'all' ? '알림' : '걸린 까닭', wrap: true, render: (t) => (t.flags.length ? <span className="cd-flags">{t.flags.map((f) => <span key={f.alert_id}><Sev value={f.severity} /><span>{f.name}{f.status === '종결' && <> <Tag>종결</Tag></>}</span></span>)}</span> : <span className="muted">없음</span>) },
             { key: 'amount', label: '금액', align: 'right', phone: 'side', render: (t) => <span className="cd-two"><strong className="num">{int(t.amount_krw)}원</strong>{t.currency !== 'KRW' && <small className="num">{t.currency} {int(t.amount)}</small>}</span> },
             { key: 'settle', label: '정산', align: 'right', phone: 'hide', render: (t) => <span className="cd-two"><span className={t.settlement_status === '정산완료' ? 'muted' : undefined}>{t.settlement_status || '알 수 없음'}</span>{!t.receipt_attached && <small className="red">영수증 없음</small>}</span> },
           ]} />

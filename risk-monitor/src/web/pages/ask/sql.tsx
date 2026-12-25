@@ -1,5 +1,5 @@
 // 답에 쓴 SQL을 보고, 고쳐서 그 자리에서 다시 조회한다
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { SqlResult } from '../../../core/api/contract.ts';
 import { api } from '../../lib/api.ts';
 import { copyText } from '../../lib/host.ts';
@@ -16,6 +16,8 @@ export function SqlPanel({ e, sql }: { e: Entry; sql: string }) {
   const [busy, setBusy] = useState(false);
   const [fail, setFail] = useState<string | null>(null);
   const lock = useRef(false);
+  // 결과 위의 '처음 결과로'를 눌러도 SQL이 결과와 같이 돌아가게 한다
+  useEffect(() => { if (!e.edited) { setText(sql); setFail(null); } }, [e.edited, sql]);
   const run = async () => {
     if (lock.current || !text.trim()) return;
     lock.current = true;

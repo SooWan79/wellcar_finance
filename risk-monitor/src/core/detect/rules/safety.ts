@@ -61,7 +61,7 @@ GROUP BY h.entity_code, h.month`,
       title: `최근 12개월 휴업재해와 중대재해 ${r.incidents}건`,
       summary: `${monthKo(r.month)}까지 12개월 동안 휴업재해와 중대재해가 ${int(r.incidents)}건 났습니다. 재직 인원 ${int(r.headcount)}명의 ${pct(r.value)}에 해당합니다.`,
       facts: [
-        { label: '연 재해율', value: r.value, format: 'pct', flag: true }, { label: '휴업재해와 중대재해', value: r.incidents, format: 'int', flag: true }, { label: '그중 중대재해', value: r.fatal, format: 'int', flag: r.fatal > 0 },
+        { label: '연 재해 발생률', value: r.value, format: 'pct', flag: true }, { label: '휴업재해와 중대재해', value: r.incidents, format: 'int', flag: true }, { label: '그중 중대재해', value: r.fatal, format: 'int', flag: r.fatal > 0 },
         { label: '휴업일수 합계', value: r.lost_days, format: 'days' }, { label: '재직 인원', value: r.headcount, format: 'int' },
       ],
     }),

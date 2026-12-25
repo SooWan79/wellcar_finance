@@ -25,7 +25,7 @@ export function Matrix({ list, f }: { /** 밸류체인과 업무만 뺀 나머�
   return (
     <Sheet className="lb-matrix" title={title} sub={on ? '아래 목록에 그 리스크만 보입니다.' : '세로는 밸류체인 단계, 가로는 업무 프로세스입니다. 칸을 누르면 그 리스크만 남습니다.'}
       actions={on ? <Btn size="sm" onClick={() => patchQuery({ chain: null, process: null, page: null })}>칸 고르기 풀기</Btn> : undefined}>
-      <HeatGrid label="밸류체인별, 업무 프로세스별 리스크 수" rows={CHAINS.map((c) => c.short)} cols={LIB_PROCESSES.map((p) => p.short)} values={values} format="int" unit="개" numbers picked={(r, c) => f.chain === CHAINS[r].code && f.process === LIB_PROCESSES[c].code} onPick={pick} cell={25} />
+      <HeatGrid label="밸류체인별, 업무 프로세스별 리스크 수" rows={CHAINS.map((c) => c.short)} cols={LIB_PROCESSES.map((p) => p.name)} values={values} format="int" unit="개" numbers picked={(r, c) => f.chain === CHAINS[r].code && f.process === LIB_PROCESSES[c].code} onPick={pick} cell={25} />
     </Sheet>
   );
 }

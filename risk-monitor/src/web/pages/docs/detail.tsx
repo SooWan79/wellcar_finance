@@ -27,7 +27,7 @@ function Done({ d }: { d: DocDetail }) {
 }
 
 function Result({ d, onDone, onEdit }: { d: DocDetail; onDone: (d: DocDetail) => void; onEdit: () => void }) {
-  const edit = d.canAct && <Btn size="sm" icon="edit" onClick={onEdit}>읽은 값 고치기</Btn>;
+  const edit = d.canAct && <Btn size="sm" icon="edit" data-edit onClick={onEdit}>읽은 값 고치기</Btn>;
   const others = othersOf(d);
   if (!d.match) return (
     <>

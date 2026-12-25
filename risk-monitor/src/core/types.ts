@@ -49,7 +49,7 @@ export type ChainCode =
 /** 라이브러리의 업무 프로세스(L1). 모니터링 12개에 수기 평가용 프로세스를 더한 것 */
 export type LibProcessCode = ProcessCode | 'TAX' | 'FAM' | 'RND' | 'MKT' | 'CSV' | 'LOG' | 'PRJ' | 'STR';
 
-export type RiskType = '부정' | '재무보고' | '운영' | '컴플라이언스' | '전략';
+export type RiskType = '부정' | '재무보고' | '운영' | '준법' | '전략';
 
 export interface RiskControl {
   name: string;

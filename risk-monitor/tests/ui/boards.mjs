@@ -1,4 +1,4 @@
-// 내 대시보드 점검: 만들기, 이름 붙이기, 고치기(순서, 크기, 더하기, 빼기, 공유), 취소, 복사, 틀린 위젯, 권한
+// 내 대시보드 점검: 만들기, 이름 붙이기, 고치기(순서, 크기, 더하기, 빼기, 공유), 그만두기, 복사, 틀린 위젯, 권한
 const api = (ui, path, init) => ui.page.evaluate(async ([p, i]) => { const r = await fetch(p, { ...i, headers: { 'x-requested-with': 'risk-monitor', 'content-type': 'application/json' } }); return r.ok ? r.json() : { status: r.status }; }, [path, init]);
 const live = (ui) => ui.live;
 const idOf = async (ui) => (await ui.hash).slice(8).split('?')[0];
@@ -101,7 +101,7 @@ export default {
       ui.ok(want[0] === '제목을 고친 위젯' && want.at(-1) === '해외법인 위험도', want.join());
       if (live(ui)) { const b = (await api(ui, '/api/boards')).find((x) => x.id === mine); ui.ok(b.widgets[0].size === 'l' && b.widgets.map((w) => w.title).join() === want.join(), '서버의 내용과 다릅니다'); }
     }],
-    ['고치다 다른 화면에 다녀와도 남고, 취소하면 처음대로 돌아간다', async (ui) => {
+    ['고치다 다른 화면에 다녀와도 남고, 그만두면 처음대로 돌아간다', async (ui) => {
       const was = await titles(ui);
       await edit(ui);
       await ui.click(`[aria-label="${was[1]} 빼기"]`);
@@ -110,9 +110,31 @@ export default {
       await ui.goto(`#boards-${mine}`);
       await ui.click('.notice button:has-text("이어서 고치기")');
       ui.ok(await ui.count('.bo-w') === was.length - 1, '고치던 내용이 사라졌습니다');
-      await ui.click('.bo-fix .btn:has-text("취소")');
+      await ui.click('.bo-fix .btn:has-text("그만두기")');
       await ui.click('dialog[open] .btn-danger');
       ui.ok((await titles(ui)).join() === was.join(), '처음대로 돌아가지 않았습니다');
+    }],
+    ['버리기를 묻는 창에서 Enter를 눌러도 버려지지 않는다', async (ui) => {
+      const was = await titles(ui);
+      await edit(ui);
+      await ui.click(`[aria-label="${was[1]} 빼기"]`);
+      await ui.click('.bo-fix .btn:has-text("그만두기")');
+      ui.ok(await ui.page.evaluate(() => document.activeElement?.textContent) === '계속 고치기', '버리기에 초점이 있습니다');
+      await ui.page.keyboard.press('Enter'); await ui.settle();
+      ui.ok(await ui.count('.bo-fix') === 1 && await ui.count('.bo-w') === was.length - 1, 'Enter로 고친 것이 버려졌습니다');
+      await ui.click('.bo-fix .btn:has-text("그만두기")'); await ui.click('dialog[open] .btn-danger');
+      ui.ok((await titles(ui)).join() === was.join(), '처음대로 돌아가지 않았습니다');
+      if (!ui.phone) ui.ok(await ui.page.evaluate(() => document.activeElement?.textContent) === '고치기', '고치기 버튼으로 돌아오지 않았습니다');
+    }],
+    ['큰 숫자가 칸을 넘지 않고, 격자는 업무 이름을 하나도 빼지 않는다', async (ui) => {
+      const at = await ui.hash;
+      await ui.goto('#boards');
+      await ui.click('.bo-item:has-text("그룹 경영진 보기")');
+      await ui.$('.heatgrid').waitFor();
+      const heads = await ui.$('.heatgrid thead th').evaluateAll((l) => l.map((e) => [e.innerText.trim(), e.getAttribute('aria-label')]));
+      ui.ok(heads.length > 8 && heads.every(([t, a]) => t && a), `이름이 빠진 업무가 있습니다: ${JSON.stringify(heads)}`);
+      ui.ok(await ui.$('.bo-num strong').evaluateAll((l) => l.every((e) => e.scrollWidth <= e.clientWidth + 1)), '숫자가 칸을 넘습니다');
+      await ui.goto(at);
     }],
     ['공유하면 다른 사람에게 보이고, 그 사람은 고칠 수 없고 복사할 수 있다', async (ui) => {
       await edit(ui);
@@ -162,7 +184,7 @@ export default {
       await ui.click('button:has-text("빈 대시보드 만들기")');
       ui.ok(await ui.count('dialog[open] .bo-topic') === 10, '준비된 위젯 주제가 10개가 아닙니다');
       await ui.click('dialog[open] .dlg-foot .btn');
-      await ui.click('.bo-fix .btn:has-text("취소")');
+      await ui.click('.bo-fix .btn:has-text("그만두기")');
       ui.ok((await ui.text('.empty')).includes('위젯'), '빈 안내가 없습니다');
       await ui.shot('board-blank');
       await ui.click('[aria-label="대시보드 메뉴"]');

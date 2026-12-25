@@ -6,13 +6,13 @@ import type { LibraryRisk } from '../../../core/types.ts';
 import { josa } from '../../../core/format.ts';
 import { ApiFail, api } from '../../lib/api.ts';
 import { refreshAll, toast, useAction, useApi } from '../../lib/store.ts';
-import { Area, Btn, Chips, Dialog, Field, Icon, Input, Notice, Select, ask } from '../../ui/index.ts';
+import { Area, Btn, Chips, Dialog, Field, Icon, Input, Notice, Select, askDiscard } from '../../ui/index.ts';
 import { Part, ScorePick, ScoreTag, chainName, processName } from '../pool/shared.tsx';
 import { check, toBody, toForm } from './draft.ts';
 import type { Errors, Form } from './draft.ts';
 
 export type Draft = { mode: 'new' } | { mode: 'edit' | 'copy'; base: LibraryRisk };
-const TYPES = ['부정', '재무보고', '운영', '컴플라이언스', '전략'].map((v) => ({ value: v, label: v }));
+const TYPES = ['부정', '재무보고', '운영', '준법', '전략'].map((v) => ({ value: v, label: v }));
 
 export function Editor({ draft, onClose, onSaved }: { draft: Draft; onClose: () => void; onSaved: (r: LibraryRisk) => void }) {
   const base = draft.mode === 'new' ? undefined : draft.base;
@@ -46,7 +46,7 @@ export function Editor({ draft, onClose, onSaved }: { draft: Draft; onClose: () 
       if (e instanceof ApiFail && e.status === 409 && e.message.includes('같은 이름')) setTwin({ name: f.name, message: e.message }); else setFail(e instanceof Error ? e.message : String(e));
     }
   });
-  const close = async () => { if (JSON.stringify(f) === JSON.stringify(first) || await ask({ title: '적은 내용을 버릴까요?', text: '아직 저장하지 않은 내용이 사라집니다.', ok: '버리기', danger: true })) onClose(); };
+  const close = async () => { if (JSON.stringify(f) === JSON.stringify(first) || await askDiscard('적은 내용을 버릴까요?')) onClose(); };
   const signals = [...indicators.map((i) => ({ value: i.id, label: i.name, group: `${processName(i.process)} 지표` })), ...detectors.map((d) => ({ value: d.meta.id, label: d.meta.name, group: 'AI 탐지기' }))];
   const wrong = Object.keys(errors).length;
   return (
@@ -71,7 +71,7 @@ export function Editor({ draft, onClose, onSaved }: { draft: Draft; onClose: () 
         <Pick label="통제" error={errors.controls}>
           <ul className="lb-controls">{f.controls.map((c, i) => {
             const put = (p: Partial<typeof c>) => set('controls', f.controls.map((x, k) => (k === i ? { ...x, ...p } : x)));
-            return <li key={i}><Input aria-label={`통제 ${i + 1}`} placeholder="예: 견적을 두 곳 이상 받아 비교한다" value={c.name} onChange={(e) => put({ name: e.target.value })} /><Select aria-label={`통제 ${i + 1} 시점`} value={c.type} onPick={(v) => put({ type: v as typeof c.type })} options={[{ value: '예방', label: '예방' }, { value: '적발', label: '적발' }]} /><Select aria-label={`통제 ${i + 1} 방법`} value={c.method} onPick={(v) => put({ method: v as typeof c.method })} options={[{ value: '자동', label: '자동' }, { value: '수동', label: '수동' }]} /><Btn kind="quiet" icon="trash" aria-label={`통제 ${i + 1} 지우기`} onClick={() => set('controls', f.controls.filter((_, k) => k !== i))} /></li>;
+            return <li key={i}><Input aria-label={`통제 ${i + 1}`} placeholder="예: 견적을 두 곳 이상 받아 비교합니다" value={c.name} onChange={(e) => put({ name: e.target.value })} /><Select aria-label={`통제 ${i + 1} 시점`} value={c.type} onPick={(v) => put({ type: v as typeof c.type })} options={[{ value: '예방', label: '예방' }, { value: '적발', label: '적발' }]} /><Select aria-label={`통제 ${i + 1} 방법`} value={c.method} onPick={(v) => put({ method: v as typeof c.method })} options={[{ value: '자동', label: '자동' }, { value: '수동', label: '수동' }]} /><Btn kind="quiet" icon="trash" aria-label={`통제 ${i + 1} 지우기`} onClick={() => set('controls', f.controls.filter((_, k) => k !== i))} /></li>;
           })}</ul>
           {f.controls.length < 20 && <Btn size="sm" icon="plus" onClick={() => set('controls', [...f.controls, { name: '', type: '예방', method: '수동' }])}>통제 더하기</Btn>}
         </Pick>

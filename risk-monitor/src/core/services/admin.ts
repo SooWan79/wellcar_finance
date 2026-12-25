@@ -2,6 +2,7 @@
 import type { AppContext } from '../context.ts';
 import { badRequest, conflict, notFound } from '../context.ts';
 import type { AuditItem, EntityNode, Page, Settings, UserRow } from '../api/contract.ts';
+import { CONNECTOR_KINDS } from '../connect/kinds.ts';
 import { weakPassword } from '../auth/password.ts';
 import type { Params } from '../db/types.ts';
 import { dec, josa } from '../format.ts';
@@ -225,8 +226,8 @@ export function auditPage(ctx: AppContext, user: User, tree: EntityNode[], q: st
   return { rows: readable(ctx, new Map([...names].map(([code, e]) => [code, e.short_name])), rows), total, page, size };
 }
 
-/** 대상과 함께 읽는 서술어. t는 대상 이름이다. 여기에 없는 일은 일반적인 문장으로 적는다 */
-const DID: Record<string, (t: string) => string> = {
+/** 대상과 함께 읽는 서술어. t는 대상 이름, to는 바꾼 상태다. 여기에 없는 일은 일반적인 문장으로 적는다 */
+const DID: Record<string, (t: string, to?: string) => string> = {
   로그인: () => '로그인했습니다.',
   '로그인 실패': (t) => `아이디 ${quoted(t, '으로', '로')} 로그인하려다 실패했습니다.`,
   '역할 바꿔 보기': () => '역할을 바꿔 들어왔습니다.',
@@ -239,7 +240,7 @@ const DID: Record<string, (t: string) => string> = {
   '법인 등록': (t) => `${josa(t, '을', '를')} 새 법인으로 등록했습니다.`,
   '법인 수정': (t) => `${t}의 법인 정보를 바꿨습니다.`,
   '법인 삭제': (t) => `${josa(t, '을', '를')} 법인 목록에서 지웠습니다.`,
-  '알림 처리': (t) => `알림 ${quoted(t, '을', '를')} 처리했습니다.`,
+  '알림 처리': (t, to) => (to ? `알림 '${t}'의 상태를 ${josa(to, '으로', '로')} 바꿨습니다.` : `알림 ${quoted(t, '을', '를')} 처리했습니다.`),
   '알림 일괄 처리': (t) => `알림 ${josa(t, '을', '를')} 한꺼번에 처리했습니다.`,
   '알림 직접 등록': (t) => `알림 ${quoted(t, '을', '를')} 직접 등록했습니다.`,
   '알림 배정': (t) => `알림 '${t}'의 담당자를 정했습니다.`,
@@ -249,7 +250,7 @@ const DID: Record<string, (t: string) => string> = {
   '증빙 항목 고치기': (t) => `증빙 '${t}'에서 읽은 값을 고쳤습니다.`,
   '증빙 대사할 거래 고르기': (t) => `증빙 ${quoted(t, '과', '와')} 견줄 거래를 골랐습니다.`,
   '증빙 확인': (t) => `증빙 '${t}'의 확인을 마쳤습니다.`,
-  '증빙을 알림으로 남기기': (t) => `증빙 ${quoted(t, '을', '를')} 알림으로 올렸습니다.`,
+  '증빙을 알림으로 남기기': (t) => `증빙 '${t}'에서 알림을 만들었습니다.`,
   '증빙 삭제': (t) => `증빙 ${quoted(t, '을', '를')} 지웠습니다.`,
   '심층 분석': (t) => `심층 분석 ${quoted(t, '을', '를')} 마쳤습니다.`,
   '심층 분석 보고서 지우기': (t) => `심층 분석 보고서 ${quoted(t, '을', '를')} 지웠습니다.`,
@@ -297,9 +298,10 @@ function readable(ctx: AppContext, names: Map<string, string>, rows: AuditRow[])
     const gone = r.action.startsWith('증빙') && r.target && !titles.has(r.target) ? /"이름":"((?:[^"\\]|\\.)*)"/.exec(r.detail ?? '')?.[1] : undefined;
     const t = r.target ? titles.get(r.target) ?? gone ?? names.get(r.target) ?? r.target : '';
     const did = DID[r.action];
-    const what = did ? did(t) : t ? `'${t}'에 대해 '${r.action}' 작업을 했습니다.` : `'${r.action}' 작업을 했습니다.`;
+    const to = /"상태":"([^"]*)"/.exec(r.detail ?? '')?.[1];
+    const what = did ? did(t, to) : t ? `'${t}'에 대해 '${r.action}' 작업을 했습니다.` : `'${r.action}' 작업을 했습니다.`;
     const who = r.action === '로그인 실패' ? '' : user_id ? `${r.user_name} 님이 ` : '시스템이 ';
-    return { ...r, text: who + what, detail_text: detailText(r.detail, names, people) };
+    return { ...r, text: who + what, detail_text: detailText(r.detail, names, people, TOLD[r.action]) };
   });
 }
 
@@ -309,9 +311,18 @@ const HIDDEN = new Set(['연결', '보고서', '대시보드', '원본']);
 const COUNTS = new Set(['추가', '수정', '삭제', '건너뜀', '닫은알림', '남긴알림']);
 /** 바뀐 항목을 자료의 열 이름 그대로 남긴 기록을 읽을 때 쓴다 */
 const KEY: Record<string, string> = { entity_code: '법인', status: '상태', likelihood: '발생가능성', impact: '영향', owner_id: '담당자', note: '메모', severity: '심각도', name: '이름', process: '업무', enabled: '사용 여부', entity: '법인', title: '제목', 닫은알림: '닫은 알림', 남긴알림: '남긴 알림', 읽은방법: '읽은 방법', 앞상태: '이전 상태', 새로만듦: '새로 만듦' };
+/** 기록 문장에 이미 적혀 있어 자세한 내용에서 되풀이하지 않는 항목 */
+const TOLD: Record<string, string> = { '알림 처리': '상태', '증빙 올리기': '이름', '알림 직접 등록': '제목' };
+/** 코드로 남긴 값을 화면에서 부르는 이름으로 */
+const SAY: Record<string, Record<string, string>> = {
+  종류: Object.fromEntries(CONNECTOR_KINDS.map((k) => [k.kind, k.label])),
+  읽은방법: { claude: 'AI 모델', ocr: '글자 인식', text: '파일의 글자', sample: '미리 읽어 둔 견본' },
+};
+/** 바꾸지 않았거나 적지 않은 것은 기록에서 읽을 까닭이 없다 */
+const NOTHING = new Set<unknown>([null, '', '그대로']);
 /** 라이브러리 수정처럼 항목 전체를 남긴 기록은 길다. 원문은 detail에 그대로 있다 */
 const MAX_DETAIL = 600;
-function detailText(detail: string | null, names: Map<string, string>, people: Map<string, string>): string | null {
+function detailText(detail: string | null, names: Map<string, string>, people: Map<string, string>, /** 문장에 이미 적은 항목 */ told?: string): string | null {
   if (!detail) return null;
   let v: unknown;
   try { v = JSON.parse(detail); } catch { return detail; }
@@ -321,10 +332,11 @@ function detailText(detail: string | null, names: Map<string, string>, people: M
     if (typeof x === 'number') return dec(x, 2);
     if (Array.isArray(x)) return x.length > 10 ? `${x.slice(0, 10).map(say).join(', ')} 외 ${x.length - 10}개` : x.map(say).join(', ') || '없음';
     if (typeof x === 'object') return pairs(x);
-    return x === '*' ? '모든 법인' : names.get(String(x)) ?? String(x);
+    // 문장으로 적은 값은 따옴표로 묶어 뒤의 쉼표와 섞이지 않게 한다
+    return x === '*' ? '모든 법인' : /[.?!]$/.test(String(x)) ? `"${x}"` : names.get(String(x)) ?? String(x);
   };
-  const pairs = (o: object): string => Object.entries(o).filter(([k, x]) => !HIDDEN.has(k) && x != null && !(Array.isArray(x) && !x.length) && !(x === 0 && COUNTS.has(k)))
-    .map(([k, x]) => `${josa(KEY[k] ?? k, '은', '는')} ${(KEY[k] ?? k) === '담당자' ? people.get(String(x)) ?? say(x) : say(x)}`).join(', ');
+  const pairs = (o: object): string => Object.entries(o).filter(([k, x]) => !HIDDEN.has(k) && k !== told && !NOTHING.has(x) && !(Array.isArray(x) && !x.length) && !(x === 0 && COUNTS.has(k)))
+    .map(([k, x]) => `${josa(KEY[k] ?? k, '은', '는')} ${(KEY[k] ?? k) === '담당자' ? people.get(String(x)) ?? say(x) : SAY[k]?.[String(x)] ?? say(x)}`).join(', ');
   const text = v && typeof v === 'object' && !Array.isArray(v) ? pairs(v) : say(v);
   return text.length > MAX_DETAIL ? `${text.slice(0, MAX_DETAIL)} (이하 줄임)` : text || null;
 }

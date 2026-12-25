@@ -79,5 +79,6 @@ export function checkText(list: LoadCheck[]): string {
 }
 /** 접속 시험이 되긴 했지만 읽을 표가 없는 경우를 가른다 */
 export const emptyTest = (message: string): boolean => message.startsWith('접속했지만');
-export const seconds = (a: string, b: string | null): string => { if (!b) return '-'; const s = Math.max(0, Math.round((Date.parse(`${b.replace(' ', 'T')}Z`) - Date.parse(`${a.replace(' ', 'T')}Z`)) / 1000)); return s >= 60 ? `${Math.floor(s / 60)}분 ${s % 60}초` : s ? `${s}초` : '1초 안'; };
+/** 시작해서 끝날 때까지 걸린 시간을 문장으로 */
+export const tookText = (a: string, b: string | null): string => { if (!b) return '아직 끝나지 않았습니다.'; const s = Math.max(0, Math.round((Date.parse(`${b.replace(' ', 'T')}Z`) - Date.parse(`${a.replace(' ', 'T')}Z`)) / 1000)); return s ? `${s >= 60 ? `${Math.floor(s / 60)}분 ` : ''}${s % 60 ? `${s % 60}초 ` : ''}걸렸습니다.` : '1초도 걸리지 않았습니다.'; };
 export const quoted = (s: string, a: string, b: string): string => `'${s}'${josa(s, a, b).slice(s.length)}`;

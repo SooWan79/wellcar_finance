@@ -69,7 +69,7 @@ export function BoardPage({ b, all }: { b: Board; all: Board[] }) {
         actions={!made && <>
           {others.length > 0 && <Menu kind="plain" label="다른 대시보드 보기" button="다른 대시보드" items={others.map((x) => ({ label: x.name, sub: x.mine ? '내가 만든 것' : `${x.owner} 님이 공유`, href: href('boards', {}, x.id) }))} />}
           {b.mine
-            ? <><Btn icon="edit" onClick={() => begin()}>고치기</Btn><Menu label="대시보드 메뉴" items={[{ label: '복사해서 쓰기', icon: 'copy', run: () => void copy() }, { label: '대시보드 지우기', icon: 'trash', danger: true, run: () => void remove() }]} /></>
+            ? <><Btn icon="edit" data-edit onClick={() => begin()}>고치기</Btn><Menu label="대시보드 메뉴" items={[{ label: '복사해서 쓰기', icon: 'copy', run: () => void copy() }, { label: '대시보드 지우기', icon: 'trash', danger: true, run: () => void remove() }]} /></>
             : <Btn icon="copy" kind="primary" busy={copying} onClick={() => void copy()}>복사해서 쓰기</Btn>}
         </>} />
       {made && <NameIt b={b} />}

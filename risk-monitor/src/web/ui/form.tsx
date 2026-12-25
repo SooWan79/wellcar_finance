@@ -1,6 +1,7 @@
 // 입력 부품. 모두 이름표가 붙고, 도움말과 오류를 같은 자리에 보인다.
 import { cloneElement, useId, useRef, useState } from 'react';
 import type { InputHTMLAttributes, KeyboardEvent, ReactElement, ReactNode, SelectHTMLAttributes, TextareaHTMLAttributes } from 'react';
+import { useEdges } from '../lib/store.ts';
 import { cx } from './basic.tsx';
 import { Icon } from './icon.tsx';
 
@@ -55,6 +56,7 @@ export function Segment<T extends string>({ value, options, onPick, label }: { v
     onPick(options[i].value);
     ref.current?.querySelectorAll<HTMLButtonElement>('button')[i]?.focus();
   };
+  useEdges(ref);
   return (
     <div className="seg" role="radiogroup" aria-label={label} ref={ref} onKeyDown={move}>
       {options.map((o) => <button key={o.value} type="button" role="radio" aria-checked={o.value === value} tabIndex={o.value === value ? 0 : -1} onClick={() => onPick(o.value)}>{o.label}{o.count != null && <b>{o.count.toLocaleString('ko-KR')}</b>}</button>)}
@@ -72,6 +74,7 @@ export function Tabs<T extends string>({ value, options, onPick, label }: { valu
     onPick(options[i].value);
     ref.current?.querySelectorAll<HTMLButtonElement>('button')[i]?.focus();
   };
+  useEdges(ref);
   return (
     <div className="tabs" role="tablist" aria-label={label} ref={ref} onKeyDown={move}>
       {options.map((o) => <button key={o.value} type="button" role="tab" aria-selected={o.value === value} tabIndex={o.value === value ? 0 : -1} onClick={() => onPick(o.value)}>{o.label}{o.count != null && <b>{o.count.toLocaleString('ko-KR')}</b>}</button>)}
@@ -80,8 +83,10 @@ export function Tabs<T extends string>({ value, options, onPick, label }: { valu
 }
 /** 여러 개를 켜고 끄는 조건 */
 export function Chips({ options, value, onChange, label }: { options: { value: string; label: ReactNode; count?: number }[]; value: string[]; onChange: (v: string[]) => void; label: string }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEdges(ref);
   return (
-    <div className="chips" role="group" aria-label={label}>
+    <div className="chips" ref={ref} role="group" aria-label={label}>
       {options.map((o) => { const on = value.includes(o.value); return <button key={o.value} type="button" className="chip" aria-pressed={on} onClick={() => onChange(on ? value.filter((v) => v !== o.value) : [...value, o.value])}>{on && <Icon name="check" size={14} />}{o.label}{o.count != null && <b>{o.count.toLocaleString('ko-KR')}</b>}</button>; })}
     </div>
   );

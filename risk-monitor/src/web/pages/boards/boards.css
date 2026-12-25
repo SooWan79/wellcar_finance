@@ -7,7 +7,7 @@
 .bo-3 { grid-column: span 3; } .bo-4 { grid-column: span 4; } .bo-6 { grid-column: span 6; } .bo-8 { grid-column: span 8; } .bo-12 { grid-column: span 12; }
 .bo-w { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .bo-w > header { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; } .bo-w > header h2 { font-size: 15px; } .bo-w > header p { font-size: 13px; color: var(--ink3); } .bo-w > header .pop { margin: -4px -8px 0 0; }
-.bo-num { container-type: inline-size; } .bo-num strong { display: block; font-size: clamp(24px, 11.5cqi, 40px); line-height: 1.25; letter-spacing: -.035em; font-variant-numeric: tabular-nums; white-space: nowrap; } .bo-num p { font-size: 13px; color: var(--ink3); margin-top: 4px; }
+.bo-num { container-type: inline-size; } .bo-num strong { display: block; font-size: min(clamp(24px, 11.5cqi, 40px), 98cqi / var(--em)); line-height: 1.25; letter-spacing: -.035em; font-variant-numeric: tabular-nums; white-space: nowrap; } .bo-num p { font-size: 13px; color: var(--ink3); margin-top: 4px; }
 .bo-w .hbars li > * { grid-template-columns: minmax(76px, min(34%, 190px)) minmax(0, 1fr) minmax(64px, auto); }
 .bo-bad { display: flex; gap: 10px; } .bo-bad > .icon { color: var(--red); flex: none; } .bo-bad p { color: var(--ink2); margin-top: 3px; } .bo-bad .row { margin-top: 10px; }
 .bo-name { display: flex; gap: 8px; } .bo-name .input { max-width: 420px; flex: 1; }
@@ -35,4 +35,3 @@
   .bo-grip { display: none; } .bo-tools .input { flex-basis: 100%; } .bo-tools .seg { order: 2; } .bo-move { order: 3; margin-left: auto; } .bo-move .btn { width: 42px; min-height: 40px; } .bo-try .chip { white-space: normal; text-align: left; border-radius: 12px; min-height: 40px; }
 }
 .bo .bo-more { margin-left: -9px; }
-.bo .empty .btn .icon, .bo .empty .btn svg { color: inherit; }

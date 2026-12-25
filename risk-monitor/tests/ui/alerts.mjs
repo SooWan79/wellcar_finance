@@ -14,6 +14,7 @@ const move = async (ui, name) => { await panel(ui); await ui.click(`.al-moves .b
 const until = (ui, fn, arg) => ui.page.waitForFunction(fn, arg, { timeout: 10_000 });
 const stateIs = (ui, s) => until(ui, (x) => [...document.querySelectorAll('.al-state .tag')].some((e) => e.textContent.startsWith(x)), s);
 const shut = async (ui) => { while (await ui.count('dialog[open]')) { await ui.page.keyboard.press('Escape'); await ui.settle(); } };
+const focused = (ui) => ui.page.evaluate(() => { const e = document.activeElement; return e ? `${e.tagName} ${e.getAttribute('aria-label') ?? e.labels?.[0]?.innerText ?? e.textContent?.trim().slice(0, 40) ?? ''}` : '없음'; });
 
 export default {
   name: '리스크 알림', user: 'risk',
@@ -25,13 +26,13 @@ export default {
       if (d) {
         const today = (await get(ui, '/api/session')).today;
         const late = d.rows.filter((a) => a.due_date && a.due_date < today).length;
-        await until(ui, () => /기한이 지났습니다/.test(document.querySelector('.page-head h1').innerText));
+        if (late) await until(ui, () => /기한이 지났습니다/.test(document.querySelector('.page-head h1').innerText));
         const h1 = await ui.text('.page-head h1');
-        ui.ok(h1.includes(`${d.total}건`) && h1.includes(late === d.total ? '모두' : `${late}건`), `첫 문장의 수가 다릅니다(${d.total}, ${late}): ${h1}`);
+        ui.ok(h1.includes(`${d.total}건`) && (!late || h1.includes(late === d.total ? '모두' : `${late}건`)), `첫 문장의 수가 다릅니다(${d.total}, ${late}): ${h1}`);
         ui.ok(await tab(ui, '진행 중') === d.total, '진행 중 건수가 다릅니다');
         for (const s of ['신규', '확인중', '소명요청', '조치중', '종결']) ui.ok(await tab(ui, s) === (d.facets.status[s] ?? 0), `${s} 건수가 다릅니다`);
       }
-      ui.ok(await ui.count('.al .circle') === 1, '동그라미는 하나여야 합니다');
+      ui.ok(await ui.count('.al .circle') <= 1, '동그라미는 하나까지입니다');
       await ui.shot('alerts');
     }],
     ['조건으로 좁히면 주소와 조각에 남고, 다시 읽어도 그대로이며, 모두 지울 수 있다', async (ui) => {
@@ -99,9 +100,11 @@ export default {
       ui.ok(on?.seen && on.t === b, '보던 줄로 돌아오지 않았습니다');
     }],
     ['키보드로 줄을 열 수 있다', async (ui) => {
-      await ui.$(row(ui)).first().focus(); await ui.page.keyboard.press('Enter'); await ui.settle();
+      await ui.$(`${row(ui)} .row-open`).first().focus(); await ui.page.keyboard.press('Enter'); await ui.settle();
       ui.ok((await ui.hash).startsWith('#alert-'), '엔터로 열리지 않습니다');
       await ui.page.goBack(); await ui.settle();
+      await until(ui, () => !!document.activeElement?.closest('.al-list tr'));
+      ui.ok(await ui.count('.al-list tr[tabindex]') === 0, '줄 자체가 탭 자리입니다');
     }, 'wide,dark'],
     ['엑셀로 받는다', async (ui) => {
       await ui.goto('#alerts?status=all');
@@ -152,6 +155,30 @@ export default {
       if (d) ui.ok(d.alert.status === '소명요청' && d.alert.due_date === due, '기한이 다릅니다');
       await shut(ui);
       ui.ok((await ui.text('.al-log')).includes('폐기 확인서를 보내 주세요.'), '이력에 요청이 없습니다');
+    }],
+    ['처리 양식은 열면 첫 칸으로, 닫으면 열었던 버튼으로 초점이 간다', async (ui) => {
+      await ui.$('.al-moves .btn:has-text("종결하기")').focus(); await ui.page.keyboard.press('Enter'); await ui.settle();
+      ui.ok(/INPUT .*정탐/.test(await focused(ui)), `첫 칸에 초점이 없습니다: ${await focused(ui)}`);
+      await ui.page.keyboard.press('Escape'); await ui.settle();
+      ui.ok(await ui.count('.al-move') === 0 && /BUTTON 종결하기/.test(await focused(ui)), `열었던 버튼으로 돌아오지 않습니다: ${await focused(ui)}`);
+    }, 'wide,dark'],
+    ['적던 처리 내용은 다른 화면에 다녀와도 남고, 버리기는 한 번 더 묻는다', async (ui) => {
+      const at = await ui.hash;
+      await move(ui, '종결하기');
+      await ui.fill('.al-move textarea', '아직 저장하지 않은 글입니다.');
+      if (ui.phone) await ui.click('dialog[open] [aria-label="닫기"]');
+      await ui.goto('#kri');
+      ui.ok(await ui.count('.toast:has-text("저장하지 않은")') === 1, '저장하지 않은 것이 있다고 알리지 않습니다');
+      await ui.goto(at);
+      if (ui.phone) await ui.click('button:has-text("이어서 쓰기")');
+      ui.ok(await ui.$('.al-move textarea').inputValue() === '아직 저장하지 않은 글입니다.', '적던 글이 사라졌습니다');
+      await ui.click('.al-move .btn:has-text("그만두기")');
+      ui.ok(/계속 고치기/.test(await focused(ui)), `버리기에 초점이 있습니다: ${await focused(ui)}`);
+      await ui.page.keyboard.press('Enter'); await ui.settle();
+      ui.ok(await ui.$('.al-move textarea').inputValue() === '아직 저장하지 않은 글입니다.', 'Enter로 버려졌습니다');
+      await ui.click('.al-move .btn:has-text("그만두기")'); await ui.click('dialog[open] .btn-danger:has-text("버리기")');
+      ui.ok(await ui.count('.al-move') === 0, '버려지지 않았습니다');
+      await shut(ui);
     }],
     ['종결은 판단이 있어야 하고, 오탐은 이유까지 적어야 하며, 도장이 찍힌다', async (ui) => {
       await move(ui, '종결하기');

@@ -6,33 +6,37 @@ import { SEVERITY_LABEL as WORD } from '../../../core/types.ts';
 import type { Severity } from '../../../core/types.ts';
 import { int } from '../../../core/format.ts';
 import { api } from '../../lib/api.ts';
+import { useDraft } from '../../lib/draft.ts';
 import { useSession } from '../../lib/session.tsx';
 import { messageOf, refreshAll, toast, useApi } from '../../lib/store.ts';
 import { Btn, Field, Input, Load, Notice, NumberInput, PageHead, Segment, Sheet, Switch } from '../../ui/index.ts';
 
 const line = (title: string, hint: ReactNode, control: ReactNode) => <div className="ad-line"><span>{title}<small>{hint}</small></span>{control}</div>;
 
-function Form({ saved, head }: { saved: Settings; head: (title: string, sub: string | undefined, actions: ReactNode) => ReactNode }) {
+function Form({ saved, onSaved, head }: { saved: Settings; onSaved: (s: Settings) => void; head: (title: string, sub: string | undefined, actions: ReactNode) => ReactNode }) {
   const { session, can } = useSession();
   const edit = can('setting.edit');
-  const [d, setD] = useState<Settings>(saved);
+  const draft = useDraft<Partial<Settings>>('settings', {}, edit ? '저장하지 않은 설정을 남겨 두었습니다. 돌아가면 이어서 고칠 수 있습니다.' : undefined);
+  const d: Settings = { ...saved, ...draft.value };
   const [fail, setFail] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const set = (x: Partial<Settings>) => { setD({ ...d, ...x }); setFail(null); };
+  // 처음 값으로 돌아온 것은 남기지 않는다
+  const set = (x: Partial<Settings>) => { draft.put(Object.fromEntries(Object.entries({ ...draft.value, ...x }).filter(([k, v]) => JSON.stringify(v) !== JSON.stringify(saved[k as keyof Settings])))); setFail(null); };
   const changed = (Object.keys(d) as (keyof Settings)[]).filter((k) => JSON.stringify(d[k]) !== JSON.stringify(saved[k]));
   const badDays = !(d.alertWindowDays >= 30 && d.alertWindowDays <= 365);
   const save = async () => {
     if (!changed.length || badDays || busy) return;
     setBusy(true); setFail(null);
-    try { await api.put('/api/settings', Object.fromEntries(changed.map((k) => [k, d[k]]))); refreshAll(); toast('설정을 저장했습니다.'); } catch (e) { setFail(messageOf(e)); } finally { setBusy(false); }
+    try { await api.put('/api/settings', Object.fromEntries(changed.map((k) => [k, d[k]]))); onSaved(d); draft.clear(); refreshAll(); toast('설정을 저장했습니다.'); } catch (e) { setFail(messageOf(e)); } finally { setBusy(false); }
   };
   const yes = (v: boolean) => <strong className="ad-value">{v ? '켜짐' : '꺼짐'}</strong>;
   const out = d.llm.enabled && session.llm.ready;
   return (
     <>
       {head(saved.detectAt ? `매일 ${saved.detectAt}에 최근 ${int(saved.alertWindowDays)}일 거래를 점검합니다` : '매일 하는 자동 점검이 꺼져 있습니다', edit ? undefined : '설정은 시스템 관리자가 바꿉니다.',
-        edit && <>{changed.length > 0 && <Btn disabled={busy} onClick={() => { setD(saved); setFail(null); }}>되돌리기</Btn>}<Btn kind="primary" busy={busy} disabled={!changed.length || badDays} onClick={() => void save()}>설정 저장</Btn></>)}
+        edit && <>{changed.length > 0 && <Btn disabled={busy} onClick={() => { draft.clear(); setFail(null); }}>되돌리기</Btn>}<Btn kind="primary" busy={busy} disabled={!changed.length || badDays} onClick={() => void save()}>설정 저장</Btn></>)}
       {fail && <div className="ad-fail"><Notice tone="bad">{fail}</Notice></div>}
+      {draft.back && changed.length > 0 && <Notice tone="warn">전에 고치던 설정입니다. 아직 저장하지 않아 적용되지 않았습니다.</Notice>}
       <div className="ad-sets">
         <div className="stack">
         <Sheet title="점검">
@@ -63,5 +67,5 @@ function Form({ saved, head }: { saved: Settings; head: (title: string, sub: str
 
 export function SettingsTab({ bar }: { bar: ReactNode }) {
   const q = useApi<Settings>('/api/settings');
-  return <Load q={q} lines={9}>{(s) => <Form key={JSON.stringify(s)} saved={s} head={(title, sub, actions) => <><PageHead title={title} sub={sub} actions={actions} />{bar}</>} />}</Load>;
+  return <Load q={q} lines={9}>{(s) => <Form key={JSON.stringify(s)} saved={s} onSaved={q.set} head={(title, sub, actions) => <><PageHead title={title} sub={sub} actions={actions} />{bar}</>} />}</Load>;
 }

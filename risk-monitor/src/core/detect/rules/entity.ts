@@ -1,4 +1,4 @@
-// 법인관리(SUB) 지표
+// 자회사 관리(SUB) 지표
 import { dateKo, dateTimeKo, dec, josa, monthKo, pct, won } from '../../format.ts';
 import type { Rule } from './types.ts';
 

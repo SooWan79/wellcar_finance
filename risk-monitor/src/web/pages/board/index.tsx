@@ -6,7 +6,7 @@ import { SEVERITY_LABEL } from '../../../core/types.ts';
 import type { Severity } from '../../../core/types.ts';
 import { go, href } from '../../lib/router.ts';
 import { useScoped, useSession } from '../../lib/session.tsx';
-import { useApi } from '../../lib/store.ts';
+import { useApi, useMedia } from '../../lib/store.ts';
 import { Circle, Columns, Empty, Health, HBars, LevelTag, LinkBtn, Load, Sheet, Spark, Table, unitText } from '../../ui/index.ts';
 import { AlertLines } from '../../views/alerts.tsx';
 import { Guide, useGuide } from './guide.tsx';
@@ -63,13 +63,15 @@ function Flow({ d }: { d: Dashboard }) {
 /** 서버가 보내는 가장 많은 줄 수 */
 const MOST = 8;
 function Breaches({ d }: { d: Dashboard }) {
+  // 옆 판과 나란히 좁아지면 추이를 줄여 단계까지 한눈에 보이게 한다
+  const tight = useMedia('(max-width: 1320px)');
   const list = d.breaches;
   return (
     <Sheet title={list.length ? `비율 지표 ${int(d.breachCount)}개가 기준을 벗어났습니다` : d.metricCount ? `비율 지표 ${int(d.metricCount)}개가 모두 기준 안에 있습니다` : '아직 값이 나온 비율 지표가 없습니다'} sub={list.length ? `한 달치 값을 법인마다 정한 기준과 견줍니다. 점선이 기준입니다.${list.length === MOST ? ` 크게 벗어난 ${MOST}건만 보였습니다.` : ''}` : undefined} actions={<a href={href('kri', { kind: 'metric' })}>비율 지표 모두 보기</a>}>
       {list.length > 0 && (
         <Table label="기준을 벗어난 비율 지표" rows={list} rowKey={(r) => `${r.indicator_id}${r.entity_code}`} onRow={(r) => go('kri', {}, r.indicator_id)} cols={[
           { key: 'name', label: '지표', phone: 'title', wrap: true, render: (r) => <span className="bd-two"><strong>{r.name}</strong><small>{r.short_name}</small></span> },
-          { key: 'spark', label: '최근 13개월', phone: 'hide', render: (r) => <Spark values={r.spark.map((s) => s.value)} level={r.level} limit={r.limit} width={104} label={`${r.name} 추이`} /> },
+          { key: 'spark', label: '최근 13개월', phone: 'hide', render: (r) => <Spark values={r.spark.map((s) => s.value)} level={r.level} limit={r.limit} width={tight ? 60 : 104} label={`${r.name} 추이`} /> },
           { key: 'value', label: '최근 값', align: 'right', phone: 'side', render: (r) => <strong>{kriText({ id: r.indicator_id, format: r.format, unit: r.unit }, r.value)}</strong> },
           { key: 'limit', label: '기준', align: 'right', render: (r) => <span className="muted">{unitText(r.limit, r.format, r.unit)}</span> },
           { key: 'level', label: '단계', align: 'right', render: (r) => <LevelTag value={r.level} /> },

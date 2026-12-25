@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { RISKS as FINANCE } from '../src/core/library/risks/finance.ts';
 import { RISKS as PEOPLE } from '../src/core/library/risks/people.ts';
+import { RISKS as OPERATIONS } from '../src/core/library/risks/operations.ts';
 import { CHAINS, INDUSTRIES } from '../src/core/library/axes.ts';
 import { DETECTOR, DETECTORS, INDICATOR, INDICATORS } from '../src/core/detect/catalog.ts';
 import { recommendFor } from '../src/core/pool/recommend.ts';
@@ -13,8 +14,8 @@ const OWNED = { finance: ['R2R', 'TRY', 'TAX', 'SUB', 'FAM', 'STR'], people: ['H
 const MONITORED = ['R2R', 'TRY', 'SUB', 'HRM', 'CRD', 'ITG', 'CMP'];
 const processOf = (id: string) => (INDICATOR[id] ?? DETECTOR[id]).process as string;
 
-test('항목은 75~85개이고 id 형식이 맞으며 겹치지 않는다', () => {
-  assert.ok(RISKS.length >= 75 && RISKS.length <= 85, `${RISKS.length}개`);
+test('항목은 90~100개이고 id 형식이 맞으며 겹치지 않는다', () => {
+  assert.ok(RISKS.length >= 90 && RISKS.length <= 100, `${RISKS.length}개`);
   assert.equal(new Set(RISKS.map((r) => r.id)).size, RISKS.length);
   assert.equal(new Set(RISKS.map((r) => r.name)).size, RISKS.length);
   assert.equal(new Set(RISKS.map((r) => r.statement)).size, RISKS.length);
@@ -86,4 +87,9 @@ test('데모 이상거래마다 그 법인에 추천되는 항목이 있다', ()
   }
   assert.deepEqual(missing, []);
   assert.ok(checked > 60, `${checked}건 확인`);
+});
+
+test('통제 글은 모두 존댓말로 쓴다', () => {
+  const plain = [...RISKS, ...OPERATIONS].flatMap((r) => r.controls.filter((c) => !/니다\.?$/.test(c.name)).map((c) => `${r.id} ${c.name}`));
+  assert.deepEqual(plain, []);
 });

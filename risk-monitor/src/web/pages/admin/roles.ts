@@ -1,8 +1,7 @@
-// 역할을 이 화면의 말로
+// 역할마다 하는 일. 이름은 types.ts의 ROLE_LABEL을 쓴다
 import type { Role } from '../../../core/types.ts';
 
 export const ROLES: Role[] = ['admin', 'risk', 'entity', 'auditor'];
-export const ROLE_NAME: Record<Role, string> = { admin: '시스템 관리자', risk: '그룹 리스크관리실', entity: '법인 담당자', auditor: '감사 조회' };
 export const ROLE_DESC: Record<Role, string> = {
   admin: '모든 법인을 보고, 연결과 사용자와 설정까지 바꿉니다.',
   risk: '지표 기준과 라이브러리를 정하고, 점검을 돌리고, 알림을 처리합니다.',

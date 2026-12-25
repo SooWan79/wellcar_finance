@@ -13,9 +13,9 @@ function Rows({ rows, truth, label }: { rows: PerformanceRow[]; truth: boolean; 
   return (
     <Table label={label} rows={rows} rowKey={(r) => r.id} cols={[
       { key: 'name', label: '이름', phone: 'title', wrap: true, render: (r) => (r.id.startsWith('sum') ? r.name : r.kind === 'RULE' ? <a href={href('kri', {}, r.id)}>{r.name}</a> : <a href={href('engine', { detector: r.id })}>{r.name}</a>) },
-      { key: 'found', label: truth ? '찾은 정답' : '문제가 맞음', align: 'right', render: (r) => <span>{truth && <span className="muted">{int(r.planted)}건 중 </span>}<strong>{int(r.found)}건</strong></span> },
-      { key: 'rate', label: truth ? '찾은 비율' : '맞은 비율', align: 'right', phone: 'side', render: (r) => rate(r.found, truth ? r.planted : r.found + r.extra) },
-      { key: 'extra', label: truth ? '정답에 없는 알림' : '문제가 아님', align: 'right', wrap: true, render: (r) => (r.extra ? <span>{int(r.extra)}건{truth && !!r.related && <small className="eg-related">{int(r.related)}건은 정답과 같은 거래</small>}</span> : <span className="muted">없음</span>) },
+      { key: 'found', label: truth ? '찾은 정답' : '정탐', align: 'right', render: (r) => <span>{truth && <span className="muted">{int(r.planted)}건 중 </span>}<strong>{int(r.found)}건</strong></span> },
+      { key: 'rate', label: truth ? '찾은 비율' : '정탐 비율', align: 'right', phone: 'side', render: (r) => rate(r.found, truth ? r.planted : r.found + r.extra) },
+      { key: 'extra', label: truth ? '정답에 없는 알림' : '오탐', align: 'right', wrap: true, render: (r) => (r.extra ? <span>{int(r.extra)}건{truth && !!r.related && <small className="eg-related">{int(r.related)}건은 정답과 같은 거래</small>}</span> : <span className="muted">없음</span>) },
     ]} />
   );
 }
@@ -37,7 +37,7 @@ function Result({ p }: { p: Performance }) {
       <section className="sheet eg-score">
         <h2>{truth ? (miss ? `${where}가상 자료에 심어 둔 ${int(p.planted)}건 가운데 ${int(p.found)}건을 찾고 ${int(miss)}건을 놓쳤습니다` : `${where}가상 자료에 심어 둔 ${int(p.planted)}건을 모두 찾았고, 정답에 없는 알림도 ${int(extra)}건 만들었습니다`)
           : judged ? `${where}담당자가 판단한 ${int(judged)}건 가운데 ${int(p.confirmed)}건이 실제 문제였습니다` : `${where}아직 담당자가 판단한 알림이 없습니다`}</h2>
-        <p>{truth ? '지표가 찾는 유형에 맞춰 만든 자료에서 잰 값입니다. 실제 회사 자료에서는 찾는 비율이 이보다 낮을 수 있습니다.' : '최근 90일 동안 정탐이나 오탐으로 닫은 알림으로 잰 값입니다. 아무도 찾지 못한 건은 알 수 없습니다.'}</p>
+        <p>{truth ? '지표가 찾는 유형에 맞춰 만든 자료에서 잰 값입니다. 실제 회사 자료에서는 찾는 비율이 이보다 낮을 수 있습니다.' : '최근 90일 동안 정탐(문제가 맞음)이나 오탐(문제가 아님)으로 닫은 알림으로 잰 값입니다. 아무도 찾지 못한 건은 알 수 없습니다.'}</p>
         <Rows truth={truth} label="탐지 방법별 성능" rows={[...(rule.length ? [sum('rule', 'Rule 지표', 'RULE', rule)] : []), ...(ai.length ? [sum('ai', 'AI 탐지기', 'AI', ai)] : [])]} />
       </section>
       <div className="eg-cols">

@@ -76,6 +76,8 @@ export function reportHtml(r: AgentReport, demo: boolean): string {
     // 파일에서는 누를 것이 없으니 버튼을 빼고, SVG는 폭에 맞춰 줄어들게 한다
     host.querySelectorAll('.chart-bar').forEach((b) => { b.querySelector('.chart-table')?.remove(); if (!b.children.length) b.remove(); });
     host.querySelectorAll('.chart svg').forEach((s) => { s.setAttribute('viewBox', `0 0 ${s.getAttribute('width')} ${s.getAttribute('height')}`); s.removeAttribute('tabindex'); s.setAttribute('aria-label', (s.getAttribute('aria-label') ?? '').split('. 화살표')[0]); });
+    host.querySelectorAll('.chart > .btn').forEach((b) => b.remove());
+    host.querySelectorAll('.heatgrid').forEach((t) => t.setAttribute('aria-label', (t.getAttribute('aria-label') ?? '').split('. 화살표')[0]));
     host.querySelectorAll<HTMLElement>('.chart-plot').forEach((p) => p.removeAttribute('style'));
     host.querySelectorAll('.heatgrid button').forEach((b) => { const s = document.createElement('span'); for (const a of ['class', 'style', 'aria-label']) if (b.hasAttribute(a)) s.setAttribute(a, b.getAttribute(a)!); s.append(...b.childNodes); b.replaceWith(s); });
     return `<!doctype html>\n<html lang="ko" data-theme="light"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(r.title)}</title><style>${tokens}\n${base}\n${ui}\n${paper}</style></head><body>${host.innerHTML}</body></html>`;

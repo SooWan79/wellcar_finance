@@ -18,7 +18,7 @@ export function scoreRisk(e: Pick<Entity, 'industry' | 'entity_type' | 'country'
   else if (common) { score += 28; reasons.push('업종과 관계없이 점검하는 리스크'); }
   const overseas = e.entity_type === 'OVERSEAS';
   if (r.domestic && e.country !== 'KR') return { risk: r, score: 0, reasons: ['국내 법인에만 해당'], mandatory: false };
-  // 본사는 해외법인을 관리하는 쪽이라 법인관리 리스크를 함께 봐야 한다
+  // 본사는 해외법인을 관리하는 쪽이라 자회사 관리 리스크를 함께 봐야 한다
   const supervises = e.entity_type === 'HQ' && r.process === 'SUB';
   if (r.overseas) {
     if (overseas) { score += 25; reasons.push(`해외법인(${e.country_name})에서 자주 생기는 유형`); }

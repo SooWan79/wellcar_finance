@@ -86,7 +86,7 @@ export default {
       await ui.click('.dc-foot .btn-primary');
       ui.ok((await ui.text('.dc .stack')).includes('91,234원') && (await ui.text('.dc .stack')).includes('사람이 고친 값'), '고친 값이 보이지 않습니다');
       if (live(ui)) { const f = (await get(ui, `/api/docs/${id}`)).fields.find((x) => x.key === 'total'); ui.ok(f.value === 91234 && f.edited, '고친 값이 저장되지 않았습니다'); }
-      await ui.click('button:has-text("이유 적고 확인 완료")');
+      await ui.click('button:has-text("확인 마치기")');
       ui.ok(await ui.$('dialog[open] .btn-primary').isDisabled(), '이유 없이 확인할 수 있습니다');
       await ui.fill('dialog[open] textarea', '개인 카드로 낸 것을 확인했습니다.');
       await ui.shot('docs-confirm');
@@ -98,6 +98,18 @@ export default {
       await ui.goto(`#doc-${id}`);
       ui.ok((await h1(ui)) === '찾는 증빙이 없습니다', '지운 문서가 열립니다');
     }],
+    ['읽은 값 고치기는 첫 칸에서 시작하고, 고친 것이 있으면 닫기 전에 묻는다', async (ui) => {
+      await ui.goto('#docs'); await ui.$('.row-open').first().focus(); await ui.page.keyboard.press('Enter'); await ui.settle();
+      const now = () => ui.page.evaluate(() => `${document.activeElement?.tagName} ${document.activeElement?.textContent?.trim().slice(0, 30)}`);
+      await ui.$('button:has-text("읽은 값 고치기")').first().focus(); await ui.page.keyboard.press('Enter'); await ui.settle();
+      ui.ok(/INPUT|SELECT|H\d/.test(await now()) && await ui.page.evaluate(() => !!document.activeElement?.closest('form')), `양식 안에 초점이 없습니다: ${await now()}`);
+      await ui.$('.dc-fields input').first().fill('고친 값');
+      await ui.page.keyboard.press('Escape');
+      await ui.page.waitForSelector('dialog[open] .btn-danger:has-text("버리기")');
+      ui.ok(/계속 고치기/.test(await now()), `버리기에 초점이 있습니다: ${await now()}`);
+      await ui.click('dialog[open] .btn-danger');
+      ui.ok(await ui.count('.dc-fields .field') === 0 && /읽은 값 고치기/.test(await now()), `열었던 버튼으로 돌아오지 않습니다: ${await now()}`);
+    }, 'wide,dark'],
     ['원장 번호로 거래를 골라 다시 견준다', async (ui) => {
       if (!live(ui)) return;
       await upload(ui, `고르기-${ui.view}.txt`, receipt(ui, `고르기식당${ui.view}`, '987,651,002'));
@@ -112,7 +124,7 @@ export default {
     }],
     ['알림으로 올리면 이어진 알림을 열 수 있다', async (ui) => {
       await upload(ui, `알림-${ui.view}.txt`, receipt(ui, `알림식당${ui.view}`, '987,650,001'));
-      await ui.click('.btn-primary:has-text("알림으로 올리기")');
+      await ui.click('.btn-primary:has-text("알림 만들기")');
       const pick = ui.$('dialog[open] select');
       if (await pick.count()) { ui.ok(await ui.$('dialog[open] .btn-primary').isDisabled(), '법인 없이 올릴 수 있습니다'); await pick.selectOption({ index: 1 }); }
       await ui.shot('docs-alert');
@@ -201,7 +213,7 @@ export default {
       ui.ok(await ui.count('.drop') === 0 && await ui.count('.dc-samples') === 0, '감사에게 올리는 자리가 보입니다');
       await ui.click('.dc-list button:has-text("불일치")');
       await ui.click(ui.phone ? '.dc-list .cards > li' : '.dc-list tbody tr');
-      for (const t of ['알림으로 올리기', '확인 완료', '읽은 값 고치기', '다른 거래로 바꾸기', '지우기']) ui.ok(await ui.$('main').getByText(t).count() === 0, `감사에게 '${t}'가 보입니다`);
+      for (const t of ['알림 만들기', '확인 마치기', '읽은 값 고치기', '다른 거래로 바꾸기', '지우기']) ui.ok(await ui.$('main').getByText(t).count() === 0, `감사에게 '${t}'가 보입니다`);
       await ui.shot('docs-audit');
     }],
   ],

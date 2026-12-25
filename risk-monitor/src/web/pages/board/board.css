@@ -18,6 +18,8 @@
 
 /* 법인 × 프로세스 */
 .bd-heat { position: relative; } .bd-scroll { overflow-x: auto; margin: 0 -4px; padding: 0 1px; scrollbar-width: thin; }
+/* 법인 이름은 왼쪽에 붙어 있으므로 오른쪽 끝만 흐리게 한다 */
+.bd-scroll[data-more='l'] { -webkit-mask: none; mask: none; } .bd-scroll[data-more='lr'] { --fade: linear-gradient(to right, #000 calc(100% - 34px), transparent); }
 .bd-heat table { width: 100%; min-width: 660px; table-layout: fixed; border-collapse: separate; border-spacing: 3px; font-variant-numeric: tabular-nums; }
 .bd-heat thead td { width: 128px; } .bd-heat thead th { font-size: 12.5px; font-weight: 500; color: var(--ink2); padding: 0 0 5px; }
 .bd-heat tbody th { text-align: left; padding: 0; position: sticky; left: 0; z-index: 1; background: var(--sheet); } .bd-heat tbody th button { width: 100%; min-height: 34px; border: 0; background: none; padding: 0 6px 0 4px; text-align: left; font-size: 13px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border-radius: 5px; } .bd-heat tbody th button:hover { color: var(--blue); text-decoration: underline; text-underline-offset: 3px; }
@@ -32,6 +34,8 @@
 /* 법인 하나 */
 .bd-one { columns: 2; column-gap: 26px; margin: -4px 0; } .bd-one li { break-inside: avoid; border-bottom: 1px solid var(--line); } .bd-one button { width: 100%; display: flex; align-items: center; gap: 12px; padding: 9px 6px; border: 0; background: none; text-align: left; border-radius: 8px; } .bd-one button:hover { background: var(--hover); }
 .bd-one b { width: 44px; height: 34px; display: grid; place-items: center; border-radius: 5px; font-variant-numeric: tabular-nums; flex: none; } .bd-one span { display: grid; min-width: 0; } .bd-one strong { font-weight: 500; } .bd-one small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .bd-one-side { margin-left: auto; text-align: right; white-space: nowrap; font-size: 13px; }
+
+.bd-nodata { margin-top: 12px; font-size: 13px; color: var(--ink2); }
 
 .bd-flow .hbars li > * { grid-template-columns: 64px minmax(0, 1fr) 40px; }
 .bd-two { display: grid; } .bd-two strong { font-weight: 500; }

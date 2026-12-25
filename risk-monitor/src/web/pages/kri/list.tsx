@@ -59,7 +59,7 @@ function columns(one: boolean): Col<IndicatorCard>[] {
     { key: 'level', label: '단계', phone: 'side', width: 74, render: (c) => (off(c) ? <span className="muted">안 돎</span> : blank(c) ? <span className="muted">자료 없음</span> : <LevelTag value={c.level} />) },
     ...(one ? [] : [{ key: 'worst', label: '가장 심한 법인', width: 176, render: (c: IndicatorCard) => (c.worst && c.level > 0 ? <span>{c.worst.short_name}{c.kind === 'exception' && c.worst.value !== c.value && <span className="muted"> {kriText(c, c.worst.value)}</span>}</span> : <span className="muted">없음</span>) }]),
     { key: 'value', label: '최근 값', align: 'right', width: 92, render: (c) => (off(c) ? '-' : <strong className={c.value ? undefined : 'kr-zero'}>{kriText(c, c.value)}</strong>) },
-    { key: 'prev', label: '앞달 값', phone: 'hide', align: 'right', width: 84, render: (c) => <span className="muted">{off(c) ? '-' : kriText(c, c.prev)}</span> },
+    { key: 'prev', label: '그 앞달', phone: 'hide', align: 'right', width: 84, render: (c) => <span className="muted">{off(c) ? '-' : kriText(c, c.prev)}</span> },
     { key: 'spark', label: '최근 13개월', phone: 'hide', width: 128, render: (c) => (off(c) || blank(c) ? null : <Spark values={c.spark.map((s) => (kriText(c, s.value) === '자본잠식' ? null : s.value))} level={c.level} width={106} label={`${c.name} 13개월 추이`} />) },
     { key: 'open', label: '열린 알림', align: 'right', width: 78, render: (c) => (c.open ? `${int(c.open)}건` : <span className="muted">없음</span>) },
     ...(one ? [] : [{ key: 'on', label: '켠 법인', phone: 'hide' as const, align: 'right' as const, width: 86, render: (c: IndicatorCard) => <span className="muted">{c.total}곳 중 {c.enabled}</span> }]),

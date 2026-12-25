@@ -57,7 +57,7 @@
 .empty { display: grid; justify-items: center; gap: 6px; padding: 38px 20px; text-align: center; color: var(--ink2); }
 .empty strong { color: var(--ink); font-size: 15px; }
 .empty p { max-width: 38em; }
-.empty .icon { color: var(--ink3); margin-bottom: 4px; }
+.empty > .icon { color: var(--ink3); margin-bottom: 4px; }
 .empty .btn { margin-top: 8px; }
 .fail > .icon { color: var(--red); }
 .skel { display: grid; gap: 12px; padding: 8px 0; width: 100%; }
@@ -166,8 +166,14 @@ input[type='search']::-webkit-search-cancel-button { display: none; }
 .toast button { border: 0; background: none; color: inherit; padding: 4px 6px; font-weight: 600; white-space: nowrap; }
 .toast button:not([aria-label]) { text-decoration: underline; text-underline-offset: 3px; }
 
+/* 옆으로 더 있는 쪽 끝을 흐리게 한다 */
+[data-more] { --fade: linear-gradient(to right, transparent, #000 34px, #000 calc(100% - 34px), transparent); -webkit-mask: var(--fade); mask: var(--fade); }
+[data-more='r'] { --fade: linear-gradient(to right, #000 calc(100% - 34px), transparent); } [data-more='l'] { --fade: linear-gradient(to right, transparent, #000 34px); }
+
 /* 표 */
 .table-wrap { overflow: auto; max-width: 100%; }
+/* 줄을 여는 버튼. 누르는 것은 줄이 받고, 이 버튼은 초점과 이름만 맡는다 */
+.table td:has(> .row-open), .card-title:has(> .row-open) { position: relative; } .row-open { position: absolute; inset: 3px; border: 0; padding: 0; background: none; pointer-events: none; border-radius: 6px; } .card-title > .row-open { inset: -3px 0; }
 .table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .table th { text-align: left; font-weight: 500; color: var(--ink3); font-size: 12.5px; padding: 8px 10px; white-space: nowrap; border-bottom: 1px solid var(--line2); background: var(--sheet); position: sticky; top: 0; z-index: 1; }
 .table th button { border: 0; background: none; padding: 0; display: inline-flex; align-items: center; gap: 3px; font: inherit; color: inherit; } .table th button .icon { opacity: .55; } .table th[aria-sort] button { color: var(--ink); font-weight: 600; } .table th[aria-sort] .icon { opacity: 1; }
@@ -203,12 +209,14 @@ input[type='search']::-webkit-search-cancel-button { display: none; }
 .hbars { display: grid; gap: 1px; } .hbars li > * { display: grid; grid-template-columns: minmax(76px, 34%) minmax(0, 1fr) minmax(64px, auto); gap: 10px; align-items: center; width: 100%; padding: 6px 6px; margin: 0 -6px; border: 0; background: none; text-align: left; border-radius: 6px; box-sizing: content-box; }
 .hbars button:hover { background: var(--hover); } .hb-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; } .hb-label small { display: block; overflow: hidden; text-overflow: ellipsis; }
 .hb-track { height: 14px; position: relative; } .hb-track s { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: var(--ink); box-shadow: 0 0 0 1.5px var(--sheet); } .hbars button[aria-pressed='true'] { background: var(--blue-wash); } .hbars button[aria-pressed='true'] .hb-label { color: var(--blue); font-weight: 600; } .hb-fill { display: flex; gap: 2px; height: 100%; min-width: 3px; } .hb-fill i { flex: 0 0 0; min-width: 2px; } .hb-fill i:last-child { border-radius: 0 4px 4px 0; } .hb-value { text-align: right; font-variant-numeric: tabular-nums; font-weight: 500; font-size: 13px; white-space: nowrap; }
+.hbars-side li > div { grid-template-columns: minmax(76px, 30%) minmax(0, 1fr) auto; } .hbars-side .hb-label { white-space: normal; word-break: keep-all; overflow-wrap: anywhere; line-height: 1.35; } .hb-lines { display: grid; gap: 2px; } .hbars-side .hb-value { line-height: 14px; min-width: 40px; } .hbars-side .hb-track > i { position: absolute; top: 0; bottom: 0; min-width: 2px; border-radius: 0 4px 4px 0; }
 .spark { display: block; } .spark-limit { stroke: var(--edge); stroke-width: 1; stroke-dasharray: 3 3; } .spark-none { font-size: 12px; color: var(--ink3); }
-.heatgrid-box { position: relative; } .heatgrid { width: 100%; border-collapse: separate; border-spacing: 2px; table-layout: fixed; } .heatgrid th { font-size: 11.5px; font-weight: 400; color: var(--ink3); white-space: nowrap; overflow: visible; } .heatgrid thead td { width: 52px; } .heatgrid tbody th { width: 52px; text-align: left; font-size: 12.5px; color: var(--ink2); overflow: hidden; text-overflow: ellipsis; } .heatgrid td { padding: 0; } .heatgrid-long thead td, .heatgrid-long tbody th { width: 108px; }
+.heatgrid-box { position: relative; } .heatgrid { width: 100%; border-collapse: separate; border-spacing: 2px; table-layout: fixed; } .heatgrid th { font-size: 12px; font-weight: 400; color: var(--ink3); white-space: nowrap; overflow: visible; vertical-align: bottom; line-height: 1.25; } .heatgrid-names thead th { white-space: normal; word-break: keep-all; overflow-wrap: anywhere; } .heatgrid thead td { width: 52px; } .heatgrid tbody th { width: 52px; text-align: left; font-size: 12.5px; color: var(--ink2); vertical-align: middle; } .heatgrid-long tbody th { white-space: normal; word-break: keep-all; overflow-wrap: anywhere; } .heatgrid td { padding: 0; } .heatgrid-long thead td, .heatgrid-long tbody th { width: 108px; }
 @media (max-width: 760px) { .heatgrid-long thead td, .heatgrid-long tbody th { width: 80px; } }
 .heatgrid button { width: 100%; display: grid; place-items: center; border: 0; padding: 0; border-radius: 4px; } .heatgrid button:hover { outline: 2px solid var(--ink2); outline-offset: -1px; } .heatgrid i { width: 6px; height: 6px; border-radius: 50%; background: var(--l3); box-shadow: 0 0 0 1.5px var(--sheet); }
 .heatgrid button:disabled { cursor: default; } .heatgrid button:disabled:hover { outline: 0; } .heatgrid button[aria-pressed='true'] { outline: 2.5px solid var(--ink); outline-offset: 1px; }
 .heatgrid-n button { font-size: 13px; font-weight: 500; color: var(--ink); font-variant-numeric: tabular-nums; } .heatgrid-n .q4, .heatgrid-n .q5 { color: var(--on-q4); font-weight: 600; }
+:root[data-theme='dark'] .heatgrid-n .q3 { color: #fff; } @media (prefers-color-scheme: dark) { :root:not([data-theme='light']) .heatgrid-n .q3 { color: #fff; } }
 .q0 { background: var(--q0); } .q1 { background: var(--q1); } .q2 { background: var(--q2); } .q3 { background: var(--q3); } .q4 { background: var(--q4); } .q5 { background: var(--q5); }
 .figures { display: flex; flex-wrap: wrap; gap: 14px 34px; padding: 8px 0; } .figures span { color: var(--ink2); font-size: 13px; } .figures strong { display: block; font-size: 24px; line-height: 1.3; letter-spacing: -.03em; } .figure-one strong { font-size: 40px; }
 

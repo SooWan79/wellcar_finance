@@ -5,7 +5,7 @@ import { dateTimeKo, int } from '../../../core/format.ts';
 import { useSession } from '../../lib/session.tsx';
 import { Btn, Dialog, Health, Notice, Sheet, Table, cx } from '../../ui/index.ts';
 import type { Col } from '../../ui/index.ts';
-import { TARGETS, checkText, countChecks, seconds, targetOf } from './data.ts';
+import { TARGETS, checkText, countChecks, tookText, targetOf } from './data.ts';
 
 const RANK = { 실패: 0, 주의: 1, 통과: 2 } as const;
 export function Checks({ list, showTable }: { list: LoadCheck[]; showTable?: boolean }) {
@@ -37,7 +37,7 @@ export function RunSheet({ run, mappings, actions, onMap }: { run: SyncRun | nul
   const at = open ? rows.find((t) => t.target === open) : undefined;
   return (
     <Sheet title={run ? (run.tables.length ? `표 ${int(run.tables.length)}개에서 ${int(run.tables.reduce((a, t) => a + t.written, 0))}행을 받았습니다` : '받은 자료가 없습니다') : `표 ${int(rows.length)}개를 받도록 맞춰 두었습니다`}
-      sub={run ? `${dateTimeKo(run.started_at, session.today)}에 시작해 ${seconds(run.started_at, run.finished_at)} 걸렸습니다.${run.tables.length ? ` ${checkText(run.checks)}` : ''}` : '첫 수집을 하면 표마다 몇 행이 들어왔고 맞게 들어왔는지 여기에 나옵니다.'} actions={actions}>
+      sub={run ? `${dateTimeKo(run.started_at, session.today)}에 시작해 ${tookText(run.started_at, run.finished_at)}${run.tables.length ? ` ${checkText(run.checks)}` : ''}` : '첫 수집을 하면 표마다 몇 행이 들어왔고 맞게 들어왔는지 여기에 나옵니다.'} actions={actions}>
       <div className="stack">
         {run?.error && <Notice tone="bad">{run.error}</Notice>}
         {look.length > 0 && <div className="cn-warned"><Checks list={look.slice(0, 6)} showTable /><p className="hint">{n.bad > 0 ? '실패가 있으면 새 자료를 넣지 않고 기존 자료를 그대로 둡니다.' : '주의는 자료를 넣었지만 한 번 확인할 것이 있다는 뜻입니다.'}{look.length > 6 && ` 그 밖의 ${int(look.length - 6)}가지는 표를 눌러 보세요.`}</p></div>}

@@ -7,7 +7,7 @@ import { api } from '../../lib/api.ts';
 import { patchQuery, useRoute } from '../../lib/router.ts';
 import { useSession } from '../../lib/session.tsx';
 import { messageOf, refreshAll, toast, useAction, usePhone } from '../../lib/store.ts';
-import { Btn, Empty, Field, Icon, Input, PageHead, Segment, Sheet, Switch, ask, cx } from '../../ui/index.ts';
+import { Btn, Empty, Field, Icon, Input, PageHead, Segment, Sheet, Switch, askDiscard, cx, useInline } from '../../ui/index.ts';
 import { SIZES, spans } from './pack.ts';
 import { Pick } from './pick.tsx';
 import { MAX_NAME, MAX_WIDGETS, NEW, draftStore, newId } from './store.ts';
@@ -64,7 +64,8 @@ export function Edit({ b, data }: { b: Board; data: Data | undefined }) {
   const change = (id: string, p: Partial<Widget>) => set({ widgets: d.widgets.map((w) => (w.id === id ? { ...w, ...p } : w)) });
   const drop = (w: Widget) => { const was = d.widgets; set({ widgets: was.filter((x) => x.id !== w.id) }); toast(`'${w.title}' 위젯을 뺐습니다.`, 'info', { label: '되돌리기', run: () => { const now = draftStore.get(); if (now?.id === b.id) draftStore.set({ ...now, widgets: now.widgets.some((x) => x.id === w.id) ? now.widgets : was.filter((x) => x.id === w.id || now.widgets.some((y) => y.id === x.id)) }); } }); };
   const leave = () => { draftStore.set(null); patchQuery({ edit: null }); };
-  const cancel = async () => { if (changed && !(await ask({ title: '고친 내용을 버릴까요?', text: '저장하지 않은 이름, 순서, 위젯이 처음대로 돌아갑니다.', ok: '고친 내용 버리기', danger: true }))) return; leave(); };
+  const cancel = async () => { if (changed && !(await askDiscard('고친 내용을 버릴까요?', '저장하지 않은 이름, 순서, 위젯이 처음대로 돌아갑니다.'))) return; leave(); };
+  const box = useInline<HTMLDivElement>(cancel, ['.bo [data-edit]']);
   const [save, saving] = useAction(async () => {
     await api.put(`/api/boards/${b.id}`, { name: d.name.trim(), shared: d.shared, widgets: d.widgets.map((w) => ({ ...w, id: w.id.startsWith(NEW) ? '' : w.id })) });
     leave();
@@ -72,9 +73,9 @@ export function Edit({ b, data }: { b: Board; data: Data | undefined }) {
     toast(`'${d.name.trim()}' 대시보드를 저장했습니다.`);
   });
   const blank = !d.name.trim() || d.widgets.some((w) => !w.title.trim());
-  const acts = <><Btn icon="plus" onClick={() => setPick(true)} disabled={saving}>위젯 더하기</Btn><Btn onClick={() => void cancel()} disabled={saving}>취소</Btn><Btn kind="primary" icon="save" busy={saving} disabled={!changed || blank} onClick={() => void save()}>저장</Btn></>;
+  const acts = <><Btn icon="plus" onClick={() => setPick(true)} disabled={saving}>위젯 더하기</Btn><Btn onClick={() => void cancel()} disabled={saving}>그만두기</Btn><Btn kind="primary" icon="save" busy={saving} disabled={!changed || blank} onClick={() => void save()}>저장</Btn></>;
   return (
-    <div className="stack bo bo-fix">
+    <div className="stack bo bo-fix" ref={box.ref}>
       <PageHead title="대시보드 고치기" sub={phone ? '저장하기 전에는 아무것도 바뀌지 않습니다.' : '끌거나 버튼을 눌러 순서를 바꿉니다. 줄에 빈칸이 남지 않게 폭은 조금씩 맞춰집니다.'}
         actions={!phone && acts} />
       {phone && <div className="bo-acts">{acts}</div>}

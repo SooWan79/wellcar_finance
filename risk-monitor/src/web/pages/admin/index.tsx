@@ -1,4 +1,4 @@
-// 관리. 사용자와 설정은 관리자가, 작업 기록은 감사와 리스크관리실도 본다. 갈래는 주소에 있다(#admin?tab=)
+// 관리. 사용자와 설정은 관리자가, 작업 기록은 감사와 리스크 관리자도 본다. 갈래는 주소에 있다(#admin?tab=)
 import { patchQuery, useRoute } from '../../lib/router.ts';
 import { useSession } from '../../lib/session.tsx';
 import { Tabs } from '../../ui/index.ts';

@@ -1,4 +1,4 @@
-// 계약(CTR)과 컴플라이언스(CMP) 지표
+// 계약(CTR)과 준법(CMP) 지표
 import { dateKo, dec, josa, won } from '../../format.ts';
 import type { Rule, RuleRow } from './types.ts';
 

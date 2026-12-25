@@ -1,4 +1,4 @@
-// 결과를 보고 하는 일: 확인 완료, 알림으로 올리기, 지우기
+// 결과를 보고 하는 일: 확인 마치기, 알림 만들기, 지우기
 import { useState } from 'react';
 import type { DocDetail } from '../../../core/api/contract.ts';
 import { josa } from '../../../core/format.ts';
@@ -17,7 +17,7 @@ function ConfirmDialog({ d, onDone, open, onClose }: Props & { open: boolean; on
   const [run, busy] = useAction(async () => { onDone(await api.post<DocDetail>(`/api/docs/${encodeURIComponent(d.id)}/confirm`, { note: note.trim() })); refreshAll(); onClose(); toast('이유를 남기고 확인을 마쳤습니다.'); });
   return (
     <Dialog open={open} onClose={onClose} busy={busy} size="sm" title="확인 마치기" sub={d.match ? '원장과 다르지만 괜찮은 이유를 남깁니다.' : '원장에 없지만 확인을 마치는 이유를 남깁니다.'}
-      foot={<><Btn onClick={onClose} disabled={busy}>그만두기</Btn><Btn kind="primary" busy={busy} disabled={!note.trim()} onClick={() => void run()}>확인 완료</Btn></>}>
+      foot={<><Btn onClick={onClose} disabled={busy}>그만두기</Btn><Btn kind="primary" busy={busy} disabled={!note.trim()} onClick={() => void run()}>확인 마치기</Btn></>}>
       <Field label="이유" hint="감사 때 다시 볼 수 있게 무엇을 확인했는지 적어 주세요."><Area value={note} maxLength={1000} autoFocus placeholder={d.match ? '예: 봉사료가 빠진 금액이라 카드 전표로 확인했습니다.' : '예: 개인 카드로 먼저 내고 경비로 정산한 건입니다.'} onChange={(e) => setNote(e.target.value)} /></Field>
     </Dialog>
   );
@@ -35,7 +35,7 @@ function AlertDialog({ d, onDone, open, onClose }: Props & { open: boolean; onCl
     toast(`알림 ${josa(next.alert_id ?? '', '을', '를')} 만들었습니다.`, 'ok', { label: '알림 보기', run: () => go('alert', {}, next.alert_id!) });
   });
   return (
-    <Dialog open={open} onClose={onClose} busy={busy} size="sm" title="알림으로 올리기" sub="이 문서와 원장 값을 근거로 담아 알림을 만듭니다."
+    <Dialog open={open} onClose={onClose} busy={busy} size="sm" title="알림 만들기" sub="이 문서와 원장 값을 근거로 담아 알림을 만듭니다."
       foot={<><Btn onClick={onClose} disabled={busy}>그만두기</Btn><Btn kind="primary" busy={busy} disabled={!d.entity_code && !entity} onClick={() => void run()}>알림 만들기</Btn></>}>
       {!d.entity_code && <Field label="어느 법인의 문서인가요"><Select value={entity} onPick={setEntity} options={[{ value: '', label: '법인 고르기' }, ...session.entities.map((e) => ({ value: e.entity_code, label: e.entity_name }))]} /></Field>}
       <Field label="남길 말" optional><Area value={note} maxLength={1000} onChange={(e) => setNote(e.target.value)} placeholder="담당자가 먼저 볼 내용을 적어 주세요" /></Field>
@@ -59,13 +59,13 @@ export function Actions({ d, onDone }: Props) {
   const raise = !d.alert_id && d.status !== '실패';
   /** 사람이 먼저 거래를 골라야 하는 때에는 알림을 앞세우지 않는다 */
   const lead = d.status === '불일치' || (d.status === '원장 없음' && !d.candidates.length);
-  const more = [raise && !lead && { label: '알림으로 올리기', icon: 'flag' as const, run: () => setDlg('alert') }, d.canDelete && { label: '지우기', icon: 'trash' as const, danger: true, run: () => void remove() }].filter((x) => !!x);
+  const more = [raise && !lead && { label: '알림 만들기', icon: 'flag' as const, run: () => setDlg('alert') }, d.canDelete && { label: '지우기', icon: 'trash' as const, danger: true, run: () => void remove() }].filter((x) => !!x);
   return (
     <>
       {alertLink}
-      {raise && lead && <Btn kind="primary" icon="flag" onClick={() => setDlg('alert')}>알림으로 올리기</Btn>}
-      {d.status === '일치' && <Btn kind="primary" icon="check" busy={confirming} onClick={() => void confirm()}>확인 완료</Btn>}
-      {(d.status === '불일치' || d.status === '원장 없음') && <Btn onClick={() => setDlg('confirm')}>이유 적고 확인 완료</Btn>}
+      {raise && lead && <Btn kind="primary" icon="flag" onClick={() => setDlg('alert')}>알림 만들기</Btn>}
+      {d.status === '일치' && <Btn kind="primary" icon="check" busy={confirming} onClick={() => void confirm()}>확인 마치기</Btn>}
+      {(d.status === '불일치' || d.status === '원장 없음') && <Btn onClick={() => setDlg('confirm')}>확인 마치기</Btn>}
       {more.length > 0 && !removing && <Menu items={more} />}
       <ConfirmDialog d={d} onDone={onDone} open={dlg === 'confirm'} onClose={() => setDlg(null)} />
       <AlertDialog d={d} onDone={onDone} open={dlg === 'alert'} onClose={() => setDlg(null)} />

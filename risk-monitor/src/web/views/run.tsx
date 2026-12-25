@@ -2,7 +2,7 @@
 import { useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { RunEvent, RunSummary } from '../../core/api/contract.ts';
-import { dec, int } from '../../core/format.ts';
+import { dec, int, josa } from '../../core/format.ts';
 import { api } from '../lib/api.ts';
 import { href } from '../lib/router.ts';
 import { useSession } from '../lib/session.tsx';
@@ -24,6 +24,8 @@ export function RunDialog({ open, onClose, codes, why }: { open: boolean; onClos
   const stop = useRef<AbortController | null>(null);
   const target = codes ?? (scope === 'ALL' ? undefined : session.entities.filter((e) => e.path.includes(scope)).map((e) => e.entity_code));
   const where = codes ? codes.map(nameOf).slice(0, 3).join(', ') + (codes.length > 3 ? ` 외 ${codes.length - 3}곳` : '') : scopeLabel;
+  // 준비 중인 법인은 함께 골라도 점검하지 않으므로 끝난 뒤에 알린다
+  const waiting = session.entities.filter((e) => e.status === '준비' && (!target || target.includes(e.entity_code)));
   const close = () => { onClose(); setEnd(null); setFail(null); };
   const run = async () => {
     setFail(null); setEnd(null); setP({ done: 0, total: 1, label: '자료를 준비하는 중' });
@@ -44,7 +46,7 @@ export function RunDialog({ open, onClose, codes, why }: { open: boolean; onClos
       foot={p ? null : end ? <><Btn onClick={close}>닫기</Btn>{(end.created > 0 || end.reopened > 0) && <LinkBtn kind="primary" href={href('alerts', { status: 'open', sort: 'recent' })}>새 알림 보기</LinkBtn>}</> : <><Btn onClick={close}>그만두기</Btn><Btn kind="primary" icon="play" onClick={() => void run()}>점검 시작</Btn></>}>
       {fail && <Notice tone="bad">{fail}</Notice>}
       {p ? <div className="run-now"><p>{p.label}</p><Progress value={p.done / Math.max(1, p.total)} /></div>
-        : end ? <p>{resultText(end)} 지표 {int(end.indicators)}개와 AI 탐지기 {int(end.detectors)}개를 돌리는 데 {dec(end.ms / 1000)}초 걸렸습니다.</p>
+        : end ? <p>{resultText(end)} 지표 {int(end.indicators)}개와 AI 탐지기 {int(end.detectors)}개를 돌리는 데 {dec(end.ms / 1000)}초 걸렸습니다.{waiting.length > 0 && ` 운영을 시작하지 않은 ${waiting.length > 1 ? `법인 ${int(waiting.length)}곳은` : josa(waiting[0].short_name, '은', '는')} 점검하지 않았습니다.`}</p>
         : <p className="dlg-text">{why ?? '리스크 Pool에 담긴 지표와 AI 탐지기를 지금 자료로 다시 돌립니다. 이미 처리한 알림은 그대로 둡니다.'}</p>}
     </Dialog>
   );

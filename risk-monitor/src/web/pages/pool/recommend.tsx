@@ -13,8 +13,9 @@ export function Recommend({ v, open, onClose }: { v: PoolView; open: boolean; on
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const rest = useMemo(() => (q.data ?? []).filter((r) => !r.inPool), [q.data]);
   const must = rest.filter((r) => r.mandatory && !r.excluded);
-  // 꼭 필요한 것은 미리 골라 둔다. 이미 검토하고 제외한 것은 고르지 않는다
-  useEffect(() => { if (open && !q.loading) setPicked(new Set(rest.filter((r) => r.mandatory && !r.excluded).map((r) => r.risk.id))); }, [open, q.loading, rest]);
+  const auto = (r: Recommendation): boolean => r.risk.indicators.length + r.risk.detectors.length > 0;
+  // 꼭 필요한 것과 자료만 연결하면 저절로 점검하는 것(법인카드, 지급, 전표 등)을 미리 골라 둔다. 이미 검토하고 제외한 것은 고르지 않는다
+  useEffect(() => { if (open && !q.loading) setPicked(new Set(rest.filter((r) => (r.mandatory || auto(r)) && !r.excluded).map((r) => r.risk.id))); }, [open, q.loading, rest]);
   const [add, busy] = useAction(async () => {
     const ids = rest.filter((r) => picked.has(r.risk.id)).map((r) => r.risk.id);
     const view = await api.post<PoolView>(`/api/pool/${encodeURIComponent(code)}/add`, { riskIds: ids, source: '추천' });
@@ -48,7 +49,8 @@ export function Recommend({ v, open, onClose }: { v: PoolView; open: boolean; on
             {picked.size > 0 && <Btn size="sm" kind="quiet" onClick={() => setPicked(new Set())}>고르기 풀기</Btn>}
           </div>
           {group('꼭 필요한 것', '이 업종이나 나라에서 고유위험이 16점 이상인 리스크입니다.', rest.filter((r) => r.mandatory))}
-          {group('함께 볼 만한 것', '업종과 나라에 맞지만 급하지는 않은 리스크입니다.', rest.filter((r) => !r.mandatory))}
+          {group('저절로 점검하는 것', '지표나 AI 탐지기가 이어져 있어 자료를 연결하면 날마다 점검합니다. 법인카드와 지급 점검이 여기에 있습니다.', rest.filter((r) => !r.mandatory && auto(r)))}
+          {group('사람이 평가하는 것', '이어진 지표가 없어 담당자가 직접 살펴보고 점수를 매기는 리스크입니다.', rest.filter((r) => !r.mandatory && !auto(r)))}
         </div>
       ))}</Load>
     </Dialog>

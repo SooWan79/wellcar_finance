@@ -18,8 +18,8 @@ const none = (bad: (r: LibraryRisk) => unknown, message: string) =>
   assert.deepEqual(RISKS.filter((r) => bad(r)).map((r) => r.id), [], message);
 const count = (industry: IndustryCode) => RISKS.filter((r) => r.industries.includes(industry)).length;
 
-test('항목은 80~90개이고 id는 프로세스와 맞으며 겹치지 않는다', () => {
-  assert.ok(RISKS.length >= 80 && RISKS.length <= 90, `${RISKS.length}개`);
+test('항목은 85~95개이고 id는 프로세스와 맞으며 겹치지 않는다', () => {
+  assert.ok(RISKS.length >= 85 && RISKS.length <= 95, `${RISKS.length}개`);
   none((r) => !new RegExp(`^R-${r.process}-\\d{2}$`).test(r.id), 'id 형식');
   assert.equal(new Set(RISKS.map((r) => r.id)).size, RISKS.length, 'id 중복');
   assert.equal(new Set(RISKS.map((r) => r.name)).size, RISKS.length, '이름 중복');

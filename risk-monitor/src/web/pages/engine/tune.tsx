@@ -5,7 +5,7 @@ import type { IndicatorParam } from '../../../core/types.ts';
 import { api } from '../../lib/api.ts';
 import { useSession } from '../../lib/session.tsx';
 import { refreshAll, useAction } from '../../lib/store.ts';
-import { Btn, Dialog, Field, Switch, Tag, ask } from '../../ui/index.ts';
+import { Btn, Dialog, Field, Switch, Tag, ask, askDiscard } from '../../ui/index.ts';
 import { ParamField, Target } from '../kri/fields.tsx';
 import type { Draft } from '../kri/fields.tsx';
 import { PreviewBox, say, usePreview } from '../kri/preview.tsx';
@@ -46,7 +46,7 @@ export function TunePanel({ d, first, onClose, onSaved }: { d: DetectorCard; fir
   const bad = meta.params.some((p) => paramError(p, params[p.key]));
   const patch = { ...(enabled !== now.enabled ? { enabled } : {}), ...(Object.keys(changed).length ? { params: changed } : {}) };
   const t = usePreview(`/api/detectors/${meta.id}`, entity, dirty && !bad ? patch : null);
-  const leave = async (): Promise<boolean> => !dirty || ask({ title: '고친 내용을 버릴까요?', text: '아직 저장하지 않았습니다.', ok: '버리기' });
+  const leave = async (): Promise<boolean> => !dirty || askDiscard('고친 기준을 버릴까요?');
   const close = async () => { if (await leave()) onClose(); };
   const move = async (code: string) => { if (await leave()) { const n = at(code); setEntity(code); setEnabled(n.enabled); setParams({ ...n.params }); } };
   const none = { thresholds: { warn: 1, alert: 1, critical: 1 }, severity: 2 } as const;
@@ -58,7 +58,7 @@ export function TunePanel({ d, first, onClose, onSaved }: { d: DetectorCard; fir
   };
   const [save, saving] = useAction(() => put(patch, diff({ enabled, params })));
   const [reset, resetting] = useAction(async () => {
-    if (!await ask({ title: entity === '*' ? '처음 기준으로 되돌릴까요?' : '물려받은 기준으로 되돌릴까요?', text: `${where}에 따로 둔 값을 지웁니다.`, ok: '되돌리기' })) return;
+    if (!await ask({ title: entity === '*' ? '처음 기준으로 되돌릴까요?' : '물려받은 기준으로 되돌릴까요?', text: `${where}에 따로 둔 값을 지웁니다.`, ok: '되돌리기', danger: true })) return;
     await put({ reset: true }, diff({ enabled: now.enabled, params: now.base }), true);
   });
   return (

@@ -1,5 +1,6 @@
 // 작은 전역 상태: 저장되는 값, 알림 띠, 자료 읽기와 새로 고침
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import type { RefObject } from 'react';
 import { ApiFail, api } from './api.ts';
 
 export interface Store<T> { get(): T; set(v: T): void; use(): T }
@@ -93,6 +94,25 @@ export function useMedia(query: string): boolean {
   return useSyncExternalStore((f) => { const m = matchMedia(query); m.addEventListener('change', f); return () => m.removeEventListener('change', f); }, () => matchMedia(query).matches);
 }
 export const usePhone = (): boolean => useMedia('(max-width: 760px)');
+
+/** 옆으로 더 있으면 그쪽 끝을 흐리게 표시한다(ui.css의 data-more). 표가 잘린 줄 모르고 지나치지 않게 한다 */
+export function useEdges<T extends HTMLElement>(ref: RefObject<T | null>, on: unknown = true): void {
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const read = () => {
+      const rest = el.scrollWidth - el.clientWidth;
+      const more = rest < 3 ? '' : `${el.scrollLeft > 2 ? 'l' : ''}${el.scrollLeft < rest - 2 ? 'r' : ''}`;
+      if (more) el.dataset.more = more; else delete el.dataset.more;
+    };
+    read();
+    const o = new ResizeObserver(read);
+    o.observe(el);
+    if (el.firstElementChild) o.observe(el.firstElementChild);
+    el.addEventListener('scroll', read, { passive: true });
+    return () => { o.disconnect(); el.removeEventListener('scroll', read); };
+  }, [ref, on]);
+}
 
 /** 입력이 멈춘 뒤의 값 */
 export function useSettled<T>(value: T, ms = 300): T {

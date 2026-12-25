@@ -38,7 +38,7 @@ WHERE c.field = '계좌번호'${p ? ` AND ${q.within('c.changed_at', p)}` : ` AN
 
     const paid: Look<Paid> = list.rows.length ? await q.look<Paid>({
       title: `계좌를 바꾼 거래처 ${vendors}곳에서 그 뒤 60일 안에 새 계좌로 나간 지급을 찾습니다`, why: '거래처를 사칭한 요청은 계좌를 바꾸게 한 뒤 며칠 안에 큰돈을 보내게 하는 일이 많습니다.', as: '계좌를 바꾼 뒤 60일 안에 새 계좌로 나간 지급', exact: true,
-      keys: ['entity_code', 'vendor_id', 'invoice_id', 'changed_by'], hints: { payment_id: { label: '지급번호' }, 지난날수: { label: '변경 뒤 지난 날', format: 'days' }, 같은사람: { label: '변경자와 작성자가 같은가' }, 급한고액: { label: `${RISK_DAYS}일 안에 나간 ${won(RISK_KRW)} 이상인가` } },
+      keys: ['entity_code', 'vendor_id', 'invoice_id', 'changed_by'], hints: { payment_id: { label: '지급번호' }, 변경일시: { label: '계좌 변경 일시' }, 지난날수: { label: '계좌를 바꾼 뒤 지난 날', format: 'days' }, 같은사람: { label: '변경자와 작성자가 같은가' }, 급한고액: { label: `${RISK_DAYS}일 안에 나간 ${won(RISK_KRW)} 이상인가` } },
       sql: `SELECT p.entity_code, p.vendor_id, p.invoice_id, c.changed_by, p.payment_id, e.short_name AS 법인, v.vendor_name AS 거래처, c.changed_at AS 변경일시, p.paid_at AS 지급일시, days_between(c.changed_at, p.paid_at) AS 지난날수, p.amount_krw AS 지급금액, ${emp('c.changed_by')} AS 변경자, ${emp('p.created_by')} AS 지급작성자, ${YES('c.changed_by = p.created_by')} AS 같은사람, ${YES(`days_between(c.changed_at, p.paid_at) <= ${RISK_DAYS} AND p.amount_krw >= ${RISK_KRW}`)} AS 급한고액
 FROM vendor_changes c JOIN payments p ON p.entity_code = c.entity_code AND p.vendor_id = c.vendor_id AND p.paid_at > c.changed_at AND p.paid_at < date(c.changed_at, '+61 days') AND digits(p.payee_account) = digits(c.new_value)
 JOIN vendors v ON v.entity_code = c.entity_code AND v.vendor_id = c.vendor_id JOIN entities e ON e.entity_code = c.entity_code

@@ -122,8 +122,10 @@ export default {
       await ui.click('.pl-over a:has-text("추천으로 시작하기")');
       ui.ok((await ui.hash).startsWith('#pool-IN14'), '준비 법인으로 가지 않았습니다');
       await ui.page.waitForSelector('dialog[open] .pl-rec li');
-      const must = Number(/(\d+)개/.exec(await ui.text('dialog[open] .pl-rec h3'))[1]);
-      ui.ok((await ui.text('dialog[open] .pl-picked')).startsWith(`${must}개`), '꼭 필요한 것이 미리 골라지지 않았습니다');
+      // 꼭 필요한 것과 저절로 점검하는 것을 미리 골라 둔다. 법인카드 지표가 여기에 든다
+      const must = await ui.page.$$eval('dialog[open] .pl-rec h3', (h) => h.slice(0, 2).reduce((n, x) => n + Number(/(\d+)개/.exec(x.textContent)[1]), 0));
+      ui.ok((await ui.text('dialog[open] .pl-picked')).startsWith(`${must}개`), '꼭 필요한 것과 저절로 점검하는 것이 미리 골라지지 않았습니다');
+      ui.ok(await ui.page.$$eval('dialog[open] .pl-rec li', (l) => l.some((x) => x.textContent.includes('휴일과 심야의 개인 용도 사용') && x.querySelector('input').checked)), '법인카드 점검이 미리 골라지지 않았습니다');
       await ui.shot('pool-recommend');
       await ui.click('dialog[open] .dlg-foot .btn-primary');
       await toast(ui, `리스크 ${must}개를 담았습니다`); await ui.settle();

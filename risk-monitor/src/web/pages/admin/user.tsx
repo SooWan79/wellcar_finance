@@ -1,6 +1,7 @@
 // 사용자 추가와 고치기, 비밀번호 정하기
 import { useState } from 'react';
 import type { UserRow } from '../../../core/api/contract.ts';
+import { ROLE_LABEL } from '../../../core/types.ts';
 import type { Role } from '../../../core/types.ts';
 import { PASSWORD_MIN } from '../../../core/auth/password.ts';
 import { josa } from '../../../core/format.ts';
@@ -8,7 +9,7 @@ import { api } from '../../lib/api.ts';
 import { useSession } from '../../lib/session.tsx';
 import { messageOf, refreshAll, toast, useAction } from '../../lib/store.ts';
 import { Btn, Check, Dialog, Field, Input, Notice, Switch, cx } from '../../ui/index.ts';
-import { ROLES, ROLE_DESC, ROLE_NAME } from './roles.ts';
+import { ROLES, ROLE_DESC } from './roles.ts';
 
 /** 법인 나무. 위를 고르면 아래는 함께 보이므로 따로 고르지 못한다 */
 function ScopeTree({ value, onChange }: { value: string[]; onChange: (v: string[]) => void }) {
@@ -80,8 +81,8 @@ export function UserDialog({ user, onClose }: { user: UserRow | null; onClose: (
           <Field label="이름" error={(tried && err.name) || null}><Input autoComplete="off" value={d.name} onChange={(e) => set({ name: e.target.value })} /></Field>
           <Field label="직책" optional><Input autoComplete="off" value={d.title} placeholder="예: 내부통제팀장" onChange={(e) => set({ title: e.target.value })} /></Field>
         </div>
-        {!user && <Field label="처음 쓸 비밀번호" error={(tried && err.password) || null} hint="8자 이상으로 정하고, 본인에게 직접 알려 주세요."><Input type="password" autoComplete="new-password" value={d.password} onChange={(e) => set({ password: e.target.value })} /></Field>}
-        <fieldset className="ad-role"><legend>역할</legend>{ROLES.map((r) => <label key={r} className={cx(d.role === r && 'on')}><input type="radio" name="role" checked={d.role === r} onChange={() => set({ role: r })} /><span><strong>{ROLE_NAME[r]}</strong><small>{ROLE_DESC[r]}</small></span></label>)}</fieldset>
+        {!user && <Field label="처음 쓸 비밀번호" error={(tried && err.password) || null} hint={`${PASSWORD_MIN}자 이상으로 정하고, 본인에게 직접 알려 주세요.`}><Input type="password" autoComplete="new-password" value={d.password} onChange={(e) => set({ password: e.target.value })} /></Field>}
+        <fieldset className="ad-role"><legend>역할</legend>{ROLES.map((r) => <label key={r} className={cx(d.role === r && 'on')}><input type="radio" name="role" checked={d.role === r} onChange={() => set({ role: r })} /><span><strong>{ROLE_LABEL[r]}</strong><small>{ROLE_DESC[r]}</small></span></label>)}</fieldset>
         <div className="field"><label>볼 수 있는 법인</label>{d.role === 'admin' ? <p className="hint">시스템 관리자는 늘 모든 법인을 봅니다.</p> : <><p className="hint">위 법인을 고르면 그 아래 법인도 함께 보입니다.</p><ScopeTree value={scope} onChange={(v) => { setScope(v); setFail(null); }} />{tried && err.scope && <p className="err" role="alert">{err.scope}</p>}</>}</div>
         {fail && <Notice tone="bad">{fail}</Notice>}
         <button type="submit" hidden />

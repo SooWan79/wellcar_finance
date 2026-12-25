@@ -8,7 +8,7 @@ import { api } from '../../lib/api.ts';
 import { href } from '../../lib/router.ts';
 import { useSession } from '../../lib/session.tsx';
 import { refreshAll, toast, useAction } from '../../lib/store.ts';
-import { Area, Btn, Dialog, Empty, Field, Fold, Kv, LevelTag, Menu, Notice, Select, Sev, Tag, ask } from '../../ui/index.ts';
+import { Area, Btn, Dialog, Empty, Field, Fold, Kv, LevelTag, Menu, Notice, Select, Sev, Tag, ask, askDiscard } from '../../ui/index.ts';
 import { Controls, Lines, Part, ScorePick, ScoreTag, Stopped, running, signalHref, tellChange } from './shared.tsx';
 
 const NOTE_MAX = 500;
@@ -47,7 +47,7 @@ function Panel({ v, x, onClose }: { v: PoolView; x: PoolItem; onClose: () => voi
     onClose();
     tellChange(view, `${josa(`'${x.risk.name}'`, '을', '를')} Pool에서 뺐습니다`);
   });
-  const close = async () => { if (!dirty || await ask({ title: '바꾼 내용을 버릴까요?', text: '아직 저장하지 않은 점수나 메모가 있습니다.', ok: '버리기', danger: true })) onClose(); };
+  const close = async () => { if (!dirty || await askDiscard('고친 내용을 버릴까요?', '저장하지 않은 점수나 메모는 사라집니다.')) onClose(); };
   const gap = x.current - x.inherent;
   const alarmed = x.indicators.filter((d) => d.open > 0);
   return (

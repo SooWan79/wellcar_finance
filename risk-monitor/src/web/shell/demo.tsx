@@ -29,8 +29,8 @@ export function LiveDialog({ open, onClose }: { open: boolean; onClose: () => vo
             const alerts = made[it.id];
             return (
               <li key={it.id}>
-                <div><strong>{it.title}</strong><p>{it.short_name}. {it.story}</p>
-                  {alerts?.map((a) => <button type="button" key={a.alert_id} className="live-hit" onClick={() => { onClose(); go('alert', {}, a.alert_id); }}><Sev value={a.severity} /><span>{a.title}{a.amount_krw ? `, ${won(a.amount_krw)}` : ''}</span><Icon name="right" size={16} /></button>)}
+                <div><strong>{it.title}</strong><p>{it.story}</p>
+                  {alerts?.map((a) => <button type="button" key={a.alert_id} className="live-hit" onClick={() => { onClose(); go('alert', {}, a.alert_id); }}><Sev value={a.severity} /><span>{a.title}{a.amount_krw && !a.title.includes(won(a.amount_krw)) ? `, ${won(a.amount_krw)}` : ''}</span><Icon name="right" size={16} /></button>)}
                   {alerts && !alerts.length && <p className="hint">새로 생긴 알림이 없습니다. 이 지표가 이 법인의 리스크 Pool에 있는지 확인해 주세요.</p>}
                 </div>
                 {it.done || alerts ? <Tag tone="blue" icon="check">넣음</Tag> : <Btn size="sm" icon="play" busy={busy === it.id} disabled={!!busy} onClick={() => run(it)}>넣기</Btn>}

@@ -164,7 +164,7 @@ export const INDICATORS: IndicatorMeta[] = [
     { params: [days('days', '남은 기간', 30)], thresholds: { warn: 3, alert: 6, critical: 12 }, tables: ['contracts'] }),
   ex('CTR-04', '계약 단가를 넘은 발주', 3, '계약 단가보다 {pct} 넘게 비싸게 낸 발주', '협상한 단가를 지키지 않으면 그 차이가 그대로 손실입니다.',
     { params: [pct('pct', '허용 차이', 2)], tables: ['purchase_orders', 'contracts'] }),
-  // ───────────── 컴플라이언스 ─────────────
+  // ───────────── 준법 ─────────────
   ex('CMP-01', '하도급 대금 지급 지연', 3, '하도급 거래처의 물건을 받은 날부터 {days}일이 지나 지급했거나 아직 지급하지 않은 건(국내 법인, 입고 기록이 있는 거래)', '하도급법은 받은 날부터 60일 안에 지급하도록 하고, 늦으면 지연이자를 물립니다. 발주자에게 기성금이나 준공금을 받았으면 15일 안에 줘야 하는데, 이 지표는 60일 기한만 봅니다.',
     { params: [days('days', '지급 기한', 60)], tables: ['goods_receipts', 'ap_invoices', 'payments', 'vendors'] }),
   ex('CMP-02', '제재나 주의 명단 거래', 4, '이름이 제재나 주의 명단과 같은 거래처나 고객', '제재 대상과 거래하면 과징금과 금융거래 제한을 받을 수 있습니다.',
@@ -177,7 +177,7 @@ export const INDICATORS: IndicatorMeta[] = [
   ex('EHS-02', '안전 점검 미이행', 2, '예정일에서 {days}일이 지나도 끝내지 않은 안전 점검', '점검을 건너뛴 사업장에서 사고가 나면 관리 책임을 피하기 어렵습니다.',
     { params: [days('days', '여유', 7, { max: 60 })], tables: ['safety_inspections'] }),
   me('EHS-03', '연 재해 발생률', '최근 12개월 휴업재해와 중대재해 건수 ÷ 재직 인원(사내 기준)', '재해가 잦아지면 안전관리 체계를 다시 봐야 합니다. 정부 통계의 재해율은 다친 사람 수로 계산하므로 이 값과 바로 견주지 않습니다.', [1, 2, 3], { unit: '%', format: 'pct', tables: ['safety_incidents', 'employees'] }),
-  // ───────────── 법인관리 ─────────────
+  // ───────────── 자회사 관리 ─────────────
   ex('SUB-01', '내부거래 잔액 불일치', 3, '두 법인 장부의 채권과 채무가 {min_krw} 이상, {pct} 넘게 다른 달', '맞지 않는 내부거래는 연결결산을 막고 자금 유용을 가릴 수 있습니다.',
     { params: [krw('min_krw', '최소 차이', 10_000_000), pct('pct', '허용 차이', 1)], tables: ['intercompany_balances', 'entities'] }),
   me('SUB-02', '결산 소요일', '월말부터 그달 결산을 끝낼 때까지 걸린 날', '결산이 늦는 법인은 장부 관리가 약하고 문제를 늦게 드러냅니다.', [8, 12, 15], { unit: '일', format: 'days', tables: ['monthly_financials'] }),

@@ -20,7 +20,7 @@ import { SIZE, inIndustry, inherent, linkCount, matches, readFilter, sorted } fr
 import type { Filter, Mark } from './filter.ts';
 import { Matrix } from './matrix.tsx';
 
-const TYPES = ['부정', '재무보고', '운영', '컴플라이언스', '전략'];
+const TYPES = ['부정', '재무보고', '운영', '준법', '전략'];
 const reset = { chain: null, process: null, type: null, q: null, is: null, only: null, industry: null, page: null };
 
 function Lead({ all, f, onNew }: { all: LibraryRisk[]; f: Filter; onNew: () => void }) {
@@ -67,7 +67,7 @@ function List({ all, f, picked, setPicked, onOpen, active }: { all: LibraryItem[
     { key: 'type', label: '유형', render: (r) => r.type, phone: 'hide' },
     { key: 'risk', label: '고유위험', align: 'right', phone: 'side', render: (r) => <span className="pl-two"><strong>{inherent(r)}점</strong><small>가능성 {r.likelihood}, 영향 {r.impact}</small></span> },
     { key: 'links', label: '이어진 지표', align: 'right', render: (r) => (linkCount(r) ? `${linkCount(r)}개` : <span className="muted">없음</span>) },
-    { key: 'used', label: '담은 회사', align: 'right', render: (r) => (f.to && r.on.includes(f.to) ? <Tag tone="blue" icon="check">{nameOf(f.to)}에 담김</Tag> : <span title={r.on.map(nameOf).join(', ') || undefined}>{r.on.length ? `${r.on.length}곳` : <span className="muted">없음</span>}</span>) },
+    { key: 'used', label: '담은 법인', align: 'right', render: (r) => (f.to && r.on.includes(f.to) ? <Tag tone="blue" icon="check">{nameOf(f.to)}에 담김</Tag> : <span title={r.on.map(nameOf).join(', ') || undefined}>{r.on.length ? `${r.on.length}곳` : <span className="muted">없음</span>}</span>) },
   ];
   return (
     <div className="lb-list"><Sheet flush title={`조건에 맞는 리스크 ${int(found.length)}개`} sub={f.chain || f.process ? [f.chain && chainName(f.chain as LibraryRisk['chains'][number]), f.process && processName(f.process as LibraryRisk['process'])].filter(Boolean).join(' 단계의 ') + (f.process ? ' 업무' : ' 단계') : undefined}

@@ -156,6 +156,28 @@ export default {
       await ui.click(`${e} button:has-text("처음 SQL로")`);
       ui.ok(await ui.count(`${e} .ak-data .notice`) === 0 && await ui.$(box).inputValue() === sql, '처음 결과로 돌아가지 않았습니다');
     }],
+    ['표는 보이는 줄이 아니라 모든 줄을 정렬하고, 처음 결과로 돌아가면 SQL도 돌아온다', async (ui) => {
+      await ui.goto(`#ask?t=${first}`);
+      const e = '.ak-entry:first-child';
+      const box = `${e} .ak-sql textarea`;
+      if (!(await ui.$(box).isVisible())) await ui.click(`${e} .fold summary`);
+      const was = await ui.$(box).inputValue();
+      const sql = 'SELECT payment_id AS 지급번호, amount_krw AS 금액 FROM payments ORDER BY paid_at LIMIT 900';
+      await ui.fill(box, sql);
+      await ui.$(box).press('Control+Enter');
+      await ui.$(`${e} .ak-data .notice`).waitFor();
+      if (await ui.count(`${e} .ak-data .seg button:has-text("표")`)) await ui.click(`${e} .ak-data .seg button:has-text("표")`);
+      const sort = `${e} .ak-data th button:has-text("금액")`;
+      await ui.click(sort);
+      const top = async () => Number((await ui.$(`${e} .ak-data tbody tr`).first().locator('td').nth(1).innerText()).replace(/[^\d]/g, ''));
+      const [a] = [await top()]; await ui.click(sort); const b = await top();
+      if (live(ui)) {
+        const all = (await api(ui, '/api/sql', { method: 'POST', body: JSON.stringify({ sql, scope: 'ALL' }) })).result.rows.map((r) => r[1]);
+        ui.ok(all.length > 300 && Math.max(a, b) === Math.round(Math.max(...all)), `가장 큰 금액이 맨 위가 아닙니다: ${Math.max(a, b)}, ${Math.max(...all)}`);
+      }
+      await ui.click(`${e} .ak-data .notice button`);
+      ui.ok(await ui.count(`${e} .ak-data .notice`) === 0 && await ui.$(box).inputValue() === was, 'SQL 칸이 처음 SQL로 돌아오지 않았습니다');
+    }],
     ['데이터 사전에서 찾은 이름이 질문 칸에 들어간다', async (ui) => {
       await ui.goto('#ask');
       await ui.fill(Q, '지난달');

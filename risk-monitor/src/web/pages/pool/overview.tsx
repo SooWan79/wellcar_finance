@@ -16,7 +16,7 @@ function Lead({ rows }: { rows: PoolSummary[] }) {
   const top = live.reduce<PoolSummary | null>((a, b) => (b.high > (a?.high ?? 0) ? b : a), null);
   const same = live.filter((r) => r.high === top?.high).length;
   const empty = rows.filter((r) => !r.total && r.status !== '중단');
-  if (!live.length) return <PageHead title="아직 리스크를 담은 회사가 없습니다" sub="회사를 골라 추천으로 시작해 주세요. 담은 리스크의 지표만 그 회사에서 돕니다." />;
+  if (!live.length) return <PageHead title="아직 리스크를 담은 법인이 없습니다" sub="법인을 골라 추천으로 시작해 주세요. 담은 리스크의 지표만 그 회사에서 돕니다." />;
   const sub = [`사람이 직접 평가해야 하는 리스크가 ${int(manual)}개 있습니다.`, empty.length ? `${empty.map((r) => r.short_name).join(', ')}의 Pool은 아직 비어 있습니다.` : ''].filter(Boolean).join(' ');
   return <PageHead title={top ? <>위험 단계인 리스크가 {int(high)}개이고, {live.length === 1 ? <><Circle>{top.short_name}</Circle>에 모두 있습니다</> : same > 1 ? <>가장 많은 회사는 <Circle>{int(top.high)}개</Circle>씩인 {int(same)}곳입니다</> : <>가장 많은 곳은 <Circle>{top.short_name} {int(top.high)}개</Circle>입니다</>}</> : '위험 단계인 리스크가 있는 회사가 없습니다'} sub={sub} />;
 }
@@ -34,7 +34,7 @@ export function Overview() {
       const start = (r: PoolSummary) => (r.status === '중단' ? null : can('pool.edit') ? <LinkBtn size="sm" kind="primary" href={href('pool', { add: 'recommend' }, r.entity_code)}>추천으로 시작하기</LinkBtn> : <span className="muted">아직 시작하지 않음</span>);
       const none = <span className="muted">없음</span>;
       const cols: Col<PoolSummary>[] = [
-        { key: 'name', label: '회사', phone: 'title', render: (r) => <span className="pl-two pl-tree" style={{ '--d': (entity(r.entity_code)?.depth ?? depth) - depth } as CSSProperties}><strong>{r.short_name}</strong><small>{industryName(r.industry as never)}{r.entity_type === 'OVERSEAS' && entity(r.entity_code)?.country_name ? `, ${entity(r.entity_code)?.country_name}` : ''}</small></span> },
+        { key: 'name', label: '법인', phone: 'title', render: (r) => <span className="pl-two pl-tree" style={{ '--d': (entity(r.entity_code)?.depth ?? depth) - depth } as CSSProperties}><strong>{r.short_name}</strong><small>{industryName(r.industry as never)}{r.entity_type === 'OVERSEAS' && entity(r.entity_code)?.country_name ? `, ${entity(r.entity_code)?.country_name}` : ''}</small></span> },
         { key: 'high', label: '위험 단계', align: 'right', phone: 'side', sort: (r) => r.high, render: (r) => (r.high ? link(href('pool', { level: 3 }, r.entity_code), `${phone ? '위험 ' : ''}${int(r.high)}개`, 'pl-high') : r.total ? <span className="muted">{phone ? '위험 없음' : '없음'}</span> : phone ? start(r) : '') },
         { key: 'total', label: '담은 리스크', align: 'right', sort: (r) => r.total, render: (r) => (r.total ? `${int(r.total)}개` : none) },
         { key: 'auto', label: '지표로 점검', align: 'right', sort: (r) => (r.total ? r.auto / r.total : null), render: (r) => (r.total ? <span className="pl-share"><i aria-hidden="true"><b style={{ width: `${(r.auto / r.total) * 100}%` }} /></i>{int(r.auto)}개</span> : none) },
@@ -45,7 +45,7 @@ export function Overview() {
       return (
         <>
           <Lead rows={rows} />
-          <Sheet flush title={`회사 ${int(rows.length)}곳의 Pool`} sub="회사를 누르면 담은 리스크를 보고 고칠 수 있습니다." actions={<LinkBtn href={href('library')} icon="books">라이브러리 보기</LinkBtn>}>
+          <Sheet flush title={`법인 ${int(rows.length)}곳의 Pool`} sub="법인을 누르면 담은 리스크를 보고 고칠 수 있습니다." actions={<LinkBtn href={href('library')} icon="books">라이브러리 보기</LinkBtn>}>
             <div className="pl-over"><Table label="회사별 리스크 Pool" rows={rows} rowKey={(r) => r.entity_code} cols={cols} onRow={(r) => go('pool', {}, r.entity_code)} empty={<Empty title="볼 수 있는 회사가 없습니다" />} /></div>
           </Sheet>
         </>

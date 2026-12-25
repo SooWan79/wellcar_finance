@@ -1,4 +1,4 @@
-// 카드 사용 한 건. 걸린 까닭, 사용 내용, 알림이 없던 건을 알림으로 올리기
+// 카드 사용 한 건. 걸린 까닭, 사용 내용, 알림이 없던 건의 알림 만들기
 import { useEffect, useState } from 'react';
 import type { AlertItem, CardTxn } from '../../../core/api/contract.ts';
 import { dateTimeKo, int, won } from '../../../core/format.ts';
@@ -19,13 +19,13 @@ function Raise({ t, done }: { t: CardTxn; done: () => void }) {
     const a = await api.post<AlertItem>('/api/alerts', { entity_code: t.entity_code, process: 'CRD', severity: 2, title: `${t.emp_name}, ${t.merchant_name}에서 쓴 ${won(t.amount_krw)} 확인 요청`, summary: text.trim(), amount_krw: t.amount_krw, party: t.merchant_name, ref_type: 'card_transactions', ref_id: t.txn_id });
     refreshAll();
     done();
-    toast('알림으로 올렸습니다.', 'ok', { label: '보기', run: () => go('alert', {}, a.alert_id) });
+    toast('알림을 만들었습니다.', 'ok', { label: '보기', run: () => go('alert', {}, a.alert_id) });
   });
   return (
-    <Fold title="확인할 점이 있으면 알림으로 올리기">
+    <Fold title="확인할 점이 있으면 알림 만들기">
       <div className="stack-s">
         <Field label="무엇을 확인해야 하나요" hint="담당자가 이 글을 보고 확인을 시작합니다."><Area value={text} onChange={(e) => setText(e.target.value)} placeholder="예: 회의비로 정산했는데 참석자가 적혀 있지 않습니다." maxLength={1000} /></Field>
-        <div><Btn kind="primary" busy={busy} disabled={text.trim().length < 5} onClick={() => void save()}>알림으로 올리기</Btn></div>
+        <div><Btn kind="primary" busy={busy} disabled={text.trim().length < 5} onClick={() => void save()}>알림 만들기</Btn></div>
       </div>
     </Fold>
   );

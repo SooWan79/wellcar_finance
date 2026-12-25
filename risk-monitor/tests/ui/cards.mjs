@@ -85,6 +85,29 @@ export default {
       await ui.click('.cd-bar .seg button:has-text("모든 사용")');
       ui.ok(num(await ui.text('.cd-list h2')) === n, '칸의 건수와 목록이 다릅니다');
     }, 'wide,dark'],
+    ['요일과 시간 칸은 탭 한 번에 들어와 화살표로 옮긴다', async (ui) => {
+      await ui.goto('#cards');
+      ui.ok(await ui.count('.heatgrid button[tabindex="0"]') === 1, `칸마다 탭이 멈춥니다: ${await ui.count('.heatgrid button[tabindex="0"]')}`);
+      await ui.$('.heatgrid button[tabindex="0"]').focus();
+      const at = () => ui.page.evaluate(() => document.activeElement.dataset.at);
+      const was = await at();
+      await ui.page.keyboard.press('ArrowRight');
+      ui.ok(await at() !== was && !!(await at()), '화살표로 옮겨지지 않습니다');
+    }, 'wide,dark'],
+    ['컴퓨터 폭을 줄여도 금액과 정산이 잘리지 않는다', async (ui) => {
+      const size = ui.page.viewportSize();
+      for (const width of [1100, 1180, 1200, 1280, 1330]) {
+        await ui.page.setViewportSize({ width, height: 800 }); await ui.goto('#cards');
+        const [box, table] = await ui.$('.cd-list .table-wrap').evaluate((e) => [e.clientWidth, e.scrollWidth]);
+        ui.ok(table <= box + 1, `${width} 폭에서 표가 ${table - box}px 잘립니다`);
+      }
+      await ui.page.setViewportSize(size); await ui.settle();
+    }, 'wide'],
+    ['닫은 알림은 흐리게 하지 않고 종결이라고 적는다', async (ui) => {
+      await ui.goto('#cards');
+      ui.ok(await ui.count('.cd-flags .tag:has-text("종결")') > 0, '종결 표시가 없습니다');
+      ui.ok(await ui.$('.cd-flags *').evaluateAll((l) => l.every((e) => getComputedStyle(e).opacity === '1')), '흐린 글자가 있습니다');
+    }],
     ['지난 달을 고르면 그 달만 보이고, 알림을 만들기 전 달은 까닭을 밝힌다', async (ui) => {
       await ui.goto('#cards');
       const months = await ui.$('.page-head select option').evaluateAll((l) => l.map((o) => o.value));

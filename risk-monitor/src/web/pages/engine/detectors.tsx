@@ -15,11 +15,11 @@ import type { Tuned } from './tune.tsx';
 
 const sum = (list: DetectorCard[], f: 'flagged' | 'open' | 'confirmed' | 'dismissed'): number => list.reduce((a, d) => a + d[f], 0);
 
-/** 담당자가 맞다고 한 몫과 아니라고 한 몫 */
+/** 담당자가 정탐으로 닫은 몫과 오탐으로 닫은 몫 */
 function Verdicts({ d }: { d: DetectorCard }) {
   const n = d.confirmed + d.dismissed;
   if (!n) return <span className="muted">아직 없음</span>;
-  return <span className="eg-verdict"><i aria-hidden="true">{d.confirmed > 0 && <b style={{ flexGrow: d.confirmed }} />}{d.dismissed > 0 && <em style={{ flexGrow: d.dismissed }} />}</i><span>맞음 {int(d.confirmed)}, 아님 {int(d.dismissed)}</span></span>;
+  return <span className="eg-verdict"><i aria-hidden="true">{d.confirmed > 0 && <b style={{ flexGrow: d.confirmed }} />}{d.dismissed > 0 && <em style={{ flexGrow: d.dismissed }} />}</i><span>정탐 {int(d.confirmed)}, 오탐 {int(d.dismissed)}</span></span>;
 }
 
 type Row = NonNullable<DetectorCard['entities']>[number];
@@ -40,13 +40,13 @@ function One({ d, onTune }: { d: DetectorCard; onTune: (entity: string) => void 
       </div>
       <h3>{d.flagged ? <>최근 90일 동안 {where}에서 {int(d.flagged)}건을 찾았습니다</> : `최근 90일 동안 ${where}에서 찾은 건이 없습니다`}</h3>
       {d.open > 0 && <p><a href={href('alerts', { status: 'open', indicator: meta.id })}>아직 닫지 않은 알림 {int(d.open)}건 보기</a></p>}
-      <p className="eg-learn">{d.confirmed + d.dismissed ? `담당자가 ${int(d.confirmed)}건은 문제가 맞다고, ${int(d.dismissed)}건은 아니라고 판단했습니다. ` : ''}{d.muted ? <strong>아니라고 판단한 유형 {int(d.muted)}가지는 점수를 낮춰 덜 찾습니다.</strong> : '알림을 오탐으로 닫으면 비슷한 건의 점수를 낮춰 다음부터 덜 찾습니다.'}</p>
+      <p className="eg-learn">{d.confirmed + d.dismissed ? `담당자가 ${int(d.confirmed)}건은 정탐(문제가 맞음), ${int(d.dismissed)}건은 오탐(문제가 아님)으로 닫았습니다. ` : ''}{d.muted ? <strong>오탐으로 닫은 유형 {int(d.muted)}가지는 점수를 낮춰 덜 찾습니다.</strong> : '알림을 오탐으로 닫으면 비슷한 건의 점수를 낮춰 다음부터 덜 찾습니다.'}</p>
       {on.length > 0 && all.length > 1 && (
         <Table label={`${meta.name}의 법인별 설정`} dense rows={on} rowKey={(e) => e.entity_code} onRow={d.canEdit ? (e) => onTune(e.entity_code) : undefined} cols={[
           { key: 'name', label: '법인', phone: 'title', render: (e: Row) => <span>{e.short_name} {e.overridden && <Tag title="그룹 공통과 다른 기준을 씁니다">기준 따로</Tag>}</span> },
           { key: 'cut', label: '기준 점수', align: 'right', render: (e: Row) => paramText(meta.params[0], e.params[meta.params[0].key]) },
           { key: 'open', label: '열린 알림', align: 'right', render: (e: Row) => (e.open ? `${int(e.open)}건` : <span className="muted">없음</span>) },
-          { key: 'judged', label: '담당자 판단', align: 'right', render: (e: Row) => (e.confirmed + e.dismissed ? `맞음 ${int(e.confirmed)}, 아님 ${int(e.dismissed)}` : <span className="muted">없음</span>) },
+          { key: 'judged', label: '담당자 판단', align: 'right', render: (e: Row) => (e.confirmed + e.dismissed ? `정탐 ${int(e.confirmed)}, 오탐 ${int(e.dismissed)}` : <span className="muted">없음</span>) },
         ]} />
       )}
       {!on.length && <Empty title={`${where}에서는 돌지 않습니다`} action={off[0]?.s === 'Pool에 없음' && scope !== 'ALL' ? <LinkBtn size="sm" href={href('pool', {}, scope)}>{can('pool.edit') ? '리스크 Pool에서 담기' : '리스크 Pool 보기'}</LinkBtn> : undefined}>{off[0] && STATE_WHY[off[0].s]}</Empty>}

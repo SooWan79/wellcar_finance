@@ -60,7 +60,7 @@ export function subline(d: DocDetail): string {
   if (d.status === '확인 완료') return '';
   // 확인할 것만 남은 때의 요약은 큰 글씨와 같은 말이라 되풀이하지 않는다
   if (d.match) return d.mismatches && !d.match.rows.some((r) => r.verdict === '불일치') && d.status === '불일치' ? '' : d.match.summary;
-  return !d.canAct ? '' : d.candidates.length ? `맞는 ${josa(whatOf(d), '을', '를')} 고르면 바로 견줍니다. 맞는 것이 없으면 읽은 값부터 확인해 주세요.` : '먼저 읽은 값이 맞는지 보고, 맞으면 알림으로 올려 담당자에게 확인을 맡겨 주세요.';
+  return !d.canAct ? '' : d.candidates.length === 1 ? `이 ${josa(whatOf(d), '이', '가')} 맞는지 확인해 주세요. 맞으면 바로 견주고, 아니면 읽은 값부터 확인해 주세요.` : d.candidates.length ? `맞는 ${josa(whatOf(d), '을', '를')} 고르면 바로 견줍니다. 맞는 것이 없으면 읽은 값부터 확인해 주세요.` : '먼저 읽은 값이 맞는지 보고, 맞으면 알림을 만들어 담당자에게 확인을 맡겨 주세요.';
 }
 
 const ORDER: DocCompare['verdict'][] = ['불일치', '비슷함', '문서에 없음', '원장에 없음', '일치'];
