@@ -1,0 +1,108 @@
+// AI 탐지기의 상태와 설정, 탐지 실행
+import type { AppContext } from '../context.ts';
+import { badRequest, conflict, notFound } from '../context.ts';
+import type { DetectorCard, EntityNode, RunEvent } from '../api/contract.ts';
+import type { DetectorMeta, User } from '../types.ts';
+import { can } from '../auth/permissions.ts';
+import { DETECTOR, DETECTORS } from '../detect/catalog.ts';
+import { DetectConfig } from '../detect/config.ts';
+import { addDays } from '../time.ts';
+import { getSetting } from '../sys/schema.ts';
+import { inheritedSetting, listIndicators, saveSetting } from './indicators.ts';
+import type { SettingPatch, Target } from './indicators.ts';
+
+export const targetOf = (m: DetectorMeta): Target => ({ id: m.id, kind: 'ai', params: m.params, thresholds: { warn: 1, alert: 3, critical: 6 }, severity: 2, direction: 'high', unit: '건' });
+
+function findDetector(id: string): DetectorMeta {
+  if (!Object.hasOwn(DETECTOR, id)) throw notFound('찾는 탐지기가 없습니다.');
+  return DETECTOR[id];
+}
+
+/** 탐지기마다 마지막으로 돈 때와 그때 점수를 매긴 건수. 일부 법인만 돌린 기록은 건수가 적어 전체를 돌린 기록을 먼저 쓴다 */
+function lastRuns(ctx: AppContext): Map<string, { at: string; scored: number }> {
+  const runs = ctx.sys.all<{ at: string; scope: string; stats: string }>("SELECT coalesce(finished_at, started_at) AS at, scope, stats FROM detect_runs WHERE status = '완료' AND stats LIKE '%\"scored\"%' ORDER BY started_at DESC, rowid DESC LIMIT 50");
+  const out = new Map<string, { at: string; scored: number; full: boolean }>();
+  for (const r of runs) {
+    const full = r.scope.includes('"*"');
+    for (const [id, n] of Object.entries((JSON.parse(r.stats) as { scored?: Record<string, number> }).scored ?? {})) {
+      const v = out.get(id);
+      if (!v) out.set(id, { at: r.at, scored: n, full });
+      else if (full && !v.full) out.set(id, { ...v, scored: n, full });
+    }
+  }
+  return out;
+}
+
+export function listDetectors(ctx: AppContext, tree: EntityNode[], user: User, codes: string[], only?: string): DetectorCard[] {
+  const nodes = tree.filter((e) => codes.includes(e.entity_code));
+  const live = nodes.filter((e) => e.status === '운영');
+  const cfg = new DetectConfig(ctx.sys, tree);
+  const p = { codes: JSON.stringify(codes) };
+  const runs = lastRuns(ctx);
+  // 다시 계산해 사라진 건은 빼고 센다
+  const alerts = new Map(ctx.mart.all<{ k: string; flagged: number; open: number }>(`SELECT indicator_id || '|' || entity_code AS k, sum(event_date >= :from AND coalesce(verdict, '') <> '조건해소') AS flagged, sum(status <> '종결') AS open
+    FROM risk_alerts WHERE source = 'AI' AND entity_code IN (SELECT value FROM json_each(:codes)) GROUP BY indicator_id, entity_code`, { ...p, from: addDays(ctx.today(), -getSetting(ctx.sys, 'alertWindowDays', 90)) }).map((r) => [r.k, r]));
+  // 다시 열었다 닫은 알림은 한 번만 센다
+  const judged = new Map(ctx.sys.all<{ k: string; good: number; bad: number }>(`SELECT detector_id || '|' || entity_code AS k, count(DISTINCT CASE WHEN verdict = '정탐' THEN coalesce(alert_id, id) END) AS good, count(DISTINCT CASE WHEN verdict = '오탐' THEN coalesce(alert_id, id) END) AS bad
+    FROM detector_feedback WHERE entity_code IN (SELECT value FROM json_each(:codes)) GROUP BY detector_id, entity_code`, p).map((r) => [r.k, r]));
+  // 엔진은 오탐마다 20점을 빼고 정탐마다 8점을 더한다. 합이 0보다 작으면 점수를 낮춘 유형이다
+  const muted = new Map(ctx.sys.all<{ id: string; n: number }>(`SELECT id, count(*) AS n FROM (SELECT detector_id AS id FROM detector_feedback WHERE entity_code IN (SELECT value FROM json_each(:codes)) GROUP BY detector_id, entity_code, pattern
+    HAVING sum(CASE WHEN verdict = '정탐' THEN 8 ELSE -20 END) < 0) GROUP BY id`, p).map((r) => [r.id, r.n]));
+  const basis = codes.length === tree.length ? '*' : nodes[0]?.entity_code ?? '*';
+
+  return DETECTORS.filter((m) => !only || m.id === only).map((meta) => {
+    const entities = nodes.map((e) => {
+      const k = `${meta.id}|${e.entity_code}`;
+      const c = cfg.get(meta.id, e.entity_code);
+      return {
+        entity_code: e.entity_code, short_name: e.short_name, status: e.status, enabled: c.enabled, inPool: cfg.inPool(meta.id, e.entity_code), overridden: c.overridden, params: c.params,
+        inherited: inheritedSetting(cfg, tree, targetOf(meta), e.entity_code).params, open: alerts.get(k)?.open ?? 0, confirmed: judged.get(k)?.good ?? 0, dismissed: judged.get(k)?.bad ?? 0,
+      };
+    });
+    const sum = (f: 'open' | 'confirmed' | 'dismissed'): number => entities.reduce((s, e) => s + e[f], 0);
+    const run = runs.get(meta.id);
+    return {
+      meta, enabled: live.filter((e) => cfg.active(meta.id, e.entity_code)).length, total: live.length, params: cfg.get(meta.id, basis).params, basis,
+      scored: run?.scored ?? 0, flagged: nodes.reduce((s, e) => s + (alerts.get(`${meta.id}|${e.entity_code}`)?.flagged ?? 0), 0),
+      open: sum('open'), confirmed: sum('confirmed'), dismissed: sum('dismissed'), muted: muted.get(meta.id) ?? 0, lastRunAt: run?.at ?? null, entities, canEdit: can(user.role, 'indicator.edit'),
+    };
+  });
+}
+
+export function saveDetector(ctx: AppContext, tree: EntityNode[], user: User, id: string, entity: string, patch: SettingPatch): { name: string; changes: string[] } {
+  const meta = findDetector(id);
+  return { name: meta.name, changes: saveSetting(ctx, tree, targetOf(meta), entity, patch, user.id) };
+}
+
+// ───────────── 탐지 실행 ─────────────
+
+/** 실행을 맡겼지만 아직 기록이 생기지 않은 사이에 또 누르는 것을 막는다 */
+const starting = new WeakSet<AppContext>();
+
+/** 지금 도는 탐지가 있으면 시작한 때. 한 시간 넘게 끝나지 않은 기록은 도중에 멈춘 것으로 본다 */
+export function runningSince(ctx: AppContext): string | null {
+  const now = ctx.now();
+  const limit = new Date(Date.parse(`${now.replace(' ', 'T')}Z`) - 3_600_000).toISOString().slice(0, 19).replace('T', ' ');
+  return ctx.sys.get<{ at: string }>("SELECT max(started_at) AS at FROM detect_runs WHERE status = '실행중' AND started_at >= :limit", { limit })?.at ?? null;
+}
+
+/** 겹쳐 돌리지 않게 확인하고 자리를 잡는다. 돌려준 함수를 부르면 탐지가 시작된다 */
+export function reserveRun(ctx: AppContext, tree: EntityNode[], user: User, codes: string[], only?: string[]): (onEvent: (e: RunEvent) => void) => Promise<void> {
+  const live = tree.filter((e) => e.status === '운영' && codes.includes(e.entity_code)).map((e) => e.entity_code);
+  if (!live.length) throw badRequest('운영 중인 법인을 하나 이상 골라 주세요.');
+  const known = new Set([...DETECTORS.map((d) => d.id), ...(only?.length ? listIndicators(ctx, tree, user, codes).map((i) => i.id) : [])]);
+  if (only?.some((id) => !known.has(id))) throw notFound('찾는 지표가 없습니다.');
+  const since = runningSince(ctx);
+  if (since || starting.has(ctx)) throw conflict(`탐지가 이미 돌고 있습니다.${since ? ` ${since.slice(11, 16)}에 시작했습니다.` : ''} 끝난 뒤에 다시 실행해 주세요.`);
+  starting.add(ctx);
+  return async (onEvent) => {
+    const from = ctx.now();
+    try {
+      await ctx.detect({ trigger: '직접 실행', codes: live.length === tree.filter((e) => e.status === '운영').length ? undefined : live, only: only?.length ? only : undefined, by: user, onEvent });
+    } catch (e) {
+      // 작업이 죽으면 기록이 '실행중'으로 남아 다시 누를 수 없게 된다
+      ctx.sys.run("UPDATE detect_runs SET status = '실패', finished_at = :now, error = coalesce(error, '탐지가 도중에 멈췄습니다.') WHERE status = '실행중' AND trigger = '직접 실행' AND started_at >= :from", { now: ctx.now(), from });
+      throw e;
+    } finally { starting.delete(ctx); }
+  };
+}

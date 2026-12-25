@@ -103,7 +103,7 @@ WHERE {scope:l} AND l.action = '다운로드' AND l.record_count >= :count`,
       const left = r.resign_date && r.accessed_at.slice(0, 10) > r.resign_date;
       const leaving = r.resign_date && !left;
       return {
-        title: `${owner(r)}, ${system(r)} 자료 ${int(r.record_count)}건 반출`,
+        title: `${owner(r)}, ${system(r)} 자료 ${int(r.record_count)}건 내려받음`,
         summary: `${whose(r)}계정으로 ${dateTimeKo(r.accessed_at)}에 ${system(r)}에서 자료 ${int(r.record_count)}건을 한 번에 내려받았습니다.${left ? ` ${dateKo(r.resign_date)} 퇴사한 뒤의 기록입니다.` : leaving ? ` 이 직원의 퇴사일은 ${dateKo(r.resign_date)}입니다.` : ''}`,
         party: r.emp_name,
         facts: [

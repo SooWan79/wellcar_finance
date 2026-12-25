@@ -128,7 +128,7 @@ test('ITG-04 대량 다운로드: 1만 건 이상, 사번이 없으면 계정 �
   const log = (log_id: string, record_count: number | null, o: Rec = {}) => ({ log_id, account_id: 'a2', accessed_at: '2026-10-19 03:12:00', system_name: '고객정보', action: '다운로드', record_count, ...o });
   f.add('access_logs', log('eq', 10_000), log('under', 9_999), log('nul', null), log('login', 50_000, { action: '로그인' }), log('before', 48_210, { accessed_at: '2026-10-15 10:00:00', emp_id: 'E2' }));
   assert.deepEqual(f.refs('ITG-04'), ['before', 'eq']);
-  assert.equal(one(f, 'ITG-04', 'eq').title, '박서윤, 고객정보 자료 10,000건 반출');
+  assert.equal(one(f, 'ITG-04', 'eq').title, '박서윤, 고객정보 자료 10,000건 내려받음');
   assert.match(one(f, 'ITG-04', 'eq').summary, /2026년 10월 15일 퇴사한 뒤의 기록입니다/);
   assert.match(one(f, 'ITG-04', 'before').summary, /이 직원의 퇴사일은 2026년 10월 15일입니다/);
   assert.deepEqual(f.refs('ITG-04', { count: 9_999 }), ['before', 'eq', 'under']);

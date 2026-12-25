@@ -33,16 +33,16 @@ const STORY: Record<string, AlertStatus> = {
 interface A { alert_id: string; entity_code: string; source: string; indicator_id: string; process: ProcessCode; severity: Severity; ref_type: string; ref_id: string; event_date: string; detected_at: string; assignee_id: string | null; evidence: string; title: string; amount_krw: number | null }
 interface Step { gap: [number, number]; to: AlertStatus; note?: string; before?: { kind: '소명' | '의견'; note: string }; verdict?: Verdict }
 
-/** 처음부터 끝까지의 처리 계획. 실제로는 오늘보다 앞선 데까지만 일어난 것으로 친다 */
-function plan(a: A, rng: Rng, planted: boolean): Step[] {
+/** 처음부터 끝까지의 처리 계획. 실제로는 오늘보다 앞선 데까지만 일어난 것으로 친다. old는 두 달 넘은 건으로, 손대지 않은 채 두지 않는다 */
+function plan(a: A, rng: Rng, planted: boolean, old: boolean): Step[] {
   const w = WORDS[a.process];
   const start: Step = { gap: a.severity >= 3 ? [0, 2] : [0, 5], to: '확인중' };
   const ask: Step = { gap: [0, 2], to: '소명요청', note: w.ask };
   const reply: Step = { gap: [1, 5], to: '소명완료', before: { kind: '소명', note: rng.pick(w.reply) } };
   const fix: Step = { gap: [0, 2], to: '조치중', note: w.fix };
   const close = (verdict: Verdict, note: string, gap: [number, number]): Step => ({ gap, to: '종결', note, verdict });
-  if (rng.chance(a.severity <= 2 ? 0.09 : 0.03)) return []; // 아무도 열어 보지 않은 건
-  if (rng.chance(0.07)) return [start, ask]; // 답이 오지 않은 건
+  if (!old && rng.chance(a.severity <= 2 ? 0.09 : 0.03)) return []; // 아무도 열어 보지 않은 건
+  if (!old && rng.chance(0.07)) return [start, ask]; // 답이 오지 않은 건
   // 계속 이어지는 상태를 보는 지표는 상태가 그대로라 끝났다고 할 수 없다
   if (isState(a.indicator_id)) return rng.chance(0.2) ? [start, ask, reply, close('예외승인', w.예외승인, [0, 3])] : [start, ask, reply, fix];
   if (a.ref_type === 'kri') return rng.chance(0.5) ? [start, ask, reply, fix] : [start];
@@ -78,7 +78,7 @@ export function seedHistory(o: SeedEnv): void {
       const rng = new Rng(4021, a.alert_id);
       const planted = truth.has(`${a.entity_code}|${a.indicator_id}|${a.ref_type}|${a.ref_id}`);
       const story = planted ? STORY[`${a.entity_code}|${a.indicator_id}`] : undefined;
-      let steps = story ? path(a, rng, story) : plan(a, rng, planted);
+      let steps = story ? path(a, rng, story) : plan(a, rng, planted, diffDays(a.detected_at, o.today) > 60);
       if (!planted && a.source === 'RULE' && a.severity === 1 && diffDays(a.detected_at, o.today) > 14) steps = [{ gap: [2, 9], to: '종결', verdict: '예외승인', note: '금액이 작고 되풀이되지 않아 기록만 남깁니다.' }];
       const who = a.assignee_id ?? 'risk';
       let at = a.detected_at;

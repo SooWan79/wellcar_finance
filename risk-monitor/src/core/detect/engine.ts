@@ -38,8 +38,12 @@ const WEIGHT: Record<number, number> = { 1: 1, 2: 3, 3: 7, 4: 15 };
 export const DUE_DAYS: Record<Severity, number> = { 4: 3, 3: 7, 2: 14, 1: 30 };
 /** 지표 값 계산에 쓰는 완결된 달 수 */
 const MONTHS = 13;
+/** 위험도 흐름을 그리는 주 수 */
+const WEEKS = 12;
 
 export const scoreLevel = (s: number): Level => (s >= 70 ? 3 : s >= 45 ? 2 : s >= 20 ? 1 : 0);
+/** 법인 점수는 가장 위험한 업무의 점수다. 알림을 모두 더하면 큰 법인은 늘 100에 가깝고, 평균을 내면 한 곳에 몰린 위험이 묻힌다 */
+export const entityScore = (byProcess: number[]): number => Math.max(0, ...byProcess);
 /** 미해결 알림의 심각도와 경과일로 0~100점을 매긴다. 많아질수록 100에 가까워지지만 넘지 않는다 */
 export function riskScore(items: { severity: number; age: number }[]): number {
   let s = 0;
@@ -110,6 +114,8 @@ export async function runDetection(env: EngineEnv, opts: DetectOptions): Promise
   const cfg = new DetectConfig(sys, tree);
   const windowDays = getSetting(sys, 'alertWindowDays', 90);
   const alertFrom = addDays(today, -windowDays);
+  // 처음 채울 때는 12주 전에 살아 있었을 알림까지 만든다. 최근 것만 만들면 위험도가 0에서 치솟은 것처럼 그려진다
+  const makeFrom = opts.backdate ? addDays(alertFrom, -7 * WEEKS) : alertFrom;
   const histFrom = monthStart(addMonths(monthOf(today), -(MONTHS - 1)));
   const histMonths = monthsBetween(histFrom, today);
 
@@ -186,7 +192,7 @@ export async function runDetection(env: EngineEnv, opts: DetectOptions): Promise
       const m = monthly.get(mk) ?? { n: 0, amount: 0 };
       m.n += 1; m.amount += Math.abs(amount ?? 0);
       monthly.set(mk, m);
-      if (date < alertFrom && !state) continue;
+      if (date < makeFrom && !state) continue;
       const severity = bump(hit.severity ?? c.severity, e, amount);
       caught.push({ entity: e.entity_code, indicator: id, name, process, source: 'RULE', ref_type: String(row.ref_type), ref_id: String(row.ref_id), event_date: date, severity, score: 100, hit, evidence: { facts: hit.facts } });
     }
@@ -220,7 +226,7 @@ export async function runDetection(env: EngineEnv, opts: DetectOptions): Promise
     for (const c of codes) if (!on.some((e) => e.entity_code === c)) evaluated.add(`${d.id}|${c}`);
     if (!on.length) continue;
     try {
-      const res = d.run({ db: mart, today, entities: on, params: (c) => cfg.get(d.id, c).params, alertFrom });
+      const res = d.run({ db: mart, today, entities: on, params: (c) => cfg.get(d.id, c).params, alertFrom: makeFrom });
       scored[d.id] = res.scored;
       const monthly = new Map<string, { n: number; amount: number }>();
       const seen = new Set<string>();
@@ -239,7 +245,7 @@ export async function runDetection(env: EngineEnv, opts: DetectOptions): Promise
         const m = monthly.get(mk) ?? { n: 0, amount: 0 };
         m.n += 1; m.amount += Math.abs(f.amount ?? 0);
         monthly.set(mk, m);
-        if (date < alertFrom) continue;
+        if (date < makeFrom) continue;
         flagged[d.id] = (flagged[d.id] ?? 0) + 1;
         const severity = bump(f.severity ?? (score >= 92 ? 3 : 2), e, f.amount);
         caught.push({ entity: f.entity_code, indicator: d.id, name: meta.name, process: meta.process, source: 'AI', ref_type: f.ref_type, ref_id: String(f.ref_id), event_date: date, severity, score, hit: { title: f.title, summary: f.summary, facts: f.facts, party: f.party, amount: f.amount }, evidence: { facts: f.facts, factors: f.factors, pattern: f.pattern } });
@@ -353,7 +359,7 @@ function saveAlerts(env: EngineEnv, cfg: DetectConfig, caught: Caught[], o: Save
 /** 오늘과 지난 12주(매주 월요일), 7일 전의 위험도를 다시 매긴다 */
 export function refreshScores(mart: Db, today: string, codes: string[]): void {
   const dates = new Set([today, addDays(today, -7)]);
-  for (let i = 1; i <= 12; i += 1) dates.add(addDays(today, -7 * i));
+  for (let i = 1; i <= WEEKS; i += 1) dates.add(addDays(today, -7 * i));
   const alerts = mart.all<{ entity_code: string; indicator_id: string; process: string; severity: number; event_date: string; detected: string; closed: string | null }>(
     `SELECT entity_code, indicator_id, process, severity, event_date, substr(detected_at, 1, 10) AS detected, substr(closed_at, 1, 10) AS closed FROM risk_alerts WHERE entity_code IN (SELECT value FROM json_each(:codes))`, { codes: JSON.stringify(codes) });
   for (const c of codes) mart.run('DELETE FROM risk_scores WHERE entity_code = :c', { c });
@@ -367,15 +373,17 @@ export function refreshScores(mart: Db, today: string, codes: string[]): void {
       const age = isState(a.indicator_id) ? Math.min(days, 45) : days;
       const k = `${a.entity_code}|${a.process}`;
       cell.set(k, [...(cell.get(k) ?? []), { severity: a.severity, age }]);
-      const all = `${a.entity_code}|ALL`;
-      cell.set(all, [...(cell.get(all) ?? []), { severity: a.severity, age }]);
     }
+    const whole = new Map<string, { scores: number[]; open: number }>();
     for (const [k, items] of cell) {
       const [ent, process] = k.split('|');
-      // 법인 전체 점수는 건수가 많아 그대로 더하면 모두 100이 된다. 경고 이상만 완만하게 더한다
-      const score = process === 'ALL' ? riskScore(items.filter((x) => x.severity >= 3).map((x) => ({ ...x, severity: x.severity - 1 }))) : riskScore(items);
+      const score = riskScore(items);
       rows.push([ent, process, d, score, scoreLevel(score), items.length]);
+      const t = whole.get(ent) ?? { scores: [], open: 0 };
+      t.scores.push(score); t.open += items.length;
+      whole.set(ent, t);
     }
+    for (const [ent, t] of whole) { const score = entityScore(t.scores); rows.push([ent, 'ALL', d, score, scoreLevel(score), t.open]); }
   }
   mart.insertMany('risk_scores', ['entity_code', 'process', 'score_date', 'score', 'level', 'open_count'], rows, 'replace');
 }

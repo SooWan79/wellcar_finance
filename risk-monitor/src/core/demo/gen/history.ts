@@ -16,10 +16,15 @@ const USUAL: [Planter, number][] = [
 export function plantHistory(c: Ctx): void {
   const { w, rng } = c;
   // 추이 그래프는 최근 13개월을 그린다. 90일 창과 겹치지 않게 며칠 띄운다
-  const slot = { id: 'H00', from: monthStart(addMonths(w.last, -11)), to: addDays(w.today, -94) };
+  const to = addDays(w.today, -94);
+  const early = { id: 'H00', from: monthStart(addMonths(w.last, -11)), to };
+  // 위험도 흐름은 12주 전부터 그리므로 그때 아직 열려 있었을 건을 절반쯤 이 구간에 모은다
+  const late = { id: 'H00', from: addDays(to, -56), to };
   for (const [plant, rate] of USUAL) {
     const expected = rate * (0.3 + 0.7 * c.e.volume);
     const n = Math.floor(expected) + (rng.chance(expected % 1) ? 1 : 0);
-    if (n) plant(c, { ...slot, n });
+    const recent = Math.floor(n / 2) + (n % 2 && rng.chance(0.5) ? 1 : 0);
+    if (n > recent) plant(c, { ...early, n: n - recent });
+    if (recent) plant(c, { ...late, n: recent });
   }
 }

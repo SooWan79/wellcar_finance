@@ -128,7 +128,7 @@ export type ExplainEvent = { t: 'text'; delta: string } | { t: 'done'; engine: s
 // GET /api/indicators?scope → IndicatorCard[]
 // GET /api/indicators/:id?scope → IndicatorDetail
 // PUT /api/indicators/:id/config {entity_code: 코드|'*', enabled?, params?, thresholds?, severity?, reset?} → IndicatorDetail
-// POST /api/indicators/:id/preview {entity_code: 코드|'*', params, thresholds?} → IndicatorPreview (저장하지 않고 미리 계산)
+// POST /api/indicators/:id/preview {entity_code: 코드|'*', params?, thresholds?, enabled?} → IndicatorPreview (저장하지 않고 미리 계산)
 // POST /api/indicators {name, process, severity, sql, logic, entities, question?} → IndicatorDetail (질문에서 만든 지표)
 // DELETE /api/indicators/:id (직접 만든 지표만)
 export interface SparkPoint { month: string; value: number | null; level: Level }
@@ -149,14 +149,35 @@ export interface IndicatorEntityRow {
   overridden: boolean;
   params: Record<string, number | string[]>; thresholds: Thresholds; severity: Severity;
   values: SparkPoint[]; level: Level; open: number;
+  /** 직접 바꾸지 않았을 때 물려받는 값(그룹 공통이나 상위 법인) */
+  inherited?: IndicatorSetting;
+  /** 법인 상태. '운영'이 아니면 탐지하지 않는다 */
+  status?: string;
+  /** 이 법인의 기준을 마지막으로 바꾼 사람과 때 */
+  changed_by?: string | null; changed_at?: string | null;
 }
+export interface IndicatorSetting { enabled: boolean; params: Record<string, number | string[]>; thresholds: Thresholds; severity: Severity }
 export interface IndicatorDetail {
   meta: IndicatorMeta; sql: string; entities: IndicatorEntityRow[]; recent: AlertItem[]; risks: Ref[]; card: IndicatorCard; canEdit: boolean;
+  /** 그룹 공통 기준을 채워 넣은 탐지 논리 */
+  logic?: string;
+  /** 그룹 공통 기준. canEdit는 모든 법인을 볼 수 있는 사람만 true */
+  common?: IndicatorSetting & { overridden: boolean; canEdit: boolean };
+  /** 직접 만든 지표일 때만 */
+  custom?: { question: string | null; created_by: string | null; created_at: string | null; entities: string[]; canDelete: boolean };
+  /** 방금 만든 지표의 조건에 지금 맞는 건수. 탐지를 돌리면 알림이 된다 */
+  matched?: number;
 }
 export interface IndicatorPreview {
   /** 지금 기준과 새 기준의 최근 90일 결과 */
   before: { count: number; amount: number }; after: { count: number; amount: number };
   sample: { entity_code: string; short_name: string; event_date: string; title: string; amount_krw: number | null; fresh: boolean }[];
+  /** 새로 잡히는 건수와 더는 잡히지 않는 건수 */
+  added?: number; removed?: number;
+  /** 비율형에서 단계(정상, 주의, 경고, 위험)가 바뀌는 법인 수 */
+  changed?: number;
+  /** 결과를 읽을 때 알아 둘 말 */
+  note?: string | null;
 }
 
 // ───────────── AI 탐지기와 실행 기록 ─────────────
@@ -164,12 +185,18 @@ export interface IndicatorPreview {
 // PUT /api/detectors/:id/config {entity_code, enabled?, params?, reset?} → DetectorCard
 // GET /api/detectors/performance → Performance
 // GET /api/runs → RunSummary[]
-// POST /api/runs {codes?} → NDJSON RunEvent
+// POST /api/runs {codes?, only?: 지표나 탐지기 번호} → NDJSON RunEvent. 이미 돌고 있으면 409
 export interface DetectorCard {
   meta: DetectorMeta; enabled: number; total: number; params: Record<string, number | string[]>;
   scored: number; flagged: number; open: number; confirmed: number; dismissed: number; muted: number; lastRunAt: string | null;
+  /** 범위 안 법인마다의 설정 */
+  entities?: { entity_code: string; short_name: string; status: string; enabled: boolean; inPool: boolean; overridden: boolean; params: Record<string, number | string[]>; inherited: Record<string, number | string[]>; open: number; confirmed: number; dismissed: number }[];
+  /** params가 어느 기준인지. '*'는 그룹 공통 */
+  basis?: string;
+  canEdit?: boolean;
 }
-export interface PerformanceRow { id: string; name: string; kind: 'RULE' | 'AI'; planted: number; found: number; extra: number }
+/** related는 extra 가운데 다른 지표의 정답과 같은 거래인 건수 */
+export interface PerformanceRow { id: string; name: string; kind: 'RULE' | 'AI'; planted: number; found: number; extra: number; related?: number }
 export interface Performance {
   /** 'truth' 데모에 심은 정답 기준, 'verdict' 담당자가 종결한 결과 기준 */
   basis: 'truth' | 'verdict';
@@ -177,6 +204,8 @@ export interface Performance {
   confirmed: number; dismissed: number;
   rows: PerformanceRow[];
   missed: { entity_code: string; short_name: string; indicator_id: string; name: string; label: string }[];
+  /** 어떻게 쟀는지 설명하는 문장들 */
+  method?: string[];
 }
 export interface RunSummary {
   id: string; started_at: string; finished_at: string | null; trigger: string; status: '실행중' | '완료' | '실패'; error: string | null;
@@ -202,8 +231,14 @@ export interface CardSummary {
   hours: { count: number; flagged: number }[][];
   topPeople: { entity_code: string; short_name: string; emp_id: string; emp_name: string; dept_name: string; position: string; amount: number; count: number; flagged: number; open: number }[];
   topMerchants: { merchant_name: string; category: string; amount: number; count: number; people: number; flagged: number }[];
-  trend: { month: string; amount: number; flagged: number }[];
+  trend: { month: string; amount: number; flagged: number; basis?: CardBasis }[];
+  /** 이 달의 flagged와 rules를 무엇으로 셌는지 */
+  basis?: CardBasis;
+  /** 알림을 만드는 기간의 첫날. 그보다 앞선 사용 건에는 flags가 없을 수 있다 */
+  alertsFrom?: string;
 }
+/** 'alert' 알림이 있는 사용 건수. 'kri' 알림을 만들기 전의 달이라 지표별 월 건수를 더한 값(같은 건을 두 지표가 잡으면 두 번 센다. 사람 수는 알 수 없어 0) */
+export type CardBasis = 'alert' | 'kri';
 export interface CardTxn {
   entity_code: string; short_name: string; txn_id: string; card_id: string; emp_id: string; emp_name: string; dept_name: string; position: string;
   used_at: string; merchant_name: string; merchant_category: string; country: string; city: string; amount: number; currency: string; amount_krw: number;
@@ -214,10 +249,13 @@ export interface CardPerson {
   person: { entity_code: string; short_name: string; emp_id: string; emp_name: string; dept_name: string; position: string; status: string; card_id: string | null; limit: number | null };
   months: { month: string; amount: number; count: number; flagged: number }[];
   /** 같은 직무 동료의 중간값 */
-  peer: { amount: number; count: number };
+  peer: { amount: number; count: number; /** 견준 동료 수 */ people?: number; /** 동료를 찾은 범위. 'entity' 같은 법인, 'industry' 같은 업종 법인, 'group' 볼 수 있는 모든 법인 */ basis?: 'entity' | 'industry' | 'group' };
   categories: { category: string; mine: number; peers: number }[];
   alerts: AlertItem[];
   transactions: CardTxn[];
+  /** 사용 내역과 동료 비교의 기준 달 */
+  month?: string;
+  alertsFrom?: string;
 }
 
 // ───────────── 증빙 대사 ─────────────
@@ -309,19 +347,27 @@ export interface PoolItem {
   risk: LibraryRisk; status: '적용' | '제외'; likelihood: number; impact: number; inherent: number;
   /** 지표 상태를 반영한 현재 점수(1~25)와 단계. 지표가 없으면 고유위험 그대로 */
   current: number; level: Level;
+  /** 현재 점수를 왜 이렇게 매겼는지 한두 문장 */
+  current_reason?: string;
   owner_id: string | null; owner_name: string | null; note: string | null; source: string; reason: string | null; added_at: string;
   indicators: PoolIndicator[]; open: number;
   /** auto 지표로 상시 점검, partial 일부 자료 없음, manual 수기 평가 */
   coverage: 'auto' | 'partial' | 'manual';
 }
 export interface PoolSummary { entity_code: string; short_name: string; entity_type: string; industry: string; status: string; total: number; auto: number; manual: number; high: number; open: number; updated_at: string | null }
-export interface PoolView { entity: EntityNode; items: PoolItem[]; summary: PoolSummary; readiness: { table: string; label: string; rows: number; last: string | null; needed: number }[]; owners: Ref[]; canEdit: boolean }
-export interface Recommendation { risk: LibraryRisk; score: number; reasons: string[]; inPool: boolean; mandatory: boolean }
+export interface PoolView { entity: EntityNode; items: PoolItem[]; summary: PoolSummary; readiness: { table: string; label: string; rows: number; last: string | null; needed: number; /** 행이 없어도 수집을 마친 표면 true */ ready?: boolean }[]; owners: Ref[]; canEdit: boolean; /** 현재 점수를 매기는 규칙 설명 */ scoring?: string; /** 바꾸는 요청의 답에만 있다 */ change?: PoolChange }
+/** 이번 요청으로 바뀐 것. on과 off는 다음 탐지부터 새로 켜지거나 꺼지는 지표와 탐지기 */
+export interface PoolChange { added: number; updated: number; removed: number; on: Ref[]; off: Ref[] }
+/** 엑셀에서 읽은 한 줄. 빈 값은 '바꾸지 않음' */
+export interface PoolImportRow { risk_id: string; likelihood?: number | string | null; impact?: number | string | null; note?: string | null; status?: string | null }
+/** row는 보낸 rows의 1부터 센 차례 */
+export interface PoolImportResult { view: PoolView; added: number; updated: number; unknown: string[]; unchanged?: number; errors?: { row: number; risk_id: string; message: string }[] }
+export interface Recommendation { risk: LibraryRisk; score: number; reasons: string[]; inPool: boolean; mandatory: boolean; /** 담았다가 이 법인에 맞지 않아 제외한 항목 */ excluded?: boolean }
 
 // ───────────── 법인 관리 ─────────────
 // GET /api/entities?scope → EntityRow[]
 // POST /api/entities {Entity} → EntityRow, PUT /api/entities/:code, DELETE /api/entities/:code (자료가 없을 때만)
-export interface EntityRow extends EntityNode { score: number; level: Level; open: number; risks: number; connectors: number; connector_status: string | null; last_sync_at: string | null; tables: number; rows: number }
+export interface EntityRow extends EntityNode { score: number; level: Level; open: number; risks: number; connectors: number; connector_status: string | null; last_sync_at: string | null; tables: number; rows: number; /** 상위 법인을 옮겼을 때만. 이 법인이나 그 하위를 새로 보게 된 사람과 못 보게 된 사람 */ access?: { gained: Ref[]; lost: Ref[] } }
 
 // ───────────── 데이터 연결 ─────────────
 // GET /api/connectors?scope → {items: ConnectorView[], kinds: ConnectorKindMeta[]}
@@ -349,11 +395,13 @@ export type SyncEvent = { t: 'stage'; text: string; done: number; total: number 
 export type { ConnectorKindMeta, SourceColumn, SourceTable, TableMapping };
 
 // ───────────── 관리 ─────────────
-// GET /api/users → User[], POST {login, name, title, role, scope, password}, PUT /api/users/:id, POST /api/users/:id/password
+// GET /api/users → UserRow[], POST {login, name, title, role, scope, password}, PUT /api/users/:id, POST /api/users/:id/password
 // GET /api/audit?q&page → Page<AuditItem>
 // GET /api/settings → Settings, PUT /api/settings (일부만 보내도 된다)
 // GET /api/notifications → Notice[], POST /api/notifications/read {ids?}
-export interface AuditItem { id: number; at: string; user_name: string; action: string; target: string | null; detail: string | null; ip: string | null }
+export interface AuditItem { id: number; at: string; user_name: string; action: string; target: string | null; detail: string | null; ip: string | null; /** 누가 무엇을 했는지 한 문장으로 */ text?: string; /** detail을 읽을 수 있게 푼 글 */ detail_text?: string | null }
+/** 사용자 목록의 한 줄. 비밀번호는 정해 두었는지만 알린다 */
+export interface UserRow extends User { scope_label?: string; last_login_at?: string | null; has_password?: boolean }
 export interface Notice { id: number; at: string; kind: string; title: string; body: string | null; link: string | null; read: boolean }
 export interface Settings {
   groupName: string;

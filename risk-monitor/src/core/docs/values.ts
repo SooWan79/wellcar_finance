@@ -1,0 +1,154 @@
+// 문서에 적힌 글자에서 금액, 날짜, 번호를 읽고 견준다. 글자 인식이 틀리기 쉬운 모양(0과 O, 1과 l, 벌어진 숫자)을 견딘다.
+import { addDays } from '../time.ts';
+
+const pad = (n: number): string => String(n).padStart(2, '0');
+
+// ───────────── 숫자 ─────────────
+
+/** 숫자 사이에 낀 O, l, | 같은 글자를 숫자로 바꾼다. 낱말 속 글자는 건드리지 않는다 */
+export function fixDigits(s: string): string {
+  return s.replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0)).replace(/，/g, ',').replace(/．/g, '.')
+    .replace(/(?<=\d[.,]?)[OoQ](?=[\d.,OoQ]|\b)/g, '0').replace(/(?<=\d[.,]?)[lI|](?=[\d.,]|\b)/g, '1').replace(/\b[lI|](?=[\d,.]*\d)/g, '1');
+}
+
+const NUMBER = /\d{1,3}(?:[ ]?[.,'][ ]?\d{3})+(?:[.,]\d{1,2})?(?!\d)|\d+(?:[.,]\d{1,2}(?!\d))?/;
+/** 구분 기호의 뜻은 자리로 정한다. 뒤에 세 자리가 오면 천 단위, 한두 자리면 소수점이다. 문서에는 1.250을 1.25라는 뜻으로 적는 일이 없다 */
+function readNumber(t: string): number {
+  const s = t.replace(/[ ']/g, '');
+  const cut = /[.,](\d{1,2})$/.exec(s);
+  const whole = (cut ? s.slice(0, cut.index) : s).replace(/[.,]/g, '');
+  return Number(cut ? `${whole}.${cut[1]}` : whole);
+}
+
+/** 글 안의 숫자를 차례로 읽는다 */
+export function numbersIn(text: string): { value: number; at: number; raw: string }[] {
+  const s = fixDigits(text);
+  const out: { value: number; at: number; raw: string }[] = [];
+  for (const m of s.matchAll(new RegExp(NUMBER.source, 'g'))) {
+    if (m[0].replace(/\D/g, '').length > 15) continue;
+    // 이름표와 값 사이의 줄표('합계 - 45,200')는 빼기가 아니다
+    const neg = /[-−△▲]$/.test(s.slice(0, m.index)) && !/\d\s*[-−]$/.test(s.slice(0, m.index));
+    out.push({ value: neg ? -readNumber(m[0]) : readNumber(m[0]), at: m.index, raw: m[0] });
+  }
+  return out;
+}
+/** 금액 하나. 통화 기호나 '원'이 붙은 것, 천 단위 구분이 있는 것을 먼저 고른다 */
+export function moneyIn(text: string): number | null {
+  const xs = numbersIn(text);
+  if (!xs.length) return null;
+  const s = fixDigits(text);
+  const marked = xs.find((x) => /^\s*(?:원|₫|đ|元|VND|KRW|USD|EUR|CNY|IDR|€|\$)/i.test(s.slice(x.at + x.raw.length)) || /(?:[₩￦\\$€¥£₫]|KRW|VND|USD|EUR|CNY|RMB|IDR|Rp\.?)\s*$/i.test(s.slice(0, x.at)));
+  return (marked ?? xs.find((x) => /[.,]/.test(x.raw)) ?? xs[0]).value;
+}
+
+const SYMBOLS: [RegExp, string][] = [
+  [/\bKRW\b|₩|￦|\d\s*원|금\s*액?\s*\(\s*원/, 'KRW'], [/\bVND\b|VNĐ|₫|\d\s?đ(?![a-zà-ỹ])/i, 'VND'], [/\bUSD\b|US\$/i, 'USD'], [/\bEUR\b|€/i, 'EUR'], [/\bCNY\b|\bRMB\b|人民币|\d\s*元/i, 'CNY'],
+  [/\bIDR\b|\bRp\b\.?/i, 'IDR'], [/\bJPY\b|\d\s*円/i, 'JPY'], [/\bINR\b|₹/i, 'INR'], [/\$/, 'USD'],
+];
+export const currencyIn = (text: string): string | null => SYMBOLS.find(([re]) => re.test(text))?.[1] ?? null;
+/** 소수점 아래를 쓰지 않는 통화 */
+export const wholeMoney = (currency: string): boolean => ['KRW', 'VND', 'JPY', 'IDR'].includes(currency);
+
+// ───────────── 날짜 ─────────────
+
+const MONTHS: Record<string, number> = { jan: 1, feb: 2, mar: 3, mär: 3, apr: 4, may: 5, mai: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, okt: 10, nov: 11, dec: 12, dez: 12 };
+const valid = (y: number, m: number, d: number): string | null => {
+  const t = new Date(Date.UTC(y, m - 1, d));
+  return y >= 1990 && y < 2100 && t.getUTCMonth() === m - 1 && t.getUTCDate() === d ? `${y}-${pad(m)}-${pad(d)}` : null;
+};
+const TIME = /(오전|오후|AM|PM)?\s*(?<!\d)([01]?\d|2[0-3])\s?[:시]\s?([0-5]\d)(?:\s?[:분]\s?([0-5]\d))?(?!\d)\s*초?\s*(AM|PM)?/i;
+
+export interface ReadDate { value: string; /** 다르게 읽을 수도 있는 날짜 */ alt: string[] }
+
+/** 글에서 첫 날짜를 읽는다. 03/04/2026처럼 두 가지로 읽히면 alt에 다른 쪽을 담는다 */
+export function dateIn(text: string, withTime = false): ReadDate | null {
+  const s = fixDigits(text).replace(/\s+/g, ' ');
+  let found: (string | null)[] = [];
+  let end = 0;
+  const hit = (re: RegExp, make: (m: RegExpExecArray) => (string | null)[]): boolean => {
+    const m = re.exec(s);
+    if (!m) return false;
+    found = make(m).filter(Boolean);
+    end = m.index + m[0].length;
+    return found.length > 0;
+  };
+  const y2 = (v: string): number => 2000 + +v;
+  const ok = hit(/(20\d{2}|19\d{2}) ?[-./년年] ?(\d{1,2}) ?[-./월月] ?(\d{1,2})(?!\d) ?[일日]?/, (m) => [valid(+m[1], +m[2], +m[3])])
+    || hit(/ngày ?(\d{1,2}) ?tháng ?(\d{1,2}) ?năm ?(\d{4})/i, (m) => [valid(+m[3], +m[2], +m[1])])
+    || hit(/ngay ?(\d{1,2}) ?thang ?(\d{1,2}) ?nam ?(\d{4})/i, (m) => [valid(+m[3], +m[2], +m[1])])
+    || hit(/(?<!\d)(\d{1,2})(?:st|nd|rd|th|\.)?[-. ]?(jan|feb|mar|mär|apr|may|mai|jun|jul|aug|sep|oct|okt|nov|dec|dez)[a-z]*[-., ]{0,2}(\d{4}|\d{2})(?!\d)/i, (m) => [valid(m[3].length === 2 ? y2(m[3]) : +m[3], MONTHS[m[2].toLowerCase()], +m[1])])
+    || hit(/(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.? ?(\d{1,2})(?:st|nd|rd|th)?,? ?(\d{4})/i, (m) => [valid(+m[3], MONTHS[m[1].toLowerCase()], +m[2])])
+    || hit(/(?<!\d)(\d{1,2}) ?([-./]) ?(\d{1,2}) ?\2 ?(\d{4})(?!\d)/, (m) => [valid(+m[4], +m[3], +m[1]), valid(+m[4], +m[1], +m[3])])
+    // 국내 전표는 26/12/14처럼 연도를 두 자리로 적는다. 해외 전표는 같은 자리에 날이 올 수 있다
+    || hit(/(?<![\d.,])(\d{2}) ?([-./]) ?(\d{1,2}) ?\2 ?(\d{2})(?![\d.,]\d|\d)/, (m) => [valid(y2(m[1]), +m[3], +m[4]), valid(y2(m[4]), +m[3], +m[1]), valid(y2(m[4]), +m[1], +m[3])])
+    || hit(/(?<!\d)(20\d{2})(\d{2})(\d{2})(?!\d)/, (m) => [valid(+m[1], +m[2], +m[3])]);
+  if (!ok) return null;
+  const days = [...new Set(found as string[])];
+  let time = '';
+  if (withTime) {
+    const t = TIME.exec(s.slice(end)) ?? TIME.exec(s.slice(0, Math.max(0, end - 8)));
+    if (t) {
+      const half = (t[1] ?? t[5] ?? '').toUpperCase();
+      const h = half === '오후' || half === 'PM' ? (+t[2] % 12) + 12 : half === '오전' || half === 'AM' ? +t[2] % 12 : +t[2];
+      time = ` ${pad(h)}:${t[3]}:${t[4] ?? '00'}`;
+    }
+  }
+  return { value: days[0] + time, alt: days.slice(1).map((d) => d + time) };
+}
+
+// ───────────── 번호와 이름 ─────────────
+
+/** 문자와 숫자만 대문자로 */
+export const plain = (v: unknown): string => String(v ?? '').toUpperCase().replace(/[^0-9A-Z가-힣\u4e00-\u9fff]/g, '');
+/** 0과 O, 1과 l처럼 헷갈리는 글자를 하나로 모은다 */
+export const lookalike = (v: unknown): string => plain(v).replace(/[OQ]/g, '0').replace(/[IL]/g, '1').replace(/S/g, '5').replace(/B/g, '8').replace(/Z/g, '2');
+export const digitsOf = (v: unknown): string => String(v ?? '').replace(/\D/g, '');
+
+/** 국내 사업자등록번호의 검증 숫자가 맞는지. 열 자리가 아니면 null */
+export function bizNoValid(v: unknown): boolean | null {
+  const s = String(v ?? '').trim();
+  const d = digitsOf(s);
+  if (d.length !== 10 || /[A-Za-z]/.test(s)) return null;
+  const n = Array.from(d, Number);
+  const sum = [1, 3, 7, 1, 3, 7, 1, 3, 5].reduce((t, w, i) => t + w * n[i], 0) + Math.floor((n[8] * 5) / 10);
+  return (10 - (sum % 10)) % 10 === n[9];
+}
+
+const LEGAL = /주식회사|유한회사|\(주\)|㈜|\(유\)|công ty|cong ty|\btnhh\b|cổ phần|co phan|\bcp\b|有限公司|股份|有限责任公司|\bco\b\.?|\bltd\b\.?|\bcorporation\b|\bcorp\b\.?|\binc\b\.?|\bgmbh\b|\bllc\b|\blimited\b|\bcompany\b|\bjsc\b|\bpt\b\.?|\btbk\b/g;
+/** 상호를 견줄 때 쓰는 열쇠. 법인격 표기, 띄어쓰기, 성조 표시를 뺀다. 글자 인식은 성조를 자주 놓친다 */
+export function nameKey(v: unknown): string {
+  return String(v ?? '').normalize('NFC').toLowerCase().replace(LEGAL, ' ').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').normalize('NFC').replace(/[^0-9a-z가-힣\u4e00-\u9fff]/g, '');
+}
+
+/** 고쳐야 같아지는 글자 수 */
+export function distance(a: string, b: string): number {
+  if (a.length > 200 || b.length > 200) return a === b ? 0 : 200;
+  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i += 1) {
+    const row = [i];
+    for (let j = 1; j <= b.length; j += 1) row.push(Math.min(prev[j] + 1, row[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)));
+    prev = row;
+  }
+  return prev[b.length];
+}
+/** 이름이 얼마나 닮았는지 0~1 */
+export function nameLike(a: unknown, b: unknown): number {
+  const [x, y] = [nameKey(a), nameKey(b)];
+  if (!x || !y) return 0;
+  if (x === y) return 1;
+  // '누온금속'과 '누온금속 화성공장'은 같은 상대로 본다. 두 글자 이름은 우연히 들어 있을 수 있다
+  if (Math.min(x.length, y.length) >= 3 && (x.includes(y) || y.includes(x))) return 0.92;
+  return 1 - distance(x, y) / Math.max(x.length, y.length);
+}
+
+/** 금액이 어떻게 다른지. 사람이 옮겨 적다가 내는 실수 두 가지만 알아본다 */
+export function digitSlip(a: number, b: number): '자리 바뀜' | '한 자리' | null {
+  const [x, y] = [String(Math.round(Math.abs(a))), String(Math.round(Math.abs(b)))];
+  if (x.length !== y.length || x === y) return null;
+  const at = Array.from(x, (c, i) => (c === y[i] ? -1 : i)).filter((i) => i >= 0);
+  if (at.length === 1) return '한 자리';
+  return at.length === 2 && x[at[0]] === y[at[1]] && x[at[1]] === y[at[0]] ? '자리 바뀜' : null;
+}
+
+/** 앞뒤 n일 */
+export const around = (day: string, n: number): [string, string] => [addDays(day, -n), addDays(day, n)];
