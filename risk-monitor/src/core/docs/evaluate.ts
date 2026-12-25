@@ -23,7 +23,7 @@ export interface Evaluation {
   /** 날짜를 원장에 맞춰 고른 뒤의 값 */
   values: DocState['values'];
   alts: DocState['alts'];
-  status: Extract<DocStatus, '일치' | '불일치' | '원장 없음' | '실패'>;
+  status: Extract<DocStatus, '일치' | '불일치' | '확인 필요' | '원장 없음' | '실패'>;
   entity_code: string | null;
   match: MatchResult | null;
   candidates: DocCandidate[];
@@ -97,7 +97,7 @@ export function evaluate(env: CompareEnv, s: DocState, o: EvaluateOptions): Eval
     out.findings.sort((a, b) => b.level - a.level);
     out.match = { ref_type: ledger.ref_type, ref_id: ledger.ref_id, entity_code: ledger.entity_code, title: ledger.title, score: picked ? scoreOf(d, picked).score : found.bestScore, rows, summary: summaryOf(ledger, rows, out.findings) };
     out.mismatches = mismatchCount(rows, out.findings);
-    out.status = out.mismatches ? '불일치' : '일치';
+    out.status = rows.some((r) => r.verdict === '불일치') ? '불일치' : out.mismatches ? '확인 필요' : '일치';
     out.amount_krw ??= ledger.amount_krw;
     return out;
   }

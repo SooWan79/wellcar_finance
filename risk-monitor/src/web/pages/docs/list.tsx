@@ -28,11 +28,13 @@ function useCounts(): { counts: Counts | null; error: Error | null; retry: () =>
 
 function Lead({ c, preparing }: { c: Counts; preparing: boolean }) {
   const { scope, scopeLabel, can } = useSession();
-  const [off, none, unread] = [c.불일치 ?? 0, c['원장 없음'] ?? 0, c.실패 ?? 0];
+  const [off, look, none, unread] = [c.불일치 ?? 0, c['확인 필요'] ?? 0, c['원장 없음'] ?? 0, c.실패 ?? 0];
   const where = scope === 'ALL' ? '올린 증빙' : `${scopeLabel}의 증빙`;
-  const left = [none && off && `원장에서 찾지 못한 것이 ${int(none)}건`, unread && (off || none) && `읽지 못한 것이 ${int(unread)}건`].filter(Boolean).join(', ');
+  // 가장 급한 것은 제목으로, 나머지는 그 아래 한 줄로 말한다
+  const left = [look && off && `항목은 맞지만 살펴볼 것이 ${int(look)}건`, none && (off || look) && `원장에서 찾지 못한 것이 ${int(none)}건`, unread && (off || look || none) && `읽지 못한 것이 ${int(unread)}건`].filter(Boolean).join(', ');
   const title = !c.all ? (preparing ? `${scopeLabel}에는 견줄 원장 자료가 아직 없습니다` : can('doc.act') ? '영수증이나 송장을 올리면 그 자리에서 원장과 견줍니다' : `${where}이 아직 없습니다`)
     : off ? <>{where} {int(c.all)}건 가운데 <Circle>{int(off)}건</Circle>이 원장과 맞지 않습니다</>
+    : look ? <>{where} {int(c.all)}건 가운데 <Circle>{int(look)}건</Circle>은 항목은 맞지만 살펴볼 것이 있습니다</>
     : none ? <>{where} {int(c.all)}건 가운데 <Circle>{int(none)}건</Circle>을 원장에서 찾지 못했습니다</>
     : unread ? <>{where} {int(c.all)}건 가운데 <Circle>{int(unread)}건</Circle>을 읽지 못했습니다</>
     : `${where} ${int(c.all)}건이 모두 원장과 맞거나 확인을 마쳤습니다`;

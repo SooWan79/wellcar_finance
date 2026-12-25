@@ -15,7 +15,7 @@ test('미리 올려 둔 문서가 상태마다 있다', async () => {
   const { rows, total } = (await a.call('risk', 'GET', '/api/docs')).json as { rows: DocItem[]; total: number };
   assert.equal(total, 8);
   const by = (s: string) => rows.filter((r) => r.status === s).length;
-  assert.deepEqual([by('일치'), by('불일치'), by('원장 없음'), by('확인 완료')], [3, 2, 1, 2]);
+  assert.deepEqual([by('일치'), by('불일치'), by('확인 필요'), by('원장 없음'), by('확인 완료')], [3, 1, 1, 1, 2]);
   assert.deepEqual(rows.map((r) => r.uploaded_at), rows.map((r) => r.uploaded_at).sort().reverse());
   for (const r of rows) {
     const d: DocDetail = (await a.call('risk', 'GET', `/api/docs/${r.id}`)).json;
@@ -51,8 +51,8 @@ test('케미칼 담당은 전자의 문서를 볼 수 없다', async () => {
 test('데모 문서를 모두 올려 보면 적어 둔 이야기대로 나온다', async () => {
   const samples = (await a.call('risk', 'GET', '/api/docs/samples')).json as DocSample[];
   const want: Record<string, [string, RegExp | null]> = {
-    'receipt-ok': ['일치', null], 'receipt-swap': ['불일치', /순서가 바뀐/], 'invoice-account': ['불일치', /바꾸기 전의 계좌/], 'statement-short': ['불일치', /모자란/], 'contract-price': ['불일치', /단가가 계약보다 비쌉니다/], 'bankbook-holder': ['불일치', /예금주가 거래처 이름과 다릅니다/],
-    'receipt-twice': ['불일치', /이미 같은 거래를 증빙/], 'receipt-none': ['원장 없음', /찾지 못했습니다/], 'tax-ok': ['일치', null], 'invoice-ok': ['일치', null], 'receipt-vn': ['일치', null], 'statement-ok': ['일치', null],
+    'receipt-ok': ['일치', null], 'receipt-swap': ['불일치', /순서가 바뀐/], 'invoice-account': ['불일치', /바꾸기 전의 계좌/], 'statement-short': ['불일치', /모자란/], 'contract-price': ['확인 필요', /단가가 계약보다 비쌉니다/], 'bankbook-holder': ['불일치', /예금주가 거래처 이름과 다릅니다/],
+    'receipt-twice': ['확인 필요', /이미 같은 거래를 증빙/], 'receipt-none': ['원장 없음', /찾지 못했습니다/], 'tax-ok': ['일치', null], 'invoice-ok': ['일치', null], 'receipt-vn': ['일치', null], 'statement-ok': ['일치', null],
   };
   assert.deepEqual(samples.map((s) => s.id).sort(), Object.keys(want).sort());
   for (const [i, s] of samples.entries()) {

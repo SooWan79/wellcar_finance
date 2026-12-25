@@ -290,7 +290,8 @@ export interface CardPerson {
 // DELETE /api/docs/:id
 // GET /api/docs/samples → DocSample[] (데모 문서. 화면이 그려서 이미지로 올린다)
 export type DocKind = 'receipt' | 'tax_invoice' | 'invoice' | 'statement' | 'contract' | 'bankbook' | 'bl' | 'unknown';
-export type DocStatus = '읽는 중' | '일치' | '불일치' | '원장 없음' | '확인 완료' | '실패';
+/** 불일치는 원장과 다른 항목이 있을 때, 확인 필요는 항목은 다 맞지만 따로 살펴볼 것이 있을 때다 */
+export type DocStatus = '읽는 중' | '일치' | '불일치' | '확인 필요' | '원장 없음' | '확인 완료' | '실패';
 export interface DocField { key: string; label: string; value: string | number | null; format: ValueFormat; confidence: number; edited?: boolean }
 export interface DocLine { name: string; qty: number | null; unit_price: number | null; amount: number | null }
 export interface DocCompare { key: string; label: string; doc: string | number | null; erp: string | number | null; format: ValueFormat; verdict: '일치' | '불일치' | '비슷함' | '문서에 없음' | '원장에 없음'; note?: string }

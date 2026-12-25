@@ -259,7 +259,7 @@ export function chooseMatch(ctx: AppContext, v: Viewer, r: DocRow, b: { ref_type
 export function confirmDoc(ctx: AppContext, v: Viewer, r: DocRow, note: string | null): { doc: DocDetail; done: boolean } {
   if (r.status === '확인 완료') return { doc: detailOf(ctx, v, r), done: false };
   if (r.status === '실패') throw badRequest('읽은 항목이 없어 확인을 마칠 수 없습니다. 항목을 적어 원장과 견준 뒤 확인해 주세요.');
-  if (r.status !== '일치' && !note) throw badRequest(r.status === '불일치' ? '원장과 다른 점이 있는 문서입니다. 그래도 괜찮은 이유를 적어 주세요.' : '원장에서 찾지 못한 문서입니다. 확인을 마치는 이유를 적어 주세요.');
+  if (r.status !== '일치' && !note) throw badRequest(r.status === '불일치' ? '원장과 다른 점이 있는 문서입니다. 그래도 괜찮은 이유를 적어 주세요.' : r.status === '확인 필요' ? '함께 확인할 것이 있는 문서입니다. 확인한 내용을 적어 주세요.' : '원장에서 찾지 못한 문서입니다. 확인을 마치는 이유를 적어 주세요.');
   const p = JSON.parse(r.payload) as Payload;
   p.confirmed = { by: v.user.id, at: ctx.now(), note };
   ctx.sys.run("UPDATE docs SET status = '확인 완료', payload = :payload, updated_at = :at WHERE id = :id", { id: r.id, payload: JSON.stringify(p), at: ctx.now() });

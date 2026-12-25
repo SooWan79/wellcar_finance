@@ -16,7 +16,8 @@ npm start -- --demo        # http://localhost:8080, 비밀번호 없이 들어�
 ```
 
 윈도에서는 `start_demo_windows.bat`을 두 번 눌러도 됩니다. 서버 없이 파일 하나로 보여 주려면 `npm run build:demo`로 만든
-`dist/demo/index.html`을 브라우저에서 엽니다.
+`dist/demo/index.html`을 브라우저에서 엽니다. 직접 찍은 사진의 글자를 읽을 때만 인터넷에서 읽는 도구(약 10MB)를 받습니다. 웹 주소에 올려 쓸 때는
+`dist/demo/ocr` 폴더도 함께 올려 주세요.
 
 실제 자료로 쓰려면 `npm start`로 켜고 서버 창에 나온 설정 코드로 관리자를 만듭니다. 그다음은 상황판이 알려 주는 대로 법인 등록, 리스크 Pool,
 데이터 연결, 운영 시작, 첫 점검 순서로 하면 됩니다. 자세한 방법은 [DEPLOY.md](DEPLOY.md#3-처음-할-일)에 있습니다.

@@ -3,7 +3,7 @@ import { statSync } from 'node:fs';
 
 const live = (ui) => ui.live;
 const get = (ui, path) => ui.page.evaluate(async (p) => (await fetch(p)).json(), path);
-const STATUS = ['불일치', '원장 없음', '실패', '일치', '확인 완료'];
+const STATUS = ['불일치', '확인 필요', '원장 없음', '실패', '일치', '확인 완료'];
 const idOf = async (ui) => decodeURIComponent((await ui.hash).slice(5));
 /** 세 폭이 같은 서버를 함께 쓰므로 폭마다 다른 데모 문서를 쓴다 */
 const SAMPLE = { wide: ['은행나무갈비 영수증', /합계가 원장보다.*적습니다/], phone: ['거래명세서', /수량이 원장보다.*많습니다/], dark: ['통장 사본', /예금주가 원장과 다릅니다/] };
@@ -29,7 +29,7 @@ export default {
         const n = Object.fromEntries(await Promise.all(STATUS.map(async (s) => [s, (await get(ui, `/api/docs?status=${encodeURIComponent(s)}&size=1`)).total])));
         const all = Object.values(n).reduce((a, b) => a + b, 0);
         const [title, tabs] = [await h1(ui), await ui.text('.dc-list [role=tablist], .dc-list .tabs')];
-        return title.includes(`${all}건 가운데`) && title.includes(`${n.불일치}건`) && tabs.replace(/\s+/g, '').includes(`모두${all}`) ? '' : `문장이 자료와 다릅니다: ${title}, ${JSON.stringify(n)}`;
+        return title.includes(`${all}건 가운데`) && title.includes(`${n.불일치 || n['확인 필요']}건`) && tabs.replace(/\s+/g, '').includes(`모두${all}`) ? '' : `문장이 자료와 다릅니다: ${title}, ${JSON.stringify(n)}`;
       });
       ui.ok(await ui.count('.circle') === 1, '동그라미는 한 화면에 하나여야 합니다');
       ui.ok(await ui.count('.dc-samples canvas') >= 6, '데모 문서 그림이 없습니다');

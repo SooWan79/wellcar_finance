@@ -89,7 +89,9 @@ test('같은 파일은 새로 만들지 않고, 같은 거래를 두 번 증빙�
   assert.equal(first.notice, undefined);
   assert.equal((await a.call('kr10', 'GET', `/api/docs/${first.id}`)).json.notice, undefined);
   const twice = await done(a, 'kr10', `${RECEIPT()}\n감사합니다`);
-  assert.equal(twice.status, '불일치');
+  // 항목은 원장과 다 맞으므로 '불일치'라고 하지 않는다
+  assert.deepEqual([twice.status, twice.match!.rows.some((r) => r.verdict === '불일치')], ['확인 필요', false]);
+  assert.match((await a.call('kr10', 'POST', `/api/docs/${twice.id}/confirm`)).json.error.message, /확인한 내용을 적어 주세요/);
   assert.match(twice.findings[0].text, /전자 담당 님이 올린 영수증\(a\.txt\)에서 이미 같은 거래를 증빙/);
   // 먼저 올린 것은 그대로다
   assert.equal((await a.call('kr10', 'PUT', `/api/docs/${first.id}/fields`, { fields: { merchant: '가온 식당' } })).json.status, '일치');

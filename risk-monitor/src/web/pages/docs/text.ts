@@ -3,10 +3,10 @@ import type { DocCompare, DocDetail, DocKind, DocStatus } from '../../../core/ap
 import { dec, int, josa, show, won } from '../../../core/format.ts';
 
 export const STATUS: Record<DocStatus, { label: string; tone: 'gray' | 'blue' | 'red' | 'amber' }> = {
-  불일치: { label: '불일치', tone: 'red' }, '원장 없음': { label: '원장 없음', tone: 'amber' }, 일치: { label: '일치', tone: 'blue' },
+  불일치: { label: '불일치', tone: 'red' }, '확인 필요': { label: '확인 필요', tone: 'amber' }, '원장 없음': { label: '원장 없음', tone: 'amber' }, 일치: { label: '일치', tone: 'blue' },
   '확인 완료': { label: '확인 완료', tone: 'gray' }, 실패: { label: '읽지 못함', tone: 'amber' }, '읽는 중': { label: '읽는 중', tone: 'gray' },
 };
-export const STATUSES: DocStatus[] = ['불일치', '원장 없음', '실패', '일치', '확인 완료'];
+export const STATUSES: DocStatus[] = ['불일치', '확인 필요', '원장 없음', '실패', '일치', '확인 완료'];
 
 /** 문서 종류마다 견줄 수 있는 원장과, 그 원장에서 한 건을 가리키는 번호 이름 */
 export const REFS: Record<DocKind, { types: string[]; no: string; what?: string }> = {
@@ -59,7 +59,7 @@ export function subline(d: DocDetail): string {
   }
   if (d.status === '확인 완료') return '';
   // 확인할 것만 남은 때의 요약은 큰 글씨와 같은 말이라 되풀이하지 않는다
-  if (d.match) return d.mismatches && !d.match.rows.some((r) => r.verdict === '불일치') && d.status === '불일치' ? '' : d.match.summary;
+  if (d.match) return d.status === '확인 필요' ? '' : d.match.summary;
   return !d.canAct ? '' : d.candidates.length === 1 ? `이 ${josa(whatOf(d), '이', '가')} 맞는지 확인해 주세요. 맞으면 바로 견주고, 아니면 읽은 값부터 확인해 주세요.` : d.candidates.length ? `맞는 ${josa(whatOf(d), '을', '를')} 고르면 바로 견줍니다. 맞는 것이 없으면 읽은 값부터 확인해 주세요.` : '먼저 읽은 값이 맞는지 보고, 맞으면 알림을 만들어 담당자에게 확인을 맡겨 주세요.';
 }
 
