@@ -50,3 +50,14 @@
 | `npm run test:neo4j` | 진짜 Neo4j에 같은 저장소 시험(`PI_TEST_NEO4J_URL`, `PI_TEST_NEO4J_PASSWORD`) |
 
 브라우저 시험은 Playwright가 필요합니다. 전역에 있으면 앞에 `NODE_PATH=$(npm root -g)`를 붙입니다.
+
+## 데모 페이지 갱신
+
+주소는 https://claude.ai/artifact/J7mXZ5fYVKb6rdfpdh6Nvn 입니다(만든 사람만 열 수 있고, 공유는 그 페이지의 공유 메뉴에서 직접 합니다). 같은 주소를 갱신해야 이미 건넨 링크가 살아 있습니다.
+
+1. `node tests/ui_demo.js --light`로 확인합니다. 이 시험은 임시 폴더에 따로 빌드하므로 `demo/dist`는 새로워지지 않습니다.
+2. `npm run build-demo`로 `demo/dist`를 새로 만듭니다.
+3. 게시된 파일의 sha256과 견줘 달라진 파일만 올립니다. 제목과 권한(Claude에게 묻기, 파일 저장)은 그대로 이어집니다.
+
+브라우저용 그래프DB(27MB)는 사람이 읽어 확인할 수 없는 파일이라 게시한 데모에 넣지 않습니다.
+예시 업무를 고치면, 보는 사람이 손대지 않은 예시는 새것으로 바뀌고 손댄 예시는 그대로 남습니다(‘처음 상태로 되돌리기’를 누르면 새것).
