@@ -13,8 +13,8 @@ import { pairRange, voucherNo } from '../dict/voucher.ts';
 import { pairStats } from './lines.ts';
 import { joinedRows, mainFilters } from './reader.ts';
 import { companiesIn, companyFilter, companyNote, sameCompany } from './company.ts';
-import { settleDates, withOrders } from './dates.ts';
-import { likelyRate, saysWon } from './fx.ts';
+import { settleClocks, settleDates, withOrders } from './dates.ts';
+import { likelyRate, saysWon, unitOf } from './fx.ts';
 import { ORDER_LABEL, compareMarks, endsTotal, markOf, parseDate, toText } from './parse.ts';
 import { totalsIn } from './totals.ts';
 import { compileRow, rateFinder, styleOf } from './transform.ts';
@@ -127,7 +127,7 @@ async function stage(o: SyncInput, t: TableDef, given: TableMapping, envOf: (s: 
   const from = Date.now();
   // 날짜 순서를 적어 두지 않은 매핑은 여기서 열마다 하나로 정한다
   const orders = await settleDates(o.source, t, given, o.entity.country);
-  const m = withOrders(given, orders);
+  const m = await settleClocks(o.source, t, withOrders(given, orders));
   const name = stageName(o.runId, t.name);
   o.mart.exec(`CREATE TEMP TABLE ${name} AS SELECT * FROM ${t.name} WHERE 0`);
   // 예전에 합계 줄에서 잘못 적힌 기준값은 버리고 처음부터 다시 받는다
@@ -141,8 +141,9 @@ async function stage(o: SyncInput, t: TableDef, given: TableMapping, envOf: (s: 
     ...(m.pair ? { pairs: pairStats() } : {}), once: m.once,
     companies: new Set(), loose: await companyNote(o.source, m, o.company) ?? undefined, before: existing(o, t), src: o.src ?? null, allowDrop: o.allowDrop,
     ...(filter ? { filtered: filter } : {}), made: t.key.some((k) => m.columns[k]?.transform === 'made'), orders: orders.filter((x) => !x.sure).map((x) => ({ label: x.label, order: ORDER_LABEL[x.order], example: x.example })),
-    asIs: o.entity.currency === 'KRW' ? [] : t.columns.filter((c) => { const x = m.columns[c.name]; return c.type === 'krw' && x?.from?.length && x.transform !== 'fx_krw' && !saysWon(...x.from); }).map((c) => c.label),
+    asIs: o.entity.currency === 'KRW' ? [] : t.columns.filter((c) => { const x = m.columns[c.name]; return c.type === 'krw' && x?.from?.length && x.transform !== 'fx_krw' && x.transform !== 'fx_either' && !saysWon(...x.from); }).map((c) => c.label),
   };
+  stats.units = await unitsIn(o.source, m);
   const env = envOf(stats);
   const issues: Parameters<ConvertEnv['issue']>[] = [];
   let file = 0;
@@ -219,6 +220,19 @@ async function stage(o: SyncInput, t: TableDef, given: TableMapping, envOf: (s: 
   stats.duplicates = Number(n.all_) - stats.staged;
   if (amount >= 0) stats.amountLoaded = Number(o.mart.get<{ s: number | null }>(`SELECT total(amount_krw) AS s FROM ${name} WHERE rowid IN (SELECT max(rowid) FROM ${name} GROUP BY ${keys})`)?.s ?? 0);
   return { t, m, name, stats, mark, ms: Date.now() - from };
+}
+
+/** 표 위에 금액 단위를 적은 파일이 있으면, 파일마다 적힌 단위와 매핑에서 곱하는 수 */
+async function unitsIn(source: SourceConnection, m: TableMapping): Promise<LoadStats['units']> {
+  const paid = [m.columns.amount_krw, m.columns.amount].find((x) => x?.from?.length);
+  const column = m.pair ? m.pair.debit : paid?.from?.[0];
+  if (!column || !source.local) return undefined;
+  const files: { name: string; unit: number }[] = [];
+  for (const name of [m.source, ...(m.more ?? [])]) {
+    const c = (await source.columns(name)).find((x) => x.name === column);
+    if (c) files.push({ name, unit: (c.unit && unitOf(c)) ?? 1 });
+  }
+  return files.some((f) => f.unit !== 1) ? { used: paid?.factor ?? 1, files } : undefined;
 }
 
 async function countAll(source: SourceConnection, m: TableMapping, since: Watermark | null): Promise<number | null> {

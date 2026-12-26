@@ -4,7 +4,6 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { deflateRawSync } from 'node:zlib';
 import { automap } from '../src/core/connect/automap.ts';
 import { openFiles, parseCsv, readFiles } from '../src/core/connect/files.ts';
 import { memorySource } from '../src/core/connect/memory.ts';
@@ -14,6 +13,7 @@ import { parseDate, parseDateTime, parseFlag, parseMonth, parseNumber, shiftDeci
 import { compileRow, rateFinder } from '../src/core/connect/transform.ts';
 import type { ColumnMapping, SourceRow } from '../src/core/connect/types.ts';
 import { TABLE } from '../src/core/dict/tables.ts';
+import { zip } from './helpers/files.ts';
 import { TODAY } from './helpers/fixture.ts';
 
 const utf8 = (s: string) => new TextEncoder().encode(s);
@@ -105,23 +105,6 @@ test('엑셀 쓰기: LibreOffice가 열고, 수식으로 계산하지 않는다'
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-/** 압축을 쓰는 작은 ZIP을 만든다 */
-function zip(files: Record<string, string | Buffer>): Uint8Array {
-  const parts: Buffer[] = [];
-  const central: Buffer[] = [];
-  let at = 0;
-  for (const [name, text] of Object.entries(files)) {
-    const raw = Buffer.from(text);
-    const body = deflateRawSync(raw);
-    const n = Buffer.from(name);
-    const h = Buffer.alloc(30); h.writeUInt32LE(0x04034b50, 0); h.writeUInt16LE(20, 4); h.writeUInt16LE(8, 8); h.writeUInt32LE(body.length, 18); h.writeUInt32LE(raw.length, 22); h.writeUInt16LE(n.length, 26);
-    const c = Buffer.alloc(46); c.writeUInt32LE(0x02014b50, 0); c.writeUInt16LE(8, 10); c.writeUInt32LE(body.length, 20); c.writeUInt32LE(raw.length, 24); c.writeUInt16LE(n.length, 28); c.writeUInt32LE(at, 42);
-    parts.push(h, n, body); central.push(c, n); at += 30 + n.length + body.length;
-  }
-  const dir = Buffer.concat(central);
-  const e = Buffer.alloc(22); e.writeUInt32LE(0x06054b50, 0); e.writeUInt16LE(Object.keys(files).length, 8); e.writeUInt16LE(Object.keys(files).length, 10); e.writeUInt32LE(dir.length, 12); e.writeUInt32LE(at, 16);
-  return new Uint8Array(Buffer.concat([...parts, dir, e]));
-}
 const book = (sheet: string, extra: Record<string, string> = {}) => zip({
   'xl/workbook.xml': '<x:workbook xmlns:x="m" xmlns:r="r"><x:sheets><x:sheet name="계산" sheetId="1" state="hidden" r:id="rId9"/><x:sheet name="지급 &amp; 송금" sheetId="2" r:id="rId1"/></x:sheets></x:workbook>',
   'xl/_rels/workbook.xml.rels': '<Relationships><Relationship Id="rId1" Type="t" Target="/xl/worksheets/s.xml"/></Relationships>',

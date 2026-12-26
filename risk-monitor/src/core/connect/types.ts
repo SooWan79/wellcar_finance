@@ -15,7 +15,15 @@ export type SourceValue = string | number | boolean | Date | null | Uint8Array |
 export type SourceRow = Record<string, SourceValue>;
 
 export interface SourceTable { name: string; label?: string; rows?: number | null; kind: 'table' | 'view' | 'sheet' }
-export interface SourceColumn { name: string; type: string; label?: string; nullable?: boolean; sample?: string[] }
+export interface SourceColumn {
+  name: string;
+  type: string;
+  label?: string;
+  nullable?: boolean;
+  sample?: string[];
+  /** 표 위에 '(단위: 천원)'이라고 적혀 있으면 1000. 금액 열에만 뜻이 있다 */
+  unit?: number;
+}
 
 export interface ConnectorConfig { [key: string]: string | number | boolean | undefined }
 
@@ -32,6 +40,8 @@ export interface SourceConnection {
   close(): Promise<void>;
   /** 글자로 된 번호를 한 글자씩 견주는 원천(DB). 여기서는 P10이 P9보다 앞이다 */
   textOrder?: boolean;
+  /** 이미 모두 읽어 둔 원천(올린 파일, 견본). 여러 번 끝까지 읽어도 원천에 짐이 되지 않는다 */
+  local?: boolean;
 }
 
 /** where의 조건은 모두 만족해야 한다 */
@@ -76,6 +86,8 @@ export interface ColumnMapping {
   prefix?: string;
   /** 날짜의 연, 월, 일 순서. 열 전체를 보고 하나로 정한다. 적지 않으면 읽을 때 값을 훑어 정한다 */
   order?: DateOrder;
+  /** 숫자로 적은 시각이 시분초(hms)인지 시분(hm)인지. 날짜의 순서처럼 열 전체를 보고 정한다 */
+  clock?: 'hms' | 'hm';
   /** 연결 가능성 0~100. 자동 매핑이 채운다 */
   confidence?: number;
 }

@@ -57,6 +57,8 @@ export interface LoadStats {
   src?: string | null;
   /** 원화가 아닌 법인에서 환율을 곱하지 않고 그대로 넣은 원화 열 */
   asIs?: string[];
+  /** 표 위에 '(단위: 천원)'이라고 적힌 파일이 있을 때, 파일마다 적힌 단위와 금액에 곱한 수 */
+  units?: { used: number; files: { name: string; unit: number }[] };
   /** 이번에 바꿔 넣은 자료의 원화 합계 */
   amountLoaded: number;
 }
@@ -168,6 +170,16 @@ export function checkLoad(mart: Db, entity: string, s: LoadStats, today: string)
     else add('금액 합계', '통과', `원천과 넣은 자료의 합계가 ${won(s.amountLoaded)}으로 같습니다.`);
     const empty = count('x.amount_krw IS NULL');
     if (empty && !lost.length) add('원화 금액', '주의', `원화 금액이 비어 있는 자료가 ${int(empty)}건 있습니다. 금액을 견주는 지표에서 빠집니다.`);
+  }
+
+  // 표 위에 적힌 단위
+  if (s.units) {
+    const { used, files } = s.units;
+    const say = (n: number): string => (n === 1 ? '원 단위' : `${int(n)} 단위`);
+    const odd = files.find((f) => f.unit !== files[0].unit);
+    if (odd) add('금액 단위', '실패', `파일마다 금액 단위가 다릅니다. ${josa(`'${files[0].name}'`, '은', '는')} ${say(files[0].unit)}인데 ${josa(`'${odd.name}'`, '은', '는')} ${odd.unit === 1 ? '단위가 적혀 있지 않습니다' : `${say(odd.unit)}입니다`}. 단위를 맞춰 다시 올리거나, 단위가 다른 파일은 연결을 따로 만들어 주세요.`);
+    else if (files[0].unit === used) add('금액 단위', '통과', `표 위에 ${josa(say(used), '이라고', '라고')} 적혀 있어 금액에 ${int(used)}을 곱해 넣었습니다.`);
+    else add('금액 단위', '주의', `표 위에는 ${josa(say(files[0].unit), '이라고', '라고')} 적혀 있는데 금액에 ${used === 1 ? '아무것도 곱하지 않았습니다' : `${int(used)}을 곱했습니다`}. 열 맞추기에서 금액의 '원천에 적힌 단위'를 확인해 주세요.`);
   }
 
   // 원화로 바꾸지 않은 금액

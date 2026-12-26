@@ -22,11 +22,11 @@ const names = z.string().max(300);
 const filter = z.array(z.object({ column: names, values: z.array(z.string().max(300)).max(200) })).max(20).optional();
 const mapping: z.ZodType<TableMapping> = z.object({
   target: names, source: names, more: z.array(names).max(50).optional(), mode: z.enum(['replace', 'append']), watermarkColumn: names.optional(), enabled: z.boolean(), origin: z.string().max(50).optional(), filter, whole: z.boolean().optional(),
-  lookups: z.array(z.object({ source: names, as: names.optional(), on: z.record(names, names), sum: z.array(names).optional(), filter, required: z.boolean().optional() })).max(10).optional(),
+  lookups: z.array(z.object({ source: names, more: z.array(names).max(50).optional(), as: names.optional(), on: z.record(names, names), sum: z.array(names).optional(), filter, required: z.boolean().optional() })).max(10).optional(),
   pair: z.object({ entry: z.array(names).min(1).max(4), debit: names, credit: names, side: z.object({ column: names, debit: names, credit: names }).optional(), down: z.boolean().optional() }).optional(), once: z.boolean().optional(),
   columns: z.record(names, z.object({
     from: z.array(names).max(10).optional(), value: z.union([z.string().max(500), z.number()]).nullish(), transform: z.enum(Object.keys(TRANSFORM_LABEL) as [TransformName, ...TransformName[]]).optional(),
-    codes: z.record(z.string().max(300), z.string().max(300)).optional(), confidence: z.number().optional(), factor: z.number().positive().max(1e12).optional(), prefix: z.string().max(20).optional(), order: z.enum(['ymd', 'mdy', 'dmy']).optional(),
+    codes: z.record(z.string().max(300), z.string().max(300)).optional(), confidence: z.number().optional(), factor: z.number().positive().max(1e12).optional(), prefix: z.string().max(20).optional(), order: z.enum(['ymd', 'mdy', 'dmy']).optional(), clock: z.enum(['hms', 'hm']).optional(),
   })),
 });
 

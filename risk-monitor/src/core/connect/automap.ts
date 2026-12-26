@@ -7,13 +7,13 @@ import { FAMILIES, listOf } from './presets.ts';
 import type { Candidate, Preset, PresetFamily } from './presets.ts';
 import { TABLE_ALIASES, aliasesOf, valueOf } from './aliases.ts';
 import { ofCompany, seekCompany } from './company.ts';
-import { settleDates, withOrders } from './dates.ts';
+import { settleClocks, settleDates, withOrders } from './dates.ts';
 import { SAME_FROM, alike } from './heads.ts';
 import { WHO, canMake, contentOf } from './made.ts';
-import { PER_HUNDRED, currencyUnit, likelyRate, saysWon, scaleOf } from './fx.ts';
+import { PER_HUNDRED, currencyOf, likelyRate, saysWon, unitOf } from './fx.ts';
 import { plainName, similarity } from './names.ts';
 import { DEBIT, lineColumn, pairUp, pairedAmount, sidesIn, sidesOf } from './lines.ts';
-import { parseNumber, toText } from './parse.ts';
+import { clockDigits, isShortDate, parseClock, parseNumber, toText } from './parse.ts';
 import { coerce } from './transform.ts';
 
 export interface AutomapOptions {
@@ -123,7 +123,7 @@ export async function automap(source: SourceConnection, o: AutomapOptions): Prom
   await readLines(source, out, all, load, used, o);
   for (const m of out.values()) if (m.origin === BY_NAME) await tune(source, m, loaded);
   evenZeros(out, loaded);
-  for (const [target, m] of out) out.set(target, withOrders(m, await settleDates(source, TABLE[target], m, o.entity.country)));
+  for (const [target, m] of out) out.set(target, await settleClocks(source, TABLE[target], withOrders(m, await settleDates(source, TABLE[target], m, o.entity.country))));
   return SOURCE_TABLES.flatMap((t) => out.get(t.name) ?? []);
 }
 
@@ -314,6 +314,9 @@ function columnScore(def: TableDef, c: ColumnDef, s: SourceColumn): number {
 const isAccount = (v: string): boolean => !/^(19|20)\d{2}-?(0[1-9]|1[0-2])-?([0-2]\d|3[01])$/.test(v) && !/^0\d{1,2}-\d{3,4}-\d{4}$/.test(v) && !/^\d{3}-\d{2}-\d{5}$/.test(v)
   && (/^[\d-]{8,}$/.test(v) || /^[A-Z]{2}\d{2}[A-Z0-9]{8,}$/.test(v));
 
+/** 코드가 아니라 사람이나 회사의 이름을 적은 열인지 */
+const isNames = (c: SourceColumn | undefined): boolean => !!c?.sample?.length && c.sample.filter((v) => /[가-힣]{2,}|[a-z]{2,}\s?[a-z]/i.test(v) && !/\d{3,}/.test(v)).length / c.sample.length > 0.8;
+
 /** 값 표본이 표준 열의 형식에 맞는지. 표본이 없으면 0, 맞으면 +, 어긋나면 크게 - */
 function shapeScore(c: ColumnDef, s: SourceColumn): number {
   const sample = s.sample ?? [];
@@ -336,18 +339,47 @@ const BY_NAME = '이름 비교';
 const inTable = (def: TableDef, name: string): boolean => def.columns.some((c) => c.name === name);
 const lower = (m: ColumnMapping, to: number): number => Math.min(m.confidence ?? 100, to);
 
+/** 외화 거래의 금액을 현지 통화로 따로 적은 열. '해외이용금액(원)'은 원화이고, 영어의 local currency는 장부의 통화라는 뜻이라 넣지 않는다 */
+const abroad = (c: SourceColumn): boolean => !saysWon(c.name, c.label) && amounts(c)
+  && [c.name, c.label ?? ''].some((x) => /외화|현지|해외|foreign|\(\s*(us\$|\$|usd|eur|jpy|cny|vnd|달러|유로|엔|위안)\s*\)/i.test(x) && /금액|액($|\()|amount|amt/i.test(x) && !/수수료|잔액|한도|환율|세액|부가세|fee|balance|limit|rate|tax|vat/i.test(x));
+
+/**
+ * 외화 거래의 현지 금액을 따로 적은 자료에서는 나머지 금액이 장부의 통화다. 통화 열만 보고 환율을 곱하면 1,000원이 1,000달러가 된다.
+ * 거래 금액은 현지 금액이 있으면 그것을, 없으면 장부의 금액을 읽는다. 통화만 적고 금액에 원이라고 적었으면 그 금액은 원화이고 현지 금액은 모르는 것이다
+ */
+function twoMoneys(def: TableDef, t: Loaded, columns: Record<string, ColumnMapping>, currency: string): boolean {
+  if (!inTable(def, 'amount') || !inTable(def, 'amount_krw')) return false;
+  const taken = new Set(Object.entries(columns).flatMap(([k, x]) => (k === 'amount' || k === 'amount_krw' ? [] : x.from ?? [])));
+  const free = t.columns.filter((c) => !taken.has(c.name));
+  const out = free.find(abroad);
+  const fit = (c: SourceColumn): number => Math.max(...['amount', 'amount_krw'].map((k) => columnScore(def, def.columns.find((x) => x.name === k)!, c)));
+  // '금액'과 '원화금액'이 함께 있으면 원화라고 적힌 쪽이 장부의 금액이다
+  const rank = (c: SourceColumn): number => fit(c) + (saysWon(c.name, c.label) ? 0.2 : 0);
+  const [own] = free.filter((c) => !abroad(c) && amounts(c) && fit(c) >= 0.45).sort((a, b) => rank(b) - rank(a));
+  const paid = !!columns.currency?.from;
+  if (!own || (!out && !(paid && saysWon(own.name, own.label)))) return false;
+  if (!paid) { columns.amount = { from: [own.name], transform: 'number', confidence: Math.round(Math.min(0.9, fit(own)) * 100) }; delete columns.amount_krw; return true; }
+  const won = currency === 'KRW' || saysWon(own.name, own.label);
+  const kept = columns.amount?.from?.[0];
+  columns.amount_krw = { from: [own.name], transform: won ? 'number' : 'fx_krw', confidence: won && saysWon(own.name, own.label) ? 90 : 75 };
+  if (out) columns.amount = { from: [out.name, own.name], transform: 'either', confidence: 75 };
+  else if (kept === own.name) delete columns.amount;
+  return true;
+}
+
 /** 금액의 통화와 단위를 정한다. 이름에 원화라고 적히지 않은 금액은 거래 통화 금액이고, 원화는 환율로 계산한다 */
 function money(def: TableDef, t: Loaded, columns: Record<string, ColumnMapping>, currency: string): void {
   const names = (f: string): (string | undefined)[] => [f, t.columns.find((c) => c.name === f)?.label];
+  const apart = twoMoneys(def, t, columns, currency);
   for (const c of def.columns) {
     const m = columns[c.name];
     const f = m?.from?.[0];
     if (!f || !['krw', 'num'].includes(c.type)) continue;
-    const factor = scaleOf(...names(f));
+    const factor = unitOf(t.columns.find((x) => x.name === f) ?? { name: f });
     if (factor) columns[c.name] = { ...m, factor, confidence: lower(m, 70) };
   }
   const krw = columns.amount_krw;
-  if (krw?.from && inTable(def, 'amount')) {
+  if (krw?.from && inTable(def, 'amount') && !(apart && columns.currency?.from)) {
     if (!saysWon(...names(krw.from[0]))) { columns.amount ??= krw; delete columns.amount_krw; }
     else if (currency === 'KRW' && !columns.amount && !columns.currency) columns.amount = krw;
   }
@@ -476,6 +508,15 @@ async function readLines(source: SourceConnection, out: Map<string, TableMapping
   }
 }
 
+/** 시각을 적은 열인지. '소요시간'이나 '근무시간'은 시각이 아니다. 엑셀에서 앞의 0이 지워진 숫자(22005, 930)도 시각이다 */
+function isClock(c: SourceColumn): boolean {
+  const name = `${c.name} ${c.label ?? ''}`;
+  if (!/시각|시간|time|_tm\b/i.test(name) || /소요|근무|근로|초과|연장|대기|경과|체류|누적|총|시간수|분\)|date|duration|elapsed/i.test(name) || !c.sample?.length) return false;
+  const wide = Math.max(...c.sample.map(clockDigits));
+  if (wide > 0 && wide < 3) return false;
+  return c.sample.filter((v) => parseClock(v, wide > 4 ? 'hms' : 'hm') != null && !isShortDate(v) && !/^\d{4}[-./]/.test(v)).length / c.sample.length > 0.6;
+}
+
 /** 값을 실제로 읽어 봐야 정할 수 있는 것: 코드값, 환율 단위, 날짜와 나뉜 시각 */
 async function tune(source: SourceConnection, m: TableMapping, loaded: Map<string, Loaded>): Promise<void> {
   const def = TABLE[m.target];
@@ -487,8 +528,11 @@ async function tune(source: SourceConnection, m: TableMapping, loaded: Map<strin
     const at = placeOf(m, x.from[0]);
     const near = loaded.get(at.table)!.columns.map((y) => ({ ...y, name: at.prefix + y.name }));
     if (near.find((y) => y.name === x.from![0])?.sample?.some((v) => /\d{1,2}:\d{2}/.test(v))) continue;
-    const times = near.filter((y) => !taken.has(y.name) && /시각|시간|time|_tm$/i.test(`${y.name} ${y.label ?? ''}`) && !!y.sample?.length && y.sample.every((v) => /^([01]\d|2[0-3]):?[0-5]\d(:?[0-5]\d)?$/.test(v)));
-    if (times.length === 1) x.from = [x.from[0], times[0].name];
+    const times = near.filter((y) => !taken.has(y.name) && isClock(y));
+    // '이용시간'과 '매입시간'이 함께 있으면 날짜와 앞말이 같은 쪽이다
+    const mine = times.filter((y) => plainName(y.name.slice(at.prefix.length)).slice(0, 2) === plainName(at.column).slice(0, 2));
+    const [time] = times.length === 1 ? times : mine.length === 1 ? mine : [];
+    if (time) x.from = [x.from[0], time.name];
   }
   const enums = def.columns.filter((c) => c.enum && m.columns[c.name]?.from?.length === 1);
   const rate = m.target === 'fx_rates' ? m.columns.rate_krw?.from?.[0] : undefined;
@@ -507,8 +551,8 @@ async function tune(source: SourceConnection, m: TableMapping, loaded: Map<strin
       for (const { c, at } of own) { const v = toText(r[at.column]); if (v) seen.get(c.name)!.add(v); }
       if (!rate || !cur) continue;
       const code = toText(r[cur]);
-      const written = currencyUnit(code);
-      const k = (written?.code ?? code ?? '').toUpperCase();
+      const written = currencyOf(code);
+      const k = (written?.code ?? '').toUpperCase();
       const n = parseNumber(r[rate]);
       if (!n || !k) continue;
       if (likelyRate(k, n)) fit.asIs += 1;
@@ -557,7 +601,7 @@ function outAndIn(t: Loaded, columns: Record<string, ColumnMapping>, currency: s
   if (!a || !b) return;
   for (const [k, x] of Object.entries(columns)) if (x.from?.some((f) => f === a.name || f === b.name)) delete columns[k];
   const won = currency === 'KRW' || saysWon(a.name, a.label);
-  const factor = scaleOf(a.name, a.label);
+  const factor = unitOf(a);
   columns.amount_krw = { from: [a.name, b.name], transform: won ? 'either' : 'fx_either', ...(factor ? { factor } : {}), confidence: 85 };
   columns.direction = { from: [a.name, b.name], transform: 'side', confidence: 85 };
 }
@@ -595,6 +639,9 @@ function byName(def: TableDef, t: Loaded, o: AutomapOptions, loose = false): Tab
     columns[c.name] = { from: [s.name], transform: TRANSFORM[c.type], confidence: Math.round(score * 100) };
   }
   if (def.name === 'ap_invoices') ourNumber(t, columns);
+  // 작은 회사의 지급대장은 '거래처' 칸에 코드가 아니라 이름을 적는다. 그 이름을 받은 사람의 이름으로도 읽는다
+  const [who, payee] = [columns.vendor_id?.from?.[0], def.columns.find((c) => c.name === 'payee_name')];
+  if (who && payee && !columns.payee_name && isNames(t.columns.find((c) => c.name === who))) columns.payee_name = { from: [who], transform: 'trim', confidence: 85 };
   money(def, t, columns, o.entity.currency);
   addKrw(def, columns);
   if (def.name === 'bank_transactions') outAndIn(t, columns, o.entity.currency);

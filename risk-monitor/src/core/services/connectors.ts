@@ -14,7 +14,7 @@ import { can } from '../auth/permissions.ts';
 import { listUsers } from './users.ts';
 import { automap, guessTarget } from '../connect/automap.ts';
 import { companiesIn, companyNote, sameCompany } from '../connect/company.ts';
-import { settleDates, withOrders } from '../connect/dates.ts';
+import { settleClocks, settleDates, withOrders } from '../connect/dates.ts';
 import { FILE_LIMIT, FILE_TYPES, extension, openFiles, readFiles } from '../connect/files.ts';
 import type { UploadedFile } from '../connect/files.ts';
 import { kinOf } from '../connect/heads.ts';
@@ -535,7 +535,8 @@ export function preview(ctx: AppContext, c: ConnectorRow, m: TableMapping, pii: 
   const issues = new Map<string, { n: number; example: string }>();
   const entity = entityOf(ctx, c.entity_code);
   return withSource(ctx, c, async (s) => {
-    const convert = compileRow(t, withOrders(m, await settleDates(s, t, m, entity.country)).columns, {
+    const settled = await settleClocks(s, t, withOrders(m, await settleDates(s, t, m, entity.country)));
+    const convert = compileRow(t, settled.columns, {
       entity, rate: rateFinder(ctx.mart.all('SELECT month, currency, rate_krw FROM fx_rates')),
       issue: (text, example = '') => { const x = issues.get(text); if (x) x.n += 1; else issues.set(text, { n: 1, example: example.slice(0, 40) }); },
     });

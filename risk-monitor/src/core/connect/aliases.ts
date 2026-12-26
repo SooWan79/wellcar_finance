@@ -138,6 +138,8 @@ export const ALIASES: Record<string, string[]> = {
   'bank_transactions.account_no': ['계좌번호', '법인계좌', '당사계좌'],
   'bank_transactions.direction': ['입출금구분', '입출금', '거래구분', '입출구분', '입금출금구분', '입금/출금'],
   'bank_transactions.amount_krw': ['거래금액', '금액'],
+  // 신한은행은 '내용', 우리은행은 '기재내용' 칸에 상대의 이름을 적는다
+  'bank_transactions.counterparty_name': ['상대예금주', '상대계좌예금주', '상대명', '거래상대', '거래상대방', '받는분', '보낸분', '의뢰인', '의뢰인수취인', '보낸분받는분', '보낸분/받는분', '기재내용', '내용'],
   counterparty_name: ['상대예금주', '상대계좌예금주', '상대계좌예금주명', '상대명', '거래상대', '거래상대방', '받는분', '보낸분', '의뢰인', '의뢰인수취인', '보낸분받는분', '보낸분/받는분'],
   counterparty_account: ['상대계좌', '상대계좌번호', '입금계좌번호'],
   'payroll.month': ['급여년월', '급여월', '귀속년월', '귀속월'],

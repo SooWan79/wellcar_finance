@@ -2,6 +2,7 @@
 import { badRequest } from '../context.ts';
 import { memorySource } from './memory.ts';
 import type { MemoryTable } from './memory.ts';
+import { scaleOf } from './fx.ts';
 import { parseDateTime, parseNumber, serialToDateTime } from './parse.ts';
 import type { SourceConnection, SourceRow, SourceValue } from './types.ts';
 import { openZip } from './zip.ts';
@@ -15,7 +16,8 @@ const MAX_ROWS = 1_000_000;
 const MAX_COLUMNS = 500;
 
 type Cell = SourceValue;
-interface Grid { name: string; label: string; rows: Cell[][] }
+/** down은 위아래로 합친 칸. 엑셀은 맨 윗칸에만 값을 적어 둔다 */
+interface Grid { name: string; label: string; rows: Cell[][]; down?: { col: number; from: number; to: number }[] }
 
 export const extension = (name: string): string => (/\.([^.]+)$/.exec(name)?.[1] ?? '').toLowerCase();
 
@@ -25,12 +27,15 @@ export function openFiles(files: UploadedFile[]): SourceConnection {
   return memorySource({ version: `파일 ${files.length}개`, tables });
 }
 
-export async function readFiles(files: UploadedFile[]): Promise<MemoryTable[]> {
+/** hidden을 주면 읽지 않은 숨긴 시트의 이름을 담는다 */
+export async function readFiles(files: UploadedFile[], hidden?: string[]): Promise<MemoryTable[]> {
   const out: MemoryTable[] = [];
   for (const f of files) {
     const base = f.name.replace(/\.[^.]+$/, '');
     let grids: Grid[];
-    try { grids = extension(f.name) === 'xlsx' ? await readXlsx(f.data, base) : [{ name: base, label: base, rows: parseCsv(decodeText(f.data)) }]; } catch (e) {
+    try {
+      if (extension(f.name) === 'xlsx') { const x = await readXlsx(f.data, base); grids = x.grids; hidden?.push(...x.hidden.map((n) => `${f.name}의 '${n}'`)); } else grids = [{ name: base, label: base, rows: parseCsv(decodeText(f.data)) }];
+    } catch (e) {
       throw e instanceof Error && e.name === 'ApiError' ? badRequest(`${f.name}: ${e.message}`) : e;
     }
     for (const g of grids) { const t = toTable(g); if (t) out.push(t); }
@@ -41,20 +46,32 @@ export async function readFiles(files: UploadedFile[]): Promise<MemoryTable[]> {
 // ───────────── 표 만들기 ─────────────
 
 const filled = (c: Cell | undefined): boolean => c != null && c !== '';
-const looksLikeName = (c: Cell): boolean => typeof c === 'string' && parseNumber(c) === undefined && !parseDateTime(c);
+/** 숫자와 줄표뿐인 '110-222-333444'나 '2026-11-01 ~ 2026-11-30'은 열의 이름이 아니다 */
+const looksLikeName = (c: Cell): boolean => typeof c === 'string' && parseNumber(c) === undefined && !parseDateTime(c) && !/^[\d\s*./~()-]{7,}$/.test(c);
+/** 열 이름에 흔히 쓰는 말 */
+const HEADING = /(일자|일시|날짜|시간|시각|번호|금액|명|코드|구분|적요|잔액|수량|단가|계정|과목|부서|상태|비고|내용|유형|종류|여부|통화|은행|계좌|거래처|담당자?|합계|세액|가액|입금|출금|차변|대변|거래점)(\s*\(.*\))?$|date|time|\bno\b|amount|name|code|type|memo|desc|balance|currency|status/i;
 
 /** 제목이나 합계가 위에 있는 표가 많다. 칸이 충분히 차 있고 값이 모두 이름처럼 보이는 첫 행을 머리글로 본다 */
 export function headerRow(rows: Cell[][]): number {
   const top = rows.slice(0, 30);
   const widest = Math.max(0, ...top.map((r) => r.filter(filled).length));
-  const hit = top.findIndex((r, n) => {
+  const named = (r: Cell[], n: number): boolean => {
     const cells = r.filter(filled) as Cell[];
     if (cells.length < Math.max(widest > 1 ? 2 : 1, widest * 0.6) || !cells.every(looksLikeName)) return false;
     // '코드'가 두 번 나와도 윗줄의 '공급처'와 '품목' 밑에 하나씩 있으면 다른 이름이다
     const groups = twoLines(rows[n - 1], r) ? groupNames(rows[n - 1], r) : [];
     return new Set(r.flatMap((c, i) => (filled(c) ? [`${groups[i] ?? ''}|${c}`] : []))).size >= cells.length * 0.8;
-  });
-  return hit < 0 ? 0 : hit;
+  };
+  let hit = top.findIndex(named);
+  if (hit < 0) return 0;
+  // '예금주 | 누리상사 | 예금종류 | 보통예금'처럼 표만큼 넓은 안내 줄이 머리글 위에 있기도 하다. 아래에 훨씬 더 열 이름다운 줄이 있으면 그 줄이 머리글이다
+  const share = (r: Cell[]): number => { const cells = r.filter(filled); return cells.filter((c) => HEADING.test(String(c).trim())).length / Math.max(1, cells.length); };
+  for (let [n, far] = [hit + 1, false]; n < top.length; n += 1) {
+    if (!top[n].some(filled)) continue;
+    if (!named(top[n], n)) { far = true; continue; }
+    if (!twoLines(top[hit], top[n]) && share(top[n]) >= share(top[hit]) + (far ? 0.5 : 0.25)) { hit = n; far = false; } else far = true;
+  }
+  return hit;
 }
 
 /** '사용자' 밑에 '사번'과 '성명'이 있는 것처럼 칸을 합쳐 두 줄로 나눈 머리글인지. 아랫줄은 윗줄의 합친 칸 밑에만 이름이 있거나, 모든 칸에 이름이 있다 */
@@ -83,6 +100,20 @@ function groupNames(up: Cell[], low: Cell[]): string[] {
 
 const cellText = (c: Cell | undefined): string => (filled(c) ? String(c).replace(/\s+/g, ' ').trim() : '');
 
+/** 머리글 위에 '(단위: 천원)'이라고 적은 줄이 있으면 1000. 열 이름에는 적히지 않아 놓치면 금액이 천분의 일이 된다 */
+function unitAbove(rows: Cell[][]): number | undefined {
+  for (const r of rows) {
+    const line = r.filter(filled).map(cellText).join(' ');
+    const said = /단\s*위\s*[:：)\]]?\s*[([]?\s*([^)\]]*)/.exec(line)?.[1] ?? /\bunits?\s*[:：]\s*([^)\]]*)/i.exec(line)?.[1] ?? /\bin\s+((?:thousands?|millions?|billions?)\b)/i.exec(line)?.[1];
+    if (said == null) continue;
+    const k = scaleOf(said) ?? (/^(krw|usd|원|￦|₩)?\s*1,?000\b/i.test(said) || /^천\b|^천$/.test(said.trim()) ? 1000 : /^백만$/.test(said.trim()) ? 1e6 : null);
+    if (k) return k;
+  }
+  return undefined;
+}
+/** 합친 칸을 풀어 아랫줄에도 넣지 않을 열. 한 번 지급한 금액이 줄마다 되풀이되면 합계가 몇 배가 된다 */
+const COUNTED = /금액|액$|액\(|잔액|수량|단가|합계|세액|공급가|amount|amt|qty|quantity|price|balance|total/i;
+
 function toTable(g: Grid): MemoryTable | null {
   if (!g.rows.length) return null;
   const at = headerRow(g.rows);
@@ -90,6 +121,13 @@ function toTable(g: Grid): MemoryTable | null {
   const top = twoLines(g.rows[at], g.rows[at + 1]) ? at : twoLines(g.rows[at - 1], g.rows[at]) ? at - 1 : -1;
   const [up, low] = top < 0 ? [[], g.rows[at]] : [g.rows[top], g.rows[top + 1]];
   const body = g.rows.slice((top < 0 ? at : top + 1) + 1).filter((r) => r.some(filled));
+  const first = (top < 0 ? at : top + 1) + 1;
+  for (const d of g.down ?? []) {
+    const v = g.rows[d.from]?.[d.col];
+    if (d.from < first || !filled(v) || COUNTED.test(cellText(low[d.col]) || cellText(up[d.col]))) continue;
+    for (let i = d.from + 1; i <= d.to && i < g.rows.length; i += 1) { const r = g.rows[i]; while (r.length < d.col) r.push(null); if (!filled(r[d.col])) r[d.col] = v; }
+  }
+  const unit = unitAbove(g.rows.slice(0, top < 0 ? at : top));
   const names = new Map<string, number>();
   const groups = up.length ? groupNames(up, low) : [];
   const head = Array.from({ length: Math.min(MAX_COLUMNS, Math.max(up.length, low.length)) }, (_, i) => i).flatMap((i) => {
@@ -102,7 +140,7 @@ function toTable(g: Grid): MemoryTable | null {
   });
   if (!head.length) return null;
   const rows = body.map((r) => { const o: SourceRow = {}; for (const h of head) o[h.name] = r[h.i] ?? null; return o; });
-  return { name: g.name, label: g.label, kind: 'sheet', rows, columns: head.map(({ i: _, ...h }) => ({ ...h, type: typeOf(rows, h.name) })) };
+  return { name: g.name, label: g.label, kind: 'sheet', rows, columns: head.map(({ i: _, ...h }) => ({ ...h, type: typeOf(rows, h.name), ...(unit ? { unit } : {}) })) };
 }
 
 function typeOf(rows: SourceRow[], name: string): string {
@@ -153,16 +191,19 @@ export function parseCsv(text: string): Cell[][] {
   while (i < s.length) {
     if (s[i] === '"') {
       let v = '';
+      const from = i;
+      let open = true;
       i += 1;
-      for (;;) {
+      while (open) {
         const q = s.indexOf('"', i);
-        if (q < 0) { v += s.slice(i); i = s.length; break; }
+        if (q < 0) break;
         v += s.slice(i, q);
         i = q + 1;
-        if (s[i] !== '"') break;
-        v += '"';
-        i += 1;
+        if (s[i] === '"') { v += '"'; i += 1; } else open = false;
       }
+      // 닫지 않은 따옴표('"5인치 배관')는 글자다. 다음 따옴표까지 한 칸으로 읽으면 그 사이의 행이 모두 사라진다
+      const next = /^ */.exec(s.slice(i, i + 20))![0].length + i;
+      if (open || (/[\r\n]/.test(v) && next < s.length && s[next] !== sep && !/[\r\n\t]/.test(s[next]))) { i = from; v = ''; }
       // 닫는 따옴표 뒤에 남은 글자도 버리지 않는다
       while (i < s.length && s[i] !== sep && s[i] !== '\n' && s[i] !== '\r') { v += s[i]; i += 1; }
       push(v);
@@ -219,7 +260,7 @@ function serialText(n: number, date1904: boolean): string {
   return s.endsWith('00:00:00') ? s.slice(0, 10) : s;
 }
 
-async function readXlsx(data: Uint8Array, base: string): Promise<Grid[]> {
+async function readXlsx(data: Uint8Array, base: string): Promise<{ grids: Grid[]; hidden: string[] }> {
   const zip = openZip(data, UNPACKED_LIMIT);
   const bookPath = zip.names.find((n) => /(^|\/)workbook\.xml$/.test(n));
   if (!bookPath) throw badRequest('엑셀(xlsx) 파일이 아닙니다.');
@@ -231,23 +272,28 @@ async function readXlsx(data: Uint8Array, base: string): Promise<Grid[]> {
   const strings = Array.from(((await zip.text(`${dir}sharedStrings.xml`)) ?? '').matchAll(/<(?:\w+:)?si\s*(?:\/>|>([\s\S]*?)<\/(?:\w+:)?si>)/g), (m) => textIn(m[1] ?? ''));
 
   const out: Grid[] = [];
+  const hidden: string[] = [];
   for (const m of book.matchAll(/<(?:\w+:)?sheet\s([^>]*)>/g)) {
     // 숨긴 시트는 계산용일 때가 많다
-    if (/hidden/i.test(attr(m[1], 'state') ?? '')) continue;
     const name = attr(m[1], 'name') ?? '';
+    if (/hidden/i.test(attr(m[1], 'state') ?? '')) { hidden.push(name); continue; }
     const target = rels.get(attr(m[1], 'id')) ?? '';
     const xml = await zip.text(target.startsWith('/') ? target.slice(1) : `${dir}${target}`);
-    if (xml) out.push({ name: `${base}/${name}`, label: name, rows: readSheet(xml, strings, styles, date1904) });
+    if (xml) out.push({ name: `${base}/${name}`, label: name, ...readSheet(xml, strings, styles, date1904) });
   }
-  return out;
+  return { grids: out, hidden };
 }
 
-function readSheet(xml: string, strings: string[], styles: boolean[], date1904: boolean): Cell[][] {
+function readSheet(xml: string, strings: string[], styles: boolean[], date1904: boolean): Pick<Grid, 'rows' | 'down'> {
   const rows: Cell[][] = [];
+  /** 빈 줄은 담지 않으므로 담은 줄마다 시트의 몇 번째 줄인지 적어 둔다 */
+  const lines: number[] = [];
+  let line = 0;
   const cellRe = /<(?:\w+:)?c(\s[^>]*?)?(?:\/>|>([\s\S]*?)<\/(?:\w+:)?c>)/g;
-  for (const r of xml.matchAll(/<(?:\w+:)?row(?:\s[^>]*?)?(?:\/>|>([\s\S]*?)<\/(?:\w+:)?row>)/g)) {
+  for (const r of xml.matchAll(/<(?:\w+:)?row(\s[^>]*?)?(?:\/>|>([\s\S]*?)<\/(?:\w+:)?row>)/g)) {
     const row: Cell[] = [];
-    for (const c of (r[1] ?? '').matchAll(cellRe)) {
+    line = Number(attr(r[1] ?? '', 'r')) || line + 1;
+    for (const c of (r[2] ?? '').matchAll(cellRe)) {
       const tag = c[1] ?? '';
       const ref = attr(tag, 'r');
       const at = ref ? columnIndex(ref) : row.length;
@@ -255,10 +301,22 @@ function readSheet(xml: string, strings: string[], styles: boolean[], date1904: 
       while (row.length < at) row.push(null);
       row[at] = cellValue(tag, c[2] ?? '', strings, styles, date1904);
     }
-    if (row.some(filled)) rows.push(row);
+    if (row.some(filled)) { rows.push(row); lines.push(line); }
     if (rows.length > MAX_ROWS) throw badRequest('행이 100만 개를 넘습니다. 기간을 나눠 올려 주세요.');
   }
-  return rows;
+  const down: Grid['down'] = [];
+  const at = new Map(lines.map((n, i) => [n, i]));
+  const tail = xml.indexOf('<', xml.lastIndexOf('sheetData>'));
+  for (const m of (tail < 0 ? '' : xml.slice(tail)).matchAll(/<(?:\w+:)?mergeCell\s([^>]*?)\/?>/g)) {
+    const x = /^([A-Z]+)(\d+):([A-Z]+)(\d+)$/.exec(attr(m[1], 'ref') ?? '');
+    if (!x || x[1] !== x[3] || +x[4] <= +x[2]) continue;
+    const from = at.get(+x[2]);
+    if (from == null) continue;
+    let to = from;
+    while (lines[to + 1] <= +x[4]) to += 1;
+    if (to > from) down.push({ col: columnIndex(x[1]), from, to });
+  }
+  return { rows, down };
 }
 
 function cellValue(tag: string, body: string, strings: string[], styles: boolean[], date1904: boolean): Cell {

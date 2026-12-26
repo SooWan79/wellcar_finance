@@ -40,6 +40,7 @@ export function memorySource(o: { version: string; tables: () => Promise<MemoryT
     for (const n of names) if (!t.columns.some((c) => c.name === n)) throw badRequest(`원천의 '${t.name}' 표에 '${n}' 열이 없습니다.`);
   };
   return {
+    local: true,
     ping: async () => ({ version: o.version }),
     tables: async () => (await o.tables()).map((t) => ({ name: t.name, label: t.label, rows: t.rows.length, kind: t.kind })),
     columns: async (name) => { const t = await find(name); return t.columns.map((c) => ({ ...c, sample: sampleOf(t.rows, c.name) })); },

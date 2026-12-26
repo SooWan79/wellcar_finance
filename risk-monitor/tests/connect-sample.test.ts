@@ -46,6 +46,8 @@ export function fill(f: Fixture, entity: string, n = 40): void {
     const seen = new Set<string>();
     const rows = Array.from({ length: n }, (_, i) => Object.fromEntries(t.columns.map((c) => [c.name, value(t, c, i)])) as Record<string, SqlValue>)
       .filter((r) => { const k = t.key.map((x) => r[x]).join('|'); return seen.has(k) ? false : (seen.add(k), true); });
+    // 원화 거래의 거래 금액은 원화 금액과 같다. 현지 금액 칸이 비어 있으면 원화 금액에서 읽는다
+    if (t.name === 'card_transactions') for (const r of rows) if (r.currency === 'KRW') r.amount ??= r.amount_krw;
     f.add(t.name, ...rows);
   }
 }

@@ -13,10 +13,25 @@ const RANGE: Record<string, [number, number]> = {
 export const likelyRate = (currency: string, rate: number): boolean => { const r = RANGE[currency]; return !r || (rate >= r[0] && rate <= r[1]); };
 export const rateRange = (currency: string): [number, number] | undefined => RANGE[currency];
 
-/** 'JPY(100)'처럼 통화 코드 뒤에 단위를 적은 값 */
-export function currencyUnit(s: string | null): { code: string; unit: number } | null {
-  const m = /^([A-Za-z]{3})\s*\(\s*(\d+)\s*\)$/.exec(s ?? '');
-  return m && Number(m[2]) > 0 ? { code: m[1].toUpperCase(), unit: Number(m[2]) } : null;
+/** 코드 대신 우리말이나 기호로 적은 통화. '달러'만 적으면 미국 달러다 */
+const SPOKEN: [RegExp, string][] = [
+  [/^(한국|대한민국)?원(화)?$|^[₩￦]$/, 'KRW'], [/^(미국|미)?(달러|불)(화)?$|^(미국|미화)$|^(us)?\$$/i, 'USD'], [/^(일본)?(엔|옌)(화)?$|^일본$/, 'JPY'], [/^(중국)?위안(화)?$|^(중국|인민폐|rmb)$/i, 'CNY'],
+  [/^(유럽)?(유로|유로화)$|^(유럽연합|€)$/, 'EUR'], [/^(베트남)?동(화)?$|^(베트남|₫)$/, 'VND'], [/^(영국)?파운드(화)?$|^(영국|£)$/, 'GBP'], [/^홍콩(달러)?$/, 'HKD'], [/^대만(달러)?$/, 'TWD'], [/^싱가포르(달러)?$/, 'SGD'], [/^(호주|오스트레일리아)(달러)?$/, 'AUD'],
+  [/^캐나다(달러)?$/, 'CAD'], [/^뉴질랜드(달러)?$/, 'NZD'], [/^(태국)?바트(화)?$|^태국$/, 'THB'], [/^(인도네시아)?루피아(화)?$|^인도네시아$/, 'IDR'], [/^(인도)?루피(화)?$|^인도$/, 'INR'], [/^(말레이시아)?링깃(화)?$|^말레이시아$/, 'MYR'], [/^(필리핀)?페소(화)?$|^필리핀$/, 'PHP'], [/^(스위스)?프랑(화)?$|^스위스$/, 'CHF'],
+];
+const SLANG: Record<string, string> = { RMB: 'CNY', WON: 'KRW', YEN: 'JPY', EUROS: 'EUR' };
+/** 원천에 적힌 통화를 코드로 읽는다. 'JPY(100)', '일본 JPY (100엔)', 'USD 미국 달러'처럼 이름과 단위를 함께 적기도 한다. 알 수 없는 말은 그대로 돌려준다 */
+export function currencyOf(s: string | null): { code: string; unit?: number } | null {
+  const text = s?.trim();
+  if (!text) return null;
+  const unit = Number(/(\d[\d,]*)\s*[가-힣]*\s*\)?$/.exec(text)?.[1].replaceAll(',', ''));
+  const with_ = (code: string) => ({ code, ...(unit > 0 ? { unit } : {}) });
+  if (/^[A-Za-z]{3}$/.test(text)) return { code: SLANG[text.toUpperCase()] ?? text.toUpperCase() };
+  const known = [...text.toUpperCase().matchAll(/[A-Z]{3,}/g)].map((m) => m[0]).find((c) => c === 'KRW' || RANGE[c]);
+  if (known) return with_(known);
+  const word = text.replace(/[\d,]+\s*[가-힣]*\s*(?=\)?$)|[()\s]/g, '');
+  const hit = SPOKEN.find(([re]) => re.test(word) || re.test(text.replace(/\s/g, '')));
+  return hit ? with_(hit[1]) : { code: text };
 }
 
 const SCALE: [RegExp, number][] = [[/십\s*억|billion/i, 1e9], [/백\s*만|million/i, 1e6], [/천\s*만/, 1e7], [/억\s*(원|동|엔|달러|위안|루피아|\)|$)/, 1e8], [/만\s*(원|동|엔|달러|위안|루피아)/, 1e4], [/천\s*(원|동|엔|달러|위안|루피아|usd|krw|vnd)|thousand/i, 1e3]];
@@ -24,6 +39,12 @@ const SCALE: [RegExp, number][] = [[/십\s*억|billion/i, 1e9], [/백\s*만|mill
 export function scaleOf(...names: (string | undefined)[]): number | null {
   for (const n of names) for (const [re, k] of SCALE) if (n && re.test(n)) return k;
   return null;
+}
+/** 금액 열의 단위. 열 이름에 적힌 것이 먼저고, 없으면 표 위에 적힌 '(단위: 천원)'을 따른다. 단가와 환율은 표의 단위를 따르지 않는다 */
+export function unitOf(c: { name: string; label?: string; unit?: number }): number | null {
+  const own = scaleOf(c.name, c.label);
+  if (own || !c.unit) return own;
+  return [c.name, c.label ?? ''].some((n) => /\(\s*(원|￦|₩|krw|usd|\$|달러)\s*\)|단가|환율|수량|건수|비율|율$|unit_?price|rate|qty|quantity/i.test(n)) ? null : c.unit;
 }
 /** 열 이름에 원화라고 적혀 있는지 */
 export const saysWon = (...names: (string | undefined)[]): boolean => names.some((n) => !!n && (/원화|krw|(^|[^a-z])won([^a-z]|$)/i.test(n) || /(^|[(천만억\s])원\)?$/.test(n.trim())));

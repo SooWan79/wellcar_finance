@@ -5,7 +5,7 @@ import type { Getter } from './transform.ts';
 import { TABLE } from '../dict/tables.ts';
 import { pairNo } from '../dict/voucher.ts';
 import { aliasesOf } from './aliases.ts';
-import { saysWon, scaleOf } from './fx.ts';
+import { saysWon, unitOf } from './fx.ts';
 import { plainName } from './names.ts';
 import { endsTotal, parseNumber, toText } from './parse.ts';
 
@@ -36,8 +36,8 @@ const SIDES: [string, string][] = [['S', 'H'], ['D', 'C'], ['DR', 'CR'], ['차�
 /** 값을 보니 차대 구분이면 차변과 대변을 뜻하는 값. worded면 뜻이 글자로 적힌 것만 본다 */
 export const sidesIn = (c: SourceColumn, worded = false): [string, string] | undefined => (c.sample?.length ? SIDES.find((p) => (!worded || /[차대]/.test(p[0])) && c.sample!.every((v) => p.includes(v))) : undefined);
 /** 묶은 금액을 넣는 방법. 법인 통화가 원화가 아니고 열 이름에도 원화라고 적혀 있지 않으면 환율을 곱한다 */
-export function pairedAmount(c: { name: string; label?: string }, currency: string): Partial<ColumnMapping> {
-  const factor = scaleOf(c.name, c.label);
+export function pairedAmount(c: { name: string; label?: string; unit?: number }, currency: string): Partial<ColumnMapping> {
+  const factor = unitOf(c);
   return { ...(currency === 'KRW' || saysWon(c.name, c.label) ? {} : { transform: 'fx_krw' as const }), ...(factor ? { factor } : {}) };
 }
 

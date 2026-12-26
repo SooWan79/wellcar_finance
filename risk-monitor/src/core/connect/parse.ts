@@ -34,6 +34,7 @@ function bytesText(b: Uint8Array): string | null {
 
 /**
  * 1,234.5 · 1.234,56 · 1234.50- · (1,234) · ₩1,234 · 1,234원 · 12.5%
+ * 옛 글꼴의 원화 기호는 역슬래시로 저장되어 있다
  * 점 하나는 늘 소수점으로 본다. DB가 1.500을 돌려줄 때 1500으로 읽지 않기 위해서다
  */
 export function parseNumber(v: SourceValue | undefined): number | null | undefined {
@@ -43,7 +44,7 @@ export function parseNumber(v: SourceValue | undefined): number | null | undefin
   if (typeof v === 'boolean') return v ? 1 : 0;
   let s = toText(v);
   if (s == null || s === '-') return null;
-  s = s.replace(/[\s₩￦$€¥£₫]/g, '').replace(/^(?:KRW|USD|EUR|VND|CNY|JPY|IDR|INR)|(?:KRW|USD|EUR|VND|CNY|JPY|IDR|INR)$/i, '').replace(/원$|%$/, '');
+  s = s.replace(/[\s₩￦\\$€¥£₫]/g, '').replace(/^(?:KRW|USD|EUR|VND|CNY|JPY|IDR|INR)|(?:KRW|USD|EUR|VND|CNY|JPY|IDR|INR)$/i, '').replace(/원$|%$/, '');
   // 회계 자료는 음수를 세모로 적기도 한다
   s = s.replace(/^[△▲−]/, '-');
   let neg = false;
@@ -84,6 +85,39 @@ function inZone(ms: number, timezone = 'Asia/Seoul'): string {
 
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 const TIME = /^[T\s]*(오전|오후|AM|PM)?\s*(\d{1,2}):(\d{2})(?::(\d{2}))?(?:[.,]\d+)?\s*(AM|PM)?\s*(Z|UTC|[+-]\d{2}(?::?\d{2})?)?$/i;
+
+/** 날짜 뒤에 적은 요일 */
+const WEEKDAY = /^\s*[([]?\s*(?:[월화수목금토일](?:요일)?|(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*\.?)\s*[)\]]?(?![가-힣a-z])/i;
+
+/** 숫자로 적은 시각이 시분초인지 시분인지 */
+export type ClockForm = 'hms' | 'hm';
+/** 시각만 적은 글자인지. 엑셀에서 앞의 0이 지워진 숫자(22005는 02:20:05)도 시각이다 */
+const DIGITS = /^\d{1,6}(?:\.0+)?$/;
+const HANGUL_TIME = /^(오전|오후)?\s*(\d{1,2})\s*시\s*(?:(\d{1,2})\s*분)?\s*(?:(\d{1,2})\s*초)?$/;
+/**
+ * 날짜와 따로 적은 시각을 'HH:MM:SS'로 읽는다. 숫자는 지워진 앞의 0을 채우는데, 30분(0030)과 30초(000030)는 값 하나로 가릴 수 없어 form을 받는다.
+ * form이 없으면 다섯 자리부터 시분초로 본다
+ */
+export function parseClock(v: SourceValue | undefined, form?: ClockForm): string | null | undefined {
+  const s = toText(v);
+  if (s == null || s === '-') return null;
+  let [h, m, sec]: (number | undefined)[] = [];
+  let half = '';
+  const t = TIME.exec(s);
+  const ko = HANGUL_TIME.exec(s);
+  if (t) { [h, m, sec] = [+t[2], +t[3], +(t[4] ?? 0)]; half = (t[1] ?? t[5] ?? '').toUpperCase(); }
+  else if (ko) { [h, m, sec] = [+ko[2], +(ko[3] ?? 0), +(ko[4] ?? 0)]; half = ko[1] ?? ''; }
+  else if (/^0?\.\d+$/.test(s)) return serialToDateTime(Number(s)).slice(11);
+  else if (DIGITS.test(s)) {
+    const d = s.replace(/\.0+$/, '');
+    const x = (form ?? (d.length > 4 ? 'hms' : 'hm')) === 'hms' ? d.padStart(6, '0') : `${d.padStart(4, '0')}00`;
+    [h, m, sec] = [+x.slice(0, 2), +x.slice(2, 4), +x.slice(4, 6)];
+  } else { const at = parseDateTime(v); return at ? at.slice(11) : undefined; }
+  if (half === '오후' || half === 'PM') h = h! % 12 + 12; else if (half === '오전' || half === 'AM') h! %= 12;
+  return h! > 23 || m! > 59 || sec! > 59 ? undefined : `${pad(h!)}:${pad(m!)}:${pad(sec!)}`;
+}
+/** 숫자로만 적은 시각이면 그 자릿수. 콜론이나 말로 적었으면 0 */
+export const clockDigits = (v: SourceValue | undefined): number => { const s = toText(v); return s && DIGITS.test(s) ? s.replace(/\.0+$/, '').length : 0; };
 
 function ymd(y: number, m: number, d: number): string | undefined {
   const t = new Date(Date.UTC(y, m - 1, d));
@@ -158,6 +192,7 @@ export function parseDateTime(v: SourceValue | undefined, style: DateStyle = {})
     rest = m[5];
   } else if ((m = /^(\d{1,2})[- ]([A-Za-z]{3})[a-z]*[- ](\d{4}|\d{2})(.*)$/.exec(s))) { day = ymd(m[3].length === 2 ? 2000 + +m[3] : +m[3], MONTHS.indexOf(m[2].toLowerCase()) + 1, +m[1]); rest = m[4]; }
   if (!day) return undefined;
+  rest = rest.replace(WEEKDAY, '');
   if (!rest.trim()) return `${day} 00:00:00`;
   const t = TIME.exec(rest);
   if (!t) return undefined;
@@ -198,17 +233,22 @@ export function parseFlag(v: SourceValue | undefined): 0 | 1 | null | undefined 
 }
 
 // 엑셀에는 소계와 합계 줄이 섞여 있다. 칸 전체가 그런 말일 때만 합계로 본다.
-// '총계정원장 입력' 같은 권한 이름이나 '12월 식대 합계' 같은 적요는 자료다.
+// '총계정원장 입력' 같은 권한 이름이나 '12월 식대 합계' 같은 적요는 자료다. 그런 칸은 행 전체를 보고 정한다(totals.ts).
 const SUM = '(?:총\\s*)?합\\s*계|소\\s*계|총\\s*계|누\\s*계|(?:grand|sub)?[\\s-]*total';
 /** '합계: 3건', '합계 (3건)', '합계금액'처럼 뒤에 붙는 말 */
 const TAIL = '(?:\\s*금액)?\\s*[:(\\[]*\\s*(?:총?\\s*[\\d,]+\\s*(?:건|개|행|줄|매|명)?)?\\s*[)\\]]*\\s*[:.]?';
 const WHOLE = new RegExp(`^[<(\\[*\\s-]*(?:${SUM}|[일월년]?\\s*계)[>)\\]*\\s-]*${TAIL}$`, 'i');
 /** '한빛정밀 소계', '12월 합계', '2026-12-01 소계'처럼 앞에 이름이나 날짜가 붙은 말 */
 const NAMED = new RegExp(`[\\s\\d월일:_/)\\]-](?:${SUM})[>)\\]*\\s-]*${TAIL}$`, 'i');
+/** '11월 01일 계', '2026-11-01 합계', '3건 합계', '당일 계'처럼 날짜나 건수 말고는 다른 말이 없는 것 */
+const WHEN = '(?:(?:\\d{2,4}\\s*[-./년]\\s*)?\\d{1,2}\\s*[-./월]\\s*(?:\\d{1,2}\\s*일?)?|\\d{1,2}\\s*일|[\\d,]+\\s*건|[당금]\\s*[일월]|전\\s*체)';
+const DATED = new RegExp(`^[<(\\[*\\s-]*${WHEN}[>)\\]*\\s-]*(${SUM}|계)[>)\\]*\\s-]*${TAIL}$`, 'i');
 /** 칸 전체가 합계라는 말인지 */
 export const saysTotal = (v: unknown): boolean => typeof v === 'string' && !/total[\s-]*\d/i.test(v) && WHOLE.test(v.trim());
 /** 앞에 거래처나 날짜가 붙은 소계까지 */
-export const endsTotal = (v: unknown): boolean => typeof v === 'string' && !/total[\s-]*\d/i.test(v) && (WHOLE.test(v.trim()) || NAMED.test(v.trim()));
+export const endsTotal = (v: unknown): boolean => typeof v === 'string' && !/total[\s-]*\d/i.test(v) && (WHOLE.test(v.trim()) || NAMED.test(v.trim()) || DATED.test(v.trim()));
+/** 거래의 적요로는 쓰지 않는 말인지. '일계', '11월 01일 계'가 그렇다. '12월 합계'는 한 달 치를 모아 준 지급의 적요일 수 있고, 'Total'은 상호이기도 하다 */
+export const onlyTotal = (v: unknown): boolean => { const s = typeof v === 'string' ? v.trim() : ''; return !!s && !/total/i.test(s) && (WHOLE.test(s) || DATED.exec(s)?.[1] === '계'); };
 
 /**
  * 새것을 가려낼 때 견주는 값. 2026/12/10이나 2026-9-30은 0을 채워 '2026-12-10'으로 맞춘다. 그래야 9월 뒤에 10월이 온다.
@@ -219,8 +259,8 @@ export function markOf(v: SourceValue | undefined): string | number | null | und
   const s = toText(v);
   if (s == null) return null;
   if (SHORT.test(s)) return undefined;
-  // 숫자로만 된 번호와 시차가 적힌 시각은 그대로 견준다. 시차를 옮기면 원천에 물어볼 때 앞뒤가 어긋난다
-  if (v instanceof Date || /^\d+$/.test(s) || /\d(Z|UTC|[+-]\d{2}:?\d{2})$/i.test(s)) return s;
+  // 숫자로만 된 번호와 시차가 적힌 시각은 그대로 견준다. 시차를 옮기면 원천에 물어볼 때 앞뒤가 어긋난다. 시차는 '+00'처럼 두 자리로도 적는다
+  if (v instanceof Date || /^\d+$/.test(s) || /\d(Z|UTC|[+-]\d{2}:?\d{2})$|:\d{2}([.,]\d+)?\s*[+-]\d{2}$/i.test(s)) return s;
   const at = parseDateTime(s);
   // 적힌 만큼만 남긴다. 초를 덧붙이면 같은 분에 더해진 거래를 원천이 앞의 것으로 본다
   return at ? at.slice(0, /\d:\d{2}:\d/.test(s) ? 19 : /\d:\d/.test(s) ? 16 : 10) : s;
