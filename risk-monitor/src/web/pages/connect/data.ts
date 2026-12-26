@@ -35,7 +35,7 @@ export const filled = (x: ColumnMapping | undefined): boolean => !!x && (!!x.fro
 /** 원천에 있지만 아직 정해진 값에 잇지 않은 값 */
 export function unknownValues(t: TableDef, c: ColumnDef, x: ColumnMapping | undefined, values: { value: string; n: number }[] | undefined): { value: string; n: number; guess: string | null }[] {
   if (!c.enum || !x?.from?.length || !values || x.transform === 'side' || x.codes?.['*'] !== undefined) return [];
-  return values.filter((v) => !c.enum!.includes(v.value) && !(x.transform === 'code' && x.codes?.[v.value])).map((v) => ({ ...v, guess: valueOf(t.name, c, v.value) }));
+  return values.filter((v) => !c.enum!.includes(v.value) && !(x.transform === 'code' && x.codes?.[v.value])).map((v) => ({ ...v, guess: valueOf(t.name, c, v.value, x.from![0]) }));
 }
 /** 이름만 적은 목록. 길면 뒤를 줄인다 */
 export const refText = (list: Ref[], max = 3): string => `${list.slice(0, max).map((x) => x.name).join(', ')}${list.length > max ? ` 외 ${int(list.length - max)}개` : ''}`;

@@ -22,7 +22,7 @@ export const RULES: Rule[] = [
     id: 'P2P-01', kind: 'exception',
     sql: `
 WITH paid AS (
-  SELECT p.entity_code, p.payment_id, p.paid_at, p.amount_krw, p.created_by, p.approved_by,
+  SELECT p.entity_code, p.payment_id, p.paid_at, p.amount_krw, p.payee_name, p.created_by, p.approved_by,
          coalesce(p.vendor_id, i.vendor_id) AS vendor_id,
          coalesce(p.amount, p.amount_krw) AS amount,
          coalesce(p.currency, '') AS currency,
@@ -43,7 +43,7 @@ paired AS (
 )
 SELECT p.entity_code, 'payments' AS ref_type, p.payment_id AS ref_id, substr(p.paid_at, 1, 10) AS event_date,
        p.paid_at, p.amount_krw, p.prev_paid_at, p.prev_payment_id, days_between(p.prev_paid_at, p.paid_at) AS gap_days,
-       p.vendor_invoice_no, p.invoice_krw, coalesce(v.vendor_name, p.vendor_id) AS vendor_name,
+       p.vendor_invoice_no, p.invoice_krw, coalesce(v.vendor_name, p.payee_name, p.vendor_id) AS vendor_name,
        coalesce(e.emp_name, p.created_by) AS creator_name, coalesce(a.emp_name, p.approved_by) AS approver_name
 FROM paired p
 LEFT JOIN vendors v ON v.entity_code = p.entity_code AND v.vendor_id = p.vendor_id
@@ -224,7 +224,7 @@ WHERE c.price_over OR c.qty_over`,
     id: 'P2P-06', kind: 'exception',
     sql: `
 SELECT p.entity_code, 'payments' AS ref_type, p.payment_id AS ref_id, substr(p.paid_at, 1, 10) AS event_date,
-       p.paid_at, p.amount_krw, p.memo, coalesce(v.vendor_name, p.vendor_id) AS vendor_name, coalesce(e.emp_name, p.created_by) AS emp_name, d.dept_name
+       p.paid_at, p.amount_krw, p.memo, coalesce(v.vendor_name, p.payee_name, p.vendor_id) AS vendor_name, coalesce(e.emp_name, p.created_by) AS emp_name, d.dept_name
 FROM payments p
 LEFT JOIN vendors v ON v.entity_code = p.entity_code AND v.vendor_id = p.vendor_id
 LEFT JOIN employees e ON e.entity_code = p.entity_code AND e.emp_id = p.created_by
@@ -247,7 +247,7 @@ WHERE {scope:p} AND p.created_by = p.approved_by AND p.amount_krw >= :min_krw`,
     sql: `
 SELECT p.entity_code, 'payments' AS ref_type, p.payment_id AS ref_id, substr(p.paid_at, 1, 10) AS event_date,
        p.paid_at, p.amount_krw, p.payee_name, p.created_by, max(c.changed_at) AS changed_at, c.old_value, c.new_value, c.changed_by,
-       days_between(c.changed_at, p.paid_at) AS gap_days, coalesce(v.vendor_name, p.vendor_id) AS vendor_name,
+       days_between(c.changed_at, p.paid_at) AS gap_days, coalesce(v.vendor_name, p.payee_name, p.vendor_id) AS vendor_name,
        coalesce(h.emp_name, c.changed_by) AS changer_name, coalesce(e.emp_name, p.created_by) AS creator_name, coalesce(a.emp_name, p.approved_by) AS approver_name
 FROM payments p
 JOIN vendor_changes c ON c.entity_code = p.entity_code AND c.vendor_id = p.vendor_id
@@ -355,7 +355,7 @@ WHERE t.crossed_date IS NOT NULL`,
     id: 'P2P-10', kind: 'exception',
     sql: `
 SELECT p.entity_code, 'payments' AS ref_type, p.payment_id AS ref_id, substr(p.paid_at, 1, 10) AS event_date,
-       p.paid_at, p.amount_krw, p.method, p.memo, coalesce(v.vendor_name, v.vendor_id) AS vendor_name, v.status AS vendor_status, v.biz_no,
+       p.paid_at, p.amount_krw, p.method, p.memo, coalesce(v.vendor_name, p.payee_name, v.vendor_id) AS vendor_name, v.status AS vendor_status, v.biz_no,
        coalesce(e.emp_name, p.created_by) AS creator_name, coalesce(a.emp_name, p.approved_by) AS approver_name
 FROM payments p
 JOIN vendors v ON v.entity_code = p.entity_code AND v.vendor_id = p.vendor_id
@@ -413,7 +413,7 @@ WHERE c.amount_krw >= :min_krw AND c.unit_price > round(c.avg_price * (1 + :pct 
     id: 'P2P-12', kind: 'exception',
     sql: `
 WITH matched AS (
-  SELECT p.entity_code, p.payment_id, p.paid_at, p.amount_krw, p.vendor_id, p.memo, p.created_by, p.approved_by, i.po_no, i.vendor_invoice_no,
+  SELECT p.entity_code, p.payment_id, p.paid_at, p.amount_krw, p.vendor_id, p.payee_name, p.memo, p.created_by, p.approved_by, i.po_no, i.vendor_invoice_no,
          (SELECT min(g.gr_date) FROM goods_receipts g WHERE g.entity_code = i.entity_code AND g.po_no = i.po_no) AS first_receipt
   FROM payments p
   JOIN ap_invoices i ON i.entity_code = p.entity_code AND i.invoice_id = p.invoice_id
@@ -421,7 +421,7 @@ WITH matched AS (
 )
 SELECT m.entity_code, 'payments' AS ref_type, m.payment_id AS ref_id, substr(m.paid_at, 1, 10) AS event_date,
        m.paid_at, m.amount_krw, m.memo, m.po_no, m.vendor_invoice_no, m.first_receipt, days_between(m.paid_at, m.first_receipt) AS early_days,
-       o.po_date, o.delivery_due, coalesce(t.item_name, o.item_code) AS item_name, coalesce(v.vendor_name, m.vendor_id) AS vendor_name,
+       o.po_date, o.delivery_due, coalesce(t.item_name, o.item_code) AS item_name, coalesce(v.vendor_name, m.payee_name, m.vendor_id) AS vendor_name,
        coalesce(e.emp_name, m.created_by) AS creator_name, coalesce(a.emp_name, m.approved_by) AS approver_name
 FROM matched m
 LEFT JOIN purchase_orders o ON o.entity_code = m.entity_code AND o.po_no = m.po_no

@@ -27,7 +27,7 @@ export const detectors: DetectorImpl[] = [{ id: 'AI-PAY', run }];
 function run(ctx: AiContext): AiResult {
   const codes = codesOf(ctx);
   const rows = ctx.db.all<Pay>(`
-    SELECT p.entity_code, p.payment_id, p.vendor_id, v.vendor_name, v.category, p.paid_at, p.amount_krw, p.currency, p.method, p.created_by, p.approved_by, i.due_date
+    SELECT p.entity_code, p.payment_id, p.vendor_id, coalesce(v.vendor_name, p.payee_name) AS vendor_name, v.category, p.paid_at, p.amount_krw, p.currency, p.method, p.created_by, p.approved_by, i.due_date
     FROM payments p
     LEFT JOIN vendors v ON v.entity_code = p.entity_code AND v.vendor_id = p.vendor_id
     LEFT JOIN ap_invoices i ON i.entity_code = p.entity_code AND i.invoice_id = p.invoice_id

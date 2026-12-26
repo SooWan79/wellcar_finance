@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { demoApp } from './helpers/demo.ts';
 import { openFiles } from '../src/core/connect/files.ts';
+import { valueOf } from '../src/core/connect/aliases.ts';
 import { automap } from '../src/core/connect/automap.ts';
 import { TABLE } from '../src/core/dict/tables.ts';
 import type { TableMapping } from '../src/core/connect/types.ts';
@@ -169,4 +170,67 @@ test('창고를 적지 않은 재고와 귀속월을 적지 않은 급여는 확
   assert.deepEqual([pay.target, pay.columns.month, pay.columns.pay_date?.from], ['payroll', { from: ['지급일'], transform: 'month', confidence: 60 }, ['지급일']]);
   const [stock] = await link('재고현황', ['기준월,품번,품명,재고수량,재고금액', ...Array.from({ length: 12 }, (_, i) => `2026-11,M${i},부품${i},${i + 1},${(i + 1) * 100}`)].join('\n'));
   assert.deepEqual([stock.target, stock.columns.warehouse], ['inventory_balances', { value: '전체', confidence: 60 }]);
+});
+
+test('쓰지 않는 열이 많은 넓은 표에서도 맞는 열만 고른다', async () => {
+  const pad = (i: number, n = 2) => String(i).padStart(n, '0');
+  const D = (i: number) => `2026-11-${pad(1 + (i % 28))}`; const T = (i: number) => `${D(i)} ${pad(8 + (i % 10))}:${pad(i % 60)}:00`; const M = (i: number) => (i < 20 ? '2026-10' : '2026-11');
+  const P = ['김하나', '이두리', '박세찬', '최네온', '정다솜', '오라온']; const Q = ['한빛정밀', '대성부품', '가람상사', '누리포장', '다온철강']; const pick = (l: string[]) => (i: number) => l[i % l.length];
+  const num = (k: number) => (i: number) => String(k * (i + 3)); const id = (p: string, n = 4) => (i: number) => `${p}${pad(i + 1, n)}`;
+  type C = [string, (i: number) => string, string?];
+  /** 열 이름과 값, 이어져야 할 표준 열. 물음표로 끝나면 어디에 이어도 되고, 없으면 쓰지 않는 열이다 */
+  const WIDE: [string, string, C[]][] = [
+    ['inventory_balances', '재고수불현황', [['기준년월', M, 'month'], ['사업장', pick(['창원공장'])], ['창고코드', pick(['WH01', 'WH02'])], ['창고명', pick(['원자재창고', '제품창고']), 'warehouse'], ['품목코드', id('M'), 'item_code'], ['품목명', pick(['베어링', '볼트'])], ['규격', pick(['A1', 'B2'])], ['단위', () => 'EA'], ['기초재고수량', num(3)], ['입고수량', num(5)], ['출고수량', num(4)], ['기말재고수량', num(7), 'qty'], ['기말재고단가', () => '100'], ['기말재고금액', num(700), 'value_krw'], ['최종입고일', D], ['최종출고일', D, 'last_movement_date']]],
+    ['production_orders', '생산실적현황', [['작업지시번호', id('WO'), 'prod_no'], ['지시일자', D], ['생산일자', D, 'prod_date'], ['공장', pick(['창원'])], ['작업장', pick(['프레스', '조립']), 'line'], ['품번', id('M'), 'item_code'], ['품명', pick(['베어링', '볼트'])], ['지시수량', num(10), 'planned_qty'], ['생산수량', num(9)], ['양품수량', num(8), 'good_qty'], ['불량수량', num(1), 'defect_qty'], ['불량률', () => '1.2'], ['작업자', pick(P)], ['작업시간', () => '8']]],
+    ['payroll', '급여대장', [['귀속년월', M, 'month'], ['지급일', (i) => (i < 20 ? '2026-10-25' : '2026-11-25'), 'pay_date'], ['사번', (i) => `E${pad(1 + (i % 20), 4)}`, 'emp_id'], ['성명', pick(P)], ['부서', pick(['영업팀', '구매팀'])], ['직급', pick(['과장', '대리'])], ['기본급', num(100000), 'base_pay_krw'], ['직책수당', () => '100000'], ['식대', () => '200000'], ['연장근로시간', (i) => String(i % 30), 'overtime_hours'], ['연장근로수당', num(3000), 'overtime_pay_krw'], ['야간근로수당', () => '0'], ['상여금', () => '0'], ['지급총액', num(110000), 'gross_pay_krw'], ['국민연금', num(4500)], ['건강보험', num(3500)], ['소득세', num(3000)], ['공제총액', num(12000)], ['차인지급액', num(98000)], ['은행', pick(['가온은행'])], ['계좌번호', (i) => `110-${200 + i}-${100000 + i}`, 'bank_account']]],
+    ['leaves', '근태신청현황', [['신청번호', id('LV'), 'leave_id'], ['신청일자', D], ['사번', id('E'), 'emp_id'], ['성명', pick(P)], ['부서', pick(['영업팀'])], ['근태구분', pick(['연차', '반차', '병가']), 'leave_type'], ['시작일자', D, 'start_date'], ['종료일자', D, 'end_date'], ['일수', () => '1'], ['사유', pick(['개인 사정', '병원'])], ['결재상태', () => '승인']]],
+    ['business_trips', '출장신청현황', [['품의번호', id('BT'), 'trip_id'], ['신청일', D], ['사번', id('E'), 'emp_id'], ['성명', pick(P)], ['출장지', pick(['부산', '대전']), 'city'], ['국내외구분', pick(['국내', '해외'])], ['출장시작일', D, 'start_date'], ['출장종료일', D, 'end_date'], ['출장일수', () => '2'], ['출장목적', pick(['납품 협의', '점검']), 'purpose'], ['예상경비', num(1000)], ['정산금액', num(900)], ['상태', () => '승인']]],
+    ['contracts', '계약관리대장', [['계약번호', id('CT'), 'contract_no'], ['계약명', pick(['부품 공급 계약', '용역 계약']), 'title'], ['계약구분', pick(['단가', '총액']), 'contract_type'], ['거래처코드', id('V'), 'vendor_id'], ['거래처명', pick(Q)], ['계약일자', D, 'signed_date'], ['계약시작일', D, 'start_date'], ['계약종료일', () => '2027-12-31', 'end_date'], ['계약금액', num(1000000), 'amount_krw'], ['부가세', num(100000)], ['지급조건', () => '60일'], ['자동연장여부', () => 'Y', 'auto_renew'], ['담당부서', () => '구매팀'], ['담당자', pick(P), 'owner_id?'], ['비고', () => '']]],
+    ['user_accounts', '시스템 사용자 목록', [['사용자ID', id('u'), 'account_id'], ['사용자명', pick(P)], ['사번', id('E'), 'emp_id'], ['부서명', pick(['영업팀'])], ['직급', pick(['과장'])], ['권한그룹', pick(['일반', '관리자']), 'privilege?'], ['계정상태', pick(['사용', '잠금']), 'status'], ['생성일자', () => '2020-01-02', 'created_date'], ['최종로그인일시', T, 'last_login_date'], ['비밀번호변경일', D], ['비고', () => '']]],
+    ['access_logs', '개인정보 접속기록', [['일련번호', (i) => String(1000 + i), 'log_id'], ['접속일시', T, 'accessed_at'], ['사용자ID', id('u'), 'account_id'], ['사용자명', pick(P)], ['부서', () => '인사팀'], ['접속IP', (i) => `10.0.0.${i}`, 'ip_address'], ['메뉴명', pick(['고객조회', '사원조회'])], ['작업구분', pick(['조회', '다운로드']), 'action'], ['조회건수', num(3), 'record_count'], ['다운로드사유', () => '업무']]],
+    ['safety_incidents', '안전사고 발생현황', [['사고번호', id('AC'), 'incident_id'], ['발생일시', T, 'occurred_at'], ['사업장', pick(['창원공장', '구미공장']), 'site'], ['부서', () => '생산팀'], ['재해자명', pick(P)], ['사고유형', pick(['넘어짐', '끼임']), 'cause'], ['재해정도', pick(['경상', '중상']), 'severity'], ['상해부위', pick(['손', '발'])], ['휴업일수', (i) => String(i % 5), 'lost_days'], ['사고경위', () => '이동하다 넘어짐'], ['재발방지대책', () => '교육'], ['보고일자', D, 'reported_date'], ['처리상태', () => '완료', 'status']]],
+    ['fixed_assets', '유형자산대장', [['자산번호', id('FA'), 'asset_id'], ['자산명', pick(['프레스', '차량']), 'asset_name'], ['자산분류', pick(['기계장치', '차량운반구']), 'category'], ['취득일자', () => '2020-05-01', 'acquired_date'], ['취득수량', () => '1'], ['취득가액', num(1000000), 'acquired_cost_krw'], ['전기말상각누계액', num(300000)], ['당기상각액', num(100000)], ['상각누계액', num(400000)], ['장부가액', num(600000), 'book_value_krw'], ['내용연수', () => '5'], ['상각방법', () => '정액법'], ['사용부서', () => '생산팀'], ['관리자', pick(P)], ['처분일자', (i) => (i < 5 ? D(i) : ''), 'disposed_date'], ['처분가액', (i) => (i < 5 ? num(1000)(i) : ''), 'disposal_price_krw']]],
+    ['monthly_financials', '월별 손익현황', [['월', (i) => `2026-${pad(1 + (i % 11))}`, 'month'], ['매출액', num(100000), 'revenue_krw'], ['매출원가', num(70000), 'cogs_krw'], ['매출총이익', num(30000)], ['판매비와관리비', num(20000), 'sga_krw'], ['영업이익', num(10000), 'operating_profit_krw'], ['영업외수익', num(100)], ['영업외비용', num(200)], ['법인세비용차감전순이익', num(9900)], ['법인세비용', num(2000)], ['당기순이익', num(7900), 'net_income_krw']]],
+    ['project_monthly', '공사별 진행현황', [['공사번호', (i) => `PJ${pad(1 + (i % 20))}`, 'project_code'], ['공사명', pick(['하수처리장', '물류센터']), 'project_name'], ['발주처', pick(Q)], ['기준월', M, 'month'], ['도급금액', num(1000000), 'contract_amount_krw'], ['실행예산', num(900000), 'est_total_cost_krw'], ['당월원가', num(30000)], ['누계원가', num(300000), 'cost_to_date_krw'], ['진행률', () => '33.3', 'progress_pct'], ['당월수익', num(33000)], ['누계수익', num(333000), 'revenue_to_date_krw'], ['당월기성', num(30000)], ['누계기성', num(310000), 'billed_to_date_krw'], ['미청구공사', num(23000)]]],
+    ['quality_claims', '고객클레임 접수대장', [['접수번호', id('QC'), 'claim_id'], ['접수일자', D, 'claim_date'], ['고객코드', id('C'), 'customer_id'], ['고객명', pick(Q)], ['품목코드', id('M'), 'item_code'], ['품목명', pick(['베어링'])], ['LOT번호', id('L')], ['불량유형', pick(['외관', '치수']), 'cause'], ['클레임내용', () => '긁힘'], ['클레임수량', num(1)], ['클레임금액', num(10000), 'claim_amount_krw'], ['원인부서', () => '생산팀'], ['처리상태', () => '완료', 'status'], ['완료일자', D]]],
+    ['sales_returns', '매출반품현황', [['반품번호', id('RT'), 'return_id'], ['반품일자', D, 'return_date'], ['거래처코드', id('C'), 'customer_id'], ['거래처명', pick(Q)], ['품목코드', id('M'), 'item_code?'], ['품목명', pick(['베어링'])], ['반품수량', num(1)], ['단가', () => '1000'], ['공급가액', num(10000)], ['부가세', num(1000)], ['합계금액', num(11000), 'amount_krw'], ['반품사유', pick(['불량', '오배송']), 'reason'], ['원매출번호', id('AR'), 'ar_id']]],
+    ['items', '품목마스터', [['품목코드', id('M'), 'item_code'], ['품목명', (i) => `부품${i}`, 'item_name'], ['규격', pick(['A1'])], ['단위', () => 'EA', 'unit'], ['품목구분', pick(['원자재', '제품']), 'item_group'], ['대분류', pick(['기계'])], ['중분류', pick(['베어링'])], ['표준원가', num(100), 'std_cost_krw'], ['판매단가', num(150)], ['안전재고', num(1)], ['사용여부', () => 'Y'], ['등록일자', D]]],
+    ['vendors', '거래처마스터', [['거래처코드', id('V'), 'vendor_id'], ['거래처명', (i) => `${Q[i % 5]}${i}`, 'vendor_name'], ['거래처구분', pick(['매입', '매입매출'])], ['사업자등록번호', (i) => `123-45-${10000 + i}`, 'biz_no'], ['대표자명', pick(P), 'ceo_name'], ['업태', pick(['제조', '도매'])], ['종목', pick(['부품', '포장']), 'category?'], ['우편번호', () => '12345'], ['주소', () => '경남 창원시', 'address'], ['전화번호', (i) => `055-123-${1000 + i}`, 'phone'], ['팩스번호', (i) => `055-124-${1000 + i}`], ['담당자', pick(P)], ['이메일', (i) => `a${i}@x.kr`], ['은행명', pick(['가온은행']), 'bank_name'], ['계좌번호', (i) => `110-${200 + i}-${100000 + i}`, 'bank_account'], ['예금주', pick(Q), 'account_holder'], ['결제조건', () => '30', 'payment_terms_days'], ['사용여부', () => 'Y', 'status'], ['등록일자', D, 'created_date'], ['등록자', id('E'), 'created_by']]],
+    ['employees', '사원명부', [['사번', id('E'), 'emp_id'], ['성명', (i) => `${P[i % 6]}`, 'emp_name'], ['부서코드', pick(['D01', 'D02']), 'dept_code'], ['부서명', pick(['영업팀', '구매팀'])], ['직급', pick(['과장', '대리']), 'position'], ['직책', pick(['팀장', '팀원'])], ['입사일자', () => '2019-03-02', 'hire_date'], ['퇴사일자', (i) => (i < 4 ? D(i) : ''), 'resign_date'], ['재직구분', (i) => (i < 4 ? '퇴직' : '재직'), 'status'], ['휴대폰', (i) => `010-1234-${1000 + i}`, 'phone'], ['이메일', (i) => `a${i}@x.kr`, 'email'], ['급여은행', pick(['가온은행'])], ['급여계좌', (i) => `110-${200 + i}-${100000 + i}`, 'bank_account']]],
+    ['cards', '법인카드 관리대장', [['카드번호', (i) => `9410-12**-****-${1000 + i}`, 'card_id|card_no_masked'], ['카드사', pick(['누리카드'])], ['카드종류', pick(['개인형', '공용']), 'card_type'], ['사용자사번', id('E'), 'emp_id'], ['사용자명', pick(P)], ['부서', () => '영업팀'], ['월한도', num(100000), 'monthly_limit_krw'], ['발급일', D, 'issued_date'], ['유효기간', () => '2029-12'], ['상태', () => '사용', 'status'], ['결제계좌', () => '110-222-333333']]],
+    ['purchase_orders', '발주현황', [['발주번호', id('PO'), 'po_no'], ['발주일자', D, 'po_date'], ['거래처코드', id('V'), 'vendor_id'], ['거래처명', pick(Q)], ['품번', id('M'), 'item_code'], ['품명', pick(['베어링'])], ['규격', () => 'A'], ['단위', () => 'EA'], ['발주수량', num(1), 'qty'], ['단가', () => '1000', 'unit_price'], ['공급가액', num(1000), 'amount?'], ['부가세', num(100)], ['합계금액', num(1100), 'amount?'], ['납기일자', D, 'delivery_due'], ['입고수량', num(1)], ['미입고수량', () => '0'], ['담당자', pick(P), 'requester_id?'], ['승인자', pick(P), 'approver_id'], ['승인일자', D, 'approved_at?'], ['진행상태', () => '완료', 'status']]],
+    ['goods_receipts', '입고현황', [['입고번호', id('GR'), 'gr_no'], ['입고일자', D, 'gr_date'], ['발주번호', id('PO'), 'po_no'], ['거래처코드', id('V'), 'vendor_id'], ['거래처명', pick(Q)], ['품번', id('M'), 'item_code'], ['품명', pick(['베어링'])], ['입고수량', num(3), 'qty'], ['합격수량', num(2)], ['불량수량', num(1), 'defect_qty'], ['단가', () => '1000'], ['입고금액', num(3000)], ['창고', pick(['WH01'])], ['검수자', pick(P), 'inspected_by?']]],
+    ['sales_orders', '수주현황', [['수주번호', id('SO'), 'so_no'], ['수주일자', D, 'so_date'], ['거래처코드', id('C'), 'customer_id'], ['거래처명', pick(Q)], ['품번', id('M'), 'item_code'], ['품명', pick(['베어링'])], ['수주수량', num(1), 'qty'], ['단가', () => '1000', 'unit_price'], ['할인율', () => '5', 'discount_pct'], ['공급가액', num(1000), 'amount?'], ['부가세', num(100)], ['합계금액', num(1100), 'amount?'], ['납기요청일', D], ['출하수량', num(1)], ['미출하수량', () => '0'], ['영업담당자', pick(P), 'salesperson_id?'], ['진행상태', () => '출하완료', 'status']]],
+    ['fx_rates', '일별 환율고시', [['고시일자', D, 'month'], ['통화코드', pick(['USD', 'EUR', 'JPY']), 'currency'], ['매매기준율', (i) => String(1300 + i), 'rate_krw'], ['현찰살때', (i) => String(1320 + i)], ['현찰팔때', (i) => String(1280 + i)], ['송금보낼때', (i) => String(1310 + i)], ['송금받을때', (i) => String(1290 + i)]]],
+  ];
+  const off: string[] = [];
+  for (const [target, name, cols] of WIDE) {
+    const list = await link(name, [cols.map(([h]) => h).join(','), ...Array.from({ length: 40 }, (_, i) => cols.map(([, f]) => f(i)).join(','))].join('\n'));
+    if (list.length !== 1 || list[0].target !== target) { off.push(`${name} → ${list.map((m) => m.target).join(', ') || '없음'}`); continue; }
+    for (const [h, , want] of cols) {
+      const at = Object.entries(list[0].columns).filter(([, x]) => x.from?.includes(h)).map(([k]) => k);
+      if (want?.endsWith('?')) continue;
+      if (want ? !at.some((k) => want.split('|').includes(k)) : at.length) off.push(`${name}의 ${h} → ${at.join(', ') || '없음'}`);
+    }
+  }
+  assert.deepEqual(off, []);
+});
+
+test('상태와 구분에 흔히 적는 말을 정해진 말로 바꾸고, 사용여부 같은 예와 아니오는 열 이름을 보고 읽는다', () => {
+  const say = (at: string, raw: string, head?: string) => { const [t, c] = at.split('.'); return valueOf(t, TABLE[t].columns.find((x) => x.name === c)!, raw, head); };
+  const KNOWN: [string, string, string][] = [
+    ['fixed_assets.category', '차량운반구', '차량'], ['items.item_group', '원재료', '원자재'], ['items.item_group', 'HALB', '반제품'], ['user_accounts.privilege', '시스템 관리자', '특권'], ['user_accounts.status', '사용중지', '잠금'],
+    ['access_logs.action', '엑셀 다운로드', '다운로드'], ['contracts.contract_type', '업무위탁', '용역'], ['contracts.status', '계약만료', '만료'], ['safety_incidents.severity', '중상', '휴업재해'], ['safety_incidents.cause', '떨어짐', '추락'],
+    ['intercompany_balances.side', '미지급금', '채무'], ['quality_claims.status', '처리완료', '보상완료'], ['leaves.leave_type', '출산휴가', '육아휴직'], ['accounts.account_type', '판매비와관리비', '비용'], ['employees.position', '상무이사', '임원'],
+    ['sales_orders.status', '출고완료', '출하완료'], ['payments.method', '무통장 입금', '계좌이체'], ['vendors.category', '운송업', '물류'],
+  ];
+  assert.deepEqual(KNOWN.map(([at, raw]) => [at, raw, say(at, raw)]), KNOWN);
+  const YES_NO: [string, string, string, string][] = [
+    ['vendors.status', '사용여부', '정상', '거래중지'], ['vendors.status', '거래중지여부', '거래중지', '정상'], ['employees.status', '퇴직여부', '퇴직', '재직'], ['user_accounts.status', '사용여부', '활성', '잠금'], ['user_accounts.status', '사용중지여부', '잠금', '활성'],
+    ['ap_invoices.status', '지급여부', '지급완료', '미지급'], ['card_transactions.settlement_status', '정산여부', '정산완료', '미정산'], ['card_transactions.approval_status', '취소여부', '취소', '승인'], ['cards.status', '정지여부', '정지', '사용'],
+  ];
+  assert.deepEqual(YES_NO.map(([at, head]) => [at, head, say(at, 'Y', head), say(at, 'N', head)]), YES_NO);
+  // 무엇을 묻는지 모르는 예와 아니오는 사람이 잇는다
+  assert.deepEqual([say('vendors.status', 'Y', '구분'), say('items.item_group', 'Y', '사용여부'), say('vendors.status', '갑'), say('employees.status', '1', '재직구분')], [null, null, null, null]);
+  assert.deepEqual([say('employees.status', '1', '재직여부'), say('employees.status', '0', '재직여부')], ['재직', '퇴직']);
 });

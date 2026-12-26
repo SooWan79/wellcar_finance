@@ -205,3 +205,27 @@ test('자료를 받는 동안에는 맞춘 표를 저장하지 않고, 읽는 �
   await put({ ...m, columns: { ...m.columns, amount_krw: { from: ['수수료'], transform: 'number' } } });
   assert.equal(mark(), null);
 });
+
+test('받은 자료에서 빠진 거래의 알림은 닫고 까닭을 알리며, 다시 들어오면 그 알림을 다시 연다', async () => {
+  const c = linked();
+  const risks = (await c.ok<{ risk: { id: string } }[]>('GET', '/api/pool/KR10/recommend')).map((x) => x.risk.id);
+  await c.ok('POST', '/api/pool/KR10/add', { riskIds: risks });
+  const head = '지급번호,지급일자,예금주,지급금액,거래처코드,송장번호';
+  const usual = Array.from({ length: 12 }, (_, i) => [`P${i}`, `2026-12-${10 + i}`, `거래처${i}`, 1_000_000 + i, `V${i}`, `IV${i}`]);
+  const twice = [['P90', '2026-12-10', '한빛정밀', 33_000_000, 'V77', 'IV77'], ['P91', '2026-12-11', '한빛정밀', 33_000_000, 'V77', 'IV77']];
+  const alerts = () => c.all("SELECT title, status, verdict FROM risk_alerts WHERE indicator_id = 'P2P-01'");
+  const load = async (rows: (string | number)[][]) => { await c.up({ '지급내역.csv': pays(rows, head) }); return c.sync(); };
+  await c.up({ '지급내역.csv': pays([...usual, ...twice], head) });
+  await c.save(await c.maps());
+  await c.sync();
+  // 거래처 목록을 받지 않았으면 코드 대신 받는 사람의 이름으로 부른다
+  const title = '한빛정밀에 다시 나간 3,300만 원';
+  assert.deepEqual(alerts(), [{ title, status: '신규', verdict: null }]);
+
+  const less = await load(usual);
+  assert.deepEqual([alerts(), less.status], [[{ title, status: '종결', verdict: '조건해소' }], '주의']);
+  assert.match(c.said(less, '자료가 없어진 알림')[0][1], /알림 1건을 닫았습니다.*다시 들어오면 알림도 다시 엽니다/);
+
+  const back = await load([...usual, ...twice]);
+  assert.deepEqual([alerts(), back.status], [[{ title, status: '신규', verdict: null }], '완료']);
+});

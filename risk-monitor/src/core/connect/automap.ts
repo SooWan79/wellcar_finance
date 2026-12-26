@@ -673,7 +673,7 @@ async function tune(source: SourceConnection, m: TableMapping, loaded: Map<strin
     const values = [...seen.get(c.name)!];
     const x = m.columns[c.name];
     if (values.every((v) => c.enum!.includes(v))) continue;
-    const codes = Object.fromEntries(values.flatMap((v) => { const to = valueOf(m.target, c, v); return to ? [[v, to]] : []; }));
+    const codes = Object.fromEntries(values.flatMap((v) => { const to = valueOf(m.target, c, v, x.from![0]); return to ? [[v, to]] : []; }));
     m.columns[c.name] = { ...x, transform: 'code', codes, confidence: lower(x, Object.keys(codes).length < values.length ? 40 : 75) };
   }
 }
