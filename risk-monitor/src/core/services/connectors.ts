@@ -13,7 +13,7 @@ import type { User } from '../types.ts';
 import { can } from '../auth/permissions.ts';
 import { listUsers } from './users.ts';
 import { automap, guessTarget } from '../connect/automap.ts';
-import { awaySheets, companiesIn, companyFilter, companyNote, recode, respell, sameCompany } from '../connect/company.ts';
+import { askCompany, awaySheets, companiesIn, companyFilter, recode, respell } from '../connect/company.ts';
 import type { Company } from '../connect/company.ts';
 import { unreadRows } from '../connect/unread.ts';
 import { settleClocks, settleDates, withOrders } from '../connect/dates.ts';
@@ -567,7 +567,7 @@ export async function reviewMappings(ctx: AppContext, c: ConnectorRow, mappings:
     for (const given of mappings.filter((x) => x.enabled && TABLE[x.target])) {
       try {
         const m = await respell(s, given, who.code);
-        const note = await companyNote(s, m, who);
+        const note = await askCompany(s, m, who);
         if (note) (companyFilter(m)?.values.length ? plants : company)[m.target] = note;
         const list = await companiesIn(s, m);
         if (list.length) companies[m.target] = list.slice(0, CHOICES);
@@ -623,20 +623,15 @@ export function preview(ctx: AppContext, c: ConnectorRow, given: TableMapping, p
     const isTotal = totalsIn(t, m);
     const shown = t.columns.map((col, i) => ({ col, i })).filter(({ col }) => m.columns[col.name] || col.name === 'entity_code');
     const rows: SqlValue[][] = [];
-    const companies = new Set<string>();
-    const company = m.columns.entity_code?.from?.[0];
     for await (const part of joinedRows(s, m, { batch: PREVIEW_ROWS, limit: PREVIEW_ROWS })) {
       for (const [i, get] of part.rows.entries()) {
         if (!m.once && isTotal(get, part.mains[i])) continue;
         rows.push(convert(get));
-        const v = company ? toText(get(company)) : null;
-        if (v && ![...companies].some((x) => sameCompany(x, v))) companies.add(v);
       }
     }
     const notes = [...issues].map(([text, x]) => `${text}. ${x.n}건이며 예를 들면 '${x.example}'입니다.`);
-    const loose = await companyNote(s, m, whoOf(ctx, c));
+    const loose = await askCompany(s, m, whoOf(ctx, c));
     if (loose) notes.unshift(loose);
-    else if (companies.size > 1) notes.unshift(`여러 회사의 자료가 보입니다(${[...companies].slice(0, 4).join(', ')}). '받는 방식과 함께 읽는 표'에서 이 법인의 값을 골라 주세요.`);
     if (!rows.length) notes.push('조건에 맞는 자료가 없습니다. 원천 표와 회사 코드를 확인해 주세요.');
     for (const { col, i } of shown) if (rows.length && (col.required || t.key.includes(col.name)) && rows.some((r) => r[i] == null)) notes.push(`${josa(col.label, '이', '가')} 비어 있는 행이 있습니다. 이런 행은 수집할 때 건너뜁니다.`);
     const mask = (v: SqlValue): SqlValue => ctx.mart.get<{ v: SqlValue }>('SELECT mask_pii(:v) AS v', { v })?.v ?? null;

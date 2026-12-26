@@ -288,6 +288,14 @@ async function plantNote(source: SourceConnection, m: TableMapping): Promise<str
   return rest.length ? `${f.column} 열의 값이 ${quote(f.values)}인 줄만 읽고 ${rest.length > 3 ? `${quote(rest)} 등 ${rest.length}가지는` : josa(quote(rest), '은', '는')} 읽지 않습니다. 이 열이 한 회사 안의 공장이나 부서를 적은 것이면 '받는 방식과 함께 읽는 표'에서 '모두 이 법인의 자료'를 골라 주세요. 고른 값이 맞으면 그 아래 '고른 값만 읽기'를 눌러 주세요.` : null;
 }
 
+/** 저장하기 전에 하는 말. 회사 열을 이어 놓고 이 법인의 값을 고르지 않은 것까지 본다. 그대로 두면 적재 점검이 멈춘다 */
+export async function askCompany(source: SourceConnection, m: TableMapping, who: Company): Promise<string | null> {
+  const note = await companyNote(source, m, who);
+  if (note || m.whole || companyFilter(m)?.values.length) return note;
+  const list = await companiesIn(source, m);
+  return list.length > 1 ? `${m.columns.entity_code.from![0]} 열에 ${list.length > 3 ? `${quote(list)} 등 ${list.length}가지가` : josa(quote(list), '이', '가')} 함께 적혀 있습니다. '받는 방식과 함께 읽는 표'에서 이 법인을 적은 값에 표시해 주세요. 정하지 않으면 수집이 멈춥니다. 모두 이 법인의 자료면 그렇다고 골라 주세요.` : null;
+}
+
 /** 이 표를 한 회사로 거르지 않아 다른 회사의 자료가 섞일 수 있거나, 이 회사의 자료가 빠질 수 있으면 하는 말. 맞추기, 미리 보기, 적재 점검이 함께 쓴다 */
 export async function companyNote(source: SourceConnection, m: TableMapping, who: Company): Promise<string | null> {
   const { code } = who;
