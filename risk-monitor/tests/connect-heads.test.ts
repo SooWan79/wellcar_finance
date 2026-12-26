@@ -6,6 +6,7 @@ import { testApp } from './helpers/app.ts';
 import { KR, feed } from './helpers/files.ts';
 import type { FreshSheet, MapReview } from '../src/core/api/contract.ts';
 import { dropSheets, joinSheets, kinOf, sourcesOf } from '../src/core/connect/heads.ts';
+import type { Heads } from '../src/core/connect/heads.ts';
 import { memorySource, sampleOf } from '../src/core/connect/memory.ts';
 import { joinedRows } from '../src/core/connect/reader.ts';
 import { syncAll } from '../src/core/connect/sync.ts';
@@ -30,7 +31,7 @@ test('머리와 줄이 모두 달마다 나뉜 파일을 함께 올리면 두 �
 test('다음 달의 머리와 줄은 저마다 제자리에 이어 붙이고, 머리 파일을 빼면 말없이 빠뜨리지 않고 멈춘다', async () => {
   const oct = await feed(fixture(), OCT);
   const m = oct.of('journal_entries')!;
-  const heads = new Map(Object.entries({ ...OCT, ...NOV }).map(([name, text]) => [name, text.split('\n')[0].split(',')]));
+  const heads: Heads = new Map(Object.entries({ ...OCT, ...NOV }).map(([name, text]) => [name, { table: { name, kind: 'sheet' }, names: text.split('\n')[0].split(',') }]));
   assert.deepEqual(['전표머리_11월', '전표상세_11월'].map((s) => kinOf([m], heads, s).map((k) => [k.target, k.source, k.lack])), [[['journal_entries', '전표머리_10월', []]], [['journal_entries', '전표상세_10월', []]]]);
   const both = joinSheets(joinSheets(m, '전표머리_10월', ['전표머리_11월']), '전표상세_10월', ['전표상세_11월']);
   assert.deepEqual((await feed(fixture(), { ...OCT, ...NOV }, { mappings: [both] })).all(months), BOTH);

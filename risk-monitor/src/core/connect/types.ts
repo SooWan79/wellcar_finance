@@ -14,7 +14,7 @@ export interface ConnectorKindMeta {
 export type SourceValue = string | number | boolean | Date | null | Uint8Array | bigint;
 export type SourceRow = Record<string, SourceValue>;
 
-export interface SourceTable { name: string; label?: string; rows?: number | null; kind: 'table' | 'view' | 'sheet' }
+export interface SourceTable { name: string; label?: string; rows?: number | null; kind: 'table' | 'view' | 'sheet'; /** 엑셀의 머리글 위에 적힌 제목 */ title?: string }
 export interface SourceColumn {
   name: string;
   type: string;

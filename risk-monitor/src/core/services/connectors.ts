@@ -18,6 +18,7 @@ import { settleClocks, settleDates, withOrders } from '../connect/dates.ts';
 import { FILE_LIMIT, FILE_TYPES, extension, openFiles, readFiles } from '../connect/files.ts';
 import type { UploadedFile } from '../connect/files.ts';
 import { dropSheets, kinOf, sourcesOf } from '../connect/heads.ts';
+import type { Heads } from '../connect/heads.ts';
 import { KIND, SECRET_BOUND, endpointOf } from '../connect/kinds.ts';
 import { joinedRows } from '../connect/reader.ts';
 import { openSample } from '../connect/sample.ts';
@@ -402,13 +403,13 @@ async function freshSheets(ctx: AppContext, c: ConnectorRow, uploaded: string[])
     return tables.filter((t) => uploaded.includes(t.name) && !used.has(t.name)).map((t): FreshSheet => ({ table: t.name, rows: Number(t.rows ?? 0), ...kinsOf(mappings, heads, t.name) }));
   });
 }
-const headsOf = async (s: SourceConnection, tables: SourceTable[]): Promise<Map<string, string[]>> => {
-  const heads = new Map<string, string[]>();
-  for (const t of tables) heads.set(t.name, (await s.columns(t.name)).map((x) => x.name));
+const headsOf = async (s: SourceConnection, tables: SourceTable[]): Promise<Heads> => {
+  const heads: Heads = new Map();
+  for (const table of tables) heads.set(table.name, { table, names: (await s.columns(table.name)).map((x) => x.name) });
   return heads;
 };
 /** 이어 받을 수 있는 표와, 같은 자료로 보이지만 읽는 열이 없어 이어 받을 수 없는 표 */
-function kinsOf(mappings: TableMapping[], heads: Map<string, string[]>, sheet: string): Kin {
+function kinsOf(mappings: TableMapping[], heads: Heads, sheet: string): Kin {
   const kin = kinOf(mappings, heads, sheet);
   const like = kin.find((k) => k.lack.length);
   return { same: kin.filter((k) => !k.lack.length).map(({ target, source, extra }) => ({ target, source, ...(extra.length ? { extra } : {}) })), ...(like ? { like: { target: like.target, source: like.source, lack: like.lack } } : {}) };
@@ -524,7 +525,7 @@ export async function reviewMappings(ctx: AppContext, c: ConnectorRow, mappings:
       values[m.target] = Object.fromEntries(cols.filter((x) => pii || !x.pii).map((x) => [x.name, [...seen.get(x.name)!].sort((a, b) => b[1] - a[1]).slice(0, LOOK_VALUES).map(([value, n]) => ({ value, n }))]));
     }
     // DB의 표는 수만 개일 수 있어 열까지 견주지 않는다
-    const heads = c.kind === 'file' ? await headsOf(s, tables) : new Map<string, string[]>();
+    const heads = c.kind === 'file' ? await headsOf(s, tables) : new Map() as Heads;
     return {
       values, company, companies, needs: columnNeeds(), currency: e.currency,
       unused: tables.filter((t) => !used.has(t.name)).slice(0, 500).map((t) => ({ name: t.name, label: t.label, rows: t.rows ?? null, guess: guessTarget(t), ...(heads.size ? kinsOf(mappings, heads, t.name) : {}) })),

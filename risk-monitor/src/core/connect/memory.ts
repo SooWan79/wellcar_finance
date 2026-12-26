@@ -42,7 +42,7 @@ export function memorySource(o: { version: string; tables: () => Promise<MemoryT
   return {
     local: true,
     ping: async () => ({ version: o.version }),
-    tables: async () => (await o.tables()).map((t) => ({ name: t.name, label: t.label, rows: t.rows.length, kind: t.kind })),
+    tables: async () => (await o.tables()).map((t) => ({ name: t.name, label: t.label, rows: t.rows.length, kind: t.kind, ...(t.title ? { title: t.title } : {}) })),
     columns: async (name) => { const t = await find(name); return t.columns.map((c) => ({ ...c, sample: sampleOf(t.rows, c.name) })); },
     async count(name, where) {
       const t = await find(name);

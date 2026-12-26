@@ -14,6 +14,8 @@ import { WHO, canMake, contentOf, countsRows } from './made.ts';
 import { renumbered } from './repeats.ts';
 import { PER_HUNDRED, currencyOf, likelyRate, saysWon, unitOf } from './fx.ts';
 import { plainName, similarity } from './names.ts';
+import { TRADE, apartOf, canBe, opposed, sideOfTable, sided } from './trade.ts';
+import type { Trade } from './trade.ts';
 import { DEBIT, lineColumn, pairUp, pairedAmount, sideOf, sidesIn, sidesOf } from './lines.ts';
 import { clockDigits, isShortDate, parseClock, parseNumber, toText } from './parse.ts';
 import { coerce } from './transform.ts';
@@ -69,11 +71,15 @@ export async function automap(source: SourceConnection, o: AutomapOptions): Prom
   const rest = tables.filter((t) => !used.has(t.name));
   const targets = SOURCE_TABLES.filter((t) => !out.has(t.name));
   const scan = rest.map((t) => ({ t, s: Math.max(0, ...targets.map((x) => tableNameScore(t, x))) })).sort((a, b) => b.s - a.s).slice(0, MAX_SCAN);
-  const looked: { l: Loaded; fits: Fit[] }[] = [];
+  const looked: Looked[] = [];
   for (const { t } of scan) {
     const l = await load(t);
     if (l.kind !== 'sheet' && done.has(headOf(l))) continue;
-    looked.push({ l, fits: await fitsOf(source, l, targets, o) });
+    for (const x of await lookInto(source, l, targets, o)) {
+      const like = x.fits[0]?.m.target;
+      if (source.local && !o.to) { const kept: Fit[] = []; for (const f of x.fits) if (!await repeatsKey(source, f.m, x.only)) kept.push(f); x.fits = kept; }
+      looked.push({ ...x, like });
+    }
   }
   // 열이 같은 표는 한 묶음으로 보고 넣을 곳을 하나만 정한다. 따로 정하면 11월 파일이 엉뚱한 표로 간다
   const groups = groupsOf(looked, headOf);
@@ -89,25 +95,28 @@ export async function automap(source: SourceConnection, o: AutomapOptions): Prom
       best.set(f.m.target, g);
     }
     const sheets = group.map((x) => x.l);
-    return [...best.values()].map((g) => ({ score: g.score, m: g.list[0].m, group: sheets }));
+    const only = group[0].only && { ...group[0].only, values: [...new Set(group.flatMap((x) => x.only!.values))] };
+    return [...best.values()].map((g) => ({ score: g.score, m: g.list[0].m, group: sheets, only }));
   });
   const settled = new Set<Loaded[]>();
-  for (const { m, group } of pairs.sort((a, b) => b.score - a.score)) {
-    if (settled.has(group) || used.has(m.source)) continue;
+  const splits = new Set<TableMapping>();
+  for (const { m, group, only } of pairs.sort((a, b) => b.score - a.score)) {
+    if (settled.has(group) || (!only && used.has(m.source))) continue;
     const hit = out.get(m.target);
     if (hit) {
       // 열이 거의 같은 표가 이 자리를 먼저 차지했으면 둘은 같은 자료다(본사와 공장의 카드 내역). 남은 다른 자리로 보내지 않는다
       const main = loaded.get(hit.source);
       if (!main || !sameKey(hit, m) || !alike(namesOf(main), namesOf(group[0]))) continue;
       settled.add(group);
-      // 읽는 열까지 같으면 이어 읽는다. 다르면 없는 열이 비어 있는 것으로 보이므로 사람이 정하게 남겨 둔다
-      if (main.kind !== 'sheet' || group[0].kind !== 'sheet' || readsOf(hit) !== readsOf(m)) continue;
+      // 읽는 열까지 같으면 이어 읽는다. 다르면 없는 열이 비어 있는 것으로 보이므로 사람이 정하게 남겨 둔다. 입금 목록과 출금 목록처럼 뜻이 반대인 것도 잇지 않는다
+      if (main.kind !== 'sheet' || group[0].kind !== 'sheet' || readsOf(hit) !== readsOf(m) || only || splits.has(hit) || opposed(main, group[0], m.target)) continue;
       hit.more = [...(hit.more ?? []), ...group.map((t) => t.name)].sort(natural.compare);
       for (const t of group) used.add(t.name);
       continue;
     }
     out.set(m.target, m);
     settled.add(group);
+    if (only) { splits.add(m); m.filter = [...(m.filter ?? []), only]; }
     const more = group.filter((t) => t.name !== m.source).map((t) => t.name).sort(natural.compare);
     if (more.length && group[0].kind === 'sheet') m.more = more;
     for (const t of group) used.add(t.name);
@@ -116,7 +125,7 @@ export async function automap(source: SourceConnection, o: AutomapOptions): Prom
   for (const m of out.values()) {
     const main = loaded.get(m.source)!;
     if (m.origin !== BY_NAME || main.kind !== 'sheet' || main.columns.length < SAME_FROM) continue;
-    const more = [...loaded.values()].filter((t) => !used.has(t.name) && headOf(t) === headOf(main)).map((t) => t.name);
+    const more = [...loaded.values()].filter((t) => !used.has(t.name) && headOf(t) === headOf(main) && !splits.has(m) && !opposed(main, t, m.target) && canBe(t, m.target)).map((t) => t.name);
     if (more.length) { m.more = [...(m.more ?? []), ...more].sort(natural.compare); for (const n of more) used.add(n); }
   }
   if (o.to && !out.has(o.to) && tables.length === 1) out.set(o.to, byName(TABLE[o.to], await load(tables[0]), o, true)!);
@@ -125,11 +134,7 @@ export async function automap(source: SourceConnection, o: AutomapOptions): Prom
   for (const m of out.values()) if (m.origin === BY_NAME) await tune(source, m, loaded);
   evenZeros(out, loaded);
   for (const [target, m] of out) out.set(target, await settleClocks(source, TABLE[target], withOrders(m, await settleDates(source, TABLE[target], m, o.entity.country))));
-  if (source.local) for (const m of [...out.values()]) {
-    if (m.origin !== BY_NAME) continue;
-    await ownNumber(source, m, o.entity.country);
-    if (!o.to && await repeatsKey(source, m)) out.delete(m.target);
-  }
+  if (source.local) for (const m of out.values()) if (m.origin === BY_NAME) await ownNumber(source, m, o.entity.country);
   return SOURCE_TABLES.flatMap((t) => out.get(t.name) ?? []);
 }
 
@@ -142,19 +147,19 @@ async function ownNumber(source: SourceConnection, m: TableMapping, country: str
 }
 
 /** 기준정보의 번호가 거의 줄마다 되풀이되면 임직원 명부가 아니라 근태 기록 같은 다른 자료다. 이으면 그 표 때문에 수집이 모두 멈춘다 */
-async function repeatsKey(source: SourceConnection, m: TableMapping): Promise<boolean> {
+async function repeatsKey(source: SourceConnection, m: TableMapping, only?: RowFilter): Promise<boolean> {
   const t = TABLE[m.target];
   const keys = t.key.filter((k) => k !== 'entity_code');
   const from = keys.length === 1 && !t.dateColumn && !m.once && !m.lookups?.length ? m.columns[keys[0]]?.from : undefined;
   if (from?.length !== 1) return false;
   let rows = 0;
   const met = new Set<string>();
-  for await (const part of source.read(m.source, { columns: from, where: (m.filter ?? []).map((f) => ({ column: f.column, op: 'in' as const, value: f.values })), batch: LOOK })) for (const r of part) { const k = toText(r[from[0]]); if (k != null) { rows += 1; met.add(k); } }
+  for await (const part of source.read(m.source, { columns: from, where: [...(m.filter ?? []), ...(only ? [only] : [])].map((f) => ({ column: f.column, op: 'in' as const, value: f.values })), batch: LOOK })) for (const r of part) { const k = toText(r[from[0]]); if (k != null) { rows += 1; met.add(k); } }
   return met.size < rows / 2;
 }
 
 /** 계정마다 시트를 나눈 원장은 시트 하나만 보면 차변이나 대변뿐이다. 시트를 모두 합쳐 번호마다 맞으면 분개장이다 */
-async function splitJournal(source: SourceConnection, group: { l: Loaded; fits: Fit[] }[], o: AutomapOptions): Promise<void> {
+async function splitJournal(source: SourceConnection, group: Looked[], o: AutomapOptions): Promise<void> {
   const def = TABLE.journal_entries;
   const lines = group.length > 1 && group[0].l.kind === 'sheet' && !group.some((x) => x.fits.some((f) => f.m.target === def.name)) ? linesIn(group[0].l.columns) : null;
   const m = lines && byName(def, group[0].l, o);
@@ -169,6 +174,19 @@ const sameKey = (a: TableMapping, b: TableMapping): boolean => TABLE[a.target].k
 const natural = new Intl.Collator('ko', { numeric: true });
 
 interface Fit { score: number; m: TableMapping }
+/** 살펴본 표 하나. 매입과 매출을 함께 적은 표는 쪽마다 하나씩 둘로 나뉘고, only가 그쪽의 행을 고르는 조건이다 */
+interface Looked { l: Loaded; fits: Fit[]; trade: Trade | null; only?: RowFilter; /** 처음에 가장 그럴듯했던 넣을 곳. 같은 자료를 나눈 시트를 묶을 때만 본다 */ like?: string }
+
+/** 넣을 곳을 찾는다. '매입'과 '매출'을 함께 적은 장부는 둘로 나눠 읽는다 */
+async function lookInto(source: SourceConnection, l: Loaded, targets: TableDef[], o: AutomapOptions): Promise<Looked[]> {
+  const { trade, split } = await sideOfTable(source, l);
+  const fits = await fitsOf(source, l, targets, o, trade);
+  // 분개장이나 은행 거래처럼 어느 쪽도 아닌 자료면 나누지 않는다
+  if (!split || !fits.length || !TRADE[fits[0].m.target]) return [{ l, fits, trade }];
+  // 나누는 데 쓴 열은 지급 상태 같은 다른 열에 잇지 않는다
+  const free = (m: TableMapping): TableMapping => ({ ...m, columns: Object.fromEntries(Object.entries(m.columns).filter(([, x]) => !(x.from?.length === 1 && x.from[0] === split.buy.column))) });
+  return (['buy', 'sell'] as const).map((side) => ({ l, trade: side, only: split[side], fits: fits.filter((f) => TRADE[f.m.target] === side).map((f) => ({ ...f, m: free(f.m) })) })).filter((x) => x.fits.length);
+}
 
 /** 꼭 있어야 하는 열만으로는 무엇인지 알 수 없는 표. 거래번호와 거래일시는 은행에도 카드에도 있다 */
 const TELLS: Record<string, string[]> = {
@@ -190,9 +208,10 @@ function tellsWho(def: TableDef, t: Loaded, columns: Record<string, ColumnMappin
 }
 
 /** 이 표가 어느 표준 표일 수 있는지와 그럴듯한 정도 */
-async function fitsOf(source: SourceConnection, l: Loaded, targets: TableDef[], o: AutomapOptions): Promise<Fit[]> {
-  const fits: (Fit & { read: number })[] = [];
+async function fitsOf(source: SourceConnection, l: Loaded, targets: TableDef[], o: AutomapOptions, trade: Trade | null): Promise<Fit[]> {
+  const fits: (Fit & { read: number; full: boolean })[] = [];
   for (const target of targets) {
+    if (!canBe(l, target.name, trade)) continue;
     const nameScore = tableNameScore(l, target);
     const m = byName(target, l, o);
     if (!m) continue;
@@ -204,29 +223,36 @@ async function fitsOf(source: SourceConnection, l: Loaded, targets: TableDef[], 
     const made = target.key.some((k) => m.columns[k]?.transform === 'made');
     const must = target.columns.filter((c) => c.name !== 'entity_code' && (c.required || target.key.includes(c.name) || (c.name === target.dateColumn && (made || !!tells))) && m.columns[c.name]?.transform !== 'made')
       .map((c) => (c.name === 'posting_date' && m.columns.posting_date?.from?.[0] === m.columns.invoice_date?.from?.[0] ? 'invoice_date' : c.name));
-    // 표 이름이 낯설어도 꼭 있어야 할 열이 둘 이상이고 모두 분명하면 그 표로 본다. 번호를 지어 붙일 표는 금액과 상대도 분명해야 한다
+    // 표 이름이 낯설어도 꼭 있어야 할 열이 둘 이상이고 모두 분명하면 그 표로 본다. 번호, 날짜, 금액, 상대가 모두 분명해도 그렇다. 번호를 지어 붙일 표는 금액과 상대도 분명해야 한다
     // 금액이 없는 거래 자료는 표 이름까지 닮아야 한다. 계정 하나의 원장은 차변, 대변, 잔액만 있어 송장처럼 보인다
     const priced = !inTable(target, 'amount_krw') || ['amount', 'amount_krw'].some((name) => m.columns[name]?.from);
-    const full = priced && must.length + (made ? 2 : 0) > 1 && must.every(sure) && (!tells || tells.some(sure)) && (!made || ((!inTable(target, 'amount_krw') || ['amount', 'amount_krw'].some(sure)) && tellsWho(target, l, m.columns)));
+    const deal = !!target.dateColumn && sure(target.dateColumn) && ['amount', 'amount_krw'].some(sure) && tellsWho(target, l, m.columns);
+    const full = priced && (deal || must.length + (made ? 2 : 0) > 1) && must.every(sure) && (!tells || tells.some(sure)) && (!made || ((!inTable(target, 'amount_krw') || ['amount', 'amount_krw'].some(sure)) && tellsWho(target, l, m.columns)));
     const score = Math.max(nameScore * 0.55 + cover * 0.45, full ? 0.45 + cover * 0.2 : 0) * (made ? 0.95 : 1);
     // 번호마다 차변과 대변의 합계가 같으면 이름이 무엇이든 분개장이다. 은행 거래도 입금과 출금을 대변과 차변으로 적지만 번호마다 한 줄이다
     const lines = target.name === 'journal_entries' ? linesIn(l.columns) : null;
-    if (lines && (await numbering(source, m, lines)).balanced >= evenFrom(lines)) { fits.push({ score: 0.95, m, read: l.columns.length }); continue; }
-    if (score >= 0.45 && (full || nameScore >= 0.3 || cover >= 0.7)) fits.push({ score, m, read: new Set(Object.values(m.columns).flatMap((x) => x.from ?? [])).size });
+    if (lines && (await numbering(source, m, lines)).balanced >= evenFrom(lines)) { fits.push({ score: 0.95, m, read: l.columns.length, full: true }); continue; }
+    // '거래처'라고만 적은 열은 사는 쪽인지 파는 쪽인지 말해 주지 않는다. 다른 말이 없으면 물건을 사 오는 거래처로 본다
+    const vague = TRADE[target.name] === 'sell' && trade !== 'sell' && ['customer_id', 'customer_name'].some((k) => /거래처|업체|상호|상대/.test(m.columns[k]?.from?.[0] ?? ''));
+    if (score >= 0.45 && (full || nameScore >= 0.3 || cover >= 0.7)) fits.push({ score: vague ? score * 0.7 : score, m, read: new Set(Object.values(m.columns).flatMap((x) => x.from ?? [])).size, full });
   }
   // '법인카드_12월'처럼 이름은 카드 목록인데 열은 카드 사용 내역인 파일이 있다. 다른 표보다 훨씬 적은 열만 읽는 짝은 이름이 비슷해도 뒤로 미룬다
   const most = Math.max(...fits.map((f) => f.read));
-  return fits.map((f) => ({ score: f.score * Math.min(1, f.read / most / 0.6), m: f.m })).sort((a, b) => b.score - a.score);
+  // 날짜와 금액, 상대가 모두 분명한 거래 자료에는 거래처의 번호와 이름도 적혀 있다. 그것만 읽어 거래처 명부로 보지 않는다
+  const deal = Math.max(0, ...fits.map((f) => (f.full && TABLE[f.m.target].dateColumn ? f.read : 0)));
+  return fits.map((f) => ({ score: f.score * Math.min(1, f.read / most / 0.6) * (!TABLE[f.m.target].dateColumn && deal > f.read ? 0.7 : 1), m: f.m })).sort((a, b) => b.score - a.score);
 }
 
 /** 파일 이름에서 기간과 사본 표시를 뺀 것. '지급내역_10월'과 '지급내역_11월'이 같다 */
 const stemOf = (name: string): string => plainName(name.replace(/\d+\s*(년도?|월분?|일자?|분기|반기|차|호|주차?)?|[상하]반기|\(\d+\)|사본|복사본|최종|수정본?|copy|final|bak|backup/gi, ' '));
 
 /** 열이 똑같은 표를 묶는다. 거래처와 고객처럼 열은 같아도 다른 자료가 있어, 가장 그럴듯한 넣을 곳이나 이름의 앞말까지 같은 것만 묶는다 */
-function groupsOf(looked: { l: Loaded; fits: Fit[] }[], headOf: (t: Loaded) => string): { l: Loaded; fits: Fit[] }[][] {
-  const groups: { head: string; stems: Set<string>; best: Set<string>; list: { l: Loaded; fits: Fit[] }[] }[] = [];
+function groupsOf(looked: Looked[], headOf: (t: Loaded) => string): Looked[][] {
+  const groups: { head: string; stems: Set<string>; best: Set<string>; list: Looked[] }[] = [];
   for (const x of looked) {
-    const [head, stem, best] = [`${x.l.kind === 'sheet'}|${headOf(x.l)}`, stemOf(x.l.name), x.fits[0]?.m.target ?? ''];
+    // 매입과 매출, 지급과 지급예정은 열이 같아도 다른 자료다. 계정마다 나눈 원장에는 상관없는 말이다
+    const best = x.like ?? '';
+    const [head, stem] = [[x.l.kind === 'sheet', !best || sided(best) ? x.trade : '', x.only?.column, apartOf(x.l, best || undefined), headOf(x.l)].join('|'), stemOf(x.l.name)];
     const hits = x.l.columns.length < SAME_FROM ? [] : groups.filter((g) => g.head === head && (g.stems.has(stem) || (best && g.best.has(best))));
     const into = hits[0] ?? { head, stems: new Set(), best: new Set(), list: [] };
     if (!hits.length) groups.push(into);
@@ -241,7 +267,7 @@ function groupsOf(looked: { l: Loaded; fits: Fit[] }[], headOf: (t: Loaded) => s
 
 /** 이름이 가장 비슷한 표준 표. 사람이 고르기 시작할 자리로만 쓴다 */
 export function guessTarget(t: SourceTable): string | null {
-  const [best] = SOURCE_TABLES.map((x) => ({ x, s: tableNameScore(t, x) })).sort((a, b) => b.s - a.s);
+  const [best] = SOURCE_TABLES.filter((x) => canBe(t, x.name)).map((x) => ({ x, s: tableNameScore(t, x) })).sort((a, b) => b.s - a.s);
   return best && best.s >= 0.4 ? best.x.name : null;
 }
 

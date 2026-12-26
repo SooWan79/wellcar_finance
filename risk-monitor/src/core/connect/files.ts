@@ -127,7 +127,9 @@ function toTable(g: Grid): MemoryTable | null {
     if (d.from < first || !filled(v) || COUNTED.test(cellText(low[d.col]) || cellText(up[d.col]))) continue;
     for (let i = d.from + 1; i <= d.to && i < g.rows.length; i += 1) { const r = g.rows[i]; while (r.length < d.col) r.push(null); if (!filled(r[d.col])) r[d.col] = v; }
   }
-  const unit = unitAbove(g.rows.slice(0, top < 0 ? at : top));
+  const above = g.rows.slice(0, top < 0 ? at : top);
+  const unit = unitAbove(above);
+  const title = above.flatMap((r) => r.filter(filled).slice(0, 1)).find(looksLikeName);
   const names = new Map<string, number>();
   const groups = up.length ? groupNames(up, low) : [];
   const head = Array.from({ length: Math.min(MAX_COLUMNS, Math.max(up.length, low.length)) }, (_, i) => i).flatMap((i) => {
@@ -140,7 +142,7 @@ function toTable(g: Grid): MemoryTable | null {
   });
   if (!head.length) return null;
   const rows = body.map((r) => { const o: SourceRow = {}; for (const h of head) o[h.name] = r[h.i] ?? null; return o; });
-  return { name: g.name, label: g.label, kind: 'sheet', rows, columns: head.map(({ i: _, ...h }) => ({ ...h, type: typeOf(rows, h.name), ...(unit ? { unit } : {}) })) };
+  return { name: g.name, label: g.label, kind: 'sheet', ...(title ? { title: cellText(title).slice(0, 80) } : {}), rows, columns: head.map(({ i: _, ...h }) => ({ ...h, type: typeOf(rows, h.name), ...(unit ? { unit } : {}) })) };
 }
 
 function typeOf(rows: SourceRow[], name: string): string {

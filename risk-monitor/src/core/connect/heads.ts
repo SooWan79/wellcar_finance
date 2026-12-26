@@ -1,7 +1,8 @@
 // 열 이름을 견주어 두 표가 같은 자료인지 본다. 함께 올린 파일을 한데 묶고, 새로 올린 시트를 이을 곳을 찾을 때 함께 쓴다.
 import { TABLE } from '../dict/tables.ts';
 import { lookupColumns, mainColumns } from './reader.ts';
-import type { TableMapping } from './types.ts';
+import { canBe, opposed } from './trade.ts';
+import type { SourceTable, TableMapping } from './types.ts';
 
 /** 열이 이만큼은 있어야 열 이름이 같다는 것만으로 같은 자료로 본다 */
 export const SAME_FROM = 3;
@@ -25,18 +26,22 @@ function core(m: TableMapping): string[] {
   return [...(m.pair?.entry ?? t.key.flatMap((k) => (k === 'entity_code' ? [] : from(k)))), ...from(t.dateColumn)];
 }
 
-/** 열이 같거나 거의 같은, 이미 맞춘 표들 */
-export function kinOf(mappings: TableMapping[], heads: Map<string, string[]>, sheet: string): Kin[] {
-  const mine = heads.get(sheet) ?? [];
+/** 원천 표와 그 열 이름들 */
+export type Heads = Map<string, { table: SourceTable; names: string[] }>;
+
+/** 열이 같거나 거의 같은, 이미 맞춘 표들. 매입 목록에 매출 목록을 잇지 않게 뜻이 반대인 것은 뺀다 */
+export function kinOf(mappings: TableMapping[], heads: Heads, sheet: string): Kin[] {
+  const { table, names: mine } = heads.get(sheet)!;
   const near = (target: string, source: string, keys: string[], reads: string[]): Kin[] => {
-    const main = heads.get(source);
+    const main = heads.get(source)?.names;
     if (!main) return [];
     const [extra, gone] = [mine.filter((x) => !main.includes(x)), main.filter((x) => !mine.includes(x))];
     if ((extra.length || gone.length) && (!alike(mine, main) || keys.some((x) => gone.includes(x)))) return [];
     return [{ target, source, lack: reads.filter((x) => !mine.includes(x)), extra }];
   };
   return mappings.filter((m) => m.enabled).flatMap((m) => {
-    const own = near(m.target, m.source, core(m), mainColumns(m));
+    const main = heads.get(m.source)?.table;
+    const own = main && canBe(table, m.target) && !opposed(main, table, m.target) ? near(m.target, m.source, core(m), mainColumns(m)) : [];
     return own.length ? own : (m.lookups ?? []).flatMap((l, i) => near(m.target, l.source, Object.keys(l.on), lookupColumns(m, i))).slice(0, 1);
   });
 }
