@@ -54,10 +54,10 @@
   .ak-hero { padding: 20px 16px 16px; gap: 14px; } .ak-hero h1 { font-size: 1.4375rem; } .ak-hero .row .btn { flex: 1; }
   .ak-try .tabs { margin: 0 -16px 8px; padding: 0 16px; } .ak-try li button, .ak-next button { min-height: 42px; } .ak-try li + li, .ak-next li + li { border-top: 1px solid var(--line); }
   .ak-box textarea { font-size: 1rem; min-height: 44px; } .ak-box > .btn { min-height: 44px; min-width: 0; } .ak-big { grid-template-columns: minmax(0, 1fr); } .ak-big > .btn { min-height: 46px; }
-  .ak-main:has(.ak-foot) { min-height: calc(100dvh - 138px - env(safe-area-inset-bottom)); } .ak-main .empty .row { justify-content: center; }
+  .ak-main:has(.ak-foot) { min-height: calc(100dvh - 77px - var(--nav)); } .ak-main .empty .row { justify-content: center; }
   .ak-data .result-acts { margin: 0 -8px; gap: 0; } .ak-data .result-acts .btn { padding: 6px 8px; } .ak-data .result-acts .icon { display: none; }
   .ak-head h1 { font-size: 1.3125rem; } .ak-list { gap: 10px; } .ak-entry { padding: 18px 16px 14px; scroll-margin-top: 62px; } .ak-q { font-size: 1.0625rem; } .ak-lead { font-size: 1rem; }
   .ak-sql textarea { font-size: 1rem; } .ak-room { min-height: calc(100dvh - 250px); }
-  .ak-foot { bottom: calc(61px + env(safe-area-inset-bottom)); margin: 0 -12px -22px; padding: 8px 12px 10px; border-top: 1px solid var(--line); } .ak-foot .ak-where { display: none; }
+  .ak-foot { bottom: var(--nav); margin: 0 -12px -22px; padding: 8px 12px 10px; border-top: 1px solid var(--line); } .ak-foot .ak-where { display: none; }
   .ak-past .btn { opacity: 1; } .ak-past a { padding: 9px 4px 9px 8px; } .ak-past ol button { min-height: 40px; } .ak-table, .ak-cols li button { min-height: 44px; }
 }

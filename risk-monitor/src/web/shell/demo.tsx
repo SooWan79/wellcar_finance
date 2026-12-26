@@ -4,9 +4,9 @@ import type { AlertItem, LiveItem, Session } from '../../core/api/contract.ts';
 import { ROLE_LABEL } from '../../core/types.ts';
 import { won } from '../../core/format.ts';
 import { api } from '../lib/api.ts';
-import { go } from '../lib/router.ts';
+import { go, patchQuery } from '../lib/router.ts';
 import { useSession } from '../lib/session.tsx';
-import { messageOf, refreshAll, startOver, toast, useAction, useApi } from '../lib/store.ts';
+import { messageOf, ownedBy, refreshAll, startOver, toast, useAction, useApi } from '../lib/store.ts';
 import { Btn, Dialog, Icon, Load, Notice, Progress, Sev, Tag } from '../ui/index.ts';
 
 export function LiveDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
@@ -49,8 +49,10 @@ export function RoleDialog({ open, onClose }: { open: boolean; onClose: () => vo
   const { session, replace } = useSession();
   const [pick, busy] = useAction(async (id: string) => {
     const s = await api.post<Session>('/api/demo/user', { userId: id });
+    // 앞 사람이 적던 글과 고른 줄을 넘겨주지 않는다. 볼 수 있는 자료가 달라지므로 목록은 첫 쪽부터 본다
+    ownedBy(id);
     replace(s);
-    refreshAll();
+    patchQuery({ page: null, related: null });
     onClose();
     toast(`${s.user?.name}(${s.user ? ROLE_LABEL[s.user.role] : ''}) 화면으로 바꿨습니다.`);
   });

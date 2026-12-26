@@ -2,7 +2,7 @@
 import { useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import type { SqlResult, Widget } from '../../../core/api/contract.ts';
-import { int, josa } from '../../../core/format.ts';
+import { int } from '../../../core/format.ts';
 import { go, href } from '../../lib/router.ts';
 import { resultSheet, saveSheets } from '../../lib/sheet.ts';
 import { useSession } from '../../lib/session.tsx';
@@ -12,9 +12,6 @@ import { ResultView, SqlText } from '../../views/result.tsx';
 
 /** 순위에서 바로 보일 줄 수. 나란히 놓인 차트와 높이가 비슷해진다 */
 const MOST = 8;
-/** 질문하기에서 이 위젯을 두고 이어서 물을 첫 질문 */
-const question = (w: Widget): string => `${josa(w.title, '을', '를')} ${w.title.includes('법인') ? '' : '법인별로 '}자세히 보여 주세요`;
-
 /** 숫자 하나. 세는 값에는 단위를 붙인다 */
 function Figure({ w, data }: { w: Widget; data: SqlResult }) {
   const { scope, entity } = useSession();
@@ -51,6 +48,9 @@ export function WidgetView({ w, data, mine, owner, reload, onSize, onDrop }: { w
   const good = data && !('error' in data) ? data : null;
   const drawn = w.chart.type !== 'table' && !!good?.result.rows.length;
   const [save] = useAction(async () => { if (good) await saveSheets(w.title, [resultSheet(w.title, good)]); });
+  // 모델은 제목만으로도 답하지만, 내장 엔진은 같은 수를 답하는 말이 있을 때만 이어 물을 수 있다
+  const { llm } = useSession().session;
+  const question = w.question ?? (llm.ready ? w.title : null);
   return (
     <>
       <header>
@@ -58,7 +58,7 @@ export function WidgetView({ w, data, mine, owner, reload, onSize, onDrop }: { w
         <Menu label={`${w.title} 메뉴`} size="sm" items={[
           drawn && { label: table ? '차트로 보기' : '표로 보기', icon: table ? 'chart' : 'table', run: () => setTable(!table) },
           good && good.result.rows.length > 0 && { label: '엑셀로 받기', icon: 'download', run: () => void save() },
-          { label: '이어서 질문하기', icon: 'ask', run: () => go('ask', { q: question(w) }) },
+          !!question && { label: '이어서 질문하기', icon: 'ask', run: () => go('ask', { q: question }) },
           { label: 'SQL 보기', icon: 'code', run: () => setSql(true) },
           mine && { label: '크기 바꾸기', icon: 'layout', run: onSize },
           mine && { label: '빼기', icon: 'trash', danger: true, run: onDrop },
@@ -66,7 +66,7 @@ export function WidgetView({ w, data, mine, owner, reload, onSize, onDrop }: { w
       </header>
       <Body w={w} data={data} table={table} onMore={() => setTable(true)} broken={<>
         <p>{mine ? '질문하기에서 같은 내용을 다시 물어 새로 담거나, 이 위젯을 뺄 수 있습니다.' : `만든 분(${owner})에게 알려 주시면 고칠 수 있습니다.`}</p>
-        <div className="row"><Btn size="sm" icon="refresh" onClick={reload}>다시 읽기</Btn><LinkBtn size="sm" href={href('ask', { q: question(w) })}>질문하기로 가기</LinkBtn>{mine && <Btn size="sm" onClick={onDrop}>이 위젯 빼기</Btn>}</div>
+        <div className="row"><Btn size="sm" icon="refresh" onClick={reload}>다시 읽기</Btn><LinkBtn size="sm" href={href('ask', { q: question })}>질문하기로 가기</LinkBtn>{mine && <Btn size="sm" onClick={onDrop}>이 위젯 빼기</Btn>}</div>
       </>} />
       <Dialog open={sql} onClose={() => setSql(false)} title={w.title} sub="이 숫자를 뽑은 SQL입니다.">
         <SqlText sql={good?.sql ?? w.sql} />

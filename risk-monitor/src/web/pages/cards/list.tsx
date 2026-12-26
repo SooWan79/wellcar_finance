@@ -4,6 +4,7 @@ import type { CardSummary, CardTxn, Page } from '../../../core/api/contract.ts';
 import { int, won } from '../../../core/format.ts';
 import { SEVERITY_LABEL } from '../../../core/types.ts';
 import { api, url } from '../../lib/api.ts';
+import { toPage, useInPage, usePage } from '../../lib/pages.ts';
 import { patchQuery, useRoute } from '../../lib/router.ts';
 import { useScoped, useSession } from '../../lib/session.tsx';
 import { saveSheets } from '../../lib/sheet.ts';
@@ -37,10 +38,10 @@ export function List({ d }: { d: CardSummary }) {
   const first = d.basis === 'alert' && d.flagged.count > 0 ? 'any' : 'all';
   const flag = q.get('flag') ?? first;
   const sort = q.get('sort') ?? (flag === 'all' ? 'recent' : 'risk');
-  const page = Math.max(1, Number(q.get('page')) || 1);
+  const page = usePage();
   const [category, merchant, emp, day, hour] = [q.get('category'), q.get('merchant'), q.get('emp'), q.get('weekday'), q.get('hour')];
   const params = { month: d.month, q: q.get('q'), category, merchant, emp, weekday: day, hour, flag: flag === 'all' ? null : flag, sort };
-  const list = useScoped<Rows>('/api/cards/transactions', { ...params, page, size: SIZE });
+  const list = useInPage(useScoped<Rows>('/api/cards/transactions', { ...params, page, size: SIZE }));
 
   const rule = flag !== 'any' && flag !== 'all' ? d.rules.find((r) => r.id === flag)?.name ?? flag : null;
   const people = [...d.flaggedPeople, ...d.topPeople];
@@ -88,7 +89,7 @@ export function List({ d }: { d: CardSummary }) {
             { key: 'amount', label: '금액', align: 'right', phone: 'side', render: (t) => <span className="cd-two"><strong className="num">{int(t.amount_krw)}원</strong>{t.currency !== 'KRW' && <small className="num">{t.currency} {int(t.amount)}</small>}</span> },
             { key: 'settle', label: '정산', align: 'right', phone: 'hide', render: (t) => <span className="cd-two"><span className={t.settlement_status === '정산완료' ? 'muted' : undefined}>{t.settlement_status || '알 수 없음'}</span>{t.receipt_attached === 0 && <small className="red">영수증 없음</small>}</span> },
           ]} />
-          <Pager page={r.page} size={r.size} total={r.total} onPage={(p) => { patchQuery({ page: p === 1 ? null : p }); document.getElementById('cd-list')?.scrollIntoView({ block: 'start' }); }} />
+          <Pager page={r.page} size={r.size} total={r.total} onPage={(p) => { toPage(p); document.getElementById('cd-list')?.scrollIntoView({ block: 'start' }); }} />
         </>
       ) : <Empty title={flag === 'all' ? '조건에 맞는 사용이 없습니다' : '이 조건에는 알림이 있는 사용이 없습니다'} action={<span className="row">{flag !== 'all' && <Btn onClick={() => narrow({ flag: 'all' })}>모든 사용에서 보기</Btn>}{(picked.length > 0 || q.get('q')) && <Btn kind="quiet" onClick={clear}>조건 모두 풀기</Btn>}</span>} />)}</Load>
       <TxnDialog t={open} onClose={() => setOpen(null)} />

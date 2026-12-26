@@ -4,6 +4,7 @@ import { after, before, beforeEach, describe, test } from 'node:test';
 import type { AlertDetail } from '../src/core/api/contract.ts';
 import type { AlertStatus, Severity } from '../src/core/types.ts';
 import { refreshScores } from '../src/core/detect/engine.ts';
+import { saidText } from '../src/web/pages/alerts/text.ts';
 import { testApp } from './helpers/app.ts';
 import type { TestApp } from './helpers/app.ts';
 import { demoApp } from './helpers/demo.ts';
@@ -109,6 +110,20 @@ describe('작은 자료에서 알림 처리', () => {
     await say(id, { note: '승인 문서를 덧붙입니다.', kind: '소명' }, 'kr10');
     assert.deepEqual([row(id).status, events(id).length, notices('risk').length], ['소명완료', 5, 1]);
     assert.deepEqual(audits().map((x) => x.action), ['알림 처리', '의견 등록', '소명 등록', '소명 등록']);
+  });
+
+  test('전화나 메일로 받은 소명을 옮겨 적으면 적은 사람이 소명한 것으로 남지 않는다', async () => {
+    const said = (r: { json: Reply }): string[] => r.json.timeline.filter((e) => e.kind === '소명' || e.kind === '의견').map(saidText);
+    const id = put({ status: '소명요청', assignee_id: 'kr10' });
+    const r = await say(id, { note: '전화로 들은 설명입니다.', kind: '소명', relay: { from: ' 구매팀 대리 ' } });
+    assert.deepEqual([r.status, r.json.alert.status, said(r)], [200, '소명완료', ['리스크팀 님이 구매팀 대리에게 받은 소명을 적었습니다']]);
+    // 답한 사람은 적지 않아도 된다. 담당자가 스스로 적은 소명은 그대로 그 사람의 소명이다
+    await say(id, { note: '메일로 온 답입니다.', kind: '소명', relay: {} });
+    await say(id, { note: '제가 승인했습니다.', kind: '소명' }, 'kr10');
+    assert.deepEqual(said(await say(id, { note: '확인했습니다.', relay: { from: '구매팀 대리' } })).slice(1), ['리스크팀 님이 받은 소명을 적었습니다', '전자 담당 님이 소명했습니다', '리스크팀 님이 의견을 남겼습니다']);
+    // 작업 기록에도 옮겨 적은 것으로 남는다
+    assert.deepEqual(audits().map((x) => [x.action, x.detail && JSON.parse(x.detail)]), [['받은 소명 등록', { 상태: '소명완료', '답한 사람': '구매팀 대리' }], ['받은 소명 등록', { '답한 사람': null }], ['소명 등록', null], ['의견 등록', null]]);
+    assert.equal((await say(id, { note: '글', kind: '소명', relay: { from: '가'.repeat(61) } })).status, 400);
   });
 
   test('담당자가 없으면 그 법인의 담당자들에게 소명을 청하고, 정한 기한은 그대로 쓴다', async () => {

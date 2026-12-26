@@ -5,7 +5,7 @@ import type { User } from '../types.ts';
 import { ApiError, badRequest, conflict, notFound } from '../context.ts';
 import { GuardError } from '../ask/sqlguard.ts';
 import { explainSqlError } from '../ask/execute.ts';
-import { runSql } from '../ask/present.ts';
+import { hintsOf, runSql } from '../ask/present.ts';
 import { LlmError } from '../llm/types.ts';
 import { withLlm } from '../llm/use.ts';
 import { fitChart } from '../agent/chart.ts';
@@ -20,8 +20,11 @@ const MAX_ROWS = 500;
 const BUDGET_MS = 8_000;
 
 interface BoardRow { id: string; name: string; owner_id: string; owner: string | null; shared: number; widgets: string; updated_at: string }
+/** 준비된 위젯의 SQL로 물을 말을 찾는다. 앞선 판에서 담은 위젯에도 지금 판의 말을 붙인다 */
+const ASKS = new Map(TOPICS.flatMap((t) => t.widgets).map((x) => [x.sql, x.question]));
+const asked = (x: Widget): Widget => (ASKS.has(x.sql) ? { ...x, question: ASKS.get(x.sql) } : x);
 const SELECT = 'SELECT b.id, b.name, b.owner_id, u.name AS owner, b.shared, b.widgets, b.updated_at FROM boards b LEFT JOIN users u ON u.id = b.owner_id';
-const view = (r: BoardRow, user: User): Board => ({ id: r.id, name: r.name, owner: r.owner ?? '떠난 사용자', mine: r.owner_id === user.id, shared: !!r.shared, widgets: JSON.parse(r.widgets) as Widget[], updated_at: r.updated_at });
+const view = (r: BoardRow, user: User): Board => ({ id: r.id, name: r.name, owner: r.owner ?? '떠난 사용자', mine: r.owner_id === user.id, shared: !!r.shared, widgets: (JSON.parse(r.widgets) as Widget[]).map(asked), updated_at: r.updated_at });
 
 /** 내 것 먼저, 그다음 공유된 것 */
 export const listBoards = (ctx: AppContext, user: User): Board[] =>
@@ -43,13 +46,8 @@ function ownBoard(ctx: AppContext, user: User, id: string): Board {
 export const fillToday = (sql: string, today: string): string => sql.replace(/'(?:[^']|'')*'|:today\b/g, (m) => (m === ':today' ? `'${today}'` : m));
 
 /** 가드를 거쳐 실제로 돌려 본다. 저장하는 사람이 볼 수 있는 범위로 돌므로 권한 밖의 것은 나오지 않는다 */
-export async function tryWidget(ctx: AppContext, sql: string, codes: string[], pii: boolean, chart?: Widget['chart']): Promise<SqlResult> {
-  try {
-    const d = await runSql(ctx, fillToday(sql, ctx.today()), { codes, pii, maxRows: MAX_ROWS }, chart);
-    // 새로 붙인 별명은 원인지 날인지 이름만으로 알 수 없다. 그럴 때만 차트에 적힌 단위를 따른다
-    const unit = chart?.format;
-    return unit ? { ...d, columns: d.columns.map((c) => (chart.y?.includes(c.name) && (c.format === 'int' || c.format === 'num') ? { ...c, format: unit } : c)) } : d;
-  } catch (e) {
+export async function tryWidget(ctx: AppContext, sql: string, codes: string[], pii: boolean, chart?: Widget['chart'], columns?: Widget['columns']): Promise<SqlResult> {
+  try { return await runSql(ctx, fillToday(sql, ctx.today()), { codes, pii, maxRows: MAX_ROWS }, chart, hintsOf(columns)); } catch (e) {
     if (e instanceof LlmError || e instanceof ApiError) throw e;
     throw new GuardError(explainSqlError(e));
   }
@@ -64,7 +62,7 @@ async function checkWidgets(ctx: AppContext, codes: string[], widgets: Widget[],
     let chart = x.chart;
     if (!same) {
       let d: SqlResult;
-      try { d = await tryWidget(ctx, x.sql, codes, false, x.chart); } catch (e) {
+      try { d = await tryWidget(ctx, x.sql, codes, false, x.chart, x.columns); } catch (e) {
         if (e instanceof GuardError) throw badRequest(`'${title}' 위젯을 저장하지 못했습니다. ${e.message}`);
         throw e;
       }
@@ -73,7 +71,7 @@ async function checkWidgets(ctx: AppContext, codes: string[], widgets: Widget[],
       chart = { ...fit.chart, ...(x.chart.title ? { title: x.chart.title } : {}) };
     }
     const id = x.id && !out.some((o) => o.id === x.id) ? x.id : ctx.newId('W');
-    out.push({ id, title, ...(x.note?.trim() ? { note: x.note.trim() } : {}), sql: x.sql.trim(), chart, size: x.size });
+    out.push({ id, title, ...(x.note?.trim() ? { note: x.note.trim() } : {}), sql: x.sql.trim(), chart, size: x.size, ...(x.columns?.length ? { columns: x.columns } : {}), ...(x.question ? { question: x.question } : {}) });
   }
   return out;
 }
@@ -113,7 +111,7 @@ export async function boardData(ctx: AppContext, user: User, codes: string[], id
   const t0 = performance.now();
   for (const x of readBoard(ctx, user, id).widgets) {
     if (performance.now() - t0 > BUDGET_MS) { out[x.id] = { error: '앞의 위젯이 오래 걸려 이 위젯은 불러오지 못했습니다. 잠시 뒤 다시 열어 주세요.' }; continue; }
-    try { out[x.id] = await tryWidget(ctx, x.sql, codes, pii, x.chart); } catch (e) {
+    try { out[x.id] = await tryWidget(ctx, x.sql, codes, pii, x.chart, x.columns); } catch (e) {
       if (!(e instanceof GuardError)) console.error(e);
       out[x.id] = { error: e instanceof GuardError ? e.message : '이 위젯을 불러오지 못했습니다. 잠시 뒤 다시 해 주세요.' };
     }

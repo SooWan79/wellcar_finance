@@ -2,20 +2,14 @@
 import { z } from 'zod';
 import { audit, ndjson, readBody, router, scopeCodes } from '../kit.ts';
 import type { AgentEvent } from '../contract.ts';
-import { CHART_TYPES } from '../../agent/chart.ts';
 import { seesPii } from '../../services/pii.ts';
 import * as S from '../../services/boards.ts';
-import type { ChartType } from '../../types.ts';
+import { CHART, COLUMNS } from './ask.ts';
 
 export const boards = router();
 
 const name = z.string().trim().min(1, '대시보드 이름을 적어 주세요.').max(60, '이름은 60자 안에서 적어 주세요.');
-const col = z.string().max(100);
-const chart = z.object({
-  type: z.enum(CHART_TYPES as [ChartType, ...ChartType[]]), title: z.string().max(100).optional(), x: col.optional(), y: z.array(col).max(8).optional(), series: col.optional(),
-  format: z.enum(['text', 'krw', 'num', 'int', 'pct', 'date', 'datetime', 'month', 'days', 'hours']).optional(),
-});
-const widget = z.object({ id: z.string().max(40).default(''), title: z.string().trim().min(1, '위젯 제목을 적어 주세요.').max(80), note: z.string().max(200).optional(), sql: z.string().trim().min(1, 'SQL을 적어 주세요.').max(20_000), chart, size: z.enum(['s', 'm', 'l']) });
+const widget = z.object({ id: z.string().max(40).default(''), title: z.string().trim().min(1, '위젯 제목을 적어 주세요.').max(80), note: z.string().max(200).optional(), sql: z.string().trim().min(1, 'SQL을 적어 주세요.').max(20_000), chart: CHART, size: z.enum(['s', 'm', 'l']), columns: COLUMNS.optional(), question: z.string().trim().max(500).optional() });
 const widgets = z.array(widget).max(S.MAX_WIDGETS, `위젯은 ${S.MAX_WIDGETS}개까지 둘 수 있습니다.`);
 
 boards.get('/', (c) => c.json(S.listBoards(c.get('ctx'), c.get('user'))));

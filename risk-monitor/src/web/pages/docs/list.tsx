@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react';
 import type { DocItem, DocStatus, Page } from '../../../core/api/contract.ts';
 import { dateTimeKo, int, josa, won } from '../../../core/format.ts';
+import { toPage, useInPage, usePage } from '../../lib/pages.ts';
 import { href, patchQuery, go, useRoute } from '../../lib/router.ts';
 import { useScoped, useSession } from '../../lib/session.tsx';
 import { onStartOver, usePhone, useSettled } from '../../lib/store.ts';
@@ -79,8 +80,8 @@ export function List() {
   const preparing = useWaiting([scope])[0]?.rows === 0;
   const { counts, error, retry } = useCounts();
   const [status, kind, word] = [q.get('status') ?? '', q.get('kind') ?? '', q.get('q') ?? ''];
-  const page = Math.max(1, Number(q.get('page')) || 1);
-  const list = useScoped<Page<DocItem>>('/api/docs', { status, kind, q: word, page, size: SIZE });
+  const page = usePage();
+  const list = useInPage(useScoped<Page<DocItem>>('/api/docs', { status, kind, q: word, page, size: SIZE }));
   const cols = useCols();
   const j = job.use();
   useEffect(() => { if (!q.get('shoot')) trail.hash = raw || 'docs'; }, [raw]);
@@ -112,7 +113,7 @@ export function List() {
             <>
               <Table<DocItem> label="올린 증빙" rows={d.rows} rowKey={(x) => x.id} name={(x) => `${partyOf(x)} ${what(x)}`} cols={cols} active={trail.last} onRow={(x) => go('doc', {}, x.id)}
                 empty={<Empty title="조건에 맞는 증빙이 없습니다" action={<Btn onClick={() => { setText(''); patchQuery({ status: null, kind: null, q: null, page: null }); }}>조건 모두 지우기</Btn>} />} />
-              <Pager page={d.page} size={d.size} total={d.total} onPage={(p) => patchQuery({ page: p === 1 ? null : p })} />
+              <Pager page={d.page} size={d.size} total={d.total} onPage={toPage} />
             </>
           )}</Load>
         </Sheet>

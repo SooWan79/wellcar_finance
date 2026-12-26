@@ -62,6 +62,12 @@ export const refreshAll = (): void => { cache.clear(); version.set(version.get()
 export const rounds = store(0, true);
 /** 자료를 처음 상태로 되돌렸거나 로그아웃했을 때 앞에서 하던 것을 모두 비운다. 밝기와 보던 법인은 남긴다 */
 export const startOver = (): void => { clears.forEach((f) => f()); refreshAll(); rounds.set(rounds.get() + 1); };
+let owner: string | null = null;
+/** 지금 쓰는 사람을 알린다. 앞 사람과 다르면 적던 글과 고른 줄을 모두 비운다. 로그인이 풀렸다가 같은 사람이 다시 들어오면 그대로 둔다 */
+export function ownedBy(id: string): void {
+  if (owner && owner !== id) startOver();
+  owner = id;
+}
 
 /** path가 null이면 읽지 않는다. 주소가 바뀌면 앞 자료를 흐리게 두고 새로 읽는다 */
 export function useApi<T>(path: string | null): Query<T> {

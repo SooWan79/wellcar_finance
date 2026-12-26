@@ -80,11 +80,12 @@ export interface Dashboard {
 }
 
 // ───────────── 알림 ─────────────
-// GET /api/alerts?scope&process&severity&source&status&indicator&entity&q&from&to&assignee&party&ids&sort&page&size → AlertList
+// GET /api/alerts?scope&process&severity&source&status&indicator&entity&q&from&to&assignee&party&ids&related&sort&page&size → AlertList
 //   status=open은 종결을 뺀 전부. severity·status·process·source는 쉼표로 여러 개. sort=priority|recent|amount
+//   related=알림 번호는 그 알림의 '함께 볼 알림'이고, scope와 상관없이 그 알림의 법인에서 찾는다
 // GET /api/alerts/:id → AlertDetail
 // POST /api/alerts/:id/status {status, verdict?, note?, due_date?, from?} → AlertDetail (from은 보고 있던 상태. 그사이 바뀌었으면 409)
-// POST /api/alerts/:id/comment {note, kind?: '의견'|'소명'} → AlertDetail
+// POST /api/alerts/:id/comment {note, kind?: '의견'|'소명', relay?: {from?}} → AlertDetail (relay는 남에게 받은 소명을 옮겨 적은 것. from은 답한 사람)
 // POST /api/alerts/:id/assign {userId} → AlertDetail (null이면 담당자를 비운다)
 // POST /api/alerts/bulk {ids, status?, verdict?, note?, assignee_id?} → {updated, skipped} (assignee_id가 null이면 담당자를 비운다)
 // POST /api/alerts {entity_code, process, severity, title, summary, amount_krw?, party?, ref_type?, ref_id?} → AlertDetail
@@ -335,7 +336,7 @@ export interface DocSample { id: string; kind: DocKind; entity_code: string; sho
 
 // ───────────── 질문하기(대화형 SQL) ─────────────
 // POST /api/ask {question, threadId?, scope} → NDJSON AskEvent
-// POST /api/sql {sql, scope} → SqlResult (직접 고친 SQL 실행)
+// POST /api/sql {sql, scope, columns?, chart?} → SqlResult (직접 고친 SQL 실행. 이미 아는 열의 이름과 단위, 그릴 차트를 넘기면 그대로 쓴다)
 // GET /api/ask/threads → AskThread[], GET /api/ask/threads/:id → {thread, turns: AskTurn[]}, DELETE
 // GET /api/ask/suggestions?scope → {group: string, items: string[]}[]
 // GET /api/catalog → CatalogTable[]
@@ -378,7 +379,13 @@ export type AgentEvent =
   | { t: 'report'; report: AgentReport }
   | { t: 'board'; board: Board }
   | { t: 'error'; message: string };
-export interface Widget { id: string; title: string; note?: string; sql: string; chart: ChartSpec; size: 's' | 'm' | 'l' }
+export interface Widget {
+  id: string; title: string; note?: string; sql: string; chart: ChartSpec; size: 's' | 'm' | 'l';
+  /** 답에서 담은 열의 이름과 단위. SQL 글자만으로는 알 수 없어 함께 둔다 */
+  columns?: ResultColumn[];
+  /** 물으면 이 위젯과 같은 수를 답하는 말. 없으면 '이어서 질문하기'를 보이지 않는다 */
+  question?: string;
+}
 export interface Board { id: string; name: string; owner: string; mine: boolean; shared: boolean; widgets: Widget[]; updated_at: string }
 
 // ───────────── 리스크 라이브러리와 회사별 Pool ─────────────

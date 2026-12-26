@@ -9,7 +9,7 @@ import { api } from '../../lib/api.ts';
 import { href } from '../../lib/router.ts';
 import { useSession } from '../../lib/session.tsx';
 import { messageOf, refreshAll, useApi } from '../../lib/store.ts';
-import { Area, Btn, Chips, Dialog, Field, Fold, Input, LinkBtn, Notice, Segment, Select, ToFix, cx, toFirstError } from '../../ui/index.ts';
+import { Area, Btn, Chips, Dialog, Field, Fold, Input, LinkBtn, Notice, Segment, Select, ToFix, cx, toFirstError, useLeave } from '../../ui/index.ts';
 import { RunButton } from '../../views/run.tsx';
 import { moving, ruleSql } from './reuse.ts';
 import type { RuleSql } from './reuse.ts';
@@ -57,6 +57,7 @@ function Form({ base, question, answer, onClose }: Omit<RuleProps, 'data'> & { b
   const [fail, setFail] = useState<string | null>(null);
   const [tried, setTried] = useState(false);
   const [made, setMade] = useState<IndicatorDetail | null>(null);
+  const leave = useLeave({ name, process, severity, logic, reach, some, sql }, onClose);
   const codes = reach === 'all' ? live.map((e) => e.entity_code) : some;
   if (made) return <Made d={made} codes={codes} onClose={onClose} />;
   const need = {
@@ -80,8 +81,8 @@ function Form({ base, question, answer, onClose }: Omit<RuleProps, 'data'> & { b
     } catch (e) { setFail(messageOf(e)); toFirstError(); } finally { setBusy(false); }
   };
   return (
-    <Dialog open onClose={onClose} busy={busy} title="지표로 만들기" sub={`이 조건에 맞는 ${josa(base.of, '이', '가')} 새로 생길 때마다 알림으로 알려 드립니다.`}
-      foot={<><ToFix n={tried ? wrong : 0} to="만들" /><Btn disabled={busy} onClick={onClose}>그만두기</Btn><Btn kind="primary" busy={busy} onClick={() => void save()}>지표 만들기</Btn></>}>
+    <Dialog open onClose={leave} busy={busy} title="지표로 만들기" sub={`이 조건에 맞는 ${josa(base.of, '이', '가')} 새로 생길 때마다 알림으로 알려 드립니다.`}
+      foot={<><ToFix n={tried ? wrong : 0} to="만들" /><Btn disabled={busy} onClick={leave}>그만두기</Btn><Btn kind="primary" busy={busy} onClick={() => void save()}>지표 만들기</Btn></>}>
       <Field label="지표 이름" error={need.name}><Input value={name} maxLength={MAX_NAME} onChange={(e) => setName(e.target.value)} /></Field>
       <Field label="무엇을 찾는 지표인가요" error={need.logic}><Area rows={2} value={logic} maxLength={500} onChange={(e) => setLogic(e.target.value)} /></Field>
       <Field label="업무"><Select value={process} onPick={(v) => setProcess(v as ProcessCode)} options={PROCESSES.map((p) => ({ value: p.code, label: p.name }))} /></Field>

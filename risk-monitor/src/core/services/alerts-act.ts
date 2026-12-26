@@ -11,7 +11,7 @@ import { dateKo, josa } from '../format.ts';
 import { addDays } from '../time.ts';
 import { checkDate, findAlert, readEvidence } from './alerts.ts';
 import { ANSWER_DAYS, NEXT, STATUS_TEXT } from './flow.ts';
-import type { StatusMeta } from './flow.ts';
+import type { RelayMeta, StatusMeta } from './flow.ts';
 import { addEvent, createAlert } from './new-alert.ts';
 import { notifyUsers, usersFor } from './notify.ts';
 import type { NewNotice } from './notify.ts';
@@ -81,8 +81,8 @@ function move(ctx: AppContext, user: User, a: Target, c: StatusChange): Mail[] {
   return [];
 }
 
-function comment(ctx: AppContext, user: User, a: Target, kind: '의견' | '소명', note: string): void {
-  addEvent(ctx, a, user.name, kind, note);
+function comment(ctx: AppContext, user: User, a: Target, kind: '의견' | '소명', note: string, relay?: NewComment['relay']): void {
+  addEvent(ctx, a, user.name, kind, note, kind === '소명' && relay ? { relayed: true, from: relay.from ?? null } satisfies RelayMeta : undefined);
   ctx.mart.run('UPDATE risk_alerts SET updated_at = :now WHERE alert_id = :id', { now: ctx.now(), id: a.alert_id });
 }
 
@@ -142,14 +142,14 @@ export function changeStatus(ctx: AppContext, tree: EntityNode[], user: User, id
   post(ctx, mails);
 }
 
-export interface NewComment { note: string; kind: '의견' | '소명' }
+export interface NewComment { note: string; kind: '의견' | '소명'; /** 남에게 받은 소명을 옮겨 적을 때 */ relay?: { from?: string | null } | null }
 /** 소명을 기다리던 건에 소명이 들어오면 소명완료로 옮긴다. 옮겼는지를 돌려준다 */
 export function addComment(ctx: AppContext, tree: EntityNode[], user: User, id: string, b: NewComment): boolean {
   findAlert(ctx, tree, user, id);
   const { moves, mails } = ctx.mart.tx(() => {
     const a = readTarget(ctx, id);
     if (b.kind === '소명' && a.status === '종결') throw conflict("이미 종결한 건이라 소명을 받지 않습니다. 남길 말이 있으면 '의견'으로 적어 주세요.");
-    comment(ctx, user, a, b.kind, b.note);
+    comment(ctx, user, a, b.kind, b.note, b.relay);
     const moves = b.kind === '소명' && a.status === '소명요청';
     const mails = moves ? move(ctx, user, a, { status: '소명완료' }) : [];
     if (moves) refreshScores(ctx.mart, ctx.today(), [a.entity_code]);

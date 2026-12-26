@@ -9,7 +9,7 @@ import { goTo, href } from '../../lib/router.ts';
 import { useSession } from '../../lib/session.tsx';
 import { useApi, useMedia } from '../../lib/store.ts';
 import { AlertLine } from '../../views/alerts.tsx';
-import { Btn, Check, Circle, Dialog, Empty, Icon, LinkBtn, Load, Notice, Sev, Sheet, SourceTag, StatusTag, Tag } from '../../ui/index.ts';
+import { Btn, Check, Circle, Dialog, Empty, Icon, LinkBtn, Load, Notice, Sev, Sheet, SourceTag, StatusTag, Tag, useRefocus } from '../../ui/index.ts';
 import { ActPanel, Answer, Said, StatusView, lastSaid, useActs, wantsAnswer } from './act.tsx';
 import { enter, trail } from './data.ts';
 import { Explain } from './explain.tsx';
@@ -57,7 +57,7 @@ function Lead({ d }: { d: AlertDetail }) {
   return (
     <section className="sheet al-lead">
       <p className="al-meta"><Sev value={a.severity} big /><span className="narrow-only"><StatusTag value={a.status} verdict={a.verdict} /></span><strong>{a.short_name}</strong><span>{processShort(a.process)}</span><span>{dateKo(a.event_date, session.today)}</span><SourceTag value={a.source} /></p>
-      <h1>{title ?? a.title}</h1>
+      <h1 tabIndex={-1}>{title ?? a.title}</h1>
       <p className="al-sum">{summary ?? a.summary}</p>
       {mark && !title && !summary && <p className="al-amount">관련 금액 <Circle>{mark}</Circle></p>}
       <p className="al-no">{a.alert_id}</p>
@@ -86,14 +86,12 @@ function Checklist({ list }: { list: string[] }) {
 
 function Related({ d }: { d: AlertDetail }) {
   const { all, open } = d.relatedTotal;
-  const { entity_code: entity, indicator_id: indicator, party, ref_type } = d.alert;
-  const kri = ref_type === 'kri';
-  const more = all - d.related.length;
+  const kri = d.alert.ref_type === 'kri';
   if (!all) return null;
   return (
     <Sheet title={open === all ? `함께 볼 알림 ${int(all)}건도 아직 열려 있습니다` : open ? `함께 볼 알림 ${int(all)}건 가운데 ${int(open)}건이 아직 열려 있습니다` : `함께 볼 알림 ${int(all)}건은 모두 종결했습니다`} sub={kri ? '같은 지표의 다른 달에서 나온 알림입니다.' : '같은 거래, 같은 상대, 같은 직원에게서 나온 알림입니다.'}>
       <ul className="al-lines">{d.related.map((a) => <li key={a.alert_id}><AlertLine a={a} status hideEntity note={a.same && <Tag>같은 거래</Tag>} /></li>)}</ul>
-      {more > 0 && <p className="muted small">외 {int(more)}건이 더 있습니다. {(kri || party) && <a href={href('alerts', { entity, ...(kri ? { indicator } : { party }), status: 'all' })}>{kri ? '이 지표의' : party} 알림 모두 보기</a>}</p>}
+      {all > d.related.length && <p className="small"><a href={href('alerts', { related: d.alert.alert_id, status: 'all' })}>함께 볼 알림 {int(all)}건 모두 보기</a></p>}
     </Sheet>
   );
 }
@@ -114,6 +112,7 @@ function Body({ d, set, reload }: { d: AlertDetail; set: (d: AlertDetail) => voi
   const [open, setOpen] = useState(false);
   const n = useNeighbors(d.alert.alert_id);
   const acts = useActs(d, set, reload);
+  useRefocus(acts.busy ? undefined : `${d.alert.status} ${d.timeline.length}`, '.al-state h2');
   const answer = wantsAnswer(d, session.user!);
   const best = NEXT_BEST[d.alert.status];
   const said = lastSaid(d);
@@ -156,6 +155,7 @@ function Body({ d, set, reload }: { d: AlertDetail; set: (d: AlertDetail) => voi
 
 export function Detail({ id }: { id: string }) {
   const q = useApi<AlertDetail>(`/api/alerts/${encodeURIComponent(id)}`);
+  useRefocus(q.loading ? undefined : q.data?.alert.alert_id, '.al-lead h1');
   if (q.error?.status === 404) return <><Top id={id} /><Sheet><Empty icon="flag" title="이 알림을 찾지 못했습니다" action={<LinkBtn href={href('alerts')}>알림 목록 보기</LinkBtn>}>번호가 틀렸거나, 볼 수 없는 법인의 알림입니다.</Empty></Sheet></>;
   return (
     <div className="al al-detail">

@@ -52,6 +52,9 @@ export function dateTimeKo(s: string | null | undefined, today?: string): string
 export const laterKo = (days: number): string => (days === 0 ? '같은 날인' : `${days}일 뒤인`);
 export const monthKo = (s: string): string => `${s.slice(0, 4)}년 ${+s.slice(5, 7)}월`;
 
+/** 이름만으로는 원인지 날인지 알 수 없어 그냥 수로 둔 열은 차트에 적힌 단위를 따른다 */
+export const unitOf = (own: ValueFormat, chart?: ValueFormat): ValueFormat => (own === 'int' || own === 'num' ? chart ?? own : own);
+
 /** 값 하나를 형식에 맞춰 글자로 바꾼다(표 칸, 사실 목록) */
 export function show(v: unknown, f: ValueFormat | undefined): string {
   if (v == null || v === '') return '-';

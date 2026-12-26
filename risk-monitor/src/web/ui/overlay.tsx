@@ -16,6 +16,19 @@ function giveBack(to: Element | null): void {
   const el = to instanceof HTMLElement && to !== document.body && to.isConnected ? to : document.getElementById('main');
   el?.focus({ preventScroll: true });
 }
+/** 다음 건으로 넘어가거나 상태가 바뀌어(at) 누르던 단추가 사라졌으면 바뀐 내용의 제목(to)으로 초점을 옮긴다. 읽거나 보내는 동안에는 at을 비워 기다린다 */
+export function useRefocus(at: string | undefined, to: string): void {
+  const seen = useRef(at);
+  useEffect(() => {
+    if (at === undefined || seen.current === at) return;
+    // 잠긴 단추의 초점은 브라우저가 다음 그림을 그릴 때 버리고, 함께 사라진 창은 본문 전체로 돌려준다. 그다음에 본다
+    if (seen.current !== undefined) setTimeout(() => {
+      const el = document.querySelector<HTMLElement>(to);
+      if (el && document.activeElement?.id === 'main') el.focus({ preventScroll: true }); else giveBack(el);
+    }, 50);
+    seen.current = at;
+  }, [at]);
+}
 /** 가운데 창(dialog)과 오른쪽 서랍(drawer). 휴대폰에서는 화면을 채운다 */
 export function Dialog({ open, onClose, title, sub, children, foot, size = 'md', side, busy }: { open: boolean; onClose: () => void; title: ReactNode; sub?: ReactNode; children: ReactNode; foot?: ReactNode; size?: 'sm' | 'md' | 'lg'; /** 오른쪽에서 나오는 서랍 */ side?: boolean; /** 일하는 중에는 닫히지 않는다 */ busy?: boolean }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -49,7 +62,7 @@ export function Dialog({ open, onClose, title, sub, children, foot, size = 'md',
     }} onMouseDown={(e) => { down.current = e.target === ref.current; }} onClick={(e) => { if (down.current && e.target === ref.current) leave.current(); }}>
       {open && (
         <div className="dlg-box">
-          <div className="dlg-head"><div><h2 id={id}>{title}</h2>{sub && <p>{sub}</p>}</div><Btn kind="quiet" icon="close" aria-label="닫기" disabled={busy} onClick={onClose} /></div>
+          <div className="dlg-head"><div><h2 id={id}>{title}</h2>{sub && <p>{sub}</p>}</div><Btn kind="quiet" icon="close" aria-label="닫기" disabled={busy} onClick={() => leave.current()} /></div>
           <div className="dlg-body">{children}</div>
           {foot && <div className="dlg-foot">{foot}</div>}
         </div>
@@ -80,6 +93,12 @@ const asks = store<Ask | null>(null);
 export const ask = (o: Omit<Ask, 'done'>): Promise<boolean> => new Promise((done) => asks.set({ ...o, done }));
 /** 적던 것을 버릴지 묻는다. 무엇을 하다 만 것인지만 넘긴다 */
 export const askDiscard = (title: string, text = '저장하지 않은 내용은 사라집니다.'): Promise<boolean> => ask({ title, text, ok: '버리기', cancel: '계속 고치기', danger: true });
+/** 적는 창을 닫는 길. 처음 값에서 달라졌으면(now) 버릴지 묻는다. Dialog의 onClose와 '그만두기'에 함께 넘기고, 저장한 뒤에는 묻지 않게 onClose를 바로 부른다 */
+export function useLeave(now: unknown, onClose: () => void): () => Promise<void> {
+  const text = JSON.stringify(now);
+  const [first] = useState(text);
+  return async () => { if (text === first || await askDiscard('적은 내용을 버릴까요?')) onClose(); };
+}
 export function AskHost() {
   const a = asks.use();
   const end = (v: boolean) => { asks.set(null); a?.done(v); };

@@ -120,11 +120,11 @@ export default {
           const out = [];
           const over = document.documentElement.scrollWidth - document.documentElement.clientWidth;
           if (over > 1) out.push(`가로로 ${over}px 넘칩니다`);
-          for (const e of document.querySelectorAll('button, .btn, .tag, .chip, .input, select, .bell b, .stamp')) {
+          for (const e of document.querySelectorAll('button, .btn, .tag, .chip, .input, select, .bell b, .stamp, .hb-label')) {
             const b = e.getBoundingClientRect();
             if (!b.width || !e.checkVisibility({ contentVisibilityAuto: true, visibilityProperty: true })) continue;
             const s = getComputedStyle(e);
-            const cut = e.matches('input, select') ? e.clientHeight - parseFloat(s.paddingTop) - parseFloat(s.paddingBottom) < parseFloat(s.fontSize) * 1.15 : (() => {
+            const cut = e.matches('.hb-label') ? e.scrollWidth > e.clientWidth + 1 : e.matches('input, select') ? e.clientHeight - parseFloat(s.paddingTop) - parseFloat(s.paddingBottom) < parseFloat(s.fontSize) * 1.15 : (() => {
               const r = document.createRange(); r.selectNodeContents(e); const t = r.getBoundingClientRect();
               return e.innerText?.trim() && s.display !== 'contents' && !/ellipsis/.test(s.textOverflow) && (t.bottom > b.bottom + 2 || t.top < b.top - 2 || t.right > b.right + 2);
             })();
@@ -136,6 +136,25 @@ export default {
       await big('');
       ui.ok(!bad.length, bad.join('\n'));
     }],
+    ['글자를 두 배로 키워도 아래 메뉴가 그 위에 붙은 단추를 덮지 않는다', async (ui) => {
+      const bad = [];
+      const look = async (what, sel) => {
+        await ui.page.waitForTimeout(150);
+        bad.push(...(await ui.$(sel).evaluateAll((l) => l.filter((e) => e.checkVisibility()).map((e) => { const r = e.getBoundingClientRect(); return [e.innerText.trim(), e.contains(document.elementFromPoint(r.left + r.width / 2, r.bottom - 3)) && r.top >= 0 && r.left >= 0 && r.right <= innerWidth]; }).concat(l.length ? [] : [['없음', false]]).filter(([, ok]) => !ok).map(([t]) => t))).map((t) => `${what}: ${t}`));
+      };
+      await ui.goto('#alerts?status=open');
+      await ui.page.evaluate(() => { document.documentElement.style.fontSize = '32px'; });
+      ui.ok(await ui.$('.bottom').evaluate((e) => e.offsetHeight) > 70, '아래 메뉴가 높아지지 않아 볼 것이 없습니다');
+      await look('종 안의 수', '.bell b');
+      await ui.click('.al-tools .btn'); await look('여러 건 고르기', '.al-tools .btn');
+      await ui.click('.al-list .cards .check'); await look('한꺼번에 처리', '.al-bulk .btn');
+      await ui.shot('big-bulk');
+      await ui.click('.al-tools .btn >> nth=-1'); await ui.click('.al-title'); await look('알림 처리', '.al-dock .btn');
+      await ui.shot('big-dock');
+      await ui.goto(`#ask?q=${encodeURIComponent('지금 열려 있는 알림 목록')}`); await ui.page.waitForSelector('.ak-by'); await look('질문 칸', '.ak-foot .btn-primary');
+      await ui.page.evaluate(() => { document.documentElement.style.fontSize = ''; });
+      ui.ok(!bad.length, `가려지거나 화면 밖에 있습니다: ${bad.join(' / ')}`);
+    }, 'phone'],
     ['표와 카드 속의 짧은 링크도 손가락으로 누를 만큼 넓다', async (ui) => {
       const bad = [];
       for (const h of ['#entities', '#kri-P2P-15', '#kri-CRD-02', '#cards', '#connect', '#pool']) {

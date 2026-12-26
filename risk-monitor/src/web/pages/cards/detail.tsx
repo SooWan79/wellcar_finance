@@ -4,6 +4,7 @@ import type { AlertItem, CardTxn } from '../../../core/api/contract.ts';
 import { dateTimeKo, int, won } from '../../../core/format.ts';
 import { weekday } from '../../../core/time.ts';
 import { api } from '../../lib/api.ts';
+import { useDraft } from '../../lib/draft.ts';
 import { go, href } from '../../lib/router.ts';
 import { useSession } from '../../lib/session.tsx';
 import { refreshAll, toast, useAction } from '../../lib/store.ts';
@@ -14,17 +15,19 @@ import { DAYS, openPerson, place, purposeOf, receiptText, team, who } from './te
 const perHead = (t: CardTxn): string | null => (t.attendees ? `${int(t.attendees)}명, 한 사람에 ${int(t.amount_krw / t.attendees)}원` : null);
 
 function Raise({ t, done }: { t: CardTxn; done: () => void }) {
-  const [text, setText] = useState('');
+  // 영수증이나 다른 사용을 보고 돌아와도 적던 것이 남게 한다
+  const { value: text, put: setText, clear, back } = useDraft(`raise ${t.txn_id}`, '');
   const [save, busy] = useAction(async () => {
     const a = await api.post<AlertItem>('/api/alerts', { entity_code: t.entity_code, process: 'CRD', severity: 2, title: `${t.emp_name}, ${t.merchant_name}에서 쓴 ${won(t.amount_krw)} 확인 요청`, summary: text.trim(), amount_krw: t.amount_krw, party: t.merchant_name, ref_type: 'card_transactions', ref_id: t.txn_id });
+    clear();
     refreshAll();
     done();
     toast('알림을 만들었습니다.', 'ok', { label: '보기', run: () => go('alert', {}, a.alert_id) });
   });
   return (
-    <Fold title="확인할 점이 있으면 알림 만들기">
+    <Fold title="확인할 점이 있으면 알림 만들기" open={back}>
       <div className="stack-s">
-        <Field label="무엇을 확인해야 하나요" hint="담당자가 이 글을 보고 확인을 시작합니다."><Area value={text} onChange={(e) => setText(e.target.value)} placeholder="예: 회의비로 정산했는데 참석자가 적혀 있지 않습니다." maxLength={1000} /></Field>
+        <Field label="무엇을 확인해야 하나요" hint={back ? '전에 적던 글입니다. 아직 알림을 만들지 않았습니다.' : '담당자가 이 글을 보고 확인을 시작합니다.'}><Area value={text} onChange={(e) => setText(e.target.value)} placeholder="예: 회의비로 정산했는데 참석자가 적혀 있지 않습니다." maxLength={1000} /></Field>
         <div><Btn kind="primary" busy={busy} disabled={text.trim().length < 5} onClick={() => void save()}>알림 만들기</Btn></div>
       </div>
     </Fold>

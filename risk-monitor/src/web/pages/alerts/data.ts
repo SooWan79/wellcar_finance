@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { AlertItem, AlertList } from '../../../core/api/contract.ts';
 import { api, url } from '../../lib/api.ts';
+import { usePage } from '../../lib/pages.ts';
 import { patchQuery, useRoute } from '../../lib/router.ts';
 import { useSession } from '../../lib/session.tsx';
 import { store, useSettled } from '../../lib/store.ts';
@@ -10,10 +11,12 @@ export const SIZE = 30;
 /** 한 요청에 받을 수 있는 건수의 끝 */
 const CHUNK = 200;
 
-export type Key = 'status' | 'severity' | 'process' | 'source' | 'entity' | 'indicator' | 'assignee' | 'party' | 'q' | 'from' | 'to';
+export type Key = 'status' | 'severity' | 'process' | 'source' | 'entity' | 'indicator' | 'assignee' | 'party' | 'related' | 'q' | 'from' | 'to';
 /** 여러 개를 고를 수 있는 조건 */
 export type ListKey = 'severity' | 'source' | 'process' | 'entity' | 'indicator';
-const KEYS: Key[] = ['status', 'severity', 'process', 'source', 'entity', 'indicator', 'assignee', 'party', 'q', 'from', 'to'];
+const KEYS: Key[] = ['status', 'severity', 'process', 'source', 'entity', 'indicator', 'assignee', 'party', 'related', 'q', 'from', 'to'];
+/** 처리 상태 말고 고른 조건이 있는지 */
+export const isNarrowed = (c: Conditions): boolean => KEYS.some((k) => k !== 'status' && c.get(k));
 export type Params = Record<string, string | null>;
 
 export interface Conditions {
@@ -29,15 +32,16 @@ export interface Conditions {
 export function useConditions(): Conditions {
   const { q } = useRoute();
   const { scope } = useSession();
+  const page = usePage();
   const get = (k: Key) => q.get(k) || null;
   const status = get('status') ?? 'open';
   const sort = ['recent', 'amount'].includes(q.get('sort') ?? '') ? q.get('sort')! : 'priority';
   const params: Params = { scope, ...Object.fromEntries(KEYS.map((k) => [k, get(k)])), status: status === 'all' ? null : status, sort };
-  return { get, list: (k) => (get(k) ?? '').split(',').filter(Boolean), status, sort, page: Math.max(1, Number(q.get('page')) || 1), params };
+  return { get, list: (k) => (get(k) ?? '').split(',').filter(Boolean), status, sort, page, params };
 }
 /** 조건을 바꾸고 첫 쪽으로 돌아간다 */
 export const narrow = (p: Partial<Record<Key | 'sort', string | null>>): void => patchQuery({ ...p, page: null });
-export const clearAll = (): void => narrow({ severity: null, process: null, source: null, entity: null, indicator: null, assignee: null, party: null, q: null, from: null, to: null });
+export const clearAll = (): void => narrow(Object.fromEntries(KEYS.filter((k) => k !== 'status').map((k) => [k, null])));
 
 /** 찾기 칸. 입력이 멈추면 주소에 넣고, 밖에서 조건을 지우면 칸도 비운다 */
 export function useSearch(): [string, (v: string) => void] {

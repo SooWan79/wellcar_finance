@@ -2,7 +2,8 @@
 import { PROCESS_NAME, PROCESS_SHORT } from '../../../core/library/axes.ts';
 import { dateKo, int, josa } from '../../../core/format.ts';
 import { diffDays } from '../../../core/time.ts';
-import type { AlertItem } from '../../../core/api/contract.ts';
+import type { AlertEvent, AlertItem } from '../../../core/api/contract.ts';
+import type { RelayMeta } from '../../../core/services/flow.ts';
 import type { AlertStatus, ProcessCode, Verdict } from '../../../core/types.ts';
 
 export type HumanVerdict = Exclude<Verdict, '조건해소'>;
@@ -43,6 +44,13 @@ export function movedText(from: AlertStatus, to: AlertStatus, verdict?: HumanVer
   if (to === '확인중') return from === '종결' ? '알림을 다시 열었습니다.' : from === '신규' ? '확인을 시작했습니다.' : '확인중으로 되돌렸습니다.';
   if (to === '종결') return `${verdict ? `${josa(verdict, '으로', '로')} ` : ''}종결했습니다.`;
   return { 신규: '신규로 되돌렸습니다.', 소명요청: '소명을 요청했습니다.', 소명완료: '받은 소명을 적었습니다.', 조치중: '조치를 시작했습니다.' }[to];
+}
+/** 남에게 받은 소명을 옮겨 적은 것이면 누구에게 받았는지. 적은 사람이 소명한 것처럼 읽히지 않게 한다 */
+export const relayOf = (e: AlertEvent): RelayMeta | null => (e.kind === '소명' && e.meta?.relayed ? e.meta as unknown as RelayMeta : null);
+/** 의견과 소명을 이력에 적는 말 */
+export function saidText(e: AlertEvent): string {
+  const relay = relayOf(e);
+  return `${e.actor} 님이 ${relay ? `${relay.from ? `${relay.from}에게 ` : ''}받은 소명을 적었습니다` : e.kind === '소명' ? '소명했습니다' : '의견을 남겼습니다'}`;
 }
 /** 보통 다음에 하는 일. 이 버튼만 파랗게 칠한다 */
 export const NEXT_BEST: Record<AlertStatus, AlertStatus | null> = { 신규: '확인중', 확인중: '종결', 소명요청: '소명완료', 소명완료: '종결', 조치중: '종결', 종결: null };

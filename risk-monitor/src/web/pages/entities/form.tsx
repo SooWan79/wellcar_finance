@@ -9,7 +9,7 @@ import { api } from '../../lib/api.ts';
 import { useSession } from '../../lib/session.tsx';
 import { messageOf, refreshAll, toast, useApi } from '../../lib/store.ts';
 import { entityOptions } from '../../shell/scope.tsx';
-import { Btn, Dialog, Field, Input, Notice, NumberInput, Select, ToFix, toFirstError } from '../../ui/index.ts';
+import { Btn, Dialog, Field, Input, Notice, NumberInput, Select, ToFix, toFirstError, useLeave } from '../../ui/index.ts';
 import { COUNTRIES, holidayText, moved, movedText } from './data.ts';
 
 type Draft = Omit<Entity, 'ownership_pct' | 'approval_limit_krw' | 'materiality_krw'> & { ownership_pct: number | null; approval_limit_krw: number | null; materiality_krw: number | null };
@@ -23,6 +23,7 @@ export function EntityForm({ open, e, tree, parent, onClose, onSaved }: { open: 
   const [tried, setTried] = useState(false);
   const [fail, setFail] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const leave = useLeave(d, onClose);
   const set = (patch: Partial<Draft>) => { setFail(null); setD((x) => ({ ...x, ...patch })); };
   const users = useApi<UserRow[]>(e && !root && can('user.manage') ? '/api/users' : null);
 
@@ -54,8 +55,8 @@ export function EntityForm({ open, e, tree, parent, onClose, onSaved }: { open: 
   };
 
   return (
-    <Dialog side open={open} onClose={onClose} busy={busy} title={e ? `${e.short_name} 정보 고치기` : root ? '최상위 회사 등록' : '법인 추가'} sub={e ? undefined : '등록한 뒤 리스크를 담고 자료를 연결하고 운영을 시작하면 점검합니다.'}
-      foot={<><ToFix n={tried ? wrong : 0} /><Btn onClick={onClose} disabled={busy}>그만두기</Btn><Btn kind="primary" busy={busy} onClick={() => void save()}>{e ? '저장' : '법인 등록'}</Btn></>}>
+    <Dialog side open={open} onClose={leave} busy={busy} title={e ? `${e.short_name} 정보 고치기` : root ? '최상위 회사 등록' : '법인 추가'} sub={e ? undefined : '등록한 뒤 리스크를 담고 자료를 연결하고 운영을 시작하면 점검합니다.'}
+      foot={<><ToFix n={tried ? wrong : 0} /><Btn onClick={leave} disabled={busy}>그만두기</Btn><Btn kind="primary" busy={busy} onClick={() => void save()}>{e ? '저장' : '법인 등록'}</Btn></>}>
       <form className="en-form" onSubmit={(x) => { x.preventDefault(); void save(); }}>
         <Field label="법인 이름" className="en-full" error={missing(d.entity_name.trim(), '법인 이름을 적어 주세요.')}><Input value={d.entity_name} maxLength={60} onChange={(x) => set({ entity_name: x.target.value })} /></Field>
         <Field label="짧은 이름" optional hint="좁은 칸에 보입니다."><Input value={d.short_name} maxLength={60} placeholder={d.entity_name} onChange={(x) => set({ short_name: x.target.value })} /></Field>

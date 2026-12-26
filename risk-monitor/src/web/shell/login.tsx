@@ -5,7 +5,7 @@ import type { Session } from '../../core/api/contract.ts';
 import { PASSWORD_MIN } from '../../core/auth/password.ts';
 import { api } from '../lib/api.ts';
 import { messageOf } from '../lib/store.ts';
-import { Btn, Dialog, Field, Fold, Input, Notice, ToFix, toFirstError } from '../ui/index.ts';
+import { Btn, Dialog, Field, Fold, Input, Notice, ToFix, toFirstError, useLeave } from '../ui/index.ts';
 import { DemoUsers } from './demo.tsx';
 import { Logo } from './logo.tsx';
 
@@ -86,9 +86,9 @@ export function PasswordDialog({ open, onClose, onDone }: { open: boolean; onClo
     setBusy(true);
     try { await api.put('/api/me/password', { current: v.current, next: v.next }); clear(); onDone(); } catch (e) { setError(messageOf(e)); toFirstError(); } finally { setBusy(false); }
   };
-  const close = () => { clear(); onClose(); };
+  const leave = useLeave(v, () => { clear(); onClose(); });
   return (
-    <Dialog open={open} onClose={close} busy={busy} size="sm" title="비밀번호 바꾸기" sub="바꾸면 다른 기기에서는 다시 로그인해야 합니다." foot={<><ToFix n={tried ? wrong : 0} to="바꿀" /><Btn disabled={busy} onClick={close}>그만두기</Btn><Btn kind="primary" busy={busy} onClick={save}>바꾸기</Btn></>}>
+    <Dialog open={open} onClose={leave} busy={busy} size="sm" title="비밀번호 바꾸기" sub="바꾸면 다른 기기에서는 다시 로그인해야 합니다." foot={<><ToFix n={tried ? wrong : 0} to="바꿀" /><Btn disabled={busy} onClick={leave}>그만두기</Btn><Btn kind="primary" busy={busy} onClick={save}>바꾸기</Btn></>}>
       {error && <Notice tone="bad">{error}</Notice>}
       <Field label="지금 비밀번호" error={tried ? need.current : null}><Input type="password" autoComplete="current-password" value={v.current} onChange={(e) => setV({ ...v, current: e.target.value })} /></Field>
       <Field label="새 비밀번호" hint={`${PASSWORD_MIN}자 이상`} error={tried ? need.next : null}><Input type="password" autoComplete="new-password" value={v.next} onChange={(e) => setV({ ...v, next: e.target.value })} /></Field>

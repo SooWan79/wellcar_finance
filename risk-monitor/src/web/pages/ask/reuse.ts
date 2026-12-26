@@ -1,6 +1,8 @@
 // 답에 쓴 SQL을 두고두고 쓸 모양으로 바꾼다. 답의 SQL에는 물은 날의 날짜가 글자로 박혀 있고, 법인과 번호 열은 이름으로 바뀌어 있다.
 import { tokenize } from '../../../core/ask/sqlguard.ts';
 import type { Token } from '../../../core/ask/sqlguard.ts';
+import { aliases } from '../../../core/ask/present.ts';
+import type { ResultColumn } from '../../../core/api/contract.ts';
 import { TABLE, describeColumn, hasEntity } from '../../../core/dict/tables.ts';
 import type { TableDef } from '../../../core/dict/tables.ts';
 import { dateKo, monthKo } from '../../../core/format.ts';
@@ -42,6 +44,12 @@ export function moving(sql: string, answer: string, today: string, kind: keyof t
   });
   const last = left.sort().at(-1);
   return { sql: out, stuck: moved || !last ? null : last.length > 7 ? dateKo(last) : monthKo(last) };
+}
+
+/** SQL을 고친 뒤에도 식이 그대로인 열. 이름이 같아도 식이 바뀌었으면 답에서 쓰던 단위를 잇지 않는다 */
+export function sameColumns(columns: ResultColumn[], before: string, after: string): ResultColumn[] {
+  const [a, b] = [before, after].map((sql) => new Map([...aliases(sql)].map(([name, e]) => [name, e.map((t) => t.text).join(' ')])));
+  return columns.filter((c) => a.get(c.name) === b.get(c.name));
 }
 
 const TOTALS = new Set(['sum', 'count', 'avg', 'min', 'max', 'total', 'median', 'percentile', 'group_concat']);

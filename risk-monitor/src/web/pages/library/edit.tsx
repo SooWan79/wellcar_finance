@@ -1,12 +1,12 @@
 // 라이브러리에 없는 리스크를 직접 만들거나 고친다
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import type { DetectorCard, IndicatorCard } from '../../../core/api/contract.ts';
 import { CHAINS, INDUSTRIES, LIB_PROCESSES } from '../../../core/library/axes.ts';
 import type { LibraryRisk } from '../../../core/types.ts';
 import { josa } from '../../../core/format.ts';
 import { ApiFail, api } from '../../lib/api.ts';
 import { refreshAll, toast, useAction, useApi } from '../../lib/store.ts';
-import { Area, Btn, Chips, Dialog, Field, Icon, Input, Notice, Select, ToFix, askDiscard, toFirstError } from '../../ui/index.ts';
+import { Area, Btn, Chips, Dialog, Field, Icon, Input, Notice, Select, ToFix, toFirstError, useLeave } from '../../ui/index.ts';
 import { COUNTRIES } from '../entities/data.ts';
 import { Part, ScorePick, ScoreTag, chainName, processName } from '../pool/shared.tsx';
 import { check, toBody, toForm } from './draft.ts';
@@ -17,8 +17,7 @@ const TYPES = ['부정', '재무보고', '운영', '준법', '전략'].map((v) =
 
 export function Editor({ draft, onClose, onSaved }: { draft: Draft; onClose: () => void; onSaved: (r: LibraryRisk) => void }) {
   const base = draft.mode === 'new' ? undefined : draft.base;
-  const first = useMemo(() => toForm(base, draft.mode === 'copy'), [base, draft.mode]);
-  const [f, setF] = useState<Form>(first);
+  const [f, setF] = useState<Form>(() => toForm(base, draft.mode === 'copy'));
   const [tried, setTried] = useState(false);
   const [twin, setTwin] = useState<{ name: string; message: string } | null>(null);
   const [fail, setFail] = useState<string | null>(null);
@@ -45,12 +44,12 @@ export function Editor({ draft, onClose, onSaved }: { draft: Draft; onClose: () 
       toFirstError();
     }
   });
-  const close = async () => { if (JSON.stringify(f) === JSON.stringify(first) || await askDiscard('적은 내용을 버릴까요?')) onClose(); };
+  const leave = useLeave(f, onClose);
   const signals = [...indicators.map((i) => ({ value: i.id, label: i.name, group: `${processName(i.process)} 지표` })), ...detectors.map((d) => ({ value: d.meta.id, label: d.meta.name, group: 'AI 탐지기' }))];
   const wrong = new Set([...Object.keys(errors), ...(nameError ? ['name'] : [])]).size;
   return (
-    <Dialog open size="lg" busy={busy} onClose={() => void close()} title={draft.mode === 'edit' ? '리스크 고치기' : '리스크 직접 만들기'} sub={draft.mode === 'copy' ? `'${draft.base.name}'의 내용을 옮겨 왔습니다. 새 이름을 붙여 주세요.` : draft.mode === 'edit' ? '이 리스크를 담은 모든 회사에 바뀐 내용이 보입니다.' : '만든 리스크는 라이브러리에 더해져 모든 회사가 골라 담을 수 있습니다.'}
-      foot={<><ToFix n={wrong} /><Btn disabled={busy} onClick={() => void close()}>그만두기</Btn><Btn kind="primary" icon="save" busy={busy} onClick={() => void save()}>{draft.mode === 'edit' ? '고친 내용 저장' : '라이브러리에 더하기'}</Btn></>}>
+    <Dialog open size="lg" busy={busy} onClose={leave} title={draft.mode === 'edit' ? '리스크 고치기' : '리스크 직접 만들기'} sub={draft.mode === 'copy' ? `'${draft.base.name}'의 내용을 옮겨 왔습니다. 새 이름을 붙여 주세요.` : draft.mode === 'edit' ? '이 리스크를 담은 모든 회사에 바뀐 내용이 보입니다.' : '만든 리스크는 라이브러리에 더해져 모든 회사가 골라 담을 수 있습니다.'}
+      foot={<><ToFix n={wrong} /><Btn disabled={busy} onClick={leave}>그만두기</Btn><Btn kind="primary" icon="save" busy={busy} onClick={() => void save()}>{draft.mode === 'edit' ? '고친 내용 저장' : '라이브러리에 더하기'}</Btn></>}>
       {fail && <Notice tone="bad">{fail}</Notice>}
       <div className="lb-form">
         <Field label="이름" hint="60자까지 적을 수 있습니다." error={nameError}><Input value={f.name} onChange={(e) => set('name', e.target.value)} placeholder="예: 협력사 대리점의 가격 담합" /></Field>

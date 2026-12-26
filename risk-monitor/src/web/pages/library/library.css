@@ -34,6 +34,6 @@
   .lb-narrow { grid-template-columns: repeat(2, minmax(0, 1fr)); } .lb-narrow .select:last-of-type { grid-column: 1 / -1; }
   .lb-narrow .chips { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin: 0 -12px; padding: 0 12px; }
   .lb-name { min-width: 0; } .lb-list .cards .pl-two small { display: none; } .lb-list .sheet-head { flex-wrap: wrap; } .lb-list .card-top > .check { padding: 12px; margin: -11px -8px -12px -12px; }
-  .lb-bar { bottom: calc(66px + env(safe-area-inset-bottom)); display: grid; grid-template-columns: minmax(0, 1fr) auto; padding: 12px; gap: 8px; } .lb-bar .select { display: flex; grid-column: 1 / -1; } .lb-bar .btn-primary { grid-column: 1 / -1; }
+  .lb-bar { bottom: calc(var(--nav) + 5px); display: grid; grid-template-columns: minmax(0, 1fr) auto; padding: 12px; gap: 8px; } .lb-bar .select { display: flex; grid-column: 1 / -1; } .lb-bar .btn-primary { grid-column: 1 / -1; }
   .lb-two, .lb-three { grid-template-columns: minmax(0, 1fr); } .lb-controls li { grid-template-columns: 1fr 1fr 42px; } .lb-controls li > .input { grid-column: 1 / -1; }
 }

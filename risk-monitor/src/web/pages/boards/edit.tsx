@@ -10,7 +10,7 @@ import { messageOf, refreshAll, toast, useAction, usePhone } from '../../lib/sto
 import { Btn, Empty, Field, Icon, Input, PageHead, Segment, Sheet, Switch, ToFix, askDiscard, cx, toFirstError, useInline } from '../../ui/index.ts';
 import { SIZES, spans } from './pack.ts';
 import { Pick } from './pick.tsx';
-import { MAX_NAME, MAX_WIDGETS, NEW, draftStore, newId } from './store.ts';
+import { MAX_NAME, MAX_WIDGETS, NEW, draftOf, draftStore, newId, putDraft } from './store.ts';
 import type { Data, Draft } from './store.ts';
 import { Body } from './widget.tsx';
 
@@ -23,7 +23,7 @@ function usePreviews(widgets: Widget[]): Data {
     for (const w of widgets) {
       if (!w.id.startsWith(NEW) || asked.current.has(w.id)) continue;
       asked.current.add(w.id);
-      api.post<SqlResult>('/api/sql', { sql: w.sql.replace(/:today\b/g, `'${session.today}'`), scope })
+      api.post<SqlResult>('/api/sql', { sql: w.sql.replace(/:today\b/g, `'${session.today}'`), scope, chart: w.chart })
         .then((d) => setGot((g) => ({ ...g, [w.id]: d })), (e: unknown) => setGot((g) => ({ ...g, [w.id]: { error: messageOf(e) } })));
     }
   }, [widgets, scope, session.today]);
@@ -31,13 +31,10 @@ function usePreviews(widgets: Widget[]): Data {
 }
 
 export function Edit({ b, data }: { b: Board; data: Data | undefined }) {
-  const { session } = useSession();
   const { q } = useRoute();
   const phone = usePhone();
-  const user = session.user!.id;
-  const kept = draftStore.use();
-  const d: Draft = kept?.id === b.id && kept.user === user ? kept : { id: b.id, user, name: b.name, shared: b.shared, widgets: b.widgets };
-  const set = (p: Partial<Draft>) => draftStore.set({ ...d, ...p });
+  const d = draftOf(b, draftStore.use()[b.id]);
+  const set = (p: Partial<Draft>) => putDraft(b.id, { ...d, ...p });
   const changed = d.name !== b.name || d.shared !== b.shared || JSON.stringify(d.widgets) !== JSON.stringify(b.widgets);
   const [pick, setPick] = useState(q.get('edit') === 'add');
   const [drag, setDrag] = useState<string | null>(null);
@@ -62,8 +59,8 @@ export function Edit({ b, data }: { b: Board; data: Data | undefined }) {
     requestAnimationFrame(() => { const el = grid.current?.querySelector<HTMLElement>(`[data-id="${w.id}"]`); el?.scrollIntoView({ block: 'nearest' }); });
   };
   const change = (id: string, p: Partial<Widget>) => set({ widgets: d.widgets.map((w) => (w.id === id ? { ...w, ...p } : w)) });
-  const drop = (w: Widget) => { const was = d.widgets; set({ widgets: was.filter((x) => x.id !== w.id) }); toast(`'${w.title}' 위젯을 뺐습니다.`, 'info', { label: '되돌리기', run: () => { const now = draftStore.get(); if (now?.id === b.id) draftStore.set({ ...now, widgets: now.widgets.some((x) => x.id === w.id) ? now.widgets : was.filter((x) => x.id === w.id || now.widgets.some((y) => y.id === x.id)) }); } }); };
-  const leave = () => { draftStore.set(null); patchQuery({ edit: null }); };
+  const drop = (w: Widget) => { const was = d.widgets; set({ widgets: was.filter((x) => x.id !== w.id) }); toast(`'${w.title}' 위젯을 뺐습니다.`, 'info', { label: '되돌리기', run: () => { const now = draftStore.get()[b.id]; if (now) putDraft(b.id, { ...now, widgets: now.widgets.some((x) => x.id === w.id) ? now.widgets : was.filter((x) => x.id === w.id || now.widgets.some((y) => y.id === x.id)) }); } }); };
+  const leave = () => { putDraft(b.id, null); patchQuery({ edit: null }); };
   const cancel = async () => { if (changed && !(await askDiscard('고친 내용을 버릴까요?', '저장하지 않은 이름, 순서, 위젯이 처음대로 돌아갑니다.'))) return; leave(); };
   const box = useInline<HTMLDivElement>(cancel, ['.bo [data-edit]']);
   const [save, saving] = useAction(async () => {

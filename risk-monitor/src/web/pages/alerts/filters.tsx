@@ -2,7 +2,7 @@
 import { useState } from 'react';
 import type { ReactNode } from 'react';
 import type { AlertFacets } from '../../../core/api/contract.ts';
-import { dateKo, int } from '../../../core/format.ts';
+import { dateKo, int, josa } from '../../../core/format.ts';
 import { PROCESSES } from '../../../core/library/axes.ts';
 import { SEVERITY_LABEL, SOURCE_LABEL } from '../../../core/types.ts';
 import type { AlertSource, ProcessCode, Severity } from '../../../core/types.ts';
@@ -121,6 +121,8 @@ function Picked({ f, c, opts }: { f: AlertFacets; c: Conditions; opts: Record<Li
   if (c.status.includes(',')) list.push({ key: 'status', label: c.status.split(',').join(', '), off: { status: null } });
   const party = c.get('party');
   if (party) list.push({ key: 'party', label: `상대 ${party}`, off: { party: null } });
+  const related = c.get('related');
+  if (related) list.push({ key: 'related', label: `${josa(related, '과', '와')} 함께 볼 알림`, off: { related: null } });
   const [from, to] = [c.get('from'), c.get('to')];
   if (from || to) list.push({ key: 'date', label: [from && `${dateKo(from, session.today)}부터`, to && `${dateKo(to, session.today)}까지`].filter(Boolean).join(' '), off: { from: null, to: null } });
   if (!list.length) return null;

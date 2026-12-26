@@ -6,6 +6,7 @@ import { STATUS_TEXT } from '../../../core/services/flow.ts';
 import type { AlertStatus } from '../../../core/types.ts';
 import { useSession } from '../../lib/session.tsx';
 import { Sheet, cx } from '../../ui/index.ts';
+import { saidText } from './text.ts';
 
 interface Line { e: AlertEvent; text: string; quote: string | null }
 function lineOf(e: AlertEvent): Line {
@@ -17,7 +18,7 @@ function lineOf(e: AlertEvent): Line {
       : { 신규: '새 알림으로 되돌렸습니다', 소명요청: '소명을 요청했습니다', 소명완료: '소명을 받았습니다', 조치중: '조치를 시작했습니다' }[m.to];
     return { e, text: `${who} ${did}`, quote: e.note && e.note !== STATUS_TEXT[m.to] ? e.note : null };
   }
-  if (e.kind === '의견' || e.kind === '소명') return { e, text: `${who} ${e.kind === '소명' ? '소명했습니다' : '의견을 남겼습니다'}`, quote: e.note };
+  if (e.kind === '의견' || e.kind === '소명') return { e, text: saidText(e), quote: e.note };
   if (e.kind === '탐지') return { e, text: e.note ?? '알림이 생겼습니다.', quote: null };
   return { e, text: e.actor === '시스템' ? e.note ?? '' : `${who} ${e.note ?? e.kind}`, quote: null };
 }

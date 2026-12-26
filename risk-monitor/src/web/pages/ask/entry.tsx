@@ -56,7 +56,7 @@ export const EntryView = memo(function EntryView({ e, first, last, room, onAsk, 
       {turn?.sql && <SqlPanel e={e} sql={turn.sql} />}
       {turn && last && <><Next title="이 질문에는 답할 수 있습니다" list={turn.options ?? []} onAsk={onAsk} /><Next title="이어서 물어보기" list={turn.followups} onAsk={onAsk} /></>}
       {turn && <p className="ak-by">{josa(turn.engine, '이', '가')} {dateTimeKo(turn.at, session.today)}에 답했습니다.</p>}
-      {open === 'board' && data && <KeepDialog data={data} question={e.question} answer={e.text} onClose={() => setOpen(null)} />}
+      {open === 'board' && data && <KeepDialog data={data} question={e.question} whole={first && !e.edited} answer={e.text} onClose={() => setOpen(null)} />}
       {open === 'rule' && data && <RuleDialog data={data} question={e.question} answer={e.text} onClose={() => setOpen(null)} onAsk={onAsk} />}
     </section>
   );

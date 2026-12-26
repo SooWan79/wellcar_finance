@@ -5,7 +5,8 @@ import type { AlertFacets, AlertItem, AlertList, EntityNode } from '../../../cor
 import { int, josa, won } from '../../../core/format.ts';
 import { ALERT_STATUSES, SEVERITY_LABEL, SOURCE_LABEL } from '../../../core/types.ts';
 import type { AlertStatus } from '../../../core/types.ts';
-import { go, href, patchQuery, useRoute } from '../../lib/router.ts';
+import { toPage, useInPage } from '../../lib/pages.ts';
+import { go, href, useRoute } from '../../lib/router.ts';
 import { useScoped, useSession } from '../../lib/session.tsx';
 import { saveSheets } from '../../lib/sheet.ts';
 import { useKept } from '../../lib/draft.ts';
@@ -18,7 +19,7 @@ import { useNext } from '../entities/start.tsx';
 import { BulkBar } from './bulk.tsx';
 import type { Picks } from './bulk.tsx';
 import { Create } from './create.tsx';
-import { SIZE, clearAll, enter, fetchAll, narrow, trail, useConditions, useWhole } from './data.ts';
+import { SIZE, clearAll, enter, fetchAll, isNarrowed, narrow, trail, useConditions, useWhole } from './data.ts';
 import type { Conditions } from './data.ts';
 import { FilterBar } from './filters.tsx';
 import { COUNTED, dueShort, isLate, processShort } from './text.ts';
@@ -29,8 +30,10 @@ const sum = (f: AlertFacets['status'], skip?: AlertStatus): number => ALERT_STAT
 /** 지금 조건에서 세어 본 사실 */
 function Lead({ d, c, filtered, actions }: { d: AlertList; c: Conditions; filtered: boolean; actions: ReactNode }) {
   const { session, scope, scopeLabel } = useSession();
-  const where = scope === 'ALL' ? '' : `${scopeLabel}에 `;
-  const name = COUNTED[c.status as AlertStatus] ?? COUNTED.all;
+  // 한 알림과 함께 볼 것은 고른 법인이 아니라 그 알림의 법인에서 찾는다
+  const beside = c.get('related');
+  const where = scope === 'ALL' || beside ? '' : `${scopeLabel}에 `;
+  const name = beside && c.status === 'all' ? '함께 볼 알림' : COUNTED[c.status as AlertStatus] ?? COUNTED.all;
   const mine = c.get('assignee') === 'me' ? '내가 맡은 ' : '';
   const { late } = d;
   // 다른 담당자로 걸러 보는 중이면 내 건수는 이 목록의 일이 아니다
@@ -86,11 +89,11 @@ function Idle({ ready, actions }: { ready?: EntityNode; actions: ReactNode }) {
 }
 
 export function List() {
-  const { raw, q: urlQ } = useRoute();
+  const { raw } = useRoute();
   const { session, can, scope } = useSession();
   const phone = usePhone();
   const c = useConditions();
-  const q = useScoped<AlertList>('/api/alerts', { ...c.params, page: c.page, size: SIZE });
+  const q = useInPage(useScoped<AlertList>('/api/alerts', { ...c.params, page: c.page, size: SIZE }));
   const whole = useWhole(q.data, c.params, raw);
   const cols = useCols();
   const box = useRef<HTMLDivElement>(null);
@@ -127,7 +130,7 @@ export function List() {
   const waiting = mine.find((e) => e.entity_code === scope && e.status === '준비') ?? pickFirst(mine.filter((e) => e.status === '준비'));
   /** 운영 중인 법인이 하나도 없어 알림이 생길 수 없는 범위 */
   const idle = !mine.some((e) => e.status === '운영') && (!mine.length || !!waiting);
-  const filtered = ['severity', 'process', 'source', 'entity', 'indicator', 'assignee', 'party', 'q', 'from', 'to'].some((k) => urlQ.get(k));
+  const filtered = isNarrowed(c);
 
   return (
     <div className="al" ref={box}>
@@ -148,13 +151,13 @@ export function List() {
               <Table<AlertItem> label="알림 목록" rows={d.rows} rowKey={(a) => a.alert_id} cols={cols} name={(a) => `${a.title}, ${a.alert_id}`} onRow={(a) => openOne(a.alert_id)} active={trail.get()?.last ?? null}
                 {...(pick ? { picked: new Set(picks.keys()), onPick: (s: Set<string>) => onPick(s, d.rows) } : {})}
                 empty={<Empty title={filtered ? '조건에 맞는 알림이 없습니다' : never ? '점검에서 찾은 알림이 아직 없습니다' : c.status === 'open' ? '확인할 알림을 모두 처리했습니다' : '이 상태의 알림이 없습니다'} action={filtered ? <Btn onClick={clearAll}>조건 모두 지우기</Btn> : never ? undefined : c.status !== 'all' ? <Btn onClick={() => narrow({ status: 'all' })}>종결한 알림까지 보기</Btn> : undefined} />} />
-              <Pager page={d.page} size={d.size} total={d.total} onPage={(p) => { patchQuery({ page: p === 1 ? null : p }); window.scrollTo(0, 0); }} />
+              <Pager page={d.page} size={d.size} total={d.total} onPage={(p) => { toPage(p); window.scrollTo(0, 0); }} />
               {act && picks.size > 0 && <BulkBar picks={picks} clear={() => { setPicks(new Map()); setPicking(false); }} />}
             </Sheet>
           </>
         );
       }}</Load>
-      {act && <Create open={reg} onClose={() => setReg(false)} />}
+      {act && reg && <Create onClose={() => setReg(false)} />}
     </div>
   );
 }

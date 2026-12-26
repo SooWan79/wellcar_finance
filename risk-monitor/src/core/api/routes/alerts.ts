@@ -20,7 +20,7 @@ const required = (label: string, max: number) => z.string({ error: `${label} 적
 const id = z.string().min(1).max(100);
 
 const change = z.object({ status, verdict, note: optional(2000), due_date: optional(10), from: status.optional() });
-const comment = z.object({ note: required('내용을', 4000), kind: z.enum(['의견', '소명']).default('의견') });
+const comment = z.object({ note: required('내용을', 4000), kind: z.enum(['의견', '소명']).default('의견'), relay: z.object({ from: optional(60) }).nullish() });
 const bulk = z.object({ ids: z.array(id).min(1, '알림을 하나 이상 골라 주세요.').max(Act.BULK_MAX, `한 번에 ${Act.BULK_MAX}건까지 처리할 수 있습니다.`), status: status.optional(), verdict, note: optional(2000), assignee_id: id.nullable().optional() });
 const created = z.object({
   entity_code: id, process: z.enum(PROCESSES, '업무 프로세스를 골라 주세요.'), severity: z.number().int().min(1).max(4).transform((n) => n as Severity),
@@ -37,7 +37,7 @@ alerts.get('/', (c) => {
   const sort = text('sort');
   return c.json(listAlerts(...who(c), scopeCodes(c), {
     process: listQuery(c, 'process'), severity: listQuery(c, 'severity').map(Number), source: listQuery(c, 'source'), status: listQuery(c, 'status'), indicator: listQuery(c, 'indicator'), entity: listQuery(c, 'entity'),
-    q: text('q'), from: date('from'), to: date('to'), assignee: text('assignee'), party: text('party'), ids: listQuery(c, 'ids'),
+    q: text('q'), from: date('from'), to: date('to'), assignee: text('assignee'), party: text('party'), ids: listQuery(c, 'ids'), related: text('related'),
   }, intQuery(c, 'page', 1, 1, 1_000_000), intQuery(c, 'size', 50, 1, 200), sort === 'recent' || sort === 'amount' ? sort : 'priority' satisfies AlertOrder));
 });
 
@@ -70,7 +70,8 @@ alerts.post('/:id/comment', allow('alert.act'), async (c) => {
   findAlert(...who(c), idOf(c));
   const b = await readBody(c, comment as z.ZodType<Act.NewComment>);
   const moved = Act.addComment(...who(c), idOf(c), b);
-  audit(c, b.kind === '소명' ? '소명 등록' : '의견 등록', idOf(c), moved ? { 상태: '소명완료' } : null);
+  const relay = b.kind === '소명' ? b.relay : null;
+  audit(c, relay ? '받은 소명 등록' : b.kind === '소명' ? '소명 등록' : '의견 등록', idOf(c), moved || relay ? { ...(moved ? { 상태: '소명완료' } : {}), ...(relay ? { '답한 사람': relay.from } : {}) } : null);
   return detail(c, idOf(c));
 });
 

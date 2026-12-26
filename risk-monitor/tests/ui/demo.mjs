@@ -9,6 +9,13 @@ const puts = (ui) => ui.count('dialog[open] .live button:has-text("넣기")');
 export default {
   name: '데모 도구', user: 'admin',
   steps: [
+    ['역할을 바꾸면 앞 사람이 적던 글을 넘겨주지 않는다', async (ui) => {
+      await ui.goto('#ask'); await ui.fill(Q, '앞 사람이 적던 질문');
+      await ui.as('서민영');
+      ui.ok(await ui.hash === '#ask' && await ui.$(Q).inputValue() === '', `앞 사람의 글이 남았습니다: ${await ui.$(Q).inputValue()}`);
+      await ui.as('임하준');
+      ui.ok(await ui.$(Q).inputValue() === '', '돌아왔더니 다른 사람이 보던 글이 있습니다');
+    }],
     ['새 거래를 넣고 처음 상태로 되돌리면 모두 다시 넣을 수 있고, 적던 질문도 남지 않는다', async (ui) => {
       await open(ui, '새 거래 넣어 보기');
       const all = await ui.count('dialog[open] .live li');

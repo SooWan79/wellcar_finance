@@ -5,7 +5,7 @@ import { api } from '../../lib/api.ts';
 import { go } from '../../lib/router.ts';
 import { useSession } from '../../lib/session.tsx';
 import { refreshAll, toast, useAction, useApi } from '../../lib/store.ts';
-import { Btn, Dialog, Field, Input, Load, Notice, Segment, Select, ToFix, toFirstError } from '../../ui/index.ts';
+import { Btn, Dialog, Field, Input, Load, Notice, Segment, Select, ToFix, toFirstError, useLeave } from '../../ui/index.ts';
 import { moving } from './reuse.ts';
 
 const NEW = '';
@@ -13,7 +13,7 @@ const MAX = 12;
 type Size = Widget['size'];
 const SIZES: { value: Size; label: string }[] = [{ value: 's', label: '좁게' }, { value: 'm', label: '보통' }, { value: 'l', label: '넓게' }];
 
-export function KeepDialog({ data, question, answer, onClose }: { data: SqlResult; question: string; answer: string; onClose: () => void }) {
+export function KeepDialog({ data, question, whole, answer, onClose }: { data: SqlResult; question: string; /** 이 말만 물어도 같은 답이 나온다. 앞 질문에 이어 물었거나 SQL을 고쳤으면 아니다 */ whole: boolean; answer: string; onClose: () => void }) {
   const { session } = useSession();
   const boards = useApi<Board[]>('/api/boards');
   const mine = (boards.data ?? []).filter((b) => b.mine);
@@ -24,6 +24,7 @@ export function KeepDialog({ data, question, answer, onClose }: { data: SqlResul
   const [size, setSize] = useState<Size>(data.chart?.type === 'number' ? 's' : 'm');
   const [tried, setTried] = useState(false);
   const [as, setAs] = useState<'chart' | 'table'>(drawn ? 'chart' : 'table');
+  const leave = useLeave({ picked, name, title, size, as }, onClose);
   const to = picked ?? mine.find((b) => b.widgets.length < MAX)?.id ?? NEW;
   const live = moving(data.sql, answer, session.today, 'board');
   const need = { name: to !== NEW || name.trim() ? null : '새 대시보드의 이름을 적어 주세요.', title: title.trim() ? null : '제목을 적어 주세요.' };
@@ -31,7 +32,7 @@ export function KeepDialog({ data, question, answer, onClose }: { data: SqlResul
   const [save, saving] = useAction(async () => {
     setTried(true);
     if (wrong) { toFirstError(); return; }
-    const w: Widget = { id: '', title: title.trim(), sql: live.sql, chart: as === 'chart' && data.chart ? data.chart : { type: 'table' }, size };
+    const w: Widget = { id: '', title: title.trim(), sql: live.sql, chart: as === 'chart' && data.chart ? data.chart : { type: 'table' }, size, columns: data.columns, ...(whole ? { question } : {}) };
     let b: Board;
     if (to === NEW) b = await api.post<Board>('/api/boards', { name: name.trim(), widgets: [w] });
     else {
@@ -45,8 +46,8 @@ export function KeepDialog({ data, question, answer, onClose }: { data: SqlResul
     toast(`'${b.name}' 대시보드에 담았습니다.`, 'ok', { label: '대시보드 보기', run: () => go('boards', {}, b.id) });
   });
   return (
-    <Dialog open onClose={onClose} busy={saving} title="대시보드에 담기"
-      foot={<><ToFix n={tried ? wrong : 0} to="담을" /><Btn disabled={saving} onClick={onClose}>그만두기</Btn><Btn kind="primary" busy={saving} disabled={!boards.data} onClick={() => void save()}>담기</Btn></>}>
+    <Dialog open onClose={leave} busy={saving} title="대시보드에 담기"
+      foot={<><ToFix n={tried ? wrong : 0} to="담을" /><Btn disabled={saving} onClick={leave}>그만두기</Btn><Btn kind="primary" busy={saving} disabled={!boards.data} onClick={() => void save()}>담기</Btn></>}>
       <Load q={boards} lines={3}>{() => (
         <div className="stack">
           <Field label="담을 대시보드"><Select value={to} onPick={setPicked} options={[...mine.map((b) => ({ value: b.id, label: `${b.name}${b.widgets.length >= MAX ? ' (위젯이 가득 찼습니다)' : ''}`, disabled: b.widgets.length >= MAX })), { value: NEW, label: '새 대시보드 만들기' }]} /></Field>

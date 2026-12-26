@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 import type { EntityNode, Session } from '../../core/api/contract.ts';
 import { can } from '../../core/auth/permissions.ts';
 import type { Action } from '../../core/auth/permissions.ts';
+import { patchQuery } from './router.ts';
 import { scopeStore, useApi } from './store.ts';
 import type { Query } from './store.ts';
 import { url } from './api.ts';
@@ -48,7 +49,8 @@ export function SessionProvider({ q, children }: { q: Query<Session> & { data: S
       can: (a) => can(s.user?.role, a),
       entity: (c) => (c ? byCode.get(c) : undefined),
       nameOf: (c) => (c ? byCode.get(c)?.short_name ?? c : '-'),
-      scope, setScope: scopeStore.set,
+      // 다른 법인의 목록은 첫 쪽부터 보고, 한 알림에 딸린 조건(related)은 푼다
+      scope, setScope: (code) => { scopeStore.set(code); patchQuery({ page: null, related: null }); },
       whole, allLabel, scopeLabel: scope === 'ALL' ? allLabel : byCode.get(scope)?.entity_name ?? scope,
       openAlerts: s.entities.filter((e) => scope === 'ALL' || e.path.includes(scope)).reduce((n, e) => n + (s.openAlerts[e.entity_code] ?? 0), 0),
     };

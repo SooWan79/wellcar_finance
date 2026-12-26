@@ -22,7 +22,9 @@ export const job = store<Job | null>(null);
 /** 방금 올린 문서. 상세로 넘어갈 때 그림과 결과를 다시 받지 않게 한다 */
 export const fresh = new Map<string, DocDetail>();
 export const pictures = new Map<string, string>();
-onStartOver(() => { fresh.clear(); pictures.clear(); });
+/** 사람이 바뀌거나 처음 상태로 되돌리면 앞 사람이 올린 것을 이어 보이지 않는다. 서버는 끝까지 읽어 둔다 */
+let ac = new AbortController();
+onStartOver(() => { ac.abort(); ac = new AbortController(); fresh.clear(); pictures.clear(); });
 
 interface Source { name: string; blob: () => Promise<Blob>; sampleId?: string; kind?: DocKind; entity?: string }
 const LIMIT = 20 * 1024 * 1024;
@@ -38,7 +40,7 @@ const base64 = (b: Blob): Promise<string> => new Promise((ok, no) => {
 const patch = (p: Partial<Job>): void => { const j = job.get(); if (j) job.set({ ...j, ...p }); };
 const say = (text: string): void => { const j = job.get(); if (j) job.set({ ...j, stages: [...j.stages, text] }); };
 
-async function one(s: Source, at: number, of: number): Promise<DocDetail> {
+async function one(s: Source, at: number, of: number, signal: AbortSignal): Promise<DocDetail> {
   const began = Date.now();
   job.set({ name: s.name, at, of, picture: null, stages: [s.sampleId ? '데모 문서를 사진으로 만들고 있습니다.' : '파일을 올리고 있습니다.'], error: null, hidden: job.get()?.hidden ?? false });
   const blob = await s.blob();
@@ -51,7 +53,7 @@ async function one(s: Source, at: number, of: number): Promise<DocDetail> {
       if (e.t === 'stage') say(e.text);
       if (e.t === 'done') doc = e.doc;
       if (e.t === 'error') throw new Error(e.message);
-    });
+    }, signal);
     if (!doc) throw new Error('읽는 도중 연결이 끊겼습니다. 잠시 뒤 목록에 올라와 있는지 확인하고, 없으면 다시 올려 주세요.');
   } catch (e) { if (picture) URL.revokeObjectURL(picture); patch({ picture: null }); throw e; }
   const d = doc as DocDetail;
@@ -68,11 +70,13 @@ async function run(list: Source[]): Promise<void> {
   job.set(null);
   const done: DocDetail[] = [];
   const failed: string[] = [];
+  const { signal } = ac;
   for (const [i, s] of list.entries()) {
-    try { done.push(await one(s, i + 1, list.length)); } catch (e) {
-      if (list.length === 1) { if (here()) patch({ error: messageOf(e) }); else { toast(`${s.name}: ${messageOf(e)}`, 'bad'); job.set(null); } return; }
-      failed.push(`${s.name}: ${messageOf(e)}`);
-    }
+    const d = await one(s, i + 1, list.length, signal).catch((e: unknown) => messageOf(e));
+    if (signal.aborted) return;
+    if (typeof d !== 'string') done.push(d);
+    else if (list.length > 1) failed.push(`${s.name}: ${d}`);
+    else { if (here()) patch({ error: d }); else { toast(`${s.name}: ${d}`, 'bad'); job.set(null); } return; }
   }
   const stay = here();
   job.set(null);

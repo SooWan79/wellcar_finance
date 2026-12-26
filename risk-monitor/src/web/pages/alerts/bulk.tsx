@@ -6,7 +6,7 @@ import { NEXT } from '../../../core/services/flow.ts';
 import type { AlertStatus } from '../../../core/types.ts';
 import { api } from '../../lib/api.ts';
 import { messageOf, refreshAll, toast, useAction } from '../../lib/store.ts';
-import { Area, Btn, Dialog, Field, Notice, Select, Skeleton } from '../../ui/index.ts';
+import { Area, Btn, Dialog, Field, Notice, Select, Skeleton, useLeave } from '../../ui/index.ts';
 import { Choice, VerdictFields } from './choice.tsx';
 import type { HumanVerdict } from './text.ts';
 
@@ -63,6 +63,7 @@ function BulkDialog({ mode, items, onClose, onDone }: { mode: Mode; items: Alert
   const [verdict, setVerdict] = useState<HumanVerdict | ''>('');
   const [note, setNote] = useState('');
   const [end, setEnd] = useState<{ text: string; no: [string, number][] } | null>(null);
+  const leave = useLeave({ who, to, verdict, note }, onClose);
   const people = usePeople(items, mode === 'assign');
   const person = people.list?.find((p) => p.id === who);
   const chosen = mode === 'assign' ? !!who : !!to;
@@ -97,8 +98,8 @@ function BulkDialog({ mode, items, onClose, onDone }: { mode: Mode; items: Alert
   if (end) return <Dialog open size="sm" onClose={finish} title={end.text.replace(/\.$/, '')} foot={<Btn kind="primary" onClick={finish}>확인</Btn>}><p>{int(end.no.reduce((n, [, k]) => n + k, 0))}건은 그대로 두었습니다.</p>{why(end.no)}</Dialog>;
   const label = mode === 'assign' ? '담당자 정하기' : mode === 'close' ? '종결하기' : '상태 바꾸기';
   return (
-    <Dialog open size="sm" busy={busy} onClose={onClose} title={TITLE[mode]} sub={`고른 알림 ${int(items.length)}건`}
-      foot={<><Btn disabled={busy} onClick={onClose}>그만두기</Btn><Btn kind="primary" busy={busy} disabled={!full} onClick={() => void run()}>{chosen ? `${int(ok.length)}건 ${label}` : label}</Btn></>}>
+    <Dialog open size="sm" busy={busy} onClose={leave} title={TITLE[mode]} sub={`고른 알림 ${int(items.length)}건`}
+      foot={<><Btn disabled={busy} onClick={leave}>그만두기</Btn><Btn kind="primary" busy={busy} disabled={!full} onClick={() => void run()}>{chosen ? `${int(ok.length)}건 ${label}` : label}</Btn></>}>
       {mode === 'assign' && (people.error ? <Notice tone="bad">{people.error}</Notice> : !people.list ? <Skeleton lines={2} /> : (
         <Field label="담당자" hint="맡은 사람에게 소식을 보냅니다."><Select value={who} onPick={setWho} options={[{ value: '', label: '담당자를 골라 주세요' }, ...people.list.map((p) => { const n = items.filter((a) => p.entities.has(a.entity_code)).length; return { value: p.id, label: n < items.length ? `${p.name} (${int(n)}건만 맡을 수 있음)` : p.name }; }), { value: NONE, label: '담당자 비우기' }]} /></Field>
       ))}

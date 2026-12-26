@@ -7,6 +7,7 @@ import { useScoped, useSession } from '../../lib/session.tsx';
 import { useApi, usePhone } from '../../lib/store.ts';
 import { Btn, Empty, LinkBtn, Load, Sheet, Tabs } from '../../ui/index.ts';
 import { QuestionBox } from './box.tsx';
+import { askable } from './data.ts';
 import { RailButtons } from './rail.tsx';
 
 interface Group { group: string; items: string[] }
@@ -34,7 +35,7 @@ export function Home({ wide, onAsk }: { /** 옆 칸이 보이는 폭 */ wide: bo
   const { scope, scopeLabel, setScope, session, entity, can } = useSession();
   const words = useApi<CatalogTable[]>('/api/catalog');
   const samples = useScoped<Group[]>('/api/ask/suggestions');
-  const rows = words.data?.reduce((n, t) => n + t.rows, 0);
+  const rows = words.data && askable(words.data);
   const one = scope === 'ALL' ? undefined : entity(scope);
   return (
     <>

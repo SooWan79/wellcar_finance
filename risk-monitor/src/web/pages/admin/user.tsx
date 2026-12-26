@@ -9,7 +9,7 @@ import { api } from '../../lib/api.ts';
 import { go } from '../../lib/router.ts';
 import { useSession } from '../../lib/session.tsx';
 import { messageOf, refreshAll, toast, useAction } from '../../lib/store.ts';
-import { Btn, Check, Dialog, Field, Input, Notice, Switch, ToFix, cx, toFirstError } from '../../ui/index.ts';
+import { Btn, Check, Dialog, Field, Input, Notice, Switch, ToFix, cx, toFirstError, useLeave } from '../../ui/index.ts';
 import { ROLES, ROLE_DESC } from './roles.ts';
 
 /** 법인 나무. 위를 고르면 아래는 함께 보이므로 따로 고르지 못한다 */
@@ -26,9 +26,8 @@ function ScopeTree({ value, onChange }: { value: string[]; onChange: (v: string[
   );
 }
 
-function Password({ user }: { user: UserRow }) {
+function Password({ user, pw, setPw, error }: { user: UserRow; pw: string; setPw: (v: string) => void; error: string | null }) {
   const { session } = useSession();
-  const [pw, setPw] = useState('');
   const [fail, setFail] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
   const me = user.id === session.user?.id;
@@ -43,7 +42,7 @@ function Password({ user }: { user: UserRow }) {
   if (!open) return <div className="ad-line"><span>비밀번호<small>{user.has_password === false ? '아직 정하지 않았습니다.' : '정해 두었습니다. 다시 볼 수는 없습니다.'}</small></span><Btn size="sm" onClick={() => setOpen(true)}>{user.has_password === false ? '비밀번호 정하기' : '새로 정하기'}</Btn></div>;
   return (
     <form className="stack-s" onSubmit={(e) => { e.preventDefault(); void save(); }}>
-      <Field label="새 비밀번호" error={fail} hint={me ? '저장하면 이 화면에서도 다시 로그인해야 합니다.' : `${PASSWORD_MIN}자 이상으로 정하고, 본인에게 직접 알려 주세요.`}><Input type="password" autoComplete="new-password" autoFocus value={pw} onChange={(e) => setPw(e.target.value)} /></Field>
+      <Field label="새 비밀번호" error={fail ?? error} hint={me ? '저장하면 이 화면에서도 다시 로그인해야 합니다.' : `${PASSWORD_MIN}자 이상으로 정하고, 본인에게 직접 알려 주세요.`}><Input type="password" autoComplete="new-password" autoFocus value={pw} onChange={(e) => setPw(e.target.value)} /></Field>
       <div className="row"><Btn type="submit" busy={busy} disabled={!pw}>비밀번호 저장</Btn><Btn kind="quiet" onClick={() => { setOpen(false); setPw(''); setFail(null); }}>그만두기</Btn></div>
     </form>
   );
@@ -59,12 +58,14 @@ export function UserDialog({ user, onClose }: { user: UserRow | null; onClose: (
   // 전체를 볼 수 있는 사람은 가장 위 법인을 고른 것과 같다
   const top = session.entities.filter((e) => e.parent_code === null).map((e) => e.entity_code);
   const [scope, setScope] = useState<string[]>(!user ? [] : user.scope.includes('*') ? top : user.scope);
+  const [pw, setPw] = useState('');
   const [tried, setTried] = useState(false);
   const [fail, setFail] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const leave = useLeave({ d, scope, pw }, onClose);
   const set = (x: Partial<typeof d>) => { setD({ ...d, ...x }); setFail(null); };
   const all = top.length > 0 && top.every((c) => scope.includes(c));
-  const err = { login: !d.login.trim() && '로그인할 때 쓸 아이디를 적어 주세요.', name: !d.name.trim() && '이름을 적어 주세요.', scope: d.role !== 'admin' && !scope.length && '볼 수 있는 법인을 하나 이상 골라 주세요.', password: !user && !d.password && '처음 쓸 비밀번호를 적어 주세요.' };
+  const err = { login: !d.login.trim() && '로그인할 때 쓸 아이디를 적어 주세요.', name: !d.name.trim() && '이름을 적어 주세요.', scope: d.role !== 'admin' && !scope.length && '볼 수 있는 법인을 하나 이상 골라 주세요.', password: !user && !d.password && '처음 쓸 비밀번호를 적어 주세요.', pw: pw && '비밀번호는 따로 저장합니다. 비밀번호 저장을 먼저 눌러 주세요.' };
   const wrong = Object.values(err).filter(Boolean).length;
   const save = async () => {
     setTried(true); setFail(null);
@@ -81,7 +82,7 @@ export function UserDialog({ user, onClose }: { user: UserRow | null; onClose: (
     } catch (e) { setFail(messageOf(e)); toFirstError(); } finally { setBusy(false); }
   };
   return (
-    <Dialog side open busy={busy} onClose={onClose} title={user ? user.name : '사용자 추가'} sub={user ? `아이디 ${user.login}` : undefined} foot={<><ToFix n={tried ? wrong : 0} /><Btn onClick={onClose} disabled={busy}>그만두기</Btn><Btn kind="primary" busy={busy} onClick={() => void save()}>{user ? '저장' : '사용자 추가'}</Btn></>}>
+    <Dialog side open busy={busy} onClose={leave} title={user ? user.name : '사용자 추가'} sub={user ? `아이디 ${user.login}` : undefined} foot={<><ToFix n={tried ? wrong : 0} /><Btn onClick={leave} disabled={busy}>그만두기</Btn><Btn kind="primary" busy={busy} onClick={() => void save()}>{user ? '저장' : '사용자 추가'}</Btn></>}>
       <form className="stack" onSubmit={(e) => { e.preventDefault(); void save(); }}>
         {!user && <Field label="아이디" error={(tried && err.login) || null}><Input autoComplete="off" value={d.login} onChange={(e) => set({ login: e.target.value })} /></Field>}
         <div className="ad-two">
@@ -94,7 +95,7 @@ export function UserDialog({ user, onClose }: { user: UserRow | null; onClose: (
         {fail && <Notice tone="bad">{fail}</Notice>}
         <button type="submit" hidden />
       </form>
-      {user && <div className="stack ad-access"><div className="ad-line"><span>시스템 사용<small>끄면 바로 로그아웃되고 다시 들어올 수 없습니다. 지난 기록은 남습니다.</small></span><Switch hideLabel label="시스템 사용" on={d.active} onToggle={(v) => set({ active: v })} /></div><Password user={user} /></div>}
+      {user && <div className="stack ad-access"><div className="ad-line"><span>시스템 사용<small>끄면 바로 로그아웃되고 다시 들어올 수 없습니다. 지난 기록은 남습니다.</small></span><Switch hideLabel label="시스템 사용" on={d.active} onToggle={(v) => set({ active: v })} /></div><Password user={user} pw={pw} setPw={setPw} error={(tried && err.pw) || null} /></div>}
     </Dialog>
   );
 }

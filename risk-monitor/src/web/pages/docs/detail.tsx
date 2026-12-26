@@ -4,7 +4,7 @@ import type { DocDetail } from '../../../core/api/contract.ts';
 import { dateTimeKo, josa } from '../../../core/format.ts';
 import { useSession } from '../../lib/session.tsx';
 import { useApi, usePhone } from '../../lib/store.ts';
-import { Btn, Circle, Empty, Fold, LinkBtn, Load, Notice, PageHead, Sheet, Stamp } from '../../ui/index.ts';
+import { Btn, Circle, Empty, Fold, LinkBtn, Load, Notice, PageHead, Sheet, Stamp, useRefocus } from '../../ui/index.ts';
 import { Actions } from './act.tsx';
 import { Candidates, othersOf } from './candidates.tsx';
 import { CompareTable, FieldTable, Findings, Lines } from './compare.tsx';
@@ -55,10 +55,11 @@ function Body({ d, onDone }: { d: DocDetail; onDone: (d: DocDetail) => void }) {
   const [editing, setEditing] = useState(false);
   // 새로 올린 문서로 옮겨 가면 고치던 칸을 닫는다
   useEffect(() => setEditing(false), [d.id]);
+  useRefocus(`${d.id} ${d.status}`, '.page-head h1');
   const h = headline(d);
   const form = d.canAct && (editing || d.status === '실패');
   // 고치는 동안에는 저장만 앞세운다
-  const actions = !(form && editing) && <Actions d={d} onDone={onDone} />;
+  const actions = !(form && editing) && <Actions key={d.id} d={d} onDone={onDone} />;
   const meta = [d.kind === 'unknown' ? null : d.kind_label, d.party, d.short_name, `${dateTimeKo(d.uploaded_at, session.today)}에 ${d.uploaded_by} 님이 올림`].filter(Boolean).join(', ');
   const notice = fresh.get(d.id)?.notice;
   return (

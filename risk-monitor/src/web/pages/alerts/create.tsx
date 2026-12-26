@@ -1,5 +1,5 @@
 // 지표가 찾지 못한 일을 사람이 직접 등록한다. 저장하면 그 알림의 상세로 간다.
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import type { AlertDetail } from '../../../core/api/contract.ts';
 import { PROCESSES } from '../../../core/library/axes.ts';
 import { SEVERITY_LABEL } from '../../../core/types.ts';
@@ -9,18 +9,17 @@ import { api } from '../../lib/api.ts';
 import { go } from '../../lib/router.ts';
 import { useSession } from '../../lib/session.tsx';
 import { refreshAll, toast, useAction } from '../../lib/store.ts';
-import { Area, Btn, Dialog, Field, Input, NumberInput, Segment, Select, ToFix, toFirstError } from '../../ui/index.ts';
+import { Area, Btn, Dialog, Field, Input, NumberInput, Segment, Select, ToFix, toFirstError, useLeave } from '../../ui/index.ts';
 import { processShort } from './text.ts';
 
 interface Form { entity: string; process: ProcessCode | ''; severity: Severity; title: string; summary: string; amount: number | null; party: string }
 const HINT: Record<Severity, string> = { 4: '3일 안에 확인합니다.', 3: '7일 안에 확인합니다.', 2: '14일 안에 확인합니다.', 1: '30일 안에 확인합니다.' };
 
-export function Create({ open, onClose }: { open: boolean; onClose: () => void }) {
+export function Create({ onClose }: { onClose: () => void }) {
   const { session, scope } = useSession();
-  const empty: Form = { entity: scope === 'ALL' ? '' : scope, process: '', severity: 3, title: '', summary: '', amount: null, party: '' };
-  const [f, setF] = useState(empty);
+  const [f, setF] = useState<Form>({ entity: scope === 'ALL' ? '' : scope, process: '', severity: 3, title: '', summary: '', amount: null, party: '' });
   const [tried, setTried] = useState(false);
-  useEffect(() => { if (open) { setF(empty); setTried(false); } }, [open]);
+  const leave = useLeave(f, onClose);
   const put = (p: Partial<Form>) => setF((x) => ({ ...x, ...p }));
   const need = { entity: f.entity ? null : '법인을 골라 주세요.', process: f.process ? null : '업무를 골라 주세요.', title: f.title.trim() ? null : '무슨 일인지 한 줄로 적어 주세요.', summary: f.summary.trim() ? null : '알게 된 내용을 적어 주세요.', amount: f.amount != null && f.amount < 0 ? '금액은 0 이상으로 적어 주세요.' : null };
   const err = (k: keyof typeof need) => (tried ? need[k] : null);
@@ -35,7 +34,7 @@ export function Create({ open, onClose }: { open: boolean; onClose: () => void }
     go('alert', {}, d.alert.alert_id);
   });
   return (
-    <Dialog open={open} onClose={onClose} busy={busy} title="알림 직접 등록하기" sub="지표가 찾지 못했지만 살펴볼 일이 있으면 적어 주세요." foot={<><ToFix n={tried ? wrong : 0} to="등록할" /><Btn disabled={busy} onClick={onClose}>그만두기</Btn><Btn kind="primary" busy={busy} onClick={() => void save()}>알림 등록</Btn></>}>
+    <Dialog open onClose={leave} busy={busy} title="알림 직접 등록하기" sub="지표가 찾지 못했지만 살펴볼 일이 있으면 적어 주세요." foot={<><ToFix n={tried ? wrong : 0} to="등록할" /><Btn disabled={busy} onClick={leave}>그만두기</Btn><Btn kind="primary" busy={busy} onClick={() => void save()}>알림 등록</Btn></>}>
       <div className="cols-2 al-form">
         <Field label="법인" error={err('entity')}><Select value={f.entity} onPick={(v) => put({ entity: v })} options={[{ value: '', label: '법인을 고르세요' }, ...session.entities.map((e) => ({ value: e.entity_code, label: e.short_name }))]} /></Field>
         <Field label="업무" error={err('process')}><Select value={f.process} onPick={(v) => put({ process: v as ProcessCode })} options={[{ value: '', label: '업무를 고르세요' }, ...PROCESSES.map((p) => ({ value: p.code, label: `${processShort(p.code)} (${p.desc})` }))]} /></Field>

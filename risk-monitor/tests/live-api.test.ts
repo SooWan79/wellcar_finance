@@ -138,7 +138,7 @@ test('처음부터 다시 시작하면 화면 밖에 둔 대화, 적던 글, 올
   const round = rounds.get();
   openNote('admin', 'T1', '이번 달 지급액', []);
   question.set('적던 질문');
-  boardDraft.set({ id: 'B1', user: 'admin', name: '고치던 대시보드', shared: false, widgets: [] });
+  boardDraft.set({ B1: { name: '고치던 대시보드', shared: false, widgets: [], seen: [] } });
   buildText.set('만들어 달라던 대시보드');
   job.set({ name: '영수증.jpg', at: 1, of: 1, picture: null, stages: [], error: null, hidden: false });
   toasts.set([{ id: 1, text: '질문에 답했습니다.', tone: 'ok' }]);

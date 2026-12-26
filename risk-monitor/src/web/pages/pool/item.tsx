@@ -8,7 +8,7 @@ import { api } from '../../lib/api.ts';
 import { href } from '../../lib/router.ts';
 import { useSession } from '../../lib/session.tsx';
 import { refreshAll, toast, useAction } from '../../lib/store.ts';
-import { Area, Btn, Dialog, Empty, Field, Fold, Kv, LevelTag, Menu, Notice, Select, Sev, Tag, ToFix, ask, askDiscard, toFirstError } from '../../ui/index.ts';
+import { Area, Btn, Dialog, Empty, Field, Fold, Kv, LevelTag, Menu, Notice, Select, Sev, Tag, ToFix, ask, askDiscard, toFirstError, useLeave } from '../../ui/index.ts';
 import { Controls, Lines, Part, ScorePick, ScoreTag, Stopped, running, signalHref, tellChange } from './shared.tsx';
 
 const NOTE_MAX = 500;
@@ -97,10 +97,11 @@ function OutDialog({ name, who, onClose, run }: { name: string; who: string; onC
   const [why, setWhy] = useState('');
   const [tried, setTried] = useState(false);
   const [go, busy] = useAction(run);
+  const leave = useLeave(why, onClose);
   const n = why.trim().length;
   const error = n > NOTE_MAX ? `${NOTE_MAX}자까지 적을 수 있습니다. ${n - NOTE_MAX}자를 줄여 주세요.` : tried && !n ? '제외하는 까닭을 적어 주세요.' : null;
   return (
-    <Dialog open size="sm" busy={busy} onClose={onClose} title={`${who}에서 이 리스크를 제외합니다`} sub={name} foot={<><Btn disabled={busy} onClick={onClose}>그만두기</Btn><Btn kind="primary" busy={busy} onClick={() => { setTried(true); if (n && n <= NOTE_MAX) void go(why.trim()); else toFirstError(); }}>제외하기</Btn></>}>
+    <Dialog open size="sm" busy={busy} onClose={leave} title={`${who}에서 이 리스크를 제외합니다`} sub={name} foot={<><Btn disabled={busy} onClick={leave}>그만두기</Btn><Btn kind="primary" busy={busy} onClick={() => { setTried(true); if (n && n <= NOTE_MAX) void go(why.trim()); else toFirstError(); }}>제외하기</Btn></>}>
       <Field label="제외하는 까닭" hint="감사 때 근거가 됩니다. 언제든 다시 적용할 수 있습니다." error={error}><Area autoFocus rows={4} value={why} onChange={(e) => setWhy(e.target.value)} placeholder="예: 이 회사는 정부 과제를 수행하지 않습니다" /></Field>
     </Dialog>
   );

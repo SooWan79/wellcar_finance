@@ -3,7 +3,7 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent, PointerEvent, ReactNode, RefObject } from 'react';
 import type { ResultColumn } from '../../core/api/contract.ts';
-import { dec, int, pct, show, won, wonShort } from '../../core/format.ts';
+import { dec, int, pct, show, unitOf, won, wonShort } from '../../core/format.ts';
 import { LEVEL_LABEL, SCORE_FROM } from '../../core/types.ts';
 import type { ChartSpec, Level, ResultSet, ValueFormat } from '../../core/types.ts';
 import { LIB_PROCESSES } from '../../core/library/axes.ts';
@@ -456,7 +456,8 @@ export function shape(spec: ChartSpec, result: ResultSet, columns: ResultColumn[
   const ys = (spec.y ?? []).map(at).filter((i) => i >= 0);
   if (!ys.length) { const n = result.columns.findIndex((_, i) => i !== xi && result.rows.some((r) => typeof r[i] === 'number')); if (n < 0) return null; ys.push(n); }
   const num = (v: unknown): number | null => (v == null || v === '' || !Number.isFinite(Number(v)) ? null : Number(v));
-  const format = spec.format ?? columns[ys[0]]?.format;
+  const own = columns[ys[0]]?.format;
+  const format = own ? unitOf(own, spec.format) : spec.format;
   const si = at(spec.series);
   if (si >= 0 && si !== xi) {
     const labels = [...new Set(result.rows.map((r) => String(r[xi] ?? '-')))];

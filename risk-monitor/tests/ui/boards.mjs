@@ -41,8 +41,17 @@ export default {
       await ui.click('dialog[open] [aria-label="닫기"]');
       await ui.click(`${w} [aria-label$="메뉴"]`);
       await ui.click('[role=menuitem]:has-text("이어서 질문하기")');
-      ui.ok((await ui.hash).startsWith('#ask') && (await ui.text('main')).includes('법인별 영업이익률을 자세히'), '질문하기로 질문이 넘어가지 않았습니다');
+      await ui.page.waitForSelector('.ak-by'); await ui.settle();
+      ui.ok((await ui.hash).startsWith('#ask') && (await ui.text('main h1')).includes('법인별 영업이익률') && await ui.count('.ak-data') === 1, `위젯의 질문에 답하지 못합니다: ${await ui.text('main')}`);
       await ui.goto(at);
+      if (!live(ui)) return;
+      // 물을 말이 없는 위젯은 답하지 못할 질문으로 보내지 않는다
+      const { widgets } = (await api(ui, '/api/boards')).find((x) => at.includes(x.id));
+      for (const [i, { title, question }] of widgets.entries()) {
+        await ui.$('.bo-w').nth(i).locator('[aria-label$="메뉴"]').click();
+        ui.ok(await ui.count('[role=menuitem]:has-text("이어서 질문하기")') === (question ? 1 : 0), `${title}: 물을 말(${question})과 메뉴가 다릅니다`);
+        await ui.page.keyboard.press('Escape');
+      }
     }],
     ['목표를 말하면 위젯이 하나씩 놓이고, 이름을 붙여 저장한다', async (ui) => {
       await ui.goto('#boards');
@@ -103,10 +112,21 @@ export default {
     }],
     ['고치다 다른 화면에 다녀와도 남고, 그만두면 처음대로 돌아간다', async (ui) => {
       const was = await titles(ui);
+      const other = live(ui) && await api(ui, '/api/boards', { method: 'POST', body: JSON.stringify({ name: `다른 판 ${ui.view}`, widgets: [{ id: '', title: '건수', sql: 'SELECT count(*) AS 건수 FROM risk_alerts', chart: { type: 'number', y: ['건수'] }, size: 's' }] }) });
+      if (other) { await ui.page.reload(); await ui.page.waitForSelector('.bo-w'); await ui.settle(); }
       await edit(ui);
       await ui.click(`[aria-label="${was[1]} 빼기"]`);
       ui.ok(await ui.count('.bo-w') === was.length - 1, '빠지지 않았습니다');
       await ui.goto('#boards');
+      if (other) {
+        // 다른 대시보드를 고쳐도 서로 지우지 않는다
+        await ui.goto(`#boards-${other.id}`); await edit(ui); await ui.fill('.bo-set input', '고치던 이름');
+        await ui.goto(`#boards-${mine}`); await ui.goto(`#boards-${other.id}`);
+        await ui.click('.notice button:has-text("이어서 고치기")');
+        ui.ok(await ui.$('.bo-set input').first().inputValue() === '고치던 이름', '다른 대시보드에서 고치던 내용이 사라졌습니다');
+        await ui.click('.bo-fix .btn:has-text("그만두기")'); await ui.click('dialog[open] .btn-danger');
+        await api(ui, `/api/boards/${other.id}`, { method: 'DELETE' });
+      }
       await ui.goto(`#boards-${mine}`);
       await ui.click('.notice button:has-text("이어서 고치기")');
       ui.ok(await ui.count('.bo-w') === was.length - 1, '고치던 내용이 사라졌습니다');

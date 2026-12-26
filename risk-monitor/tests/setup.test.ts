@@ -4,11 +4,12 @@ import assert from 'node:assert/strict';
 import { testApp } from './helpers/app.ts';
 import type { TestApp } from './helpers/app.ts';
 import { HOLIDAY_COUNTRIES, HOLIDAY_YEARS, holidaysFirmTo, holidaysOf, holidaysTo } from '../src/core/calendar/holidays.ts';
-import type { EntityRow } from '../src/core/api/contract.ts';
+import type { CatalogTable, EntityRow } from '../src/core/api/contract.ts';
 import { nothingToRun } from '../src/core/services/detectors.ts';
 import { BASE_SOD, seedBasics } from '../src/core/services/setup.ts';
 import { can } from '../src/core/auth/permissions.ts';
 import type { Role } from '../src/core/types.ts';
+import { askable } from '../src/web/pages/ask/data.ts';
 import { COUNTRIES, nextOf } from '../src/web/pages/entities/data.ts';
 
 const NEW = { entity_code: 'JP21', entity_name: '누리벨전자 일본', short_name: '전자 일본', entity_type: 'OVERSEAS', parent_code: 'KR10', country: 'JP', currency: 'JPY', industry: 'MFG', erp_system: null, ownership_pct: 100, timezone: 'Asia/Tokyo', approval_limit_krw: 50_000_000, materiality_krw: 100_000_000 };
@@ -98,6 +99,19 @@ test('기본 자료만으로 평일 공휴일의 카드 사용과 한 사람이 
   assert.deepEqual([a.refs('CRD-01'), a.refs('ITG-02').length], [[], 0]);
   seedBasics(a.ctx);
   assert.deepEqual([a.refs('CRD-01'), a.refs('ITG-02').length], [['T1'], 1]);
+});
+
+test('받은 자료가 없는 회사의 질문하기 제목에는 자료가 몇 건이라고 적지 않는다', async () => {
+  const a = testApp();
+  seedBasics(a.ctx);
+  const tables = async () => (await a.call<CatalogTable[]>('admin', 'GET', '/api/catalog')).json;
+  const basics = await tables();
+  const rows = basics.reduce((n, t) => n + t.rows, 0);
+  // 직무분리 규칙은 처음 설치할 때부터 들어 있다
+  assert.ok(rows >= BASE_SOD.length);
+  assert.equal(askable(basics), null);
+  a.add('payments', { payment_id: 'P1', paid_at: '2026-12-01 10:00:00', amount_krw: 1000 });
+  assert.equal(askable(await tables()), rows + 1);
 });
 
 test('준비 중인 법인은 빠진 것부터 다음 할 일로 가리키고, 그 일을 할 수 없는 사람은 남은 준비를 보는 화면으로 보낸다', async () => {

@@ -1,13 +1,13 @@
 // 전체 틀: 옆 메뉴, 상단 줄, 휴대폰 아래 메뉴, 화면 바꾸기
-import { Component, Suspense, createElement, useEffect, useMemo, useRef, useState } from 'react';
-import type { ReactNode } from 'react';
+import { Component, Suspense, createElement, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { ReactNode, RefObject } from 'react';
 import type { Notice as NoticeRow, Session } from '../../core/api/contract.ts';
 import { dateTimeKo, int } from '../../core/format.ts';
 import { ROLE_LABEL } from '../../core/types.ts';
 import { api, whenUnauthorized } from '../lib/api.ts';
 import { go, goTo, href, useRoute } from '../lib/router.ts';
 import { SessionProvider, useSession } from '../lib/session.tsx';
-import { refreshAll, rounds, startOver, themeStore, toast, useAction, useApi, usePhone, useMedia } from '../lib/store.ts';
+import { ownedBy, refreshAll, rounds, startOver, themeStore, toast, useAction, useApi, usePhone, useMedia } from '../lib/store.ts';
 import type { Query } from '../lib/store.ts';
 import { AskHost, Btn, Dialog, Empty, Fail, Icon, Load, Popover, Segment, Skeleton, ToastHost, cx } from '../ui/index.ts';
 import { LiveDialog, ResetDialog, RoleDialog } from './demo.tsx';
@@ -114,11 +114,26 @@ class Guard extends Component<{ children: ReactNode; at: string }, { e: Error | 
   }
 }
 
+/** 휴대폰 아래 메뉴의 높이를 --nav에 적는다. 글자를 키우면 높아지므로 그 위에 붙는 단추들이 이 값만큼 떨어진다 */
+function useNavHeight(on: boolean): RefObject<HTMLElement | null> {
+  const nav = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const el = nav.current;
+    if (!el) return;
+    const { style } = document.documentElement;
+    const o = new ResizeObserver(() => style.setProperty('--nav', `${el.offsetHeight}px`));
+    o.observe(el, { box: 'border-box' });
+    return () => { o.disconnect(); style.removeProperty('--nav'); };
+  }, [on]);
+  return nav;
+}
+
 function Shell() {
   const { session, can, openAlerts } = useSession();
   const route = useRoute();
   const phone = usePhone();
   const wide = useMedia('(min-width: 1081px)');
+  const nav = useNavHeight(phone);
   const [more, setMore] = useState(false);
   const [find, setFind] = useState(false);
   const [tool, setTool] = useState<Tool>(null);
@@ -154,7 +169,7 @@ function Shell() {
         </main>
       </div>
       {phone && (
-        <nav className="bottom" aria-label="주 메뉴">
+        <nav ref={nav} className="bottom" aria-label="주 메뉴">
           {bottom.map(([k, n]) => <a key={k} href={k === 'docs' ? href('docs', { shoot: 1 }) : href(k)} className={k === 'docs' ? 'shoot' : undefined} aria-current={key === k ? 'page' : undefined}><Icon name={k === 'docs' ? 'camera' : PAGES[k].icon} size={k === 'docs' ? 24 : 21} /><span>{n}</span>{k === 'alerts' && openAlerts > 0 && <b title="진행 중인 알림">{int(openAlerts)}</b>}</a>)}
           <button type="button" aria-expanded={more} onClick={() => setMore(true)}><Icon name="menu" size={21} /><span>전체</span></button>
         </nav>
@@ -173,6 +188,9 @@ export function App() {
   useTheme();
   const q = useApi<Session>('/api/session');
   const round = rounds.use();
+  // 로그아웃하지 않고도 사람이 바뀐다: 다른 탭에서 다른 사람으로 들어왔거나 로그인이 풀린 뒤 다른 사람이 들어왔을 때
+  const user = q.data?.user?.id;
+  useLayoutEffect(() => { if (user) ownedBy(user); }, [user]);
   useEffect(() => { whenUnauthorized(q.reload); }, [q.reload]);
   // 알림 수와 자료 시각이 화면을 열어 둔 채로도 바뀌게 가끔 다시 읽는다
   useEffect(() => { const t = setInterval(() => { if (document.visibilityState === 'visible') q.reload(); }, 90_000); return () => clearInterval(t); }, [q.reload]);
@@ -180,7 +198,7 @@ export function App() {
   if (!q.data) return q.error ? <main className="gate"><Fail error={q.error} retry={q.reload} /></main> : <main className="gate"><Skeleton lines={3} /></main>;
   return (
     <>
-      {q.data.needsSetup ? <Setup onDone={enter} /> : !q.data.user ? <Login session={q.data} onDone={enter} /> : <SessionProvider q={q as Query<Session> & { data: Session }}><Shell key={round} /></SessionProvider>}
+      {q.data.needsSetup ? <Setup onDone={enter} /> : !q.data.user ? <Login session={q.data} onDone={enter} /> : <SessionProvider q={q as Query<Session> & { data: Session }}><Shell key={`${user} ${round}`} /></SessionProvider>}
       <AskHost /><ToastHost />
     </>
   );

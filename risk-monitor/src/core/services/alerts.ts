@@ -36,6 +36,8 @@ interface AlertFilter {
   party?: string;
   /** 이 번호들만 */
   ids?: string[];
+  /** 이 알림의 '함께 볼 알림'. 보고 있는 범위와 상관없이 그 알림의 법인에서 찾는다 */
+  related?: string;
 }
 
 /** 화면이 건수를 보여 주는 묶음과 그 열 */
@@ -62,6 +64,11 @@ function common(f: AlertFilter): { where: string[]; params: Params } {
 
 export function listAlerts(ctx: AppContext, tree: EntityNode[], user: User, codes: string[], f: AlertFilter, page: number, size: number, sort: AlertOrder): AlertList {
   const { where, params } = common(f);
+  if (f.related) {
+    const r = relatedCond(ctx, tree, user, f.related);
+    where.push(r?.all ?? '0');
+    if (r) { codes = [r.entity]; Object.assign(params, r.params); }
+  }
   const status = f.status?.flatMap((s) => (s === 'open' ? ALERT_STATUSES.filter((x) => x !== '종결') : [s]));
   const picked: Partial<Record<Dim, Set<string>>> = {};
   for (const d of dims) { const v = d === 'status' ? status : f[d]; if (v?.length) picked[d] = new Set(v.map(String)); }
@@ -103,10 +110,11 @@ export function listAlerts(ctx: AppContext, tree: EntityNode[], user: User, code
 
 /** 볼 수 있는 법인의 알림 하나. 없는 알림과 볼 수 없는 알림은 같은 말로 답한다 */
 export function findAlert(ctx: AppContext, tree: EntityNode[], user: User, id: string): AlertItem {
-  const a = alertItems(ctx, { codes: allowedCodes(tree, user), where: 'a.alert_id = :id', params: { id }, limit: 1 })[0];
+  const a = lookUp(ctx, tree, user, id);
   if (!a) throw notFound(GONE);
   return a;
 }
+const lookUp = (ctx: AppContext, tree: EntityNode[], user: User, id: string): AlertItem | undefined => alertItems(ctx, { codes: allowedCodes(tree, user), where: 'a.alert_id = :id', params: { id }, limit: 1 })[0];
 
 const PII_LABEL = /계좌|전화|이메일|IP 주소/;
 /** 증거에 계좌나 연락처가 그대로 적혀 있으면 가린다. 탐지 규칙은 이미 가려서 남기지만 증빙 대사와 직접 만든 지표는 그렇지 않을 수 있다 */
@@ -122,6 +130,7 @@ export function readEvidence(raw: string | null | undefined): Evidence {
     return { ...e, facts: Array.isArray(e.facts) ? e.facts : [] };
   } catch { return { facts: [] }; }
 }
+const evidenceOf = (ctx: AppContext, id: string): Evidence => readEvidence(ctx.mart.get<{ evidence: string }>('SELECT evidence FROM risk_alerts WHERE alert_id = :id', { id })?.evidence);
 
 interface Basis { logic: string; why: string; params: { label: string; value: string }[]; values: ParamValues }
 
@@ -175,14 +184,11 @@ const RELATED_DAYS = 180;
 /** 함께 보일 건수. 같은 거래의 알림이 이보다 많으면 모두 보인다 */
 const RELATED_MAX = 6;
 
-/**
- * 같은 거래에서 나온 다른 알림을 먼저 모두 담고, 남는 자리를 같은 상대나 같은 직원에게서 최근에 나온 것으로 채운다. 비율형 지표는 같은 지표의 다른 달이다.
- * 한데 묶어 앞에서부터 자르면 알림이 많은 사람이나 거래처에서는 정작 같은 거래의 알림이 밀려난다.
- */
-function relatedTo(ctx: AppContext, a: AlertItem, links: { ref_type: string; ref_id: string }[]): Pick<AlertDetail, 'related' | 'relatedTotal'> {
+/** 함께 볼 알림의 조건. 같은 거래(deal)이거나, 최근에 같은 상대나 같은 직원에게서 나온 것이다. 비율형 지표는 같은 지표의 다른 달이다. 상세의 건수와 '모두 보기'의 목록이 이 조건 하나를 쓴다 */
+function together(ctx: AppContext, a: AlertItem, links: { ref_type: string; ref_id: string }[]): { all: string; deal: string; params: Params } {
   const where = ["a.ref_type || '|' || a.ref_id IN (SELECT value FROM json_each(:refs))"];
   const params: Params = { self: a.alert_id, since: addDays(ctx.today(), -RELATED_DAYS), refs: JSON.stringify(links.map((l) => `${l.ref_type}|${l.ref_id}`)) };
-  if (a.party) { where.push('a.party = :party'); params.party = a.party; }
+  if (a.party) { where.push('a.party = :other'); params.other = a.party; }
   if (a.ref_type === 'kri') { where.push("(a.ref_type = 'kri' AND substr(a.ref_id, 1, length(:kri)) = :kri)"); params.kri = `${a.ref_id.split(':')[0]}:`; }
   const emp = personOf(ctx, a);
   if (emp) {
@@ -191,7 +197,21 @@ function relatedTo(ctx: AppContext, a: AlertItem, links: { ref_type: string; ref
       ...OF_PERSON.map(([table, key]) => `(a.ref_type = '${table}' AND EXISTS (SELECT 1 FROM ${table} t WHERE t.entity_code = a.entity_code AND t.${key} = a.ref_id AND t.emp_id = :emp))`));
   }
   const deal = `${dealSql('a')} = (SELECT ${dealSql('s')} FROM risk_alerts s WHERE s.alert_id = :self)`;
-  const all = `a.alert_id <> :self AND (${deal} OR (a.event_date >= :since AND (${where.join(' OR ')})))`;
+  return { all: `a.alert_id <> :self AND (${deal} OR (a.event_date >= :since AND (${where.join(' OR ')})))`, deal, params };
+}
+function relatedCond(ctx: AppContext, tree: EntityNode[], user: User, id: string): { entity: string; all: string; params: Params } | null {
+  const a = lookUp(ctx, tree, user, id);
+  if (!a) return null;
+  const { params } = new DetectConfig(ctx.sys, tree).get(a.indicator_id, a.entity_code);
+  return { entity: a.entity_code, ...together(ctx, a, recordsOf(ctx, { ...a, evidence: evidenceOf(ctx, id) }, { pii: false, codes: allowedCodes(tree, user), params }).links) };
+}
+
+/**
+ * 같은 거래에서 나온 다른 알림을 먼저 모두 담고, 남는 자리를 같은 상대나 같은 직원에게서 최근에 나온 것으로 채운다.
+ * 한데 묶어 앞에서부터 자르면 알림이 많은 사람이나 거래처에서는 정작 같은 거래의 알림이 밀려난다.
+ */
+function relatedTo(ctx: AppContext, a: AlertItem, links: { ref_type: string; ref_id: string }[]): Pick<AlertDetail, 'related' | 'relatedTotal'> {
+  const { all, deal, params } = together(ctx, a, links);
   const pick = (cond: string, limit: number) => alertItems(ctx, { codes: [a.entity_code], where: cond, params, limit });
   const count = (cond: string): number => alertTotals(ctx, { codes: [a.entity_code], where: cond, params }).total;
   const same = pick(`${all} AND ${deal}`, 100);
@@ -205,7 +225,7 @@ function relatedTo(ctx: AppContext, a: AlertItem, links: { ref_type: string; ref
 /** pii를 false로 주면 볼 수 있는 사람에게도 가린다. 모델에게 보낼 때 쓴다 */
 export function alertDetail(ctx: AppContext, tree: EntityNode[], user: User, id: string, pii = seesPii(ctx, user)): AlertDetail {
   const a = findAlert(ctx, tree, user, id);
-  const evidence = readEvidence(ctx.mart.get<{ evidence: string }>('SELECT evidence FROM risk_alerts WHERE alert_id = :id', { id })?.evidence);
+  const evidence = evidenceOf(ctx, id);
   if (!pii) evidence.facts = evidence.facts.map(maskFact);
   const { logic, why, params, values } = basisOf(a, new DetectConfig(ctx.sys, tree));
   const { blocks, links } = recordsOf(ctx, { ...a, evidence }, { pii, codes: allowedCodes(tree, user), params: values });

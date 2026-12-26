@@ -8,15 +8,16 @@
 - 화면 하나는 `src/web/pages/<이름>/` 폴더 하나입니다. `index.tsx`가 화면을 `default`로 내보내고, 그 화면만 쓰는 모양은 같은 폴더의 `<이름>.css`에 두고 `index.tsx`에서 불러옵니다. CSS 이름은 그 화면의 머리말(`bd-`, `al-` 등)로 시작해 다른 화면과 겹치지 않게 합니다.
 - 제목은 `<PageHead title sub actions back />`, 면은 `<Sheet title sub actions flush>`, 배치는 `stack`(14px 간격), `stack-s`(8px), `row`, `cols-2`, `cols-3`, `split`(본문 + 오른쪽 340px)입니다.
 - 자료는 `useScoped<T>('/api/…', {…})`(지금 고른 법인을 붙임)나 `useApi<T>(url)`로 읽고 `<Load q={q}>{(data) => …}</Load>`로 그립니다. Load가 뼈대 그림, 오류와 다시 하기, 새로 받는 동안 흐리게 하기를 맡습니다. 타입은 `core/api/contract.ts`에서 가져옵니다.
-- 바꾸는 일은 `const [save, busy] = useAction(async () => { await api.put(…); refreshAll(); toast('…'); })`로 합니다. 도는 동안 두 번 눌리지 않고, 실패하면 이유를 알림 띠로 보입니다. 고친 뒤에는 `refreshAll()`로 열려 있는 화면이 모두 새로 읽게 합니다.
+- 바꾸는 일은 `const [save, busy] = useAction(async () => { await api.put(…); refreshAll(); toast('…'); })`로 합니다. 도는 동안 두 번 눌리지 않고(누른 `Btn`에는 `disabled`가 아니라 `busy`를 줍니다. 초점을 잃지 않게 하기 위해서입니다), 실패하면 이유를 알림 띠로 보입니다. 누른 단추가 사라지는 화면은 `useRefocus(상태, 제목)`으로 초점을 새 제목에 옮깁니다. 고친 뒤에는 `refreshAll()`로 열려 있는 화면이 모두 새로 읽게 합니다.
 - 오래 걸리는 일은 `api.stream(path, body, onEvent, signal)`로 받습니다. `{t:'error', message}`가 올 수 있으니 꼭 처리합니다. 멈추면 오류 없이 끝납니다.
 - 조건(검색, 거르기, 탭, 쪽)은 `useState`가 아니라 주소에 둡니다: `const { q, id } = useRoute()`로 읽고 `patchQuery({…})`로 바꿉니다. 뒤로 가기와 링크 공유가 되게 하기 위해서입니다. 다른 화면으로는 `href('alerts', { status: '신규' })`나 `go('alert', {}, id)`로 갑니다.
+- 서버가 쪽을 나눠 주는 목록은 `usePage()`로 쪽을 읽고 `useInPage(q)`로 감싸고 `toPage`로 넘깁니다(`lib/pages.ts`). 여러 건을 처리해 보던 쪽이 없어지면 남은 것의 마지막 쪽으로 옮기고, 법인을 바꾸면 첫 쪽부터 봅니다. 비었다는 말은 `total`이 0일 때만 합니다.
 - 할 수 없는 일의 버튼은 `can('alert.act')`로 감춥니다(서버가 한 번 더 막습니다). 법인 이름은 `nameOf(code)`, 법인 정보는 `entity(code)`입니다.
 - 파일은 `saveFile(이름, blob)`으로 저장하고 `api.blob(path)`로 받습니다. 복사는 `copyText()`입니다. `alert`, `confirm`, `prompt`, `window.open`, `window.print`, `<a download>`는 데모 링크에서 막히므로 쓰지 않습니다. 되묻기는 `await ask({ title, text, ok, danger })`입니다.
 - 저장 단추는 바꾼 것이 없을 때만 꺼 둡니다. 고쳐야 할 칸이 있으면 눌리게 두고, 누르면 `toFirstError()`로 첫 칸에 데려가며 바닥에 `<ToFix n to />`로 몇 곳인지 적습니다. 칸이 단추 바로 위에 하나뿐인 작은 창은 비었을 때 단추를 꺼 두어도 됩니다.
 - 여러 줄을 고르는 목록은 `useKept()`(`lib/draft.ts`)로 고른 것을 남깁니다. 거르기를 바꿔도 앞서 고른 것이 사라지지 않습니다.
-- 화면 밖에 두는 값은 `store()`로 만듭니다. 자료를 처음 상태로 되돌리거나 로그아웃하면 `startOver()`가 함께 비웁니다.
-- 적은 것을 버릴지는 `await askDiscard(제목, 덧붙일 말)`로 묻습니다. '계속 고치기'에 초점이 있어 Enter로 버려지지 않습니다. 양식을 닫는 버튼의 이름은 어디서나 '그만두기'입니다.
+- 화면 밖에 두는 값은 `store()`로 만듭니다. 자료를 처음 상태로 되돌리거나 로그아웃하거나 다른 사람으로 바꾸면(`ownedBy`) `startOver()`가 함께 비웁니다.
+- 적은 것을 버릴지는 `await askDiscard(제목, 덧붙일 말)`로 묻습니다. '계속 고치기'에 초점이 있어 Enter로 버려지지 않습니다. 양식을 닫는 버튼의 이름은 어디서나 '그만두기'입니다. 글을 적는 `Dialog`는 `const leave = useLeave(적은 값, onClose)`를 `onClose`와 '그만두기'에 똑같이 넘깁니다. 바꾼 것이 있을 때만 묻고, 저장한 뒤에는 `onClose`를 바로 부릅니다.
 - 창(`Dialog`, `ask`)이 열려 있을 때 뒤로 가면 `onClose`를 부릅니다. 닫는 단추와 같은 길이라 적은 것이 있으면 묻습니다. 창 때문에 `history`를 직접 만지지 않습니다. 주소로 여는 창은 `patchQuery`로 열고 닫으면 됩니다(`lib/router.ts`의 `onBack`). 상세를 번호로 옆 창에 여는 화면은 `data-here`로 감싸, 그 안에서 같은 화면을 가리키는 링크가 기록을 늘리지 않게 합니다(`entities`가 본보기).
 - 창이 아니라 화면 안에서 펼치는 양식은 `useInline(닫기, [돌아갈 버튼])`을 붙입니다. 열면 첫 칸(휴대폰은 제목)으로, Esc로 닫히고, 닫으면 열었던 버튼으로 초점이 갑니다.
 - 적다가 다른 화면에 다녀올 만한 양식은 `useDraft(이름, 처음 값, 떠날 때 알릴 말)`(`lib/draft.ts`)에 적던 것을 둡니다. 돌아와 이어서 보일 때는 아직 저장하지 않았다고 적습니다.
@@ -58,6 +59,7 @@
 ## 5. 폭과 접근성
 
 - 1080px 이하는 옆 메뉴가 사라지고, 760px 이하는 휴대폰 화면입니다. CSS와 `usePhone()`이 같은 기준을 씁니다. 그리드 칸은 `minmax(0, 1fr)`로 써서 표가 화면을 넘지 않게 합니다. 360px에서도 가로로 넘치면 안 됩니다.
+- 휴대폰의 아래 메뉴는 글자를 키우면 높아집니다. 그 위에 붙이는 것은 숫자가 아니라 `var(--nav)`(잰 높이)로 띄웁니다. 브라우저 글자를 두 배로 키워도 이름이 잘리거나 단추가 가려지지 않아야 합니다.
 - 글 속과 표 속의 링크에는 밑줄이 있고, 짧은 링크도 누르는 높이가 24px 이상입니다. 펼침 판(`Popover`)은 초점이 밖으로 나가면 닫힙니다.
 - 누르는 것은 `button`이나 `a`로 만들고, 그림만 있는 버튼에는 `aria-label`을 답니다. 휴대폰에서 누르는 칸은 40px 이상, 입력 글자는 16px 이상입니다(부품이 이미 맞춥니다).
 - 밝은 화면, 어두운 화면, 390px 휴대폰을 모두 찍어 눈으로 확인합니다.
@@ -76,7 +78,7 @@
 
 | 화면 | 조건 |
 |---|---|
-| `#alerts` | `status`(`open`은 종결을 뺀 전부, `all`은 모두), `severity`, `process`, `source`, `entity`, `indicator`, `assignee`(`me`, `none`, 사용자 번호), `party`, `q`, `from`, `to`, `sort`(`priority`, `recent`, `amount`), `page`. 여러 개는 쉼표로 잇습니다 |
+| `#alerts` | `status`(`open`은 종결을 뺀 전부, `all`은 모두), `severity`, `process`, `source`, `entity`, `indicator`, `assignee`(`me`, `none`, 사용자 번호), `party`, `related`(알림 번호. 그 알림과 함께 볼 알림을 고른 법인과 상관없이 보입니다), `q`, `from`, `to`, `sort`(`priority`, `recent`, `amount`), `page`. 여러 개는 쉼표로 잇습니다 |
 | `#kri` | `level`(`over`, `3`, `2`, `1`, `0`), `kind`, `process`, `custom`, `off`, `q`. 상세에는 `entity` |
 | `#cards` | `month`(2026-12), `flag`(`any`는 알림 있는 건, `all`은 모든 사용, 또는 지표 번호), `category`, `merchant`, `emp`(`KR40\|E1010`), `weekday`(0은 월요일), `hour`, `q`, `sort`(`risk`, `recent`, `amount`), `page`. `person=KR40\|E1010`은 그 사람의 창을 엽니다 |
 | `#docs` | `status`, `kind`, `q`, `page`. `shoot=1`이면 바로 촬영합니다 |

@@ -9,12 +9,26 @@ export const MAX_WIDGETS = 12;
 export const MAX_NAME = 60;
 export type Data = Record<string, SqlResult | { error: string }>;
 
-export interface Draft { id: string; user: string; name: string; shared: boolean; widgets: Widget[] }
-export const draftStore = store<Draft | null>(null);
 /** 아직 저장하지 않은 위젯의 번호. 저장할 때는 비워 보내 서버가 새로 붙이게 한다 */
 export const NEW = 'new-';
 let seq = 0;
 export const newId = (): string => `${NEW}${++seq}`;
+
+/** seen은 마지막으로 고칠 때 저장돼 있던 위젯의 번호 */
+export interface Draft extends Pick<Board, 'name' | 'shared' | 'widgets'> { seen: string[] }
+/** 하나를 고치다 다른 것을 고쳐도 남게 대시보드의 번호마다 따로 둔다 */
+export const draftStore = store<Record<string, Draft>>({});
+/** null을 넣으면 버린다 */
+export function putDraft(id: string, d: Draft | null): void {
+  const { [id]: _, ...rest } = draftStore.get();
+  draftStore.set(d ? { ...rest, [id]: d } : rest);
+}
+/** 고칠 내용. 고치다 만 것이 있으면 이어서 쓰되, 그사이 질문하기에서 담은 위젯은 뒤에 붙이고 뺀 위젯은 뺀다. 그러지 않으면 저장할 때 사라지거나 되살아난다 */
+export function draftOf(b: Board, kept: Draft | undefined): Draft {
+  const seen = b.widgets.map((w) => w.id);
+  if (!kept) return { name: b.name, shared: b.shared, widgets: b.widgets, seen };
+  return { ...kept, seen, widgets: [...kept.widgets.filter((w) => w.id.startsWith(NEW) || seen.includes(w.id)), ...b.widgets.filter((w) => !kept.seen.includes(w.id))] };
+}
 
 export const buildText = store('');
 export const buildJob = runner<Board>('/api/boards/build', {

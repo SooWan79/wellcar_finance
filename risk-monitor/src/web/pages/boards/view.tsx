@@ -10,7 +10,7 @@ import { Btn, Empty, Input, LinkBtn, Menu, Notice, PageHead, Sheet, Tag, ask } f
 import { useNext } from '../entities/start.tsx';
 import { Edit } from './edit.tsx';
 import { spans } from './pack.ts';
-import { MAX_NAME, draftStore } from './store.ts';
+import { MAX_NAME, draftStore, putDraft } from './store.ts';
 import type { Data } from './store.ts';
 import { WidgetView } from './widget.tsx';
 
@@ -34,10 +34,8 @@ export function BoardPage({ b, all }: { b: Board; all: Board[] }) {
   const { session, scope, scopeLabel } = useSession();
   const next = useNext(scope);
   const { q } = useRoute();
-  const user = session.user!;
   const data = useScoped<Data>(b.widgets.length ? `/api/boards/${b.id}/data` : null);
-  const draft = draftStore.use();
-  const kept = draft?.id === b.id && draft.user === user.id;
+  const kept = !!draftStore.use()[b.id];
   const begin = (add = false) => patchQuery({ edit: add ? 'add' : 1, made: null });
   const [copy, copying] = useAction(async () => {
     const r = await api.post<Board>('/api/boards', { name: `${b.name.slice(0, MAX_NAME - 3)} 사본`, from: b.id });
@@ -48,7 +46,7 @@ export function BoardPage({ b, all }: { b: Board; all: Board[] }) {
   const [remove] = useAction(async () => {
     if (!(await ask({ title: `'${b.name}' 대시보드를 지울까요?`, text: b.shared ? '공유받은 분들도 더는 볼 수 없습니다. 지운 대시보드는 되돌릴 수 없습니다.' : '지운 대시보드는 되돌릴 수 없습니다. 원래 자료는 그대로 남습니다.', ok: '대시보드 지우기', danger: true }))) return;
     await api.del(`/api/boards/${b.id}`);
-    if (kept) draftStore.set(null);
+    putDraft(b.id, null);
     go('boards');
     refreshAll();
     toast('대시보드를 지웠습니다.');
@@ -75,7 +73,7 @@ export function BoardPage({ b, all }: { b: Board; all: Board[] }) {
             : <Btn icon="copy" kind="primary" busy={copying} onClick={() => void copy()}>복사해서 쓰기</Btn>}
         </>} />
       {made && <NameIt b={b} />}
-      {kept && <Notice tone="warn" action={<span className="row"><Btn size="sm" onClick={() => begin()}>이어서 고치기</Btn><Btn size="sm" kind="quiet" onClick={() => draftStore.set(null)}>버리기</Btn></span>}>저장하지 않은 고친 내용이 있습니다.</Notice>}
+      {kept && <Notice tone="warn" action={<span className="row"><Btn size="sm" onClick={() => begin()}>이어서 고치기</Btn><Btn size="sm" kind="quiet" onClick={() => putDraft(b.id, null)}>버리기</Btn></span>}>저장하지 않은 고친 내용이 있습니다.</Notice>}
       {next && b.widgets.length > 0 && <Notice tone="warn" action={<LinkBtn size="sm" href={next.href}>{next.label}</LinkBtn>}>{josa(scopeLabel, '은', '는')} 아직 점검을 시작하지 않은 법인이라 비어 있는 위젯이 있습니다. {next.text}</Notice>}
       {data.error && <Notice tone="bad" action={<Btn size="sm" onClick={data.reload}>다시 읽기</Btn>}>{data.error.message}</Notice>}
       {b.widgets.length === 0

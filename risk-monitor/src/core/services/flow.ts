@@ -17,6 +17,8 @@ export const ANSWER_DAYS = 7;
 /** alert_events.kind. 상태변경의 meta에는 {from, to, verdict?}를 남긴다 */
 export type EventKind = '탐지' | '상태변경' | '의견' | '배정' | '소명' | '첨부' | '분석';
 export interface StatusMeta { from: AlertStatus; to: AlertStatus; verdict?: string }
+/** 메일이나 전화로 받은 답을 다른 사람이 옮겨 적은 '소명'의 meta. 적은 사람(actor)이 소명한 것이 아니다. from은 답한 사람 */
+export interface RelayMeta { relayed: true; from: string | null }
 
 /** 처리 상태를 옮길 때 이력에 남는 말. 사람이 의견을 적지 않았을 때 쓴다 */
 export const STATUS_TEXT: Record<AlertStatus, string> = {

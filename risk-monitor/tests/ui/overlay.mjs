@@ -42,8 +42,7 @@ export default {
       ui.ok(await ui.count('dialog[open]') === 1, '창이 열리지 않았습니다');
       ui.ok(await inside(ui, 'dialog[open]'), `초점이 창 밖에 있습니다: ${await now(ui)}`);
       for (let i = 0; i < 30; i += 1) { await ui.page.keyboard.press('Tab'); ui.ok(await inside(ui, 'dialog[open], body:not(:has(*:focus))') || (await now(ui)).startsWith('BODY'), `Tab ${i + 1}번에 창 밖으로 나갔습니다: ${await now(ui)}`); }
-      await ui.page.keyboard.press('Escape');
-      await ui.page.waitForFunction(() => !document.querySelector('dialog[open]'), undefined, { timeout: 5000 });
+      await ui.page.keyboard.press('Escape'); await gone(ui); await ui.settle();
     }],
     ['펼침 판은 Esc로 닫히고 눌렀던 버튼으로 돌아온다', async (ui) => {
       await ui.goto('#alerts');
@@ -147,6 +146,21 @@ export default {
       await gone(ui); await ui.page.waitForTimeout(300);
       await at(ui, '#library');
       await back(ui); await at(ui, '#board');
+    }],
+    ['적은 것이 있는 창은 어떻게 닫아도 버릴지 묻고, 계속 고치면 그대로 있다', async (ui) => {
+      const ways = [['Esc', () => ui.page.keyboard.press('Escape')], ['닫기', () => ui.click('dialog[open] [aria-label="닫기"]')], ['그만두기', () => ui.click('dialog[open] .dlg-foot button:has-text("그만두기")')]];
+      for (const [hash, button] of FORMS.slice(0, 4)) {
+        await ui.goto(hash); await ui.click(button);
+        const box = ui.$('dialog[open] :is(input:not([type]), input[type=text])').first();
+        await box.fill('적던 글');
+        for (const [way, shut] of ways) {
+          await shut(); await ui.page.waitForTimeout(200);
+          ui.ok(await open(ui) === 2, `${hash}: ${way}를 눌렀더니 묻지 않습니다. 열린 창 ${await open(ui)}개`);
+          await ui.click('dialog[open] button:has-text("계속 고치기")'); await ui.page.waitForTimeout(100);
+          ui.ok(await open(ui) === 1 && await box.inputValue() === '적던 글', `${hash}: ${way} 뒤에 적던 것이 없습니다`);
+        }
+        await ui.page.keyboard.press('Escape'); await ui.click('dialog[open] button:has-text("버리기")'); await gone(ui);
+      }
     }],
     ['주소로 여는 창도 뒤로 가면 닫히고 보던 화면에 남는다', async (ui) => {
       await begin(ui, '#board', '#admin');

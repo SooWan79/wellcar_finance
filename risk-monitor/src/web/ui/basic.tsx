@@ -1,5 +1,5 @@
 // 화면을 이루는 기본 부품
-import type { ButtonHTMLAttributes, ReactNode } from 'react';
+import type { ButtonHTMLAttributes, MouseEvent, ReactNode } from 'react';
 import { useId } from 'react';
 import type { ApiFail } from '../lib/api.ts';
 import type { Query } from '../lib/store.ts';
@@ -18,9 +18,11 @@ export interface BtnProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   icon?: IconName;
   busy?: boolean;
 }
-export function Btn({ kind = 'plain', size = 'md', icon, busy, children, className, disabled, type = 'button', ...rest }: BtnProps) {
+export function Btn({ kind = 'plain', size = 'md', icon, busy, children, className, disabled, onClick, type = 'button', ...rest }: BtnProps) {
+  // 일하는 동안 disabled로 두면 브라우저가 초점을 버린다. 눌러도 아무 일이 없게만 한다
+  const state = busy ? { 'aria-busy': true, 'aria-disabled': true, onClick: (e: MouseEvent) => e.preventDefault() } : { disabled, onClick };
   return (
-    <button {...rest} type={type} disabled={disabled || busy} aria-busy={busy || undefined} className={cx('btn', `btn-${kind}`, size === 'sm' && 'btn-sm', !children && 'btn-icon', className)}>
+    <button {...rest} {...state} type={type} className={cx('btn', `btn-${kind}`, size === 'sm' && 'btn-sm', !children && 'btn-icon', className)}>
       {busy ? <span className="spin" /> : icon && <Icon name={icon} size={size === 'sm' ? 16 : 18} />}
       {children && <span>{children}</span>}
     </button>
@@ -51,7 +53,7 @@ export function PageHead({ title, sub, actions, back }: { title: ReactNode; sub?
     <div className="page-head">
       <div>
         {back && <a className="back" href={back.href}><Icon name="left" size={16} />{back.label}</a>}
-        <h1>{title}</h1>
+        <h1 tabIndex={-1}>{title}</h1>
         {sub && <p>{sub}</p>}
       </div>
       {actions && <div className="acts">{actions}</div>}

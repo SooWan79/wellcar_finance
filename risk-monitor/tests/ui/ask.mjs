@@ -238,6 +238,24 @@ export default {
         await api(ui, `/api/boards/${v}`, { method: 'DELETE' });
       }
     }],
+    ['비율을 답한 숫자는 SQL을 다시 실행하거나 대시보드에 담아도 %다', async (ui) => {
+      await ui.goto('#ask?new=1');
+      await send(ui, '지난달 반품률', 1);
+      const shown = () => ui.text(`${LAST} .figures strong`);
+      const was = await shown();
+      ui.ok(/^[\d.,]+%$/.test(was), `비율이 아닙니다: ${was}`);
+      await ui.click(`${LAST} .fold summary`);
+      await ui.click(`${LAST} button:has-text("SQL 실행")`); await ui.$(`${LAST} .ak-data .notice`).waitFor();
+      ui.ok(await shown() === was, `다시 실행했더니 ${was}가 ${await shown()}이 됐습니다`);
+      await ui.click(`${LAST} button:has-text("대시보드에 담기")`);
+      await ui.$('dialog[open] select').selectOption({ label: '새 대시보드 만들기' });
+      await ui.fill('dialog[open] .field:has-text("새 대시보드 이름") input', `단위 ${ui.view}`);
+      await ui.click('dialog[open] .btn-primary');
+      await ui.$('.toasts button:has-text("대시보드 보기")').last().click(); await ui.settle();
+      ui.ok(await ui.text('.bo-w :is(.bo-num, .figures) strong') === was, `대시보드에 담았더니 ${was}가 ${await ui.text('.bo-w :is(.bo-num, .figures) strong')}이 됐습니다`);
+      await ui.shot('ask-units');
+      if (live(ui)) await api(ui, `/api/boards/${(await ui.hash).slice(8).split('?')[0]}`, { method: 'DELETE' });
+    }],
     ['묶어서 더한 답에는 까닭을 알리고, 목록 답은 지표로 만든다', async (ui) => {
       await ui.goto(`#ask?t=${first}`);
       await ui.click('.ak-entry:first-child button:has-text("지표로 만들기")');

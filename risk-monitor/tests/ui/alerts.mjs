@@ -78,6 +78,18 @@ export default {
       ui.ok((await ui.hash).includes('assignee=me') && (await ui.text('.page-head h1')).includes('내가 맡은'), '내 담당으로 좁혀지지 않았습니다');
       await ui.click('.al-picked .chip');
     }],
+    ['보던 쪽이 없어지면 남은 것의 마지막 쪽을 보이고, 다 처리했다고 하지 않는다', async (ui) => {
+      await ui.goto('#alerts?status=all'); await ui.click('.pager [aria-label="뒤쪽"]');
+      await ui.click('.scope-btn'); await ui.click(`.scope-tree button:has-text("${HOME[ui.view][1]}")`);
+      ui.ok(!(await ui.hash).includes('page=') && await ui.count(row(ui)) > 0, `법인을 바꿨더니 첫 쪽이 아닙니다: ${await ui.hash}`);
+      await ui.scope('ALL');
+      // 뒤쪽을 보다가 여러 건을 종결해 그 쪽이 없어진 것과 같다
+      for (const [hash, line] of [['#alerts?status=open', row(ui)], ['#cards?flag=all', ui.phone ? '.cd-list .cards > li' : '.cd-list tbody tr'], ['#docs?kind=', ui.phone ? '.dc-list .cards > li' : '.dc-list tbody tr'], ['#admin?tab=audit', '.ad-day li']]) {
+        await ui.goto(`${hash}&page=999`);
+        await until(ui, () => !location.hash.includes('page=999')); await ui.settle();
+        ui.ok(await ui.count(line) > 0 && !await ui.$('.pager [aria-label="뒤쪽"]:enabled').count(), `${hash}: 마지막 쪽이 아닙니다: ${await ui.hash}, ${(await ui.text('main')).slice(0, 80)}`);
+      }
+    }],
     ['둘째 쪽에서 상세로 갔다 오면 같은 쪽 같은 줄이고, 앞뒤로 넘길 수 있다', async (ui) => {
       await ui.goto('#alerts?status=all&sort=recent');
       await ui.click('.pager [aria-label="뒤쪽"]');
@@ -202,6 +214,17 @@ export default {
       await shut(ui);
       ui.ok((await ui.text('.al-log')).includes('폐기 확인서를 보내 주세요.'), '이력에 요청이 없습니다');
     }],
+    ['전화로 받은 소명을 적으면 누구에게 받아 누가 적었는지 남고, 보냈다고 하지 않는다', async (ui) => {
+      await move(ui, '받은 소명 적기');
+      await ui.fill('.al-move .field:has-text("답한 사람") input', '창고 담당자');
+      await ui.fill('.al-move textarea', '전화로 폐기한 날짜를 들었습니다.');
+      await ui.$('.al-move .btn-primary').click(); await ui.page.waitForSelector('.toast:has-text("받은 소명을 적었습니다")');
+      ui.ok(await ui.count('.toast:has-text("소명을 보냈습니다")') === 0, '적은 사람이 소명을 보냈다고 합니다');
+      await stateIs(ui, '소명완료'); await shut(ui);
+      const log = await ui.text('.al-log');
+      ui.ok(log.includes('님이 창고 담당자에게 받은 소명을 적었습니다') && !log.includes('소명했습니다'), `이력이 다릅니다: ${log.slice(-200)}`);
+      await ui.shot('alert-relay');
+    }],
     ['처리 양식은 열면 첫 칸으로, 닫으면 열었던 버튼으로 초점이 간다', async (ui) => {
       await ui.$('.al-moves .btn:has-text("종결하기")').focus(); await ui.page.keyboard.press('Enter'); await ui.settle();
       ui.ok(/INPUT .*정탐/.test(await focused(ui)), `첫 칸에 초점이 없습니다: ${await focused(ui)}`);
@@ -244,6 +267,20 @@ export default {
       ui.ok(await ui.count('.al-act .stamp') === 0, '다시 열어도 도장이 찍힙니다');
       await move(ui, '다시 열기'); await ui.click('.al-move .btn-primary'); await stateIs(ui, '확인중'); await shut(ui);
     }],
+    ['처리하거나 다음 알림으로 넘어가면 초점이 새 제목으로 간다', async (ui) => {
+      if (!http(ui)) return;
+      const word = `초점${Date.now() % 1e6}`;
+      for (const i of [1, 2]) await make(ui, HOME[ui.view][0], `${word} ${i}`);
+      const press = async (sel) => { await ui.$(sel).first().focus(); await ui.page.keyboard.press('Enter'); await ui.settle(); };
+      const on = (what) => until(ui, (s) => document.activeElement.matches(s), what).catch(async () => ui.ok(false, `초점이 ${what}이 아니라 ${await focused(ui)}에 있습니다`));
+      await ui.goto(`#alerts?q=${encodeURIComponent(word)}`);
+      const first = await ui.text(`${row(ui)} .al-title`);
+      await press(`${row(ui)} .row-open`);
+      await press('.al-moves .btn-primary'); await stateIs(ui, '확인중'); await on('.al-state h2');
+      await press('.al-moves .btn:has-text("종결하기")'); await ui.click('.al-move label:has-text("정탐")'); await press('.al-move .btn-primary'); await stateIs(ui, '종결');
+      await press('.btn:has-text("다음 알림 보기")'); await on('.al-lead h1');
+      ui.ok((await focused(ui)).endsWith(`${word} ${first.endsWith('1') ? 2 : 1}`), `다음 알림이 아닙니다: ${await focused(ui)}`);
+    }, 'wide,dark'],
     ['그사이 다른 사람이 바꿨으면 알려 주고 지금 상태를 다시 보인다', async (ui) => {
       if (!http(ui)) return;
       const id = await make(ui, HOME[ui.view][0], '먼저 바뀐 알림');
@@ -280,6 +317,8 @@ export default {
       ui.ok(all[0].alert.assignee_id && all[0].alert.assignee_id === all[1].alert.assignee_id, '담당자가 바뀌지 않았습니다');
       if (ui.phone) { await ui.click('.al-tools .btn'); await ui.click('.al-tools .btn:has-text("모두 고르기")'); } else await ui.click('thead .check');
       await ui.click('.al-bulk .btn:has-text("종결하기")');
+      const left = await ui.$('dialog[open] .al-choice label').first().evaluate((l) => ['strong', 'small'].map((s) => { const r = document.createRange(); r.selectNodeContents(l.querySelector(s)); return Math.round(r.getBoundingClientRect().left); }));
+      ui.ok(left[0] === left[1], `이름과 설명의 왼쪽이 어긋납니다: ${left.join(', ')}px`);
       await ui.click('dialog[open] label:has-text("정탐")');
       await ui.click('dialog[open] .btn-primary');
       await ui.page.waitForSelector('dialog[open] h2:has-text("2건을 정탐으로 종결했습니다")');
@@ -298,6 +337,20 @@ export default {
       await ui.click('.al-steps .check');
       ui.ok(await ui.count('.al-steps .done') === 1, '점검 순서에 표시되지 않습니다');
       await ui.shot('alert-ai');
+    }],
+    ["'함께 볼 알림 N건 모두 보기'를 누르면 어느 법인을 고르고 있어도 그 N건이 나온다", async (ui) => {
+      if (!http(ui)) return;
+      let d;
+      for (const r of (await get(ui, '/api/alerts?indicator=AI-CRD&size=100')).rows) { d = await get(ui, `/api/alerts/${r.alert_id}`); if (d.relatedTotal.all > d.related.length) break; }
+      await ui.scope(d.alert.entity_code === 'KR50' ? 'KR60' : 'KR50');
+      await ui.goto(`#alert-${d.alert.alert_id}`);
+      const link = ui.$('.al a:has-text("모두 보기")');
+      const n = num(await link.innerText());
+      await link.click(); await ui.settle();
+      ui.ok(n === d.relatedTotal.all && await tab(ui, '모두') === n && await ui.count(row(ui)) === Math.min(n, 30), `${n}건이라고 적고 ${await tab(ui, '모두')}건을 보입니다`);
+      ui.ok((await ui.text('.al-picked')).includes(`${d.alert.alert_id}`), '무엇과 함께 볼 알림인지 적지 않습니다');
+      await ui.shot('alerts-related');
+      await ui.scope('ALL');
     }],
     ['지표 알림은 달마다의 값을 그림으로 보인다', async (ui) => {
       if (!http(ui)) return;

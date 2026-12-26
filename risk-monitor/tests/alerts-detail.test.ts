@@ -1,7 +1,7 @@
 // 알림 상세: 데모에 있는 모든 알림이 오류 없이 나오는지, 원장 자료가 맞는지, 개인정보와 권한
 import assert from 'node:assert/strict';
 import { after, before, describe, test } from 'node:test';
-import type { AlertDetail, RecordBlock } from '../src/core/api/contract.ts';
+import type { AlertDetail, AlertList, RecordBlock } from '../src/core/api/contract.ts';
 import { DETECTORS, INDICATORS } from '../src/core/detect/catalog.ts';
 import { TABLE } from '../src/core/dict/tables.ts';
 import { show } from '../src/core/format.ts';
@@ -91,6 +91,30 @@ describe('데모 자료의 알림 상세', () => {
       twins += mates.length ? 1 : 0;
     }
     assert.ok(twins > 20, String(twins));
+  });
+
+  test("'함께 볼 알림 N건 모두 보기'를 누르면 상세에서 센 그 건들이 그대로 나온다", async () => {
+    const list = async (id: string, more = '', user = 'admin') => (await a.call<AlertList>(user, 'GET', `/api/alerts?related=${id}${more}`)).json;
+    const cut = all.filter((d) => d.relatedTotal.all > d.related.length);
+    // 카드 알림은 같은 직원에게서 나온 것까지 센다. 상대로만 찾으면 그 수가 나오지 않는다
+    const byParty = a.mart.all<{ k: string; n: number }>("SELECT entity_code || '|' || coalesce(party, '') AS k, count(*) AS n FROM risk_alerts GROUP BY 1");
+    const party = new Map(byParty.map((x) => [x.k, x.n - 1]));
+    assert.ok(cut.filter((d) => party.get(`${d.alert.entity_code}|${d.alert.party ?? ''}`) !== d.relatedTotal.all).length > 20, String(cut.length));
+    for (const d of cut) {
+      const id = d.alert.alert_id;
+      // 다른 법인을 고른 채 눌러도 그 알림의 법인에서 찾는다
+      const r = await list(id, '&scope=KR60&size=200');
+      const ids = r.rows.map((x) => x.alert_id);
+      assert.deepEqual([r.total, new Set(ids).size, ids.includes(id), d.related.filter((x) => !ids.includes(x.alert_id)).length], [d.relatedTotal.all, Math.min(200, r.total), false, 0], id);
+      assert.equal((await list(id, '&status=open&size=1')).total, d.relatedTotal.open, id);
+    }
+    // 다른 조건은 그 안에서 거른다
+    const [d] = cut;
+    const top = await list(d.alert.alert_id, `&severity=${d.related[0].severity}&size=200`);
+    assert.ok(top.total > 0 && top.total <= d.relatedTotal.all && top.rows.every((x) => x.severity === d.related[0].severity));
+    // 없는 알림과 볼 수 없는 알림은 똑같이 비어 있다
+    const far = cut.find((x) => x.alert.entity_code === 'KR60') ?? cut.find((x) => x.alert.entity_code !== 'VN11')!;
+    assert.deepEqual([(await list('A-0')).total, (await list(far.alert.alert_id, '', 'vn11')).total], [0, 0]);
   });
 
   test('비율형 지표는 월별 값과 큰 거래를 함께 보이고, 단계 기준을 알려 준다', () => {

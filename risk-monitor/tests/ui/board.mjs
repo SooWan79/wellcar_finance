@@ -11,13 +11,13 @@ export default {
       ui.ok((await ui.hash).startsWith('#alert-'), '알림 상세로 가지 않았습니다');
       await ui.goto('#board');
     }],
-    ['창이 좁아도 마지막 전체 열까지 보인다', async (ui) => {
+    ['창이 좁아도 표의 마지막 열까지 보인다', async (ui) => {
       if (ui.phone) return;
       const size = ui.page.viewportSize();
       for (const width of [1366, 1240, 1200, 1185, 1165, 1100, 1040]) {
         await ui.page.setViewportSize({ width, height: size.height });
-        const over = await ui.page.evaluate(() => { const e = document.querySelector('.bd-scroll'); return e.scrollWidth - e.clientWidth; });
-        ui.ok(over <= 0, `${width}px에서 표가 ${over}px 넘칩니다`);
+        const over = await ui.$('.bd-scroll, .bd .table-wrap').evaluateAll((l) => l.map((e) => [e.querySelector('table').getAttribute('aria-label'), e.scrollWidth - e.clientWidth]).filter(([, n]) => n > 0));
+        ui.ok(!over.length, `${width}px에서 표가 넘칩니다: ${over.map(([t, n]) => `${t} ${n}px`).join(', ')}`);
       }
       await ui.page.setViewportSize(size);
     }],
@@ -65,6 +65,10 @@ export default {
       await ui.shot('board-first');
       await show('#alerts');
       ui.ok((await ui.text('main')).includes('회사를 먼저 등록해 주세요'), '알림 화면이 다음 할 일을 말하지 않습니다');
+      // 직무분리 규칙은 처음부터 들어 있지만 받은 자료가 아니다
+      await edit('**/api/catalog*', (d) => { for (const t of d) if (t.columns.some((c) => c.name === 'entity_code')) t.rows = 0; });
+      await show('#ask');
+      ui.ok(!/\d건/.test(await ui.text('main h1')), `받은 자료가 없는데 건수를 적습니다: ${await ui.text('main h1')}`);
       at.list = [e];
       await step('점검할 리스크를 정해 주세요', '#pool-KR1');
       Object.assign(e, { risks: 16 });

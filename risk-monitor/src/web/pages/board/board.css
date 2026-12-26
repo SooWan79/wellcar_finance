@@ -39,6 +39,8 @@
 
 .bd-flow .hbars li > * { grid-template-columns: 4rem minmax(0, 1fr) 2.5rem; }
 .bd-two { display: grid; } .bd-two strong { font-weight: 500; }
+/* 반 폭짜리 판에 다섯 칸이 들어간다. 이름 칸을 줄여 맨 오른쪽 단계까지 보이게 한다 */
+.bd .table td.wrap { min-width: 132px; }
 .bd-src { display: grid; } .bd-src li { display: flex; gap: 12px; align-items: flex-start; padding: 9px 0; border-top: 1px solid var(--line); } .bd-src li:first-child { border-top: 0; padding-top: 0; } .bd-src .health { width: 3.625rem; flex: none; } .bd-src li > span:last-child { display: grid; min-width: 0; } .bd-src strong { font-weight: 500; }
 .bd .sheet-head .acts a { font-size: .8125rem; padding-top: 2px; white-space: nowrap; }
 

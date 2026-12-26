@@ -6,27 +6,30 @@ import { api } from '../../lib/api.ts';
 import { go, goTo, href } from '../../lib/router.ts';
 import { useSession } from '../../lib/session.tsx';
 import { refreshAll, toast, useAction } from '../../lib/store.ts';
-import { Area, Btn, Dialog, Field, LinkBtn, Menu, Select, ask } from '../../ui/index.ts';
+import { Area, Btn, Dialog, Field, LinkBtn, Menu, Select, ask, useLeave } from '../../ui/index.ts';
 import { fresh, pictures } from './job.ts';
 import { trail } from './list.tsx';
 
 interface Props { d: DocDetail; onDone: (d: DocDetail) => void }
+type BoxProps = Props & { onClose: () => void };
 
-function ConfirmDialog({ d, onDone, open, onClose }: Props & { open: boolean; onClose: () => void }) {
+function ConfirmDialog({ d, onDone, onClose }: BoxProps) {
   const [note, setNote] = useState('');
+  const leave = useLeave(note, onClose);
   const [run, busy] = useAction(async () => { onDone(await api.post<DocDetail>(`/api/docs/${encodeURIComponent(d.id)}/confirm`, { note: note.trim() })); refreshAll(); onClose(); toast('확인을 마쳤습니다.'); });
   return (
-    <Dialog open={open} onClose={onClose} busy={busy} size="sm" title="확인 마치기" sub={d.status === '확인 필요' ? '살펴본 결과를 남깁니다.' : d.match ? '원장과 다르지만 괜찮은 이유를 남깁니다.' : '원장에 없지만 확인을 마치는 이유를 남깁니다.'}
-      foot={<><Btn onClick={onClose} disabled={busy}>그만두기</Btn><Btn kind="primary" busy={busy} disabled={!note.trim()} onClick={() => void run()}>확인 마치기</Btn></>}>
+    <Dialog open onClose={leave} busy={busy} size="sm" title="확인 마치기" sub={d.status === '확인 필요' ? '살펴본 결과를 남깁니다.' : d.match ? '원장과 다르지만 괜찮은 이유를 남깁니다.' : '원장에 없지만 확인을 마치는 이유를 남깁니다.'}
+      foot={<><Btn onClick={leave} disabled={busy}>그만두기</Btn><Btn kind="primary" busy={busy} disabled={!note.trim()} onClick={() => void run()}>확인 마치기</Btn></>}>
       <Field label={d.status === '확인 필요' ? '확인한 내용' : '이유'} hint="감사 때 다시 볼 수 있게 무엇을 확인했는지 적어 주세요."><Area value={note} maxLength={1000} autoFocus placeholder={d.status === '확인 필요' ? '예: 계약 연장 합의서를 받아 확인했습니다.' : d.match ? '예: 봉사료가 빠진 금액이라 카드 전표로 확인했습니다.' : '예: 개인 카드로 먼저 내고 경비로 정산한 건입니다.'} onChange={(e) => setNote(e.target.value)} /></Field>
     </Dialog>
   );
 }
 
-function AlertDialog({ d, onDone, open, onClose }: Props & { open: boolean; onClose: () => void }) {
+function AlertDialog({ d, onDone, onClose }: BoxProps) {
   const { session } = useSession();
   const [note, setNote] = useState('');
   const [entity, setEntity] = useState('');
+  const leave = useLeave({ note, entity }, onClose);
   const path = `/api/docs/${encodeURIComponent(d.id)}`;
   const [run, busy] = useAction(async () => {
     if (!d.entity_code) onDone(await api.put<DocDetail>(`${path}/fields`, { fields: {}, entity_code: entity }));
@@ -35,8 +38,8 @@ function AlertDialog({ d, onDone, open, onClose }: Props & { open: boolean; onCl
     toast(`알림 ${josa(next.alert_id ?? '', '을', '를')} 만들었습니다.`, 'ok', { label: '알림 보기', run: () => go('alert', {}, next.alert_id!) });
   });
   return (
-    <Dialog open={open} onClose={onClose} busy={busy} size="sm" title="알림 만들기" sub="이 문서와 원장 값을 근거로 담아 알림을 만듭니다."
-      foot={<><Btn onClick={onClose} disabled={busy}>그만두기</Btn><Btn kind="primary" busy={busy} disabled={!d.entity_code && !entity} onClick={() => void run()}>알림 만들기</Btn></>}>
+    <Dialog open onClose={leave} busy={busy} size="sm" title="알림 만들기" sub="이 문서와 원장 값을 근거로 담아 알림을 만듭니다."
+      foot={<><Btn onClick={leave} disabled={busy}>그만두기</Btn><Btn kind="primary" busy={busy} disabled={!d.entity_code && !entity} onClick={() => void run()}>알림 만들기</Btn></>}>
       {!d.entity_code && <Field label="어느 법인의 문서인가요"><Select value={entity} onPick={setEntity} options={[{ value: '', label: '법인 고르기' }, ...session.entities.map((e) => ({ value: e.entity_code, label: e.entity_name }))]} /></Field>}
       <Field label="남길 말" optional><Area value={note} maxLength={1000} onChange={(e) => setNote(e.target.value)} placeholder="담당자가 먼저 볼 내용을 적어 주세요" /></Field>
     </Dialog>
@@ -69,8 +72,8 @@ export function Actions({ d, onDone }: Props) {
       {d.status === '일치' && <Btn kind="primary" icon="check" busy={confirming} onClick={() => void confirm()}>확인 마치기</Btn>}
       {(off || d.status === '원장 없음') && <Btn onClick={() => setDlg('confirm')}>확인 마치기</Btn>}
       {more.length > 0 && !removing && <Menu items={more} />}
-      <ConfirmDialog d={d} onDone={onDone} open={dlg === 'confirm'} onClose={() => setDlg(null)} />
-      <AlertDialog d={d} onDone={onDone} open={dlg === 'alert'} onClose={() => setDlg(null)} />
+      {dlg === 'confirm' && <ConfirmDialog d={d} onDone={onDone} onClose={() => setDlg(null)} />}
+      {dlg === 'alert' && <AlertDialog d={d} onDone={onDone} onClose={() => setDlg(null)} />}
     </>
   );
 }

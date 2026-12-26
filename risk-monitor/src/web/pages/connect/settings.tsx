@@ -4,7 +4,7 @@ import type { ConnectorView } from '../../../core/api/contract.ts';
 import { KIND } from '../../../core/connect/kinds.ts';
 import { api } from '../../lib/api.ts';
 import { messageOf, refreshAll, toast } from '../../lib/store.ts';
-import { Btn, Dialog, Field, Input, Notice, ToFix, toFirstError } from '../../ui/index.ts';
+import { Btn, Dialog, Field, Input, Notice, ToFix, toFirstError, useLeave } from '../../ui/index.ts';
 import { ConnFields, ScheduleField, TestResult, missingOf, useTest } from './fields.tsx';
 import type { ConnDraft } from './fields.tsx';
 
@@ -16,6 +16,7 @@ export function SettingsDialog({ c, onClose }: { c: ConnectorView; onClose: () =
   const [tried, setTried] = useState(false);
   const [busy, setBusy] = useState(false);
   const [fail, setFail] = useState<string | null>(null);
+  const leave = useLeave({ name, schedule, d }, onClose);
   const test = useTest(() => ({ id: c.id, kind: c.kind, config: d.config, secret: d.secret || null }));
   const wrong = (name.trim() ? 0 : 1) + missingOf(kind, d).length;
   const save = async () => {
@@ -32,7 +33,7 @@ export function SettingsDialog({ c, onClose }: { c: ConnectorView; onClose: () =
   };
   const canTest = c.kind !== 'file';
   return (
-    <Dialog side open onClose={onClose} busy={busy} title="연결 설정" sub={`${c.short_name}, ${c.kind_label}`} foot={<><ToFix n={tried ? wrong : 0} />{canTest && <Btn className="cn-left" busy={test.busy} onClick={() => { setTried(true); if (missingOf(kind, d).length) toFirstError(); else void test.run(); }}>접속 시험</Btn>}<Btn onClick={onClose} disabled={busy}>그만두기</Btn><Btn kind="primary" busy={busy} onClick={() => void save()}>설정 저장</Btn></>}>
+    <Dialog side open onClose={leave} busy={busy} title="연결 설정" sub={`${c.short_name}, ${c.kind_label}`} foot={<><ToFix n={tried ? wrong : 0} />{canTest && <Btn className="cn-left" busy={test.busy} onClick={() => { setTried(true); if (missingOf(kind, d).length) toFirstError(); else void test.run(); }}>접속 시험</Btn>}<Btn onClick={leave} disabled={busy}>그만두기</Btn><Btn kind="primary" busy={busy} onClick={() => void save()}>설정 저장</Btn></>}>
       <form className="stack" onSubmit={(e) => { e.preventDefault(); void save(); }}>
         <Field label="연결 이름" error={tried && !name.trim() ? '연결 이름을 적어 주세요.' : null}><Input value={name} maxLength={100} onChange={(e) => setName(e.target.value)} /></Field>
         <ScheduleField value={schedule} onChange={setSchedule} />

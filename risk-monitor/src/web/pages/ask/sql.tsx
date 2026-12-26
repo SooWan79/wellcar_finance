@@ -9,6 +9,7 @@ import { Area, Btn, Fold, Notice } from '../../ui/index.ts';
 import { aimAt } from './box.tsx';
 import { patchEntry } from './note.ts';
 import type { Entry } from './note.ts';
+import { sameColumns } from './reuse.ts';
 
 export function SqlPanel({ e, sql }: { e: Entry; sql: string }) {
   const { scope, scopeLabel } = useSession();
@@ -25,7 +26,8 @@ export function SqlPanel({ e, sql }: { e: Entry; sql: string }) {
     setFail(null);
     // 문구를 보면서 고칠 수 있게 오류를 알림 띠가 아니라 SQL 바로 아래에 둔다
     try {
-      const d = await api.post<SqlResult>('/api/sql', { sql: text, scope });
+      const chart = text.trim() === sql.trim() && e.data?.chart;
+      const d = await api.post<SqlResult>('/api/sql', { sql: text, scope, columns: sameColumns(e.data?.columns ?? [], sql, text), ...(chart ? { chart } : {}) });
       patchEntry(e.key, { edited: d });
       toast(d.result.rows.length ? '고친 SQL로 결과를 바꿨습니다.' : '조회했지만 조건에 맞는 자료가 없습니다.', d.result.rows.length ? 'ok' : 'info');
     } catch (x) { setFail(messageOf(x)); } finally { lock.current = false; setBusy(false); }

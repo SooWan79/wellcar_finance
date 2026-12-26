@@ -39,7 +39,7 @@
 @media (max-width: 760px) {
   .ag-go { flex-direction: column; align-items: stretch; } .ag-goal textarea { font-size: 1rem; }
   .ag-books button { grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; padding: 10px 8px; } .ag-books button > span { grid-column: 1 / -1; font-size: .8125rem; order: 1; }
-  .ag-inline { padding: 4px 0 14px; } .ag-inline h3 { margin-bottom: 6px; } .ag-end { scroll-margin-bottom: 100px; }
+  .ag-inline { padding: 4px 0 14px; } .ag-inline h3 { margin-bottom: 6px; } .ag-end { scroll-margin-bottom: calc(var(--nav) + 39px); }
   .ag-lead .acts { margin-top: 14px; } .ag-lead .acts .btn { padding: 6px 8px; } .ag-lead .acts > .btn { flex: 1; min-width: max-content; padding-inline: 4px; }
   .ag-lead { padding: 18px 16px; } .ag-lead h1 { font-size: 1.375rem; line-height: 1.46; } .ag-sum { font-size: .90625rem; margin: 10px 0; }
   .ag-finding header { flex-wrap: wrap; } .ag-finding header h2 { flex-basis: calc(100% - 60px); font-size: 1.03125rem; } .ag-finding header > strong { font-size: 1.03125rem; }
