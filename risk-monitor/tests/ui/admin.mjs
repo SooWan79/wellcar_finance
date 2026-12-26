@@ -119,8 +119,10 @@ export default {
       await ui.page.waitForFunction(() => document.querySelector('main').innerText.includes('찾는 기록이 없습니다'));
       await ui.click('main button:has-text("모든 기록 보기")');
       ui.ok(!(await ui.hash).includes('q='), '찾는 말이 지워지지 않았습니다');
-      const next = ui.$('main button[aria-label*="다음"]');
-      if (await next.count() && await next.first().isEnabled()) { await next.first().click(); await ui.settle(); ui.ok((await ui.hash).includes('page=2'), '쪽이 주소에 없습니다'); }
+      const first = await ui.text('.ad-day li');
+      ui.ok(await ui.count('main .pager [aria-label="뒤쪽"]:enabled') === 1, '기록이 한 쪽뿐이라 쪽을 넘겨 볼 수 없습니다');
+      await ui.click('main .pager [aria-label="뒤쪽"]');
+      ui.ok((await ui.hash).includes('page=2') && await ui.text('.ad-day li') !== first, '쪽이 넘어가지 않았거나 주소에 없습니다');
     }],
     ['감사와 리스크 관리자에게는 볼 수 있는 갈래만 보인다', async (ui) => {
       for (const who of ['황보람', '서민영']) {

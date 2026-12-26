@@ -194,6 +194,7 @@ test('작업 기록: 코드값과 빈 항목 대신 화면에서 부르는 말�
   };
   assert.deepEqual((await said('연결 고치기', 'x', { 종류: 'sample', 비밀번호: '그대로' }))[1], '종류는 견본 ERP');
   assert.equal((await said('연결 시험', 'x', { 결과: '성공', 주소: '' }))[1], '결과는 성공');
+  assert.equal((await said('맞춘 표 저장', '본사 ERP', { 표: ['payments', 'ap_invoices'] }))[1], '표는 지급, 매입 송장', '표는 자료의 영어 이름으로 적지 않는다');
   assert.equal((await said('증빙 올리기', '영수증.png', { 이름: '영수증.png', 읽은방법: 'sample' }))[1], '읽은 방법은 미리 읽어 둔 견본');
   assert.equal((await said('심층 분석', 'RPT', { 목표: '지급을 살펴보고 알려 주세요.', 범위: '누리벨그룹 전체' }))[1], '목표는 "지급을 살펴보고 알려 주세요.", 범위는 누리벨그룹 전체');
   const id = a.ctx.mart.get<{ id: string }>('SELECT alert_id AS id FROM risk_alerts LIMIT 1')!.id;

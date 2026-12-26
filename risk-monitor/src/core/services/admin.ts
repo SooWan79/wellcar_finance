@@ -5,6 +5,7 @@ import type { AuditItem, EntityNode, Page, Settings, UserRow } from '../api/cont
 import { CONNECTOR_KINDS } from '../connect/kinds.ts';
 import { weakPassword } from '../auth/password.ts';
 import type { Db, Params } from '../db/types.ts';
+import { TABLE } from '../dict/tables.ts';
 import { dec, josa } from '../format.ts';
 import { llmSetting } from '../llm/use.ts';
 import { allowedCodes, entityTree } from '../scope.ts';
@@ -278,6 +279,8 @@ const DID: Record<string, (t: string, to?: string) => string> = {
   '파일 올리기': (t) => `데이터 연결 '${t}'에 파일을 올렸습니다.`,
   '올린 파일 지우기': (t) => `데이터 연결 '${t}'에 올린 파일을 지웠습니다.`,
   '맞춘 표 저장': (t) => `데이터 연결 '${t}'의 맞춘 표를 저장했습니다.`,
+  '시트 쓰지 않기': (t) => `데이터 연결 '${t}'에서 쓰지 않을 시트를 골랐습니다.`,
+  '시트 다시 보기': (t) => `데이터 연결 '${t}'에서 쓰지 않기로 한 시트를 다시 보기로 했습니다.`,
   '지표 만들기': (t) => `지표 ${quoted(t, '을', '를')} 만들었습니다.`,
   '지표 삭제': (t) => `지표 ${quoted(t, '을', '를')} 지웠습니다.`,
   '지표 기준 변경': (t) => `지표 '${t}'의 기준을 바꿨습니다.`,
@@ -329,6 +332,7 @@ const TOLD: Record<string, string> = { '알림 처리': '상태', '증빙 올리
 const SAY: Record<string, Record<string, string>> = {
   종류: Object.fromEntries(CONNECTOR_KINDS.map((k) => [k.kind, k.label])),
   읽은방법: { claude: 'AI 모델', ocr: '글자 인식', text: '파일의 글자', sample: '미리 읽어 둔 견본' },
+  표: Object.fromEntries(Object.values(TABLE).map((t) => [t.name, t.label])),
 };
 /** 바꾸지 않았거나 적지 않은 것은 기록에서 읽을 까닭이 없다 */
 const NOTHING = new Set<unknown>([null, '', '그대로']);
@@ -338,17 +342,17 @@ function detailText(detail: string | null, names: Map<string, string>, people: M
   if (!detail) return null;
   let v: unknown;
   try { v = JSON.parse(detail); } catch { return detail; }
-  const say = (x: unknown): string => {
+  const say = (x: unknown, k?: string): string => {
     if (x == null || x === '') return '없음';
     if (typeof x === 'boolean') return x ? '예' : '아니요';
     if (typeof x === 'number') return dec(x, 2);
-    if (Array.isArray(x)) return x.length > 10 ? `${x.slice(0, 10).map(say).join(', ')} 외 ${x.length - 10}개` : x.map(say).join(', ') || '없음';
+    if (Array.isArray(x)) return x.length > 10 ? `${x.slice(0, 10).map((y) => say(y, k)).join(', ')} 외 ${x.length - 10}개` : x.map((y) => say(y, k)).join(', ') || '없음';
     if (typeof x === 'object') return pairs(x);
     // 문장으로 적은 값은 따옴표로 묶어 뒤의 쉼표와 섞이지 않게 한다
-    return x === '*' ? '모든 법인' : /[.?!]$/.test(String(x)) ? `"${x}"` : names.get(String(x)) ?? String(x);
+    return x === '*' ? '모든 법인' : /[.?!]$/.test(String(x)) ? `"${x}"` : (k && SAY[k]?.[String(x)]) ?? names.get(String(x)) ?? String(x);
   };
   const pairs = (o: object): string => Object.entries(o).filter(([k, x]) => !HIDDEN.has(k) && k !== told && !NOTHING.has(x) && !(Array.isArray(x) && !x.length) && !(x === 0 && COUNTS.has(k)))
-    .map(([k, x]) => `${josa(KEY[k] ?? k, '은', '는')} ${(KEY[k] ?? k) === '담당자' ? people.get(String(x)) ?? say(x) : SAY[k]?.[String(x)] ?? say(x)}`).join(', ');
+    .map(([k, x]) => `${josa(KEY[k] ?? k, '은', '는')} ${(KEY[k] ?? k) === '담당자' ? people.get(String(x)) ?? say(x) : say(x, k)}`).join(', ');
   const text = v && typeof v === 'object' && !Array.isArray(v) ? pairs(v) : say(v);
   return text.length > MAX_DETAIL ? `${text.slice(0, MAX_DETAIL)} (이하 줄임)` : text || null;
 }
