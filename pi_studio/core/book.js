@@ -1,8 +1,8 @@
 // 엑셀 정의서: 그래프에 쌓인 As-Is를 컨설팅 산출물 모양의 시트로 옮깁니다.
 import { GraphError } from './graph.js';
 import { GOALS, LEVELS, STATUS, COMMENT_KINDS, ANSWER_KINDS } from './schema.js';
-import { kidIds, kidsOf, underIds, ancestorsOf, atLevel, processOf, codeOf, shortCode, levelNames, orgOf, dutiesOf, systemsOf, ioOf, usesOf, isShared, itemsOf, evidenceOf, interviewOf, issuesOf, commentsOf, statusOf, progressOf, levelCounts, pathOf } from './views.js';
-import { flowOf, nearOf } from './flow.js';
+import { kidIds, kidsOf, underIds, ancestorsOf, atLevel, processOf, codeOf, shortCode, levelNames, orgOf, dutiesOf, systemsOf, ioOf, usesOf, isShared, itemsOf, evidenceOf, interviewOf, issuesOf, commentsOf, statusOf, progressOf, levelCounts, pathOf, isReviewed } from './views.js';
+import { flowOf, nearOf, handedOver } from './flow.js';
 import { checkUnder, check, RULES, LEVEL_NAME } from './validate.js';
 import { processesOf, interviewsOf } from './todo.js';
 import { answersOf } from './interview.js';
@@ -101,21 +101,21 @@ function unitSheet(g, procs) {
     const id = u.id, look = { ...row, ...LOOK[u.level] }, t = (v) => c(v, u.level < 5 ? { ...row, fill: LOOK[u.level].fill } : S.text), io = u.level >= 3 ? ioText(g, id) : { in: '', share: '', out: '' }, org = u.level >= 3 && orgOf(g, id), duty = dutiesOf(g, id).filter((d) => d.role !== '주관');
     rows.push({ level: Math.max(0, Math.min(u.level - 3, 7)), cells: [
       c(codeOf(g, id), { ...look, bold: false, color: INK.ink3 }), c(`L${u.level}`, { ...look, bold: false, align: 'center', color: INK.ink3 }), c(u.name, { ...look, indent: Math.max(0, u.level - 3) * 2 }),
-      t(u.kind === 'decision' ? '판단' : ''), t(u.detail), u.level < 3 || org ? t(org ? org.node.name : '') : c('정해지지 않음', { ...S.bad, fill: LOOK[u.level].fill }), t(lines(duty.map((d) => `${d.role}: ${d.org.name}`))), t(u.level >= 3 ? systemsOf(g, id).map((s) => s.name).join(', ') : ''),
-      t(u.freq), t(u.effort), t(u.mode), t(u.rule), t(io.in), t(io.share), t(io.out), t(u.level >= 3 ? nearText(g, id, 'before') : ''), t(u.level >= 3 ? nearText(g, id, 'after') : ''), t(lines(issuesOf(g, id).map(({ issue }) => issue.name))), t(proofOf(g, id)),
-      u.level >= 4 ? markOf(g, id) : t(''), t(signed(u.checkedBy, u.checkedAt)), t(signed(u.approvedBy, u.approvedAt)),
+      t(u.kind === 'decision' ? '판단' : ''), t(u.detail), t(u.trigger), t(u.finish), t(u.measure), u.level < 3 || org ? t(org ? org.node.name : '') : c('정해지지 않음', { ...S.bad, fill: LOOK[u.level].fill }), t(lines(duty.map((d) => `${d.role}: ${d.org.name}`))), t(u.level >= 3 ? systemsOf(g, id).map((s) => s.name).join(', ') : ''),
+      t(u.freq), t(u.effort), t(u.wait), t(u.mode), t(u.rule), t(io.in), t(io.share), t(io.out), t(u.level >= 3 ? nearText(g, id, 'before') : ''), t(u.level >= 3 ? nearText(g, id, 'after') : ''), t(lines(issuesOf(g, id).map(({ issue }) => issue.name))), t(proofOf(g, id)),
+      isReviewed(g, u) ? markOf(g, id) : t(''), t(signed(u.checkedBy, u.checkedAt)), t(signed(u.approvedBy, u.approvedAt)),
     ] });
   };
   for (const p of procs) { for (const a of ancestorsOf(g, p.id)) if (!seen.has(a.id)) { seen.add(a.id); put(a); } for (const x of underIds(g, p.id)) put(g.node(x)); }
-  return table('프로세스 정의서', '프로세스 정의서', `왼쪽 위의 1~5 단추로 L3부터 L7까지 접고 펼칩니다. ${names.map((n, i) => `L${i + 1} ${n}`).slice(2).join(', ')}.`, [['번호', 13], ['단계', 6], ['업무', 44], ['종류', 7], ['설명', 38], ['담당 부서', 14], ['협조·승인', 18], ['시스템', 18], ['주기·건수', 13], ['걸리는 시간', 12], ['처리 방식', 10], ['기준·규칙', 28], ['Input (어디에서)', 36], ['공유 데이터', 26], ['Output (어디로)', 36], ['앞 업무', 30], ['다음 업무 (조건)', 30], ['문제점', 36], ['근거', 15], ['검토 상태', 12], ['현업 확인', 17], ['승인', 14]], rows, { fix: 3, about: 'L1~L7 모든 단위의 담당, 시스템, 시간, Input·공유·Output 데이터, 앞뒤 업무, 문제점, 근거, 검토 기록' });
+  return table('프로세스 정의서', '프로세스 정의서', `왼쪽 위의 1~5 단추로 L3부터 L7까지 접고 펼칩니다. ${names.map((n, i) => `L${i + 1} ${n}`).slice(2).join(', ')}.`, [['번호', 13], ['단계', 6], ['업무', 44], ['종류', 7], ['설명', 38], ['시작 계기', 26], ['끝나는 조건', 26], ['지표·목표', 26], ['담당 부서', 14], ['협조·승인', 18], ['시스템', 18], ['주기·건수', 13], ['걸리는 시간', 12], ['기다리는 시간', 12], ['처리 방식', 10], ['기준·규칙', 28], ['Input (어디에서)', 36], ['공유 데이터', 26], ['Output (어디로)', 36], ['앞 업무', 30], ['다음 업무 (조건)', 30], ['문제점', 36], ['근거', 15], ['검토 상태', 12], ['현업 확인', 17], ['승인', 14]], rows, { fix: 3, about: 'L1~L7 모든 단위의 담당, 시스템, 시간, Input·공유·Output 데이터, 앞뒤 업무, 문제점, 근거, 검토 기록' });
 }
 
 const cellOf = (g, x) => (atLevel(g, x, 5) || g.node(x)).id;
 function linkSheet(g, procs) {
   const mine = new Set(procs.flatMap((p) => underIds(g, p.id))), pairs = new Map();
   const at = (a, b) => { const k = `${a}>${b}`; if (!pairs.has(k)) pairs.set(k, { a, b, flow: null, data: [] }); return pairs.get(k); };
-  for (const p of procs) for (const e of flowOf(g, p.id, 5).edges) at(e.from, e.to).flow = e;
-  for (const d of g.all('Data')) { const { makers, users } = usesOf(g, d.id); for (const a of new Set(makers.map((x) => cellOf(g, x)))) for (const b of new Set(users.map((x) => cellOf(g, x)))) if (a !== b && (mine.has(a) || mine.has(b))) at(a, b).data.push(d.name); }
+  for (const p of procs) { const flow = flowOf(g, p.id, 5); for (const e of flow.edges) Object.assign(at(e.from, e.to), { flow: e, data: handedOver(g, flow, e.from, e.to).map((d) => g.node(d).name) }); }
+  for (const d of g.all('Data')) { const { makers, users } = usesOf(g, d.id); for (const a of new Set(makers.map((x) => cellOf(g, x)))) for (const b of new Set(users.map((x) => cellOf(g, x)))) if (a !== b && (mine.has(a) || mine.has(b)) && !at(a, b).data.includes(d.name)) at(a, b).data.push(d.name); }
   const side = (id) => [c(processOf(g, id)?.name || ''), c(refOf(g, id, id), S.bold), c(orgOf(g, id)?.node.name || '')], cmp = byCode(g);
   const rows = [...pairs.values()].sort((x, y) => cmp(x.a, y.a) || cmp(x.b, y.b)).map(({ a, b, flow, data }) => { const x = orgOf(g, a)?.node.id, y = orgOf(g, b)?.node.id; return [...side(a), ...side(b), c(flow ? (flow.back ? '되돌아감' : '이어짐') : '데이터만', flow?.back ? S.bad : S.text), c(flow?.label || ''), c(data.join(', ')), yes(x && y && x !== y), c(flow && !flow.back && x && y && x !== y && !data.length ? '부서가 바뀌는데 넘기는 데이터가 적혀 있지 않음' : '', S.bad)]; });
   return table('업무 연결', '업무 연결 (액티비티 사이)', '순서로 이어지거나 데이터를 주고받는 업무의 짝입니다.', [['보내는 쪽 업무(L3)', 22], ['보내는 업무', 32], ['부서', 14], ['받는 쪽 업무(L3)', 22], ['받는 업무', 32], ['부서', 14], ['순서', 11], ['조건', 16], ['넘기는 데이터', 40], ['부서 바뀜', 10], ['확인할 점', 34]], rows);

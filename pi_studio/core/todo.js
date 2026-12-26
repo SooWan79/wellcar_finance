@@ -41,7 +41,7 @@ export function todoOf(g, who) {
       if (fresh) add('fresh', p, `‘${p.name}’의 새 보완 답변 ${fresh}개를 아직 반영하지 않았습니다.`, '반영하기', ['talk', talks[0]?.id || interviewsOf(g, p.id)[0]?.id], 2);
       if (c.fix) add('fix', p, `‘${p.name}’에 현업의 수정 요청이 ${c.fix}건 있습니다.`, '고치기', ['review', p.id, { tab: 'notes' }], 1);
       if (bad) add('bad', p, `‘${p.name}’의 검증에서 승인을 막는 오류가 ${bad}건 나왔습니다.`, '오류 보기', ['review', p.id, { tab: 'check' }], 3);
-      const stop = blockersOf(g), ripe = [...underIds(g, p.id).filter((id) => g.node(id).level > 3), ...dataUnder(g, p.id).map((d) => d.id)].filter((id) => statusOf(g, id) === 'checked' && !stop.has(id)).length;
+      const stop = blockersOf(g), ripe = [...underIds(g, p.id), ...dataUnder(g, p.id).map((d) => d.id)].filter((id) => statusOf(g, id) === 'checked' && !stop.has(id)).length;
       if (ripe) add('approve', p, `‘${p.name}’에서 현업이 확인한 ${ripe}건을 승인할 수 있습니다.`, '승인하기', ['review', p.id, { only: 'checked' }], 4);
     } else if (c.draft) add('check', p, `‘${p.name}’에 확인할 내용이 ${c.draft}건 있습니다.`, '확인하기', ['review', p.id], 2);
   }

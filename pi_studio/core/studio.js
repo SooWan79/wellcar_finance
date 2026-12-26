@@ -86,7 +86,7 @@ export class Studio {
     return this.commit(who, (g) => {
       const keys = keyMapOf(g, l3), shift = kidsOf(g, unitId).length;
       const r = applyLines(g, shift ? renumber(lines, base, shift) : lines, { root: l3, keys, who, stated: true, into: unitId });
-      return { ops: r.ops, label: `텍스트로 ‘${unit.name}’ 아래에 ${r.made.unit}개 업무를 넣음`, result: { ...r.made, problems: [...problems, ...r.skipped.map((s) => s.why)] } };
+      return { ops: r.ops, label: r.made.unit ? `텍스트로 ‘${unit.name}’ 아래에 ${r.made.unit}개 업무를 넣음` : `텍스트로 ‘${unit.name}’의 정의를 채움`, result: { ...r.made, problems: [...problems, ...r.skipped.map((s) => s.why)] } };
     });
   }
 

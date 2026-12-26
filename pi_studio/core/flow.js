@@ -117,6 +117,26 @@ export function nearOf(g, id) {
   });
 }
 
+// 이 업무(하위까지)가 만든 것, 받아 본 것, 함께 고치는 것
+const handled = (g, id) => g.memo(`handled:${id}`, () => {
+  const made = new Set(), seen = new Set(), taken = new Set();
+  for (const u of underIds(g, id)) {
+    for (const e of g.outs(u, 'OUTPUT')) made.add(e.to);
+    for (const e of g.ins(u, 'INPUT')) { seen.add(e.from); taken.add(e.from); }
+    for (const e of g.outs(u, 'SHARES')) { taken.add(e.to); if (e.access === '수정') made.add(e.to); }
+  }
+  return { made, seen, taken };
+});
+
+// 앞 업무에서 뒤 업무로 넘어가는 자료. 앞에서 만들거나 함께 고친 것이 먼저이고, 없으면 받아 보고 그대로 넘긴 것입니다(결재 문서처럼).
+// 판단은 자료를 만들지 않으므로, 판단에서 나가는 화살표는 그 앞의 업무가 만든 것까지 봅니다.
+export function handedOver(g, flow, from, to) {
+  const back = new Set(), walk = (x) => { if (back.has(x)) return; back.add(x); if (g.node(x).kind === 'decision') for (const e of flow.edges) if (e.to === x && !e.back) walk(e.from); };
+  walk(from);
+  const { taken } = handled(g, to), pick = (k) => [...new Set([...back].flatMap((x) => [...handled(g, x)[k]]))].filter((d) => taken.has(d)), made = pick('made');
+  return made.length ? made : pick('seen');
+}
+
 // 이 묶음의 순서가 직접 적힌 것인지(아니면 차례대로 이어진다고 보는 상태)
 export const orderWritten = (g, parent) => g.node(parent).drawn || siblingLinks(g, parent).some((l) => !l.implied && l.ahead);
 

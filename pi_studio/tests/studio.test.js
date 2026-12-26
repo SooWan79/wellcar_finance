@@ -119,7 +119,7 @@ test('모른다는 답은 다른 분께 확인으로 두고, 짧은 답은 한 �
   assert.equal(order.at(-1), 'trigger', '일부만 아는 것은 나머지를 먼저 묻고 나서');
   assert.ok(!order.includes('purpose'));
   await s.ask(SME, iv, { answer: { answerId: pendingOf(g, iv)[0].id, skip: true } });
-  assert.equal(readCoverage(g.node(iv)).people.s, 'skip');
+  assert.equal(readCoverage(g.node(iv)).volume.s, 'skip');
   assert.deepEqual(['', '모르겠어요', '없습니다', '매월', '재무팀에서 매월 5일에 메일로 받습니다'].map(judgePlain), ['none', 'skip', 'full', 'part', 'full']);
   assert.equal(isDontKnow('담당자가 바뀐 지 얼마 안 되어 언제 시작하는지는 모르지만 결과는 재무팀에 보냅니다. 매달 말에 정리합니다.'), false);
 });
@@ -155,7 +155,7 @@ test('AI가 엉뚱하게 답하거나 연결이 끊기면 준비된 질문으로
     const r = await s.ask(SME, iv, { answer: { answerId: q.id, body: `충분히 길게 적은 ${i + 1}번째 답변입니다. 부서와 순서를 적었습니다.` } });
     assert.match(r.note, note);
   }
-  assert.deepEqual(answersOf(g, iv).map((a) => a.slot), ['purpose', 'trigger', 'people', 'steps']);
+  assert.deepEqual(answersOf(g, iv).map((a) => a.slot), ['purpose', 'trigger', 'volume', 'people']);
 });
 
 test('AI가 같은 것을 세 번째 물으려 하면 다른 질문으로 바꾼다', async () => {

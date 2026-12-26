@@ -6,7 +6,9 @@ const S = 'STRING', B = 'BOOL', I = 'INT64', F = 'DOUBLE';
 export const NODES = {
   Meta: { name: S, client: S, goal: S, scope: S, levelNames: S, createdAt: S },
   Unit: {
-    level: I, kind: S, name: S, detail: S, freq: S, effort: S, mode: S, rule: S,
+    level: I, kind: S, name: S, detail: S,
+    trigger: S, finish: S, measure: S, // 시작 계기, 끝나는 조건, 지표·목표. 주로 L3과 L4에 적습니다
+    freq: S, effort: S, wait: S, mode: S, rule: S,
     status: S, inferred: B, author: S, updatedAt: S, checkedBy: S, checkedAt: S, approvedBy: S, approvedAt: S,
     drawn: B, // 하위 업무의 순서를 화살표로 직접 적었는지(아니면 적힌 차례대로 이어진다고 봄)
   },
@@ -45,12 +47,12 @@ export const EDGES = {
 // L1~L7. 이름은 프로젝트마다 바꿀 수 있습니다(Meta.levelNames).
 export const LEVELS = [
   { level: 1, name: '가치사슬', hint: '회사의 큰 활동 묶음', example: '경영관리' },
-  { level: 2, name: '프로세스 그룹', hint: '한 본부·실이 책임지는 업무 묶음', example: '경영기획' },
+  { level: 2, name: '프로세스 그룹', hint: '목적과 결과물이 비슷한 프로세스 묶음', example: '경영기획' },
   { level: 3, name: '프로세스', hint: '시작과 끝, 산출물이 분명한 업무 한 건', example: '연간 사업계획 수립' },
   { level: 4, name: '서브프로세스', hint: '업무를 나누는 큰 단계', example: '부문 계획 취합·검증' },
-  { level: 5, name: '액티비티', hint: '한 부서가 이어서 하는 일', example: '제출본 정합성 점검' },
-  { level: 6, name: '태스크', hint: '한 사람이 한 번에 끝내는 일', example: '전년 대비 이상치 확인' },
-  { level: 7, name: '스텝', hint: '화면 조작, 파일 작업, 판단 하나', example: '증감률 10% 넘는 계정에 색 표시' },
+  { level: 5, name: '액티비티', hint: '한 부서가 이어서 하는 일', example: '전년 대비 차이 확인' },
+  { level: 6, name: '태스크', hint: '한 사람이 한 번에 끝내는 일', example: '차이가 큰 계정 표시하기' },
+  { level: 7, name: '스텝', hint: '화면 조작, 파일 작업, 판단 하나', example: '기준을 넘는 계정에 색 칠하기' },
 ];
 
 export const STATUS = {
@@ -70,6 +72,14 @@ export const UNIT_KINDS = { work: '업무', decision: '판단' };
 export const MODES = ['수작업', '반자동', '자동'];
 export const DATA_KINDS = ['문서', '엑셀', '시스템 데이터', '메일·메신저', '외부 자료', '구두 전달'];
 export const ORG_KINDS = ['부서', '회의체', '외부'];
+// 이름으로 어림한 종류. 틀리면 사람이 고칩니다. ‘고객지원팀’처럼 부서 이름으로 끝나면 부서로 봅니다.
+export const orgKindOf = (name) => {
+  const s = String(name || '').trim();
+  if (/^(정부|관계\s*부처)(\s*(기관|부처))?$/.test(s)) return '외부';
+  if (/(팀|부|실|과|본부|센터|그룹|파트|담당|담당자|사업장|공장|지점|사무국)$/.test(s)) return '부서';
+  if (/(회의|회의체|위원회|이사회|협의회|협의체|심의회)$/.test(s)) return '회의체';
+  return /(외부|협력사|거래처|고객|기관|법인|공단|공사|대행사|업체)/.test(s) ? '외부' : '부서';
+};
 export const ISSUE_KINDS = ['지연·대기', '중복 입력', '수작업', '오류·재작업', '정보 단절', '통제 미흡', '기준 불명확'];
 export const ACCESS = ['조회', '수정'];
 export const DUTY = ['주관', '협조', '승인'];
@@ -94,7 +104,7 @@ export const GOALS = {
   control: {
     name: '내부통제',
     line: '통제 공백을 찾기 위해 승인, 증빙, 작성자와 검토자의 분리를 자세히 봅니다.',
-    need: ['rule', 'org'],
+    need: [], // 칸을 채우는 것보다 승인 기록과 직무 분리(규칙 C1·C2)를 봅니다
   },
   data: {
     name: '데이터 표준',

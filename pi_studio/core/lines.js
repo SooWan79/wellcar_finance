@@ -1,7 +1,8 @@
 // 분해 결과의 공통 줄 형식과 그 적용.
 // AI의 응답, 텍스트로 한꺼번에 넣기(outline.js), 데모 자료가 모두 이 형식을 거쳐 그래프에 들어갑니다.
 //
-//   {"t":"unit","k":"1.2","name":"제출본 접수","kind":"work","org":"경영기획팀","sys":["그룹웨어"],"effort":"1일","freq":"연 1회","mode":"수작업","rule":"","detail":"","ev":[4]}
+//   {"t":"whole","trigger":"9월 첫째 주에 …","finish":"승인본을 배포하면","measure":"…","freq":"연 1회","effort":"3개월","org":"경영기획팀","detail":"…","ev":[1,2]}      나누는 업무(L3) 전체의 정의
+//   {"t":"unit","k":"1.2","name":"제출본 접수","kind":"work","org":"경영기획팀","with":["협조 부서"],"sign":["승인하는 부서나 회의체"],"sys":["그룹웨어"],"effort":"1일","wait":"회신 2일","freq":"연 1회","mode":"수작업","rule":"","detail":"","ev":[4]}
 //   {"t":"next","from":"1.2","to":"1.3","label":"적합"}      to가 "end"면 거기서 끝나는 갈래
 //   {"t":"in","u":"1.2","d":"부문 제출본","how":"메일","ev":[7]}      out도 같은 모양
 //   {"t":"share","u":"1.2","d":"계정 기준표","access":"조회","ev":[]}
@@ -16,7 +17,7 @@
 // ev가 비어 있으면 인터뷰에 나오지 않은 내용이므로 ‘추정’으로 표시합니다.
 // 줄의 차례는 상관없습니다. 업무를 번호 순으로 먼저 만들고 나머지를 붙입니다.
 
-import { Work, parseItems } from './edit.js';
+import { Work, parseItems, FIELD_NAME } from './edit.js';
 import { kidsOf, findByName, underIds, shortCode, norm, itemsOf, commentsOf } from './views.js';
 import { siblingLinks } from './flow.js';
 import { MODES, DATA_KINDS, ISSUE_KINDS, ACCESS } from './schema.js';
@@ -28,7 +29,7 @@ const list = (v) => (Array.isArray(v) ? v : v == null || v === '' ? [] : [v]);
 const oneOf = (v, options) => { const s = str(v); return options.includes(s) ? s : options.find((o) => norm(o) === norm(s)) || ''; };
 const flag = (v) => v === true || /^(y|yes|true|예)$/i.test(str(v));
 
-const TEXTS = [['detail', 1000], ['freq', 80], ['effort', 80], ['rule', 1000]]; // 글로 적는 칸과 최대 길이
+const TEXTS = [['detail', 1000], ['trigger', 300], ['finish', 300], ['measure', 400], ['freq', 80], ['effort', 80], ['wait', 80], ['rule', 1000]]; // 글로 적는 칸과 최대 길이
 
 export const AI_WHO = { name: 'AI', role: 'consultant' };
 
@@ -39,7 +40,7 @@ export function keyMapOf(g, l3) {
   return m;
 }
 
-const TURN = { unit: 0, out: 1, data: 2, in: 3, share: 3, issue: 4, set: 5, next: 6, drop: 7 };
+const TURN = { unit: 0, out: 1, data: 2, in: 3, share: 3, issue: 4, whole: 5, set: 5, next: 6, drop: 7 };
 const kindOf = (l) => (l && typeof l === 'object' && Object.hasOwn(TURN, l.t) ? l.t : '');
 const byKey = (a, b) => { const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number); for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] ?? -1) - (y[i] ?? -1); if (d) return d || 0; } return 0; };
 
@@ -104,7 +105,7 @@ export function applyLines(g, lines, { root, answers = [], keys = new Map(), who
       for (const e of main()) w.tx.unlink('DONE_BY', id, e.to);
       w.tx.link('DONE_BY', id, w.named('Org', org), { role: '주관' });
     }
-    for (const o of list(line.with)) if (str(o)) { const org = w.named('Org', str(o, 80)); if (!main().some((e) => e.to === org)) w.tx.link('DONE_BY', id, org, { role: '협조' }); }
+    for (const [names, role] of [[line.with, '협조'], [line.sign, '승인']]) for (const o of list(names)) if (str(o)) { const org = w.named('Org', str(o, 80)); if (!main().some((e) => e.to === org)) w.tx.link('DONE_BY', id, org, { role }); }
     for (const s of list(line.sys)) if (str(s)) w.tx.link('USES', id, w.named('System', str(s, 80)));
     prove(id, line.ev);
   };
@@ -112,15 +113,21 @@ export function applyLines(g, lines, { root, answers = [], keys = new Map(), who
   // 고치자는 내용 가운데 지금과 다른 것만 글로 옮깁니다.
   const changesOf = (id, line) => {
     const n = g.node(id), out = [], now = (t) => g.to(id, t).map((x) => norm(x.name));
-    for (const [k, title] of [['name', '이름'], ['detail', '설명'], ['rule', '기준·규칙'], ['effort', '걸리는 시간'], ['freq', '주기·건수']]) { const s = str(line[k]); if (s && norm(s) !== norm(n[k])) out.push(`${title}: ${s}`); }
+    for (const k of ['name', ...TEXTS.map((x) => x[0])]) { const s = str(line[k]); if (s && norm(s) !== norm(n[k])) out.push(`${FIELD_NAME[k]}: ${s}`); }
     const mode = oneOf(line.mode, MODES);
     if (mode && mode !== n.mode) out.push(`처리 방식: ${mode}`);
     if (str(line.org) && !now('DONE_BY').includes(norm(line.org))) out.push(`담당: ${str(line.org, 80)}`);
+    for (const [names, role] of [[line.with, '협조'], [line.sign, '승인']]) for (const o of list(names)) if (str(o) && !now('DONE_BY').includes(norm(o))) out.push(`${role}: ${str(o, 80)}`);
     for (const s of list(line.sys)) if (str(s) && !now('USES').includes(norm(s))) out.push(`시스템: ${str(s, 80)}`);
     return out;
   };
 
   const HANDLE = {
+    whole(line) { // 이름은 바꾸지 않습니다
+      const v = { ...line, name: '', kind: '' };
+      if (free(g.node(root))) { setUnit(root, { ...v, t: patch ? 'set' : 'whole' }, false); made.set++; } else for (const c of changesOf(root, v)) keep(root, c, line.ev);
+      return null;
+    },
     unit(line) {
       const k = str(line.k), name = str(line.name, 200);
       if (!KEY.test(k)) return skip(line, '번호가 올바르지 않음');

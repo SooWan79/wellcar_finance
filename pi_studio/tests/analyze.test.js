@@ -63,7 +63,7 @@ test('업무 사이의 연결, 함께 쓰는 데이터, 부서 간 인계, 되�
   assert.deepEqual(processLinks(g).map((r) => names(g, [r.from, r.data, r.to]).join(' > ')), ['사업계획 > 비상 계획서 > 리스크 센싱', '리스크 센싱 > 리스크 등급표 > 사업계획']);
   const top = sharedRank(g)[0];
   assert.deepEqual([g.node(top.data).name, top.orgs, top.units, top.processes, top.shared], ['계정 기준표', 3, 3, 2, true]);
-  assert.deepEqual(handoffs(g).map((h) => `${g.node(h.fromOrg).name}>${g.node(h.toOrg).name}:${names(g, h.data)}`), ['기획팀>재무팀:', '재무팀>기획팀:추정 손익']);
+  assert.deepEqual(handoffs(g).map((h) => `${g.node(h.fromOrg).name}>${g.node(h.toOrg).name}:${names(g, h.data)}`), ['기획팀>재무팀:취합본', '재무팀>기획팀:추정 손익'], '판단에서 넘어갈 때는 그 앞의 업무가 만든 자료를 본다');
   assert.deepEqual(loops(g).map((l) => [l.label, names(g, l.again)]), [['부적합', ['제출본 접수', '양식 판단']]]);
   assert.deepEqual(manualSpans(g).map((s) => names(g, s.units)), [['메일 접수', '현황표 표시'], ['전년 대비']]);
   assert.deepEqual(issueSpots(g).map((s) => [g.node(s.unit).name, s.issues.length]), [['제출본 접수', 2], ['점수 매기기', 1]]);

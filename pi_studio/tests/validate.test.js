@@ -4,6 +4,7 @@ import { Kit, LEAD, SME } from './helper.js';
 import { check, openFindings, RULES, likeness } from '../core/validate.js';
 import { flowOf } from '../core/flow.js';
 import { Graph, Tx } from '../core/graph.js';
+import { orgOf } from '../core/views.js';
 
 const base = () => {
   const k = new Kit(), l3 = k.path('경영관리 > 경영기획 > 사업계획'), [p, q] = k.kids(l3, ['취합', '확정']), [a, b, c] = k.kids(p, ['제출본 접수', '정합성 점검', '결과 보고']), [d] = k.kids(q, ['최종안 확정하기']);
@@ -152,4 +153,77 @@ test('비슷한 이름 찾기는 데이터가 많아도 빠르고, 하나씩 견
   const t = performance.now();
   check(big);
   assert.ok(performance.now() - t < 600, `${Math.round(performance.now() - t)}ms`);
+});
+
+test('기준 없는 판단과, 반려됐을 때의 길이 없는 승인을 알린다', () => {
+  const k = new Kit(), { g } = k, [p] = k.kids(k.path('경영 > 기획 > 계획'), ['확정']), [a, b, c, d] = k.kids(p, ['보고서 작성', '목표에 맞는지', '사업계획 승인', '승인본 배포']);
+  k.do(LEAD, 'unit.set', { id: b, props: { kind: 'decision' } });
+  k.next(b, c, '맞음'); k.next(b, a, '모자람');
+  assert.ok(rules(g, b).includes('F5'));
+  k.do(LEAD, 'unit.set', { id: b, props: { rule: '영업이익률 8% 이상' } });
+  assert.ok(!rules(g, b).includes('F5'));
+  assert.deepEqual([a, c, d].map((x) => rules(g, x).includes('F6')), [false, true, false], '이름에 승인이 들어 있어도 승인하는 일이 아니면 알리지 않는다');
+  k.next(c, a, '부결');
+  assert.ok(!rules(g, c).includes('F6'), '되돌아가는 길이 있으면 된다');
+  const [e, f, h] = k.kids(k.kids(k.path('경영 > 기획 > 구매'), ['요청'])[0], ['요청서 결재', '승인됐는지', '발주']);
+  assert.ok(rules(g, e).includes('F6'));
+  k.do(LEAD, 'unit.set', { id: f, props: { kind: 'decision' } });
+  assert.ok(!rules(g, e).includes('F6'), '바로 다음에 판단이 있으면 된다');
+  assert.ok(h);
+});
+
+test('부서가 바뀌는데 넘기는 자료가 없으면 알린다', () => {
+  const k = new Kit(), { g } = k, [p] = k.kids(k.path('경영 > 기획 > 계획'), ['취합']), [a, b, c, d] = k.kids(p, ['계획 작성', '접수', '빠진 것이 있는지', '손익 작성']);
+  k.org(a, '영업본부'); k.org(b, '기획팀'); k.org(c, '기획팀'); k.org(d, '재무팀');
+  k.do(LEAD, 'unit.set', { id: c, props: { kind: 'decision' } });
+  const at = () => openFindings(g).filter((f) => f.rule === 'D8').map((f) => [g.node(f.on).name, f.also.map((x) => x.name)]);
+  assert.deepEqual(at(), [['계획 작성', ['접수']], ['빠진 것이 있는지', ['손익 작성']]]);
+  k.io(a, 'out', '부문 계획서'); k.io(b, 'in', '부문 계획서');
+  assert.deepEqual(at(), [['빠진 것이 있는지', ['손익 작성']]]);
+  k.io(b, 'out', '취합 파일'); k.io(d, 'in', '취합 파일');
+  assert.deepEqual(at(), [], '판단은 자료를 만들지 않으므로 바로 앞 업무가 만든 것까지 본다');
+  k.do(LEAD, 'io.del', { unit: a, dir: 'out', data: k.id('부문 계획서', 'Data') });
+  k.do(LEAD, 'io.add', { unit: a, dir: 'share', name: '계획 공유 파일', access: '수정' }); k.do(LEAD, 'io.add', { unit: b, dir: 'share', name: '계획 공유 파일' });
+  assert.deepEqual(at(), [], '함께 쓰는 파일로 넘기는 것도 넘긴 것이다');
+});
+
+test('담당 부서가 답하거나 확인한 적이 없는 업무를 부서마다 하나로 모아 알린다', () => {
+  const k = new Kit(), { g } = k, l3 = k.path('경영 > 기획 > 계획'), [p] = k.kids(l3, ['작성']), [a, b, c, d] = k.kids(p, ['지침 배포', '추정 손익 작성', '예산 등록', '이사회 승인']);
+  k.org(a, '기획팀'); k.org(b, '재무팀'); k.org(c, '재무팀'); k.org(d, '이사회');
+  const at = () => openFindings(g).filter((f) => f.rule === 'R2').map((f) => [g.node(f.on).name, f.org, f.also.map((x) => x.name)]);
+  assert.deepEqual(at(), [], '누가 답했는지 모르면 알리지 않는다');
+  const iv = k.do(LEAD, 'interview.add', { unit: l3, person: '계획 담당', dept: '기획팀' }).result.id, tx = new Tx(g);
+  const q = tx.add('Answer', { ord: 1, slot: 'steps', question: '순서는?' }); tx.link('ASKED', iv, q);
+  k.do({ name: '계획 담당(기획팀)', role: 'sme' }, 'answer.set', { id: q, body: '지침을 돌리고 손익을 만듭니다.' });
+  assert.deepEqual(at(), [['추정 손익 작성', '재무팀', ['예산 등록']]], '회의체와, 직접 답한 부서는 뺀다');
+  k.do({ name: '정재무(재무팀)', role: 'sme' }, 'review.check', { ids: [c] });
+  assert.deepEqual(at(), [], '그 부서 사람이 하나라도 확인했으면 된다');
+  k.do(LEAD, 'review.reopen', { ids: [c] });
+  assert.equal(at().length, 1);
+  k.do(LEAD, 'waive.add', { on: b, rule: 'R2', reason: '재무팀과 통화해 확인함' });
+  assert.deepEqual(at(), []);
+});
+
+test('내부통제 목적이면 기록 없는 승인과, 만든 부서가 스스로 하는 승인을 알린다', () => {
+  const k = new Kit(), { g } = k, [p] = k.kids(k.path('경영 > 구매 > 구매 요청'), ['요청']), [a, b, c] = k.kids(p, ['요청서 작성', '요청서 승인', '발주']);
+  k.org(p, '구매팀'); k.io(a, 'out', '구매 요청서'); k.io(b, 'in', '구매 요청서');
+  const at = () => openFindings(g).filter((f) => /^C/.test(f.rule)).map((f) => [f.rule, g.node(f.on).name]);
+  assert.deepEqual(at(), []);
+  k.do(LEAD, 'project.set', { props: { goal: 'control' } });
+  assert.deepEqual(at(), [['C1', '요청서 승인'], ['C2', '요청서 승인']]);
+  k.do(LEAD, 'unit.system', { id: b, name: '그룹웨어' });
+  assert.deepEqual(at(), [['C2', '요청서 승인']]);
+  k.do(LEAD, 'unit.org', { id: b, name: '재무팀', role: '승인' });
+  assert.deepEqual(at(), [], '승인하는 부서가 따로 있으면 된다');
+  assert.ok(c);
+});
+
+test('회의체와 회사 밖 기관이 하는 일은 L7까지 나누지 않아도 된다', () => {
+  const { k, g, a, b, c } = base();
+  k.org(a, '투자심의위원회'); k.org(b, '외부 검증기관'); k.org(c, '재무팀');
+  assert.deepEqual([a, b, c].map((x) => orgOf(g, x).node.kind), ['회의체', '외부', '부서'], '이름으로 어림한다');
+  assert.deepEqual([a, b, c].map((x) => rules(g, x).includes('S3')), [false, false, true]);
+  k.do(LEAD, 'name.set', { id: k.id('외부 검증기관', 'Org'), kind: '부서' });
+  assert.ok(rules(g, b).includes('S3'), '어림이 틀리면 고칠 수 있다');
+  assert.throws(() => k.do(LEAD, 'name.set', { id: k.id('재무팀', 'Org'), kind: '모임' }), /고르세요/);
 });

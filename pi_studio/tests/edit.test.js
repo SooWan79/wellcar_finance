@@ -225,3 +225,9 @@ test('주관 부서를 협조로 다시 적어도 주관이 사라지지 않는�
   k.do(LEAD, 'unit.org', { id: a, name: '기획팀' }); // 협조하던 부서를 주관으로 올리기
   assert.deepEqual(g.outs(a, 'DONE_BY').map((e) => [g.node(e.to).name, e.role]), [['기획팀', '주관']]);
 });
+
+test('시작 계기, 끝나는 조건, 지표, 대기 시간을 고칠 수 있고 이력에 이름이 남는다', () => {
+  const k = new Kit(), l3 = k.path('경영 > 기획 > 계획');
+  assert.match(k.do(LEAD, 'unit.set', { id: l3, props: { trigger: '9월 첫째 주', finish: '승인본 배포', measure: '기한 지킴', wait: '회신 2주' } }).label, /시작 계기·끝나는 조건·지표·목표·기다리는 시간 고침/);
+  assert.deepEqual(['trigger', 'finish', 'measure', 'wait'].map((x) => k.g.node(l3)[x]), ['9월 첫째 주', '승인본 배포', '기한 지킴', '회신 2주']);
+});

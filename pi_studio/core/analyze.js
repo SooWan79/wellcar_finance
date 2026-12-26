@@ -1,7 +1,7 @@
 // 그래프 분석. 화면은 메모리의 그래프로 바로 계산하고, 같은 뜻의 Cypher 질의도 함께 보여 줍니다.
 // 두 결과가 같은지는 시험(tests/analyze.test.js)이 실제 그래프DB로 확인합니다.
 import { kidIds, underIds, processOf, atLevel, orgOf, usesOf, isShared, codeOf, issuesOf } from './views.js';
-import { flowOf } from './flow.js';
+import { flowOf, handedOver } from './flow.js';
 
 const byName = (g) => (a, b) => g.node(a).name.localeCompare(g.node(b).name, 'ko');
 
@@ -69,12 +69,11 @@ const processes = (g, root) => (root ? [root] : g.all('Unit').filter((u) => u.le
 export function handoffs(g, root = null) {
   const rows = [];
   for (const p of processes(g, root)) {
-    for (const e of flowOf(g, p, 5).edges) {
+    const flow = flowOf(g, p, 5);
+    for (const e of flow.edges) {
       const a = orgOf(g, e.from)?.node, b = orgOf(g, e.to)?.node;
       if (!a || !b || a.id === b.id) continue;
-      const mine = new Set(underIds(g, e.from)), theirs = new Set(underIds(g, e.to));
-      const data = g.all('Data').filter((d) => { const u = usesOf(g, d.id); return u.makers.some((x) => mine.has(x)) && u.users.some((x) => theirs.has(x)); }).map((d) => d.id);
-      rows.push({ process: p, from: e.from, to: e.to, fromOrg: a.id, toOrg: b.id, label: e.label, back: e.back, data });
+      rows.push({ process: p, from: e.from, to: e.to, fromOrg: a.id, toOrg: b.id, label: e.label, back: e.back, data: handedOver(g, flow, e.from, e.to) });
     }
   }
   return rows;

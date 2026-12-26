@@ -1,7 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Kit, LEAD } from './helper.js';
-import { codeOf, shortCode, orgOf, ioOf, linksOf, isShared, pathOf, search, progressOf, levelCounts, findByName, dataUnder } from '../core/views.js';
+import { Kit, LEAD, SME } from './helper.js';
+import { codeOf, shortCode, orgOf, ioOf, linksOf, isShared, pathOf, search, progressOf, levelCounts, findByName, dataUnder, sheetsOf, rollOf } from '../core/views.js';
+import { run } from '../core/edit.js';
+import { processesOf } from '../core/todo.js';
+import { demoGraph } from '../demo/seed/index.js';
 
 function two() {
   const k = new Kit();
@@ -78,7 +81,21 @@ test('진행 상태와 단계별 개수', () => {
   k.do(LEAD, 'review.check', { ids: [a] });
   const p = progressOf(g, plan);
   assert.equal(p.checked, 1);
-  assert.equal(p.total, 5 + 4); // L4 2 + L5 3, 데이터 4 (리스크 등급표는 만든 쪽인 리스크 센싱에서 검토)
+  assert.equal(p.total, 6 + 4); // L3 1 + L4 2 + L5 3, 데이터 4 (리스크 등급표는 만든 쪽인 리스크 센싱에서 검토)
   assert.deepEqual(dataUnder(g, plan).map((d) => d.name).sort(), ['계획 지침', '사업계획서', '환경 전망', '환율 전망']);
   assert.deepEqual(levelCounts(g, plan).slice(3, 6), [1, 2, 3]);
+});
+
+test('검토표를 한 장씩 모두 확인하면 남는 초안이 없다', () => {
+  const g = demoGraph();
+  for (const p of processesOf(g)) {
+    const sheets = sheetsOf(g, p.id), seen = sheets.flatMap((s) => s.items);
+    assert.equal(sheets[0].unit, p.id, '맨 앞은 업무 개요');
+    assert.equal(new Set(seen).size, seen.length, '한 항목은 한 장에만 있다');
+    assert.equal(seen.length, progressOf(g, p.id).total);
+    for (const s of sheets) run(g, LEAD, 'review.reopen', { ids: s.items });
+    for (const c of g.all('Comment')) if (!c.done) run(g, LEAD, 'comment.done', { id: c.id });
+    for (const s of sheets) run(g, SME, 'review.check', { ids: s.items });
+    assert.deepEqual([progressOf(g, p.id).draft, rollOf(g, p.id)], [0, 'checked']);
+  }
 });

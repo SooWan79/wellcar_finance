@@ -246,3 +246,38 @@ test('배열로 묶거나 여러 줄로 펼쳐 쓴 답도 읽는다', () => {
   assert.deepEqual(read('```json\n{\n  "t": "unit",\n  "k": "1"\n}\n{\n  "t": "unit",\n  "k": "2"\n}\n```'), [['1', '2'], 0]);
   assert.deepEqual(read('{"t":"unit","k":"1"}\n{"t":"unit","k":"2",}\n{"t":"unit","k":"3"}'), [['1', '3'], 1], '틀린 줄 하나가 뒤의 줄을 삼키지 않는다');
 });
+
+test('업무 전체의 정의와 새 칸(시작 계기, 끝나는 조건, 지표, 대기 시간, 승인 부서)을 읽는다', () => {
+  const { k, g, l3, answers } = start();
+  const r = applyLines(g, [
+    { t: 'whole', trigger: '9월 첫째 주에 전략이 정리되면', finish: '이사회 승인본을 배포하면', measure: '12월 둘째 주 이사회 기한', freq: '연 1회', effort: '3개월', org: '경영기획팀', ev: [1] },
+    { t: 'unit', k: '1', name: '계획 취합', wait: '본부 회신 2주', with: ['재무팀'], sign: ['경영기획실장'], ev: [2] },
+  ], { root: l3, answers });
+  assert.deepEqual(r.skipped, []);
+  const u = g.node(l3), one = findByName(g, 'Unit', '계획 취합');
+  assert.deepEqual([u.trigger, u.finish, u.measure, u.freq, u.effort], ['9월 첫째 주에 전략이 정리되면', '이사회 승인본을 배포하면', '12월 둘째 주 이사회 기한', '연 1회', '3개월']);
+  assert.deepEqual([orgOf(g, l3).node.name, evidenceOf(g, l3).map((a) => a.ord)], ['경영기획팀', [1]]);
+  assert.deepEqual([one.wait, g.outs(one.id, 'DONE_BY').map((e) => `${g.node(e.to).name} ${e.role}`)], ['본부 회신 2주', ['재무팀 협조', '경영기획실장 승인']]);
+  applyLines(g, [{ t: 'whole', trigger: '다른 계기', finish: '' }], { root: l3, answers });
+  assert.equal(u.trigger, '9월 첫째 주에 전략이 정리되면', '이미 적힌 칸은 두고 빈칸만 채운다');
+  applyLines(g, [{ t: 'whole', trigger: '10월에 전략이 정리되면', ev: [3] }], { root: l3, answers, patch: true });
+  assert.equal(g.node(l3).trigger, '10월에 전략이 정리되면', '보완 답변으로는 고친다');
+  k.do(SME, 'review.check', { ids: [l3] });
+  applyLines(g, [{ t: 'whole', trigger: '11월에', ev: [3] }], { root: l3, answers, patch: true });
+  assert.equal(g.node(l3).trigger, '10월에 전략이 정리되면');
+  assert.match(commentsOf(g, l3)[0].body, /시작 계기: 11월에/);
+});
+
+test('텍스트로 넣기: 첫 줄에 업무 전체의 정의를 적고, 새 칸을 줄 안에 적는다', () => {
+  const { g, l3 } = start();
+  const { lines, problems } = parseOutline(`업무 전체 | @경영기획팀 | 계기: 9월에 전략이 정리되면 | 끝: 승인본을 배포하면 | 지표: 이사회 기한 | 주기: 연 1회 | 3개월
+계획 취합 | 대기: 본부 회신 2주
+  지침서 결재 | @경영기획팀 | @승인:경영기획실장 | @협조:재무팀`);
+  assert.deepEqual(problems, []);
+  applyLines(g, lines, { root: l3, stated: true });
+  const u = g.node(l3), sign = findByName(g, 'Unit', '지침서 결재').id;
+  assert.deepEqual([u.trigger, u.finish, u.measure, u.freq, u.effort, orgOf(g, l3).node.name], ['9월에 전략이 정리되면', '승인본을 배포하면', '이사회 기한', '연 1회', '3개월', '경영기획팀']);
+  assert.equal(findByName(g, 'Unit', '계획 취합').wait, '본부 회신 2주');
+  assert.deepEqual(g.outs(sign, 'DONE_BY').map((e) => `${g.node(e.to).name} ${e.role}`), ['경영기획팀 주관', '재무팀 협조', '경영기획실장 승인']);
+  assert.deepEqual(levelCounts(g, l3).slice(4), [1, 1, 0, 0], '‘업무 전체’는 업무로 만들지 않는다');
+});

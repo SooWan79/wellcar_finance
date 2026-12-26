@@ -1,7 +1,7 @@
 // 편집 명령. 누가(역할) 무엇을 바꿀 수 있는지와 확인·승인 상태의 규칙이 모두 여기 있습니다.
 // 서버와 데모가 같은 명령을 실행합니다: run(graph, who, 이름, 인자) → { ops, label, result }
 import { Tx, GraphError } from './graph.js';
-import { LEVELS, GOALS, DATA_KINDS, UNIT_KINDS, COMMENT_KINDS, clean, NODES } from './schema.js';
+import { LEVELS, GOALS, DATA_KINDS, UNIT_KINDS, COMMENT_KINDS, ORG_KINDS, orgKindOf, clean, NODES } from './schema.js';
 import { kidIds, kidsOf, parentOf, underIds, findByName, itemsOf, hasOpenFix, ancestorsOf, isLeaf, levelNames, dataUnder } from './views.js';
 import { orderWritten, commonParent } from './flow.js';
 import { blockersOf } from './validate.js';
@@ -55,7 +55,7 @@ class Work {
     if (!text) fail('이름을 입력하세요.');
     const old = findByName(this.g, type, text);
     if (old) return old.id;
-    const extra = type === 'Data' ? { author: this.who.name, updatedAt: this.now } : {};
+    const extra = type === 'Data' ? { author: this.who.name, updatedAt: this.now } : type === 'Org' ? { kind: orgKindOf(text) } : {};
     return this.tx.add(type, { ...props, name: text, ...extra });
   }
 
@@ -159,9 +159,9 @@ class Work {
   }
 }
 
-const UNIT_FIELDS = ['name', 'detail', 'freq', 'effort', 'mode', 'rule', 'kind'];
+const UNIT_FIELDS = ['name', 'detail', 'trigger', 'finish', 'measure', 'freq', 'effort', 'wait', 'mode', 'rule', 'kind'];
 const DATA_FIELDS = ['name', 'kind', 'detail', 'items', 'isExternal', 'isFinal'];
-const FIELD_NAME = { name: '이름', detail: '설명', freq: '주기·건수', effort: '걸리는 시간', mode: '처리 방식', rule: '기준·규칙', kind: '종류', items: '항목', isExternal: '범위 밖 자료 여부', isFinal: '최종 산출물 여부' };
+export const FIELD_NAME = { name: '이름', detail: '설명', trigger: '시작 계기', finish: '끝나는 조건', measure: '지표·목표', freq: '주기·건수', effort: '걸리는 시간', wait: '기다리는 시간', mode: '처리 방식', rule: '기준·규칙', kind: '종류', items: '항목', isExternal: '범위 밖 자료 여부', isFinal: '최종 산출물 여부' };
 const pick = (o, keys) => Object.fromEntries(keys.filter((k) => o && k in o).map((k) => [k, o[k]]));
 const IO = { in: ['INPUT', 'Input'], out: ['OUTPUT', 'Output'], share: ['SHARES', '공유 데이터'] };
 
@@ -416,10 +416,11 @@ const COMMANDS = {
   // ── 부서·시스템 이름 ──
   'name.set': {
     lead: true,
-    run(w, { id, name }) {
+    run(w, { id, name, kind }) {
       const n = w.g.node(id);
       if (n?.t !== 'Org' && n?.t !== 'System') fail('부서나 시스템을 찾을 수 없습니다.', 'gone');
-      const text = String(name || '').trim();
+      if (kind !== undefined && (n.t !== 'Org' || !ORG_KINDS.includes(kind))) fail(`${ORG_KINDS.join(', ')} 가운데 고르세요.`);
+      const text = String(name ?? n.name).trim().replace(/\s+/g, ' ').slice(0, 120);
       if (!text) fail('이름을 입력하세요.');
       const twin = findByName(w.g, n.t, text);
       if (twin && twin.id !== id) { // 이미 있는 이름으로 바꾸면 하나로 합칩니다
@@ -429,8 +430,9 @@ const COMMANDS = {
         w.tx.del(id);
         return { label: `${eul(n)} ${quote(twin)}에 합침`, result: { id: twin.id } };
       }
-      w.tx.set(id, { name: text });
-      return { label: `${quote(n)}의 이름을 ‘${text}’(으)로 바꿈` };
+      const before = nameOf(n);
+      if (!w.tx.set(id, { name: text, ...(kind ? { kind } : {}) })) return { label: '' };
+      return { label: text === before ? `‘${text}’을(를) ${kind}(으)로 구분함` : `‘${before}’의 이름을 ‘${text}’(으)로 바꿈` };
     },
   },
 

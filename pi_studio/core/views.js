@@ -208,13 +208,27 @@ export const interviewOf = (g, answerId) => g.from(answerId, 'ASKED')[0] || null
 export const evidenceOf = (g, id) => g.to(id, 'EVIDENCE').sort((a, b) => a.ord - b.ord);
 export const issuesOf = (g, id, deep = false) => (deep ? underIds(g, id) : [id]).flatMap((u) => g.to(u, 'HAS_ISSUE').map((issue) => ({ issue, unit: g.node(u) })));
 
+// 검토할 것인지: L4부터, 그리고 나누기 시작한 L3 자신(시작 계기, 지표처럼 업무 전체를 정의한 칸이 있습니다)
+export const isReviewed = (g, u) => u.level > 3 || (u.level === 3 && kidIds(g, u.id).length > 0);
+
+// 검토표. 맨 앞은 업무 전체와 큰 단계(L4), 그다음은 액티비티(L5)마다 한 장입니다. 더 나누지 않은 L4는 그대로 한 장입니다.
+// 한 항목은 한 장에만 들어가므로, 모든 장을 확인하면 업무 전체를 확인한 것이 됩니다.
+export function sheetsOf(g, l3) {
+  return g.memo(`sheets:${l3}`, () => {
+    const parts = kidsOf(g, l3).flatMap((s) => (kidIds(g, s.id).length ? kidsOf(g, s.id) : [s])), taken = new Set();
+    const sheets = parts.map((u) => { const own = dataUnder(g, u.id).map((d) => d.id).filter((d) => !taken.has(d)); own.forEach((d) => taken.add(d)); return { unit: u.id, items: [...underIds(g, u.id), ...own] }; });
+    const inside = new Set(parts.map((u) => u.id)), top = [l3, ...kidIds(g, l3).filter((x) => !inside.has(x))];
+    return sheets.length ? [{ unit: l3, items: [...top, ...dataUnder(g, l3).map((d) => d.id).filter((d) => !taken.has(d))] }, ...sheets] : [];
+  });
+}
+
 // 검토 대상(업무 단위 + 그 안에서 쓰는 데이터)의 상태별 개수
 export function progressOf(g, id) {
   return g.memo(`progress:${id || ''}`, () => {
     const units = id ? underIds(g, id).map((u) => g.node(u)) : g.all('Unit');
     const datas = id ? dataUnder(g, id) : g.all('Data');
     const count = { draft: 0, checked: 0, approved: 0, fix: 0, inferred: 0, total: 0, units: units.length, data: datas.length };
-    for (const n of [...units.filter((u) => u.level >= 4), ...datas]) {
+    for (const n of [...units.filter((u) => isReviewed(g, u)), ...datas]) {
       count[statusOf(g, n.id)]++;
       count.total++;
       if (n.inferred && n.status === 'draft') count.inferred++;
