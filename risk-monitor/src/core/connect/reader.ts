@@ -10,7 +10,7 @@ const keyText = (v: SourceValue | undefined): string => toText(v) ?? '';
 const filters = (list: TableMapping['filter']): SourceFilter[] => (list ?? []).map((f) => ({ column: f.column, op: 'in', value: f.values }));
 
 /** 이름이 가리키는 표. 0은 주 표, n은 n번째로 붙인 표 */
-function locate(m: TableMapping, name: string): [number, string] {
+export function locate(m: TableMapping, name: string): [number, string] {
   const at = (m.lookups ?? []).findIndex((l) => name.startsWith(prefixOf(l)));
   return at < 0 ? [0, name] : [at + 1, name.slice(prefixOf(m.lookups![at]).length)];
 }

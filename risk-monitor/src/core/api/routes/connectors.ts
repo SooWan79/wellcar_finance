@@ -26,7 +26,7 @@ const mapping: z.ZodType<TableMapping> = z.object({
   pair: z.object({ entry: z.array(names).min(1).max(4), debit: names, credit: names, side: z.object({ column: names, debit: names, credit: names }).optional(), down: z.boolean().optional() }).optional(), once: z.boolean().optional(),
   columns: z.record(names, z.object({
     from: z.array(names).max(10).optional(), value: z.union([z.string().max(500), z.number()]).nullish(), transform: z.enum(Object.keys(TRANSFORM_LABEL) as [TransformName, ...TransformName[]]).optional(),
-    codes: z.record(z.string().max(300), z.string().max(300)).optional(), confidence: z.number().optional(), factor: z.number().positive().max(1e12).optional(), prefix: z.string().max(20).optional(), order: z.enum(['ymd', 'mdy', 'dmy']).optional(), clock: z.enum(['hms', 'hm']).optional(),
+    codes: z.record(z.string().max(300), z.string().max(300)).optional(), confidence: z.number().optional(), factor: z.number().positive().max(1e12).optional(), prefix: z.string().max(20).optional(), order: z.enum(['ymd', 'mdy', 'dmy']).optional(), clock: z.enum(['hms', 'hm']).optional(), dots: z.enum(['group', 'decimal']).optional(),
   })),
 });
 

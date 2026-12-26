@@ -8,6 +8,7 @@ import type { Candidate, Preset, PresetFamily } from './presets.ts';
 import { TABLE_ALIASES, aliasesOf, valueOf } from './aliases.ts';
 import { awaySheets, ofCompany, ourNumbers, seekCompany } from './company.ts';
 import { settleClocks, settleDates, withOrders } from './dates.ts';
+import { plainSource } from './dots.ts';
 import { SAME_FROM, alike } from './heads.ts';
 import { markColumn } from './marks.ts';
 import { WHO, canMake, contentOf, countsRows } from './made.ts';
@@ -38,7 +39,8 @@ export const baseName = (name: string): string => name.split(/[./]/).pop() ?? na
 /** 이름만 보고 열까지 살펴볼 표를 고른다. ERP에는 표가 수만 개 있어 모두 열어 볼 수 없다 */
 const MAX_SCAN = 150;
 
-export async function automap(source: SourceConnection, o: AutomapOptions): Promise<TableMapping[]> {
+export async function automap(given: SourceConnection, o: AutomapOptions): Promise<TableMapping[]> {
+  const source = await plainSource(given, o.entity.country);
   // 표 하나만 골라 맞출 때도 회사 코드나 전표 줄은 다른 표에 있을 수 있어, 함께 읽을 표는 모두에서 찾는다
   const all = await source.tables();
   const tables = all.filter((t) => !o.only?.length || o.only.includes(t.name));

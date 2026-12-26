@@ -3,7 +3,7 @@ import { badRequest } from '../context.ts';
 import { memorySource } from './memory.ts';
 import type { MemoryTable } from './memory.ts';
 import { scaleOf } from './fx.ts';
-import { parseDateTime, parseNumber, serialToDateTime } from './parse.ts';
+import { dotsOf, parseDateTime, parseNumber, serialToDateTime } from './parse.ts';
 import type { SourceConnection, SourceRow, SourceValue } from './types.ts';
 import { openZip } from './zip.ts';
 
@@ -142,7 +142,7 @@ function toTable(g: Grid): MemoryTable | null {
   });
   if (!head.length) return null;
   const rows = body.map((r) => { const o: SourceRow = {}; for (const h of head) o[h.name] = r[h.i] ?? null; return o; });
-  return { name: g.name, label: g.label, kind: 'sheet', ...(title ? { title: cellText(title).slice(0, 80) } : {}), rows, columns: head.map(({ i: _, ...h }) => ({ ...h, type: typeOf(rows, h.name), ...(unit ? { unit } : {}) })) };
+  return { name: g.name, label: g.label, kind: 'sheet', ...(title ? { title: cellText(title).slice(0, 80) } : {}), rows, columns: head.map(({ i: _, ...h }) => { const dots = dotsOf(rows.map((r) => r[h.name])); return { ...h, type: typeOf(rows, h.name), ...(unit ? { unit } : {}), ...(dots ? { dots } : {}) }; }) };
 }
 
 function typeOf(rows: SourceRow[], name: string): string {

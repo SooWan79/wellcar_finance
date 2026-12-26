@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { currencyOf } from '../src/core/connect/fx.ts';
 import { parseCsv, readFiles } from '../src/core/connect/files.ts';
-import { endsTotal, markOf, onlyTotal, parseClock, parseDate, parseDateTime, parseNumber } from '../src/core/connect/parse.ts';
+import { dotsOf, endsTotal, markOf, onlyTotal, parseClock, parseDate, parseDateTime, parseNumber } from '../src/core/connect/parse.ts';
 import { fixture } from './helpers/fixture.ts';
 import { feed, xlsx } from './helpers/files.ts';
 
@@ -122,4 +122,68 @@ test('표만큼 넓은 안내 줄이 위에 있어도 열 이름이 적힌 줄�
 test("'거래처' 칸에 이름을 적은 작은 회사의 지급대장도 저절로 맞춘다", async () => {
   const r = await feed(fixture(), { 지급대장: '지급일,거래처,지급금액,지급방법\n2026-12-01(화),한빛정밀,1000,계좌이체\n2026-12-02(수),대성부품,2000,계좌이체' });
   assert.deepEqual([r.out.status, r.all('SELECT payee_name AS p, amount_krw AS a FROM payments ORDER BY paid_at')], ['완료', [{ p: '한빛정밀', a: 1000 }, { p: '대성부품', a: 2000 }]]);
+});
+
+// ───── 점으로 나눈 천 단위 ─────
+
+const dong = (rows: string[]): string => ['지급번호,지급일자,거래처코드,거래처명,지급금액,통화', ...rows].join('\n');
+const paid = (r: Awaited<ReturnType<typeof feed>>) => r.all<{ payment_id: string; amount: number }>('SELECT payment_id, amount FROM payments ORDER BY payment_id').map((x) => [x.payment_id, x.amount]);
+
+test('천 단위를 점으로 나눈 자료는 열마다 하나로 읽어, 백만이 안 되는 거래만 천분의 일로 줄지 않는다', async () => {
+  assert.equal(dotsOf(['203.237.000', '461.000', '85.000']), 'sure');
+  assert.equal(dotsOf(['1.234,56', '234,50', '1.000']), 'sure');
+  assert.equal(dotsOf(['461.000', '-85.000', '₫ 120.000']), 'maybe');
+  assert.equal(dotsOf(['461.000', '1234.5']), undefined);
+  // 쉼표가 천 단위면 점은 소수점이다
+  assert.equal(dotsOf(['1,234,000', '12.500']), undefined);
+  assert.equal(dotsOf(['0.500', '1.250']), undefined);
+
+  const f = fixture();
+  f.add('fx_rates', { month: '2026-11', currency: 'VND', rate_krw: 0.054 });
+  const r = await feed(f, { 지급내역: dong(['PV-01,2026-11-03,V001,Tan Phu,203.237.000,VND', 'PV-02,2026-11-04,V002,Hoa Binh,461.000,VND', 'PV-03,2026-11-05,V003,An Khang,-85.500,VND']) }, { country: 'VN' });
+  assert.deepEqual(paid(r), [['PV-01', 203237000], ['PV-02', 461000], ['PV-03', -85500]]);
+  assert.match(String(r.said('숫자의 점')), /^통과,.*천 단위를 나눈 것으로 읽었습니다/);
+});
+
+test('백만이 안 되는 거래만 있는 달의 파일은 다른 달의 파일을 보고 점의 뜻을 안다', async () => {
+  const f = fixture();
+  f.add('fx_rates', { month: '2026-10', currency: 'VND', rate_krw: 0.054 }, { month: '2026-11', currency: 'VND', rate_krw: 0.054 });
+  const r = await feed(f, {
+    '지급내역 10월': dong(['PV-01,2026-10-03,V001,Tan Phu,461.000,VND', 'PV-02,2026-10-14,V002,Hoa Binh,85.500,VND']),
+    '지급내역 11월': dong(['PV-03,2026-11-03,V001,Tan Phu,12.461.000,VND', 'PV-04,2026-11-14,V002,Hoa Binh,85.500,VND']),
+  });
+  assert.deepEqual(paid(r), [['PV-01', 461000], ['PV-02', 85500], ['PV-03', 12461000], ['PV-04', 85500]]);
+  assert.deepEqual(r.said('숫자의 점').map(([s]) => s), ['통과']);
+});
+
+test("값이 모두 '500.000'처럼 적혀 어느 쪽인지 모르면 금액은 천 단위로 읽고 알리며, 사람이 고르면 그대로 읽는다", async () => {
+  const f = fixture();
+  const text = { 지급내역: dong(['PV-01,2026-11-03,V001,Tan Phu,461.000,KRW', 'PV-02,2026-11-04,V002,Hoa Binh,85.500,KRW']) };
+  const r = await feed(f, text);
+  assert.deepEqual(paid(r), [['PV-01', 461000], ['PV-02', 85500]]);
+  assert.match(String(r.said('숫자의 점')), /^주의,.*천 단위인지 소수점인지 값만 봐서는 알 수 없습니다\. 천 단위를 나눈 점으로 읽었습니다/);
+  const said = (dots: 'group' | 'decimal') => r.mappings.map((m) => ({ ...m, columns: Object.fromEntries(Object.entries(m.columns).map(([k, x]) => [k, /amount/.test(k) ? { ...x, dots } : x])) }));
+  const g = fixture();
+  const dec = await feed(g, text, { mappings: said('decimal') });
+  assert.deepEqual(paid(dec), [['PV-01', 461], ['PV-02', 85.5]]);
+  assert.deepEqual(dec.said('숫자의 점'), []);
+  const h = fixture();
+  const group = await feed(h, text, { mappings: said('group') });
+  assert.deepEqual(paid(group), [['PV-01', 461000], ['PV-02', 85500]]);
+  assert.deepEqual(group.said('숫자의 점').map(([s]) => s), ['통과']);
+});
+
+test('수량의 점은 국내 자료에서 소수점으로 읽고, 차변과 대변이 줄로 나뉜 분개장의 금액도 점을 뺀다', async () => {
+  const f = fixture();
+  const r = await feed(f, { 입고내역: '입고번호,입고일자,발주번호,품목코드,입고수량\nGR-1,2026-11-03,PO-1,IT-1,12.500\nGR-2,2026-11-04,PO-2,IT-2,3.250' });
+  assert.deepEqual(r.all<{ qty: number }>('SELECT qty FROM goods_receipts ORDER BY gr_no').map((x) => x.qty), [12.5, 3.25]);
+  assert.match(String(r.said('숫자의 점')), /^주의,.*소수점으로 읽었습니다/);
+
+  const g = fixture();
+  const j = await feed(g, { 분개장: `전표번호,전표일자,계정코드,계정명,차변금액,대변금액,적요
+    1,2026-11-03,8110,복리후생비,850.000,,간식
+    1,2026-11-03,1030,보통예금,,850.000,간식
+    2,2026-11-04,1460,상품,12.850.000,,매입
+    2,2026-11-04,2510,외상매입금,,12.850.000,매입` }, { country: 'VN' });
+  assert.deepEqual(j.all<{ n: string; a: number }>('SELECT je_no AS n, amount_krw AS a FROM journal_entries ORDER BY je_no').map((x) => x.a), [850000, 12850000]);
 });

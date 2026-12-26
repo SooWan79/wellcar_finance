@@ -23,6 +23,8 @@ export interface SourceColumn {
   sample?: string[];
   /** 표 위에 '(단위: 천원)'이라고 적혀 있으면 1000. 금액 열에만 뜻이 있다 */
   unit?: number;
+  /** 점으로 천 단위를 나눈 숫자가 적힌 열. 점 뒤가 모두 세 자리라 소수점일 수도 있으면 maybe */
+  dots?: 'sure' | 'maybe';
 }
 
 export interface ConnectorConfig { [key: string]: string | number | boolean | undefined }
@@ -88,6 +90,8 @@ export interface ColumnMapping {
   order?: DateOrder;
   /** 숫자로 적은 시각이 시분초(hms)인지 시분(hm)인지. 날짜의 순서처럼 열 전체를 보고 정한다 */
   clock?: 'hms' | 'hm';
+  /** 숫자의 점이 천 단위(group)인지 소수점(decimal)인지 사람이 고른 것. 적지 않으면 열 전체를 보고 정한다 */
+  dots?: 'group' | 'decimal';
   /** 연결 가능성 0~100. 자동 매핑이 채운다 */
   confidence?: number;
 }

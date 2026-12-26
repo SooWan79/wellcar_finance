@@ -17,6 +17,7 @@ import { askCompany, awaySheets, companiesIn, companyFilter, recode, respell } f
 import type { Company } from '../connect/company.ts';
 import { unreadRows } from '../connect/unread.ts';
 import { settleClocks, settleDates, withOrders } from '../connect/dates.ts';
+import { plainNumbers } from '../connect/dots.ts';
 import { FILE_LIMIT, FILE_TYPES, extension, openFiles, readFiles } from '../connect/files.ts';
 import type { UploadedFile } from '../connect/files.ts';
 import { dropSheets, kinOf, sourcesOf } from '../connect/heads.ts';
@@ -613,8 +614,9 @@ export function preview(ctx: AppContext, c: ConnectorRow, given: TableMapping, p
   const t = TABLE[given.target];
   const issues = new Map<string, { n: number; example: string }>();
   const entity = entityOf(ctx, c.entity_code);
-  return withSource(ctx, c, async (s) => {
-    const m = await respell(s, given, companyOf(c));
+  return withSource(ctx, c, async (raw) => {
+    const m = await respell(raw, given, companyOf(c));
+    const { source: s } = await plainNumbers(raw, m, entity.country);
     const settled = await settleClocks(s, t, withOrders(m, await settleDates(s, t, m, entity.country)));
     const convert = compileRow(t, settled.columns, {
       entity, rate: rateFinder(ctx.mart.all('SELECT month, currency, rate_krw FROM fx_rates')),

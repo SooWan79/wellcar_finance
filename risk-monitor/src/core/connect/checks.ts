@@ -5,6 +5,7 @@ import { OWNER_COLUMN } from '../dict/ddl.ts';
 import { TABLE, hasEntity } from '../dict/tables.ts';
 import type { TableDef } from '../dict/tables.ts';
 import { dec, int, josa, won } from '../format.ts';
+import type { Dotted } from './dots.ts';
 import { rateRange } from './fx.ts';
 import type { PairStats } from './lines.ts';
 import { canMake } from './made.ts';
@@ -63,6 +64,8 @@ export interface LoadStats {
   made?: boolean;
   /** 값만 봐서는 연, 월, 일의 순서를 알 수 없어 짐작한 날짜 열 */
   orders?: { label: string; order: string; example: string }[];
+  /** 숫자의 점을 어떻게 읽었는지 */
+  dots?: Dotted[];
   /** 바꾸기 전에 이 연결이 넣어 둔 행 */
   before: { n: number };
   /** 다른 연결이 넣어 둔 자료와 번호가 같은 행 */
@@ -285,6 +288,9 @@ export function checkLoad(mart: Db, entity: string, s: LoadStats, today: string)
 
   // 날짜와 시각. 날짜가 통째로 비면 지표가 말없이 0건이 되고, 시각이 없으면 모든 거래가 0시에 일어난 것처럼 들어온다
   const dc = t.columns.find((c) => c.name === t.dateColumn);
+  const group = (s.dots ?? []).filter((x) => x.sure && x.grouped).map((x) => x.label);
+  if (group.length) add('숫자의 점', '통과', `${group.join(', ')}의 점은 천 단위를 나눈 것으로 읽었습니다('500.000'은 500,000).`);
+  for (const x of s.dots ?? []) if (!x.sure) add('숫자의 점', '주의', `${x.label}의 값이 '500.000'처럼 점 뒤가 모두 세 자리여서 천 단위인지 소수점인지 값만 봐서는 알 수 없습니다. ${x.grouped ? '천 단위를 나눈 점으로' : '소수점으로'} 읽었습니다. 다르면 열 맞추기에서 그 열의 '점의 뜻'을 골라 주세요.`);
   for (const x of s.orders ?? []) add('날짜 순서', '주의', `${x.label}에 적힌 ${josa(`'${x.example}'`, '은', '는')} 어느 것이 월인지 값만 봐서는 알 수 없어 ${x.order} 순서로 읽었습니다. 다르면 열 맞추기에서 순서를 골라 주세요.`);
   if (dc && !count(`x.${dc.name} <> ''`)) add('날짜', '주의', `${josa(dc.label, '이', '가')} 한 건도 없습니다. 날짜가 없어 기간을 보는 지표가 이 자료를 보지 못합니다. 원천에 날짜가 있으면 열 맞추기에서 이어 주세요.`);
   const clock = CLOCK[t.name];

@@ -5,6 +5,7 @@ import type { ColumnDef, TableDef } from '../../../core/dict/tables.ts';
 import type { ColumnMapping, DateOrder, Lookup, RowFilter, TransformName } from '../../../core/connect/types.ts';
 import type { Unread } from '../../../core/connect/unread.ts';
 import { companyFilter, companyRows, filterBy, sameCompany } from '../../../core/connect/company.ts';
+import { readsNumber } from '../../../core/connect/dots.ts';
 import { isPaired, offers, pairOff } from '../../../core/connect/lines.ts';
 import { canMake, contentOf } from '../../../core/connect/made.ts';
 import { markColumn, pairMarks } from '../../../core/connect/marks.ts';
@@ -90,22 +91,24 @@ function Codes({ t, col, x, seen, onChange, edit }: { t: TableDef; col: ColumnDe
   );
 }
 
-/** 자주 쓰지 않는 것: 금액 단위, 함께 읽는 열, 날짜의 순서, 번호 앞에 붙이는 글자 */
-function Extra({ col, isKey, x, sources, onChange }: { col: ColumnDef; isKey: boolean; x: ColumnMapping; sources: Source[]; onChange: (x: ColumnMapping) => void }) {
+/** 자주 쓰지 않는 것: 금액 단위, 함께 읽는 열, 날짜의 순서, 숫자에 찍힌 점의 뜻, 번호 앞에 붙이는 글자 */
+function Extra({ col, isKey, x, sources, dots, onChange }: { col: ColumnDef; isKey: boolean; x: ColumnMapping; sources: Source[]; dots?: Source['dots']; onChange: (x: ColumnMapping) => void }) {
   const pair = PAIR[x.transform!];
   const unit = ['num', 'krw', 'int'].includes(col.type) && x.transform !== 'fx_rate';
   const prefix = isKey && col.type === 'text';
   // 12/01/2026처럼 어느 것이 월인지 적히지 않은 날짜에만 순서를 묻는다
   const order = ['date', 'datetime', 'month'].includes(col.type) && (!!x.order || !!sources.find((s) => s.ref === x.from![0])?.sample?.some(isShortDate));
   const guessed = order && (x.confidence ?? 100) < SURE;
-  const [open, setOpen] = useState(!!x.factor || !!x.prefix || (x.from?.length ?? 0) > 1 || guessed || x.transform === 'fx_rate' || x.transform === 'fx_krw' || TWO.includes(x.transform));
-  if (!pair && !unit && !prefix && !order) return null;
+  const unclear = dots === 'maybe' && !x.dots;
+  const [open, setOpen] = useState(unclear || !!x.dots || !!x.factor || !!x.prefix || (x.from?.length ?? 0) > 1 || guessed || x.transform === 'fx_rate' || x.transform === 'fx_krw' || TWO.includes(x.transform));
+  if (!pair && !unit && !prefix && !order && !dots) return null;
   if (!open) return <Btn size="sm" kind="quiet" className="cn-extra-open" onClick={() => setOpen(true)}>{prefix ? '번호 앞에 글자 붙이기' : order ? `날짜의 순서: ${x.order ? ORDER_LABEL[x.order] : '값을 보고 정함'}` : pair ? pair.label.replace('적힌 열', '따로 있으면 고르기') : '금액 단위 정하기'}</Btn>;
   const factor = x.factor ?? 1;
   return (
     <div className="cn-extra">
       {order && <Field label="날짜를 적은 순서" hint={guessed ? '값만 봐서는 어느 것이 월인지 알 수 없어 이 법인의 나라에서 흔한 순서로 읽습니다. 맞는지 확인해 주세요.' : undefined}><Select value={x.order ?? ''} onPick={(v) => onChange({ ...x, order: (v || undefined) as DateOrder | undefined, confidence: undefined })} options={[{ value: '', label: '값을 보고 정하기' }, ...(Object.keys(ORDER_LABEL) as DateOrder[]).map((o) => ({ value: o, label: ORDER_LABEL[o] }))]} /></Field>}
       {pair && <Field label={pair.label} error={halfway(x) ? '한 열만으로는 읽을 수 없습니다.' : null}><Select value={x.from![1] ?? ''} onPick={(v) => onChange({ ...x, from: v ? [x.from![0], v] : [x.from![0]], confidence: undefined })} options={[{ value: '', label: pair.none }, ...sources.filter((s) => s.ref !== x.from![0]).map((s) => ({ value: s.ref, label: nameOf(sources, s.ref), group: s.table }))]} /></Field>}
+      {(dots || x.dots) && <Field label="점의 뜻" hint={unclear ? "값이 '500.000'처럼 점 뒤가 모두 세 자리여서 어느 쪽인지 값만 봐서는 알 수 없습니다. 미리 보기에서 금액이 맞는지 보고 골라 주세요." : undefined}><Select value={x.dots ?? ''} onPick={(v) => onChange({ ...x, dots: (v || undefined) as ColumnMapping['dots'], confidence: undefined })} options={[{ value: '', label: '값을 보고 정하기' }, { value: 'group', label: '천 단위를 나눈 점 (500.000은 500,000)' }, { value: 'decimal', label: '소수점 (500.000은 500)' }]} /></Field>}
       {unit && <Field label="원천에 적힌 단위"><Select value={String(factor)} onPick={(v) => onChange({ ...x, factor: Number(v) === 1 ? undefined : Number(v), confidence: undefined })} options={[...UNITS, ...(UNITS.some((u) => u.value === factor) ? [] : [{ value: factor, label: `${dec(factor, 4)}배` }])].map((u) => ({ value: String(u.value), label: u.label }))} /></Field>}
       {prefix && <Field label="번호 앞에 붙일 글자" hint="다른 연결의 번호와 겹칠 때만 적습니다. 이 번호를 가리키는 다른 표의 열에도 함께 붙습니다."><Input value={x.prefix ?? ''} maxLength={20} placeholder="예: P2-" onChange={(e) => onChange({ ...x, prefix: e.target.value.trim() || undefined })} /></Field>}
     </div>
@@ -142,6 +145,8 @@ function Row({ t, m, col, x, first, sources, seen, needs, edit, onChange }: RowP
   const sample = x?.from?.map((f) => sources.find((s) => s.ref === f)?.sample?.slice(0, 2).join(', ')).filter(Boolean).join(' / ');
   const sure = x?.confidence;
   const unknown = unknownValues(t, col, x, seen);
+  // 묶은 분개장의 금액은 차변 열과 대변 열에서 온다
+  const dotted = has && readsNumber(col, x!) ? [...(x!.from ?? []), ...(m.pair && col.name === 'amount_krw' ? [m.pair.debit, m.pair.credit] : [])].flatMap((f) => sources.find((s) => s.ref === f)?.dots ?? []) : [];
   const way = (to: TransformName) => onChange({ ...x, from: PAIR[to] && (x!.transform === to || (TWO.includes(to) && TWO.includes(x!.transform))) ? x!.from : [x!.from![0]], transform: to, ...(to === 'code' ? { codes: x!.codes ?? {} } : {}) });
   return (
     <li className="cn-col">
@@ -155,7 +160,7 @@ function Row({ t, m, col, x, first, sources, seen, needs, edit, onChange }: RowP
       {undated && <p className="hint">날짜가 없으면 기간을 보는 지표가 이 자료를 보지 못합니다. 원천에 날짜가 있으면 골라 이어 주세요.</p>}
       {!has && needs && <p className="hint">비어 있으면 제대로 점검하지 못하는 지표: {refText(needs, 4)}</p>}
       {(x?.transform === 'code' || unknown.length > 0) && <Codes t={t} col={col} x={x!} seen={seen} edit={edit} onChange={onChange} />}
-      {edit && (single || isMade) && <Extra key={`${x!.transform} ${x!.from![0]}`} col={col} isKey={t.key.includes(col.name)} x={x!} sources={sources.filter((s) => !isPaired(s.ref))} onChange={onChange} />}
+      {edit && (single || isMade) && <Extra key={`${x!.transform} ${x!.from![0]}`} col={col} isKey={t.key.includes(col.name)} x={x!} sources={sources.filter((s) => !isPaired(s.ref))} dots={dotted.includes('sure') ? 'sure' : dotted[0]} onChange={onChange} />}
     </li>
   );
 }

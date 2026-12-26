@@ -14,6 +14,7 @@ import { pairStats } from './lines.ts';
 import { joinedRows, mainFilters } from './reader.ts';
 import { companiesIn, companyFilter, companyNote, respell, sameCompany } from './company.ts';
 import { settleClocks, settleDates, withOrders } from './dates.ts';
+import { plainNumbers } from './dots.ts';
 import { likelyRate, saysWon, unitOf } from './fx.ts';
 import { ORDER_LABEL, compareMarks, endsTotal, markOf, parseDate, toText } from './parse.ts';
 import { settleRepeats } from './repeats.ts';
@@ -142,9 +143,11 @@ export async function syncAll(o: SyncInput): Promise<SyncOutput> {
 const stageName = (runId: string, target: string): string => `stage_${runId.replace(/\W/g, '')}_${target}`;
 
 /** 원천을 끝까지 읽어 임시 표에 담는다 */
-async function stage(o: SyncInput, t: TableDef, saved: TableMapping, envOf: (s: LoadStats) => ConvertEnv, tell: (text: string) => void): Promise<Stage> {
+async function stage(input: SyncInput, t: TableDef, saved: TableMapping, envOf: (s: LoadStats) => ConvertEnv, tell: (text: string) => void): Promise<Stage> {
   const from = Date.now();
-  const given = await respell(o.source, saved, o.company);
+  const given = await respell(input.source, saved, input.company);
+  const { source, dots } = await plainNumbers(input.source, given, input.entity.country);
+  const o: SyncInput = { ...input, source };
   // 날짜 순서를 적어 두지 않은 매핑은 여기서 열마다 하나로 정한다
   const orders = await settleDates(o.source, t, given, o.entity.country);
   const m = await settleClocks(o.source, t, withOrders(given, orders));
@@ -161,7 +164,7 @@ async function stage(o: SyncInput, t: TableDef, saved: TableMapping, envOf: (s: 
   const amount = t.columns.findIndex((c) => c.name === 'amount_krw');
   const stats: LoadStats = {
     table: t, mode: m.mode, expected: await countAll(o.source, m, since), read: 0, dropped: 0, skipped: new Map(), issues: new Map(), duplicates: 0, amountRead: 0, staged: 0, amountLoaded: 0,
-    ...(m.pair ? { pairs: pairStats() } : {}), once: m.once, later: since != null,
+    ...(m.pair ? { pairs: pairStats() } : {}), once: m.once, later: since != null, dots,
     companies: new Set(), loose: await companyNote(o.source, m, { code: o.company, names: o.entity.names, rivals: o.entity.rivals }) ?? undefined, before: existing(o, t), src: o.src ?? null, allowDrop: o.allowDrop,
     ...(filter ? { filtered: filter } : {}), filters: m.filter, made: t.key.some((k) => m.columns[k]?.transform === 'made'), orders: orders.filter((x) => !x.sure).map((x) => ({ label: x.label, order: ORDER_LABEL[x.order], example: x.example })),
     asIs: o.entity.currency === 'KRW' ? [] : t.columns.filter((c) => { const x = m.columns[c.name]; return c.type === 'krw' && x?.from?.length && x.transform !== 'fx_krw' && x.transform !== 'fx_either' && !saysWon(...x.from); }).map((c) => c.label),

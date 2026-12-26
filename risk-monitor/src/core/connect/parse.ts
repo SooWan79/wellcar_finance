@@ -32,10 +32,36 @@ function bytesText(b: Uint8Array): string | null {
   return Array.from(b.subarray(0, 64), (x) => x.toString(16).padStart(2, '0')).join('').toUpperCase();
 }
 
+/** 천 단위를 점으로 나눈 것이 분명한 숫자. 점이 둘이 넘거나 뒤에 쉼표로 소수를 적었다 */
+const GROUPED = /^[1-9]\d{0,2}(\.\d{3}){2,}(,\d+)?$|^[1-9]\d{0,2}(\.\d{3})+,\d+$/;
+/** 천 단위일 수도, 소수점일 수도 있는 숫자. 500.000 */
+const EITHER = /^[1-9]\d{0,2}\.\d{3}$/;
+const figure = (s: string): string => s.replace(/^[^\d]+|[^\d]+$/g, '');
+
+/** 천 단위를 쉼표로 나눈 숫자. 같은 열의 점은 소수점이다 */
+const COMMAS = /^[1-9]\d{0,2}(,\d{3})+$/;
+
+/** 한 열의 점이 천 단위를 나눈 것인지. 그렇게만 읽히는 값이 있으면 sure, 점 뒤가 모두 세 자리라 어느 쪽인지 모르면 maybe */
+export function dotsOf(values: Iterable<SourceValue | undefined>): 'sure' | 'maybe' | undefined {
+  let [grouped, either, other] = [0, 0, 0];
+  for (const v of values) {
+    if (typeof v !== 'string') continue;
+    if (!v.includes('.')) { if (v.includes(',') && COMMAS.test(figure(v))) other += 1; continue; }
+    const s = figure(v);
+    if (GROUPED.test(s)) grouped += 1; else if (EITHER.test(s)) either += 1; else other += 1;
+  }
+  return grouped > other ? 'sure' : either && !other ? 'maybe' : undefined;
+}
+
+/** 점으로 천 단위를 나누는 열의 값을 점 없는 숫자로 바꾼다. 쉼표는 소수점이다 */
+export function undot(v: SourceValue | undefined): SourceValue {
+  return typeof v === 'string' && /^\d{1,3}(\.\d{3})*(,\d+)?$/.test(figure(v)) ? v.replace(/(?<=\d)\.(?=\d)/g, '').replace(/(?<=\d),(?=\d)/, '.') : v ?? null;
+}
+
 /**
  * 1,234.5 · 1.234,56 · 1234.50- · (1,234) · ₩1,234 · 1,234원 · 12.5%
  * 옛 글꼴의 원화 기호는 역슬래시로 저장되어 있다
- * 점 하나는 늘 소수점으로 본다. DB가 1.500을 돌려줄 때 1500으로 읽지 않기 위해서다
+ * 점 하나는 늘 소수점으로 본다. DB가 1.500을 돌려줄 때 1500으로 읽지 않기 위해서다. 점으로 천 단위를 나눈 열은 읽을 때 먼저 점을 뺀다(`dots.ts`)
  */
 export function parseNumber(v: SourceValue | undefined): number | null | undefined {
   if (v == null) return null;
@@ -44,7 +70,7 @@ export function parseNumber(v: SourceValue | undefined): number | null | undefin
   if (typeof v === 'boolean') return v ? 1 : 0;
   let s = toText(v);
   if (s == null || s === '-') return null;
-  s = s.replace(/[\s₩￦\\$€¥£₫]/g, '').replace(/^(?:KRW|USD|EUR|VND|CNY|JPY|IDR|INR)|(?:KRW|USD|EUR|VND|CNY|JPY|IDR|INR)$/i, '').replace(/원$|%$/, '');
+  s = s.replace(/[\s₩￦\\$€¥£₫]/g, '').replace(/^(?:KRW|USD|EUR|VND|VNĐ|CNY|RMB|JPY|IDR|INR|Rp\.?)|(?:KRW|USD|EUR|VND|VNĐ|CNY|RMB|JPY|IDR|INR)$/i, '').replace(/[원元円đ]$|%$/, '');
   // 회계 자료는 음수를 세모로 적기도 한다
   s = s.replace(/^[△▲−]/, '-');
   let neg = false;
