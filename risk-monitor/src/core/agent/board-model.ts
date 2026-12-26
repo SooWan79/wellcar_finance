@@ -6,6 +6,7 @@ import { LlmError } from '../llm/types.ts';
 import { llmSetting } from '../llm/use.ts';
 import { CHART_SCHEMA, fitChart } from './chart.ts';
 import { DATA_RULE, SQL_RULES, STYLE, describeTable, listTables, pack, scopeText } from './tools.ts';
+import { sourcesIn } from '../detect/ready.ts';
 
 const [MIN, MAX] = [4, 8];
 
@@ -43,9 +44,10 @@ export async function designBoard(ctx: AppContext, llm: LlmProvider, o: { goal: 
     try { const r = await work(); send('done', r.summary); return r.value; } catch (e) { send('error', e instanceof Error ? e.message : '알 수 없는 오류'); throw e; }
   };
   const look = (t: LlmTool, title: (i: Record<string, unknown>) => string): LlmTool => ({ ...t, run: (i) => step(t.name, title(i), async () => ({ value: await t.run(i), summary: '자료의 모양을 확인했습니다.' })) });
+  const held = { ready: sourcesIn(ctx).ready, entities: o.entities };
   const tools: LlmTool[] = [
-    look(listTables, () => '어떤 자료가 있는지 봅니다'),
-    look(describeTable, (i) => `${String(i.table)} 표에 무엇이 담겼는지 봅니다`),
+    look(listTables(held), () => '어떤 자료가 있는지 봅니다'),
+    look(describeTable(held), (i) => `${String(i.table)} 표에 무엇이 담겼는지 봅니다`),
     {
       name: 'add_widget', description: '위젯 하나를 만들고 돌려 본다. 같은 제목으로 다시 부르면 먼저 만든 것을 바꾼다.',
       input: obj({ title: { type: 'string', description: '위젯 제목. 짧은 명사구' }, note: { type: ['string', 'null'], description: '기간이나 세는 법처럼 꼭 알아야 할 것 한 문장' }, sql: { type: 'string' }, chart: CHART_SCHEMA, size: { type: 'string', enum: ['s', 'm', 'l'], description: 's 숫자 하나, m 보통 차트, l 표나 넓은 차트' } }),

@@ -49,7 +49,7 @@ test('거래처와 임직원: 임직원과 이어진 곳과 거래처끼리만 �
 
 test('거래처와 임직원: 이어진 곳이 없으면 없다고 하고 다른 발견을 온전한 문장으로 잇는다', async () => {
   const a = ties();
-  a.mart.run("UPDATE employees SET bank_account = NULL, phone = NULL");
+  a.mart.run("UPDATE employees SET bank_account = NULL, phone = CASE emp_id WHEN 'E1' THEN '010-9999-0000' END");
   const r = await book(a, 'links');
   assert.equal(r.headline, '임직원과 바로 이어지는 거래처는 없지만, 이름은 다른데 주소가 같은 거래처가 1묶음 있습니다.');
   assert.match(r.summary, /^임직원과 계좌나 전화번호가 같은 거래처는 없습니다\. 이름은 다른데 주소가 같은/);
@@ -132,6 +132,11 @@ test('분기 말 매출: 뛴 법인의 반품이 조금이라도 있으면 흔�
   a.add('customers', { customer_id: 'C1', customer_name: '가온솔유통', created_date: '2023-01-02', credit_limit_krw: 90_000_000_000 });
   const sale = (ar_id: string, revenue_date: string, amount_krw: number) => ({ ar_id, customer_id: 'C1', ship_date: revenue_date, revenue_date, due_date: '2027-03-31', amount: amount_krw, currency: 'KRW', amount_krw, collected_krw: amount_krw, collected_date: revenue_date, status: '완납' });
   a.add('ar_invoices', ...['2025-11', '2026-02', '2026-05'].map((m, i) => sale(`M${i}`, `${m}-15`, 950_000_000)), ...['2025-12-30', '2026-03-30', '2026-06-29'].map((d, i) => sale(`E${i}`, d, 50_000_000)), sale('M9', '2026-08-14', 700_000_000), sale('E9', '2026-09-29', 300_000_000));
+  // 반품 자료를 받기 전에는 되돌아왔는지 모른다고 한다
+  const blind = await book(a, 'revenue', 'KR10');
+  assert.match(blind.summary, /30%로 뛰었고, 그 매출이 되돌아왔는지는 반품 자료를 받지 않아 알 수 없습니다\./);
+  assert.ok(blind.limits.some((x) => x.includes('반품') && x.endsWith('문제가 없다는 뜻은 아닙니다.')), blind.limits.join('\n'));
+  a.add('sales_returns', { return_id: 'R0', ar_id: 'M0', customer_id: 'C1', return_date: '2026-01-20', amount_krw: 1_000_000, reason: '변심' });
   const none = await book(a, 'revenue', 'KR10');
   assert.match(none.summary, /전자는 앞선 세 분기 평균 5%에서 30%로 뛰었지만, 그 매출이 곧바로 되돌아온 흔적은 없습니다\./);
   // 석 달 뒤의 반품은 '곧바로'가 아니고, 한 달 안의 작은 반품은 적어 준다

@@ -8,8 +8,10 @@ import { LlmError } from '../llm/types.ts';
 import { explainSqlError } from '../ask/execute.ts';
 import { runSql } from '../ask/present.ts';
 import { maskPii } from '../db/functions.ts';
-import { TABLES } from '../dict/tables.ts';
-import { dateKo, josa } from '../format.ts';
+import { TABLE, TABLES } from '../dict/tables.ts';
+import { lacking, sourcesIn } from '../detect/ready.ts';
+import type { Ready } from '../detect/ready.ts';
+import { dateKo, int, josa } from '../format.ts';
 import { addDays, isWeekend } from '../time.ts';
 
 /** 조사에 필요한 만큼의 실행 환경. 데모 자료를 만들 때는 앱 없이 이것만 채워 부른다 */
@@ -26,6 +28,13 @@ export interface LookOptions<T extends Row> {
   title: string;
   /** 왜 이것을 보는지. 앞 단계에서 무엇을 보고 정했는지 */
   why?: string;
+  /**
+   * 이 단계가 답하려면 한 건이라도 받았어야 하는 자료. '표'나 '표.열'로 적고, 하나만 있으면 되는 것은 '|'로 잇는다(지표의 needs와 같다).
+   * 받은 적이 없는 법인은 이 단계에서 빼고, 모두 그러면 조회하지 않는다. 받지 않은 것의 0건을 '없다'고 말하지 않으려는 것이다
+   */
+  needs?: string[];
+  /** 이 단계가 보는 법인. 적지 않으면 조사 범위 전부다 */
+  of?: string[];
   sql: string;
   /** 화면에 보일 근거의 제목 */
   as: string;
@@ -38,6 +47,7 @@ export interface LookOptions<T extends Row> {
   /** 무엇을 알았는지 한 문장 */
   tell: (rows: T[]) => string;
 }
+/** ok가 false면 보지 못한 것이다. rows가 비어 있어도 '없다'고 적지 않는다 */
 export interface Look<T extends Row> { id: string; ids: string[]; rows: T[]; ok: boolean; truncated: boolean }
 
 export interface Draft {
@@ -62,6 +72,11 @@ export class Inquiry {
   readonly evidence: AgentEvidence[] = [];
   readonly actions: AgentReport['actions'] = [];
   readonly limits: string[] = [];
+  /** 받지 않은 자료마다 그 때문에 보지 못한 것 */
+  private readonly unseen = new Map<string, Set<string>>();
+  /** 일부 법인만 받지 않은 자료 */
+  private readonly partly = new Map<string, Set<string>>();
+  private received: Ready | undefined;
   private readonly emit: (e: AgentEvent) => void;
   private readonly signal: AbortSignal | undefined;
 
@@ -115,18 +130,67 @@ export class Inquiry {
   }
 
   /** 가드를 거쳐 조회한다. 개인정보는 언제나 가린다. 보고서를 보는 사람의 권한이 만든 사람보다 낮을 수 있기 때문이다 */
-  async sql(sql: string, o: { chart?: ChartSpec; hints?: LookOptions<Row>['hints']; exact?: boolean } = {}): Promise<SqlResult> {
-    const r = await runSql(this.env as AppContext, sql, { codes: this.codes, pii: o.exact ?? false, maxRows: EVIDENCE_ROWS }, o.chart, o.hints);
+  async sql(sql: string, o: { chart?: ChartSpec; hints?: LookOptions<Row>['hints']; exact?: boolean } = {}, codes = this.codes): Promise<SqlResult> {
+    const r = await runSql(this.env as AppContext, sql, { codes, pii: o.exact ?? false, maxRows: EVIDENCE_ROWS }, o.chart, o.hints);
     const secret = o.exact ? r.result.columns.map((c, i) => (PII.has(c) ? i : -1)).filter((i) => i >= 0) : [];
     if (secret.length) for (const row of r.result.rows) for (const i of secret) row[i] = maskPii(row[i]);
     return r;
   }
 
+  /** 어느 법인이 무엇을 받았는지. 조사하는 동안은 한 번만 읽는다 */
+  get ready(): Ready { return (this.received ??= sourcesIn(this.env).ready); }
+  /** 그 법인이 한 번도 받지 않은 자료의 이름. 표가 없으면 표만, 표는 있는데 열이 통째로 비었으면 열을 적는다 */
+  private lacks(needs: string[], code: string): string[] {
+    const { ready } = this;
+    const tables = needs.flatMap((x) => { const all = [...new Set(x.split('|').map((one) => one.split(/[.@]/)[0]))]; return all.some((t) => ready(t, code)) ? [] : all.slice(0, 1); });
+    return [...new Set([...tables.map((t) => `${TABLE[t].label} 자료`), ...lacking(needs.filter((x) => x.includes('.')), ready, code).columns])];
+  }
+  /** 이 자료를 모두 받은 법인. 하나라도 받은 적이 없는 법인에서 0건은 '없다'가 아니라 '모른다'이다 */
+  having(...needs: string[]): string[] { return this.codes.filter((c) => !this.lacks(needs, c).length); }
+
+  /** 이 자료를 받은 법인만 남긴다. 나머지는 as를 보지 못한 것으로 적어 두었다가 보고서의 한계에 쓴다. what은 아무도 받지 않았을 때 그 자료의 이름 */
+  able(needs: string[], as: string, of = this.codes): { codes: string[]; what: string } {
+    const lost = new Map(of.map((c) => [c, this.lacks(needs, c)] as const).filter(([, what]) => what.length));
+    const codes = this.codes.filter((c) => !lost.has(c));
+    if (!lost.size || lost.size < of.length) {
+      for (const [c, what] of lost) this.partly.set(c, new Set([...(this.partly.get(c) ?? []), ...what]));
+      return { codes, what: '' };
+    }
+    // 표는 있는데 열만 없는 법인의 까닭이 더 도움이 된다
+    const what = [...lost.values()].sort((a, b) => Number(b.some((x) => !x.endsWith(' 자료'))) - Number(a.some((x) => !x.endsWith(' 자료'))))[0].join(', ');
+    this.unseen.set(what, (this.unseen.get(what) ?? new Set()).add(as));
+    return { codes: [], what };
+  }
+
+  /** 받지 않은 자료 때문에 보지 못한 것을 까닭마다 한 줄로 적는다. 아예 자료가 없어 점검에서 빠진 법인(bare)은 따로 적으므로 뺀다 */
+  unreceived(bare: string[] = []): string[] {
+    const who = new Map<string, string[]>();
+    for (const [code, what] of this.partly) if (!bare.includes(code)) { const k = [...what].join(', '); who.set(k, [...(who.get(k) ?? []), this.name(code)]); }
+    return [
+      ...[...this.unseen].map(([what, list]) => `${josa(what, '을', '를')} 받지 않아 ${josa([...list].map((x) => `'${x}'`).join(', '), '은', '는')} 확인하지 못했습니다. 문제가 없다는 뜻은 아닙니다.`),
+      ...[...who].map(([what, list]) => `${josa(list.join(', '), '은', '는')} ${josa(what, '을', '를')} 받지 않아, 그 자료로 보는 항목에서 뺐습니다.`),
+    ];
+  }
+
+  /** 찾은 것이 없을 때의 근거. 무엇을 얼마나 보았는지 법인마다 센다. where는 t로 적는다. 그 기간의 것이 없으면 rows는 비고, 지금까지 받은 것을 근거로 남긴다 */
+  async count(table: string, title: string, as: string, where: string): Promise<Look<{ 법인: string; 건수: number }>> {
+    const of = (t: string, a: string, cond: string, none: string) => this.look<{ 법인: string; 건수: number }>({
+      title: t, as: a, chart: { type: 'table' }, hints: { 건수: { format: 'int' } },
+      sql: `SELECT e.short_name AS 법인, count(*) AS 건수 FROM ${table} t JOIN entities e ON e.entity_code = t.entity_code WHERE ${cond} GROUP BY t.entity_code ORDER BY 건수 DESC, 법인`,
+      tell: (r) => (r.length ? `모두 ${int(r.reduce((x, y) => x + y.건수, 0))}건입니다.` : none),
+    });
+    const got = await of(title, as, where, '이 기간의 자료가 없습니다.');
+    if (got.rows.length) return got;
+    return { ...got, ids: (await of('지금까지 받은 자료를 셉니다', `지금까지 받은 ${TABLE[table].label}`, '1 = 1', '받은 자료가 없습니다.')).ids };
+  }
+
   /** 조회 한 번이 한 단계다. 틀린 단계는 기록만 남기고 다음으로 넘어간다 */
   async look<T extends Row>(o: LookOptions<T>): Promise<Look<T>> {
+    const { codes, what } = this.able(o.needs ?? [], o.as, o.of);
+    if (what) return await this.step({ tool: o.tool ?? 'run_sql', title: o.title, detail: o.why }, async () => ({ value: { id: '', ids: [], rows: [], ok: false, truncated: false }, summary: `${josa(what, '을', '를')} 받지 않아 보지 못했습니다.` }));
     try {
       return await this.step({ tool: o.tool ?? 'run_sql', title: o.title, detail: o.why }, async () => {
-        const data = await this.sql(o.sql, o);
+        const data = await this.sql(o.sql, o, codes);
         const rows = data.result.rows.map((r) => Object.fromEntries(data.result.columns.map((c, i) => [c, r[i]])) as T);
         const shown = without(data, o.keys ?? []);
         const evidence = rows.length ? this.addEvidence(o.as, shown) : undefined;

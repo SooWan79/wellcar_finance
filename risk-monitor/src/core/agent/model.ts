@@ -8,7 +8,7 @@ import { DETECTOR, INDICATOR } from '../detect/catalog.ts';
 import { maskPii } from '../db/functions.ts';
 import { show } from '../format.ts';
 import { addMonths, monthOf } from '../time.ts';
-import { RATIO_ITEMS, ratioSql } from './books/business.ts';
+import { RATIO_ITEMS, blindIn, ratioSql } from './books/business.ts';
 import { CHART_SCHEMA, fitChart } from './chart.ts';
 import { looseNumbers } from './check.ts';
 import { finding, inList, lit } from './inquiry.ts';
@@ -16,7 +16,9 @@ import type { Inquiry } from './inquiry.ts';
 import { assemble } from './run.ts';
 import type { Job } from './run.ts';
 import { METRIC_IDS, PROCESS_NAME, SEVERITY_SQL, VALUE_SQL } from './say.ts';
-import { DATA_RULE, SQL_RULES, STYLE, describeTable, listTables, pack, scopeText } from './tools.ts';
+import { DATA_RULE, SQL_RULES, STYLE, describeTable, listTables, lostIn, pack, scopeText } from './tools.ts';
+import { sqlTables } from '../detect/ready.ts';
+import { TABLE } from '../dict/tables.ts';
 
 const MAX_STEPS = 20;
 const PROCESSES = Object.keys(PROCESS_NAME) as ProcessCode[];
@@ -54,6 +56,8 @@ const SYSTEM = `당신은 기업 그룹의 내부통제와 리스크를 조사�
 run_sql, get_alerts, get_alert, get_kri, compare_entities의 결과에는 E1, E2 같은 근거 번호가 붙는다. 보고서의 발견마다 그 번호를 적는다.
 보고서에 쓰는 숫자는 모두 근거 표에 있는 값이거나 그 열의 합계, 행 수여야 한다. 직접 셈한 숫자가 필요하면 SQL로 구해 근거를 남긴다. 어림한 숫자나 기억에서 꺼낸 숫자는 쓰지 않는다.
 차트가 이해에 도움이 되면 make_chart로 근거의 차트를 바꾼다.
+
+받지 않은 자료(not_received)로는 있는지 없는지 알 수 없다. 그 때문에 확인하지 못한 것은 '없다'고 쓰지 않고 limits에 무엇을 받지 않아 못 봤는지 적는다.
 
 사람을 단정하지 않는다. 누가 잘못했다고 쓰지 않고 '확인이 필요한 건'이라고 쓴다. 정상일 수 있는 까닭이 있으면 함께 적는다.
 
@@ -132,7 +136,9 @@ function toolsFor(q: Inquiry, done: (input: Record<string, unknown>) => void): L
       const data = await q.sql(sql, hints);
       const n = data.result.rows.length;
       const evidence = n ? q.addEvidence(title.slice(0, 120).replace(/(를|을)? ?(찾|봅|셉|견줍|나눕|읽)[가-힣]*니다[.]?$/, ''), data) : undefined;
-      return { value: n ? pack(data, { evidence: evidence!.id }) : JSON.stringify({ row_count: 0, note: '맞는 행이 없습니다.' }), summary: tell(n), evidence };
+      const lost = sqlTables(sql).flatMap((t) => { const { not_received: who } = lostIn(q, t); return who ? [`${t}(${TABLE[t].label}): ${who}`] : []; });
+      const gone = lost.length ? { not_received: lost } : {};
+      return { value: n ? pack(data, { evidence: evidence!.id, ...gone }) : JSON.stringify({ row_count: 0, note: '맞는 행이 없습니다.', ...gone }), summary: tell(n), evidence };
     });
   /** 표를 살피는 도구도 화면에 단계로 보인다 */
   const quiet = (t: LlmTool, title: (i: Record<string, unknown>) => string): LlmTool => ({ ...t, run: (i) => q.step({ tool: t.name, title: title(i) }, async () => ({ value: await t.run(i), summary: '자료의 모양을 확인했습니다.' })) });
@@ -144,8 +150,8 @@ function toolsFor(q: Inquiry, done: (input: Record<string, unknown>) => void): L
   const ENTITY = maybe('string', '법인 코드 하나. 모두 보려면 null');
   const count = (n: number): string => (n ? `${n}건을 찾았습니다.` : '맞는 것이 없습니다.');
   return [
-    quiet(listTables, () => '어떤 자료가 있는지 봅니다'),
-    quiet(describeTable, (i) => `${String(i.table)} 표에 무엇이 담겼는지 봅니다`),
+    quiet(listTables(q), () => '어떤 자료가 있는지 봅니다'),
+    quiet(describeTable(q), (i) => `${String(i.table)} 표에 무엇이 담겼는지 봅니다`),
     {
       name: 'run_sql', description: '읽기 전용 SQL 한 문장을 실행한다. 결과가 있으면 근거 번호(evidence)가 붙는다. 최대 200행이므로 많으면 묶어서 조회한다.',
       input: obj({ title: TITLE, why: maybe('string', '앞에서 무엇을 보고 이것을 조회하는지 한 문장'), sql: text('SELECT 또는 WITH 한 문장') }),
@@ -190,7 +196,7 @@ FROM kri_values k JOIN entities e ON e.entity_code = k.entity_code WHERE k.entit
         const [a, b] = [String(i.from_month), String(i.to_month)];
         if (![a, b].every((m) => /^\d{4}-(0[1-9]|1[0-2])$/.test(m)) || a > b) throw bad("from_month와 to_month는 '2026-09'처럼 적고 앞선 달이 먼저여야 합니다.");
         const items = i.items as string[];
-        return ask('compare_entities', String(i.title), null, ratioSql(q.codes, a, b, items.length ? items : RATIO_ITEMS), (n) => (n ? '법인끼리 견준 값을 구했습니다.' : '견줄 자료가 없습니다.'), { hints: { 일억당금액: { label: '1억 원당 금액', format: 'krw' }, 다른법인평균: { label: '다른 법인 평균', format: 'krw' }, 배수: { label: '다른 법인의 몇 배', format: 'num' } } });
+        return ask('compare_entities', String(i.title), null, ratioSql(q.codes, a, b, items.length ? items : RATIO_ITEMS, blindIn(q, q.codes)), (n) => (n ? '법인끼리 견준 값을 구했습니다.' : '견줄 자료가 없습니다.'), { hints: { 일억당금액: { label: '1억 원당 금액', format: 'krw' }, 다른법인평균: { label: '다른 법인 평균', format: 'krw' }, 배수: { label: '다른 법인의 몇 배', format: 'num' } } });
       },
     },
     {

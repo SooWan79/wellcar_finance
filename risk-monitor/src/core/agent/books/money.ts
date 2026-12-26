@@ -8,6 +8,8 @@ import type { Draft, Look, Period } from '../inquiry.ts';
 import { emp, maxBy, names, sum } from '../say.ts';
 import type { Book } from './book.ts';
 
+/** 거래처와 임직원의 계좌나 전화번호를 맞춰 볼 때 있어야 하는 자료 */
+const SHARED = ['vendors.bank_account|vendors.phone', 'employees.bank_account|employees.phone'];
 const YES = (cond: string): string => `CASE WHEN ${cond} THEN '예' ELSE '아니오' END`;
 /** 지급에 관한 자료만으로는 알 수 없는 것 */
 const OUTSIDE = 'ERP에서 받은 자료만 봤습니다. 거래처에 전화로 확인한 기록이나 이메일은 들어 있지 않습니다.';
@@ -28,17 +30,18 @@ export const bank: Book = {
 FROM vendor_changes c JOIN entities e ON e.entity_code = c.entity_code JOIN vendors v ON v.entity_code = c.entity_code AND v.vendor_id = c.vendor_id
 WHERE c.field = '계좌번호'${p ? ` AND ${q.within('c.changed_at', p)}` : ` AND c.changed_at < ${lit(q.period.to)}`} ORDER BY c.changed_at DESC, c.change_id`;
     const tell = (r: Change[]): string => (r.length ? `거래처 ${new Set(r.map((x) => `${x.entity_code}|${x.vendor_id}`)).size}곳이 계좌를 바꿨습니다. 가장 최근은 ${q.day(r[0].변경일시)} ${r[0].법인}의 ${r[0].거래처}입니다.` : '계좌를 바꾼 거래처가 없습니다.');
-    let list = await q.look<Change>({ title: `${q.period.label} 동안 계좌번호를 바꾼 거래처를 찾습니다`, as: '계좌를 바꾼 거래처', sql: changes(q.period), keys: ['entity_code', 'vendor_id', 'change_id'], chart: { type: 'table' }, tell });
+    const CHANGES = ['vendor_changes.field', 'vendor_changes.changed_at', 'vendor_changes.new_value'];
+    let list = await q.look<Change>({ title: `${q.period.label} 동안 계좌번호를 바꾼 거래처를 찾습니다`, as: '계좌를 바꾼 거래처', needs: CHANGES, sql: changes(q.period), keys: ['entity_code', 'vendor_id', 'change_id'], chart: { type: 'table' }, tell });
     let widened = false;
     if (list.ok && list.rows.length < 3) {
       widened = true;
-      const more = await q.look<Change>({ title: '건수가 적어 자료가 있는 전체 기간으로 넓힙니다', why: '비교할 만한 다른 변경 건이 있어야 이번 건이 평소와 다른지 알 수 있습니다.', as: '전체 기간에 계좌를 바꾼 거래처', sql: changes(null), keys: ['entity_code', 'vendor_id', 'change_id'], chart: { type: 'table' }, tell });
+      const more = await q.look<Change>({ title: '건수가 적어 자료가 있는 전체 기간으로 넓힙니다', why: '비교할 만한 다른 변경 건이 있어야 이번 건이 평소와 다른지 알 수 있습니다.', as: '전체 기간에 계좌를 바꾼 거래처', needs: CHANGES, sql: changes(null), keys: ['entity_code', 'vendor_id', 'change_id'], chart: { type: 'table' }, tell });
       if (more.rows.length > list.rows.length) list = more;
     }
     const vendors = new Set(list.rows.map((x) => `${x.entity_code}|${x.vendor_id}`)).size;
 
     const paid: Look<Paid> = list.rows.length ? await q.look<Paid>({
-      title: `계좌를 바꾼 거래처 ${vendors}곳에서 그 뒤 60일 안에 새 계좌로 나간 지급을 찾습니다`, why: '거래처를 사칭한 요청은 계좌를 바꾸게 한 뒤 며칠 안에 큰돈을 보내게 하는 일이 많습니다.', as: '계좌를 바꾼 뒤 60일 안에 새 계좌로 나간 지급', exact: true,
+      title: `계좌를 바꾼 거래처 ${vendors}곳에서 그 뒤 60일 안에 새 계좌로 나간 지급을 찾습니다`, why: '거래처를 사칭한 요청은 계좌를 바꾸게 한 뒤 며칠 안에 큰돈을 보내게 하는 일이 많습니다.', as: '계좌를 바꾼 뒤 60일 안에 새 계좌로 나간 지급', exact: true, needs: ['vendor_changes.new_value', 'payments.payee_account'],
       keys: ['entity_code', 'vendor_id', 'invoice_id', 'changed_by'], hints: { payment_id: { label: '지급번호' }, 변경일시: { label: '계좌 변경 일시' }, 지난날수: { label: '계좌를 바꾼 뒤 지난 날', format: 'days' }, 같은사람: { label: '변경자와 작성자가 같은가' }, 급한고액: { label: `${RISK_DAYS}일 안에 나간 ${won(RISK_KRW)} 이상인가` } },
       sql: `SELECT p.entity_code, p.vendor_id, p.invoice_id, c.changed_by, p.payment_id, e.short_name AS 법인, v.vendor_name AS 거래처, c.changed_at AS 변경일시, p.paid_at AS 지급일시, days_between(c.changed_at, p.paid_at) AS 지난날수, p.amount_krw AS 지급금액, ${emp('c.changed_by')} AS 변경자, ${emp('p.created_by')} AS 지급작성자, ${YES('c.changed_by = p.created_by')} AS 같은사람, ${YES(`days_between(c.changed_at, p.paid_at) <= ${RISK_DAYS} AND p.amount_krw >= ${RISK_KRW}`)} AS 급한고액
 FROM vendor_changes c JOIN payments p ON p.entity_code = c.entity_code AND p.vendor_id = c.vendor_id AND p.paid_at > c.changed_at AND p.paid_at < date(c.changed_at, '+61 days') AND digits(p.payee_account) = digits(c.new_value)
@@ -73,8 +76,10 @@ WHERE c.field = '계좌번호'${widened ? '' : ` AND ${q.within('c.changed_at')}
 ) WHERE 일시 IS NOT NULL ORDER BY 일시, 일 = '은행 출금', 일`,
         tell: (r) => {
           const has = (k: string): boolean => r.some((x) => x.일 === k);
-          const missing = ['발주', '입고', '송장 등록'].filter((k) => !has(k));
-          return missing.length ? `이 지급에 이어지는 ${missing.join(', ')} 기록이 없습니다.` : `발주, 입고, 송장은 모두 있습니다. 거래 자체보다 받는 계좌가 맞는지가 핵심입니다.`;
+          // 받지 않은 자료의 기록이 없는 것은 거래의 흠이 아니다
+          const known = ([['발주', 'purchase_orders'], ['입고', 'goods_receipts'], ['송장 등록', 'ap_invoices']] as const).filter(([, t]) => q.having(t).includes(top.entity_code)).map(([k]) => k);
+          const missing = known.filter((k) => !has(k));
+          return !known.length ? '발주, 입고, 송장 자료를 받지 않아 지급하기까지의 과정은 맞춰 보지 못했습니다.' : missing.length ? `이 지급에 이어지는 ${missing.join(', ')} 기록이 없습니다.` : `${josa(known.join(', ').replace('송장 등록', '송장'), '은', '는')} ${known.length > 1 ? '모두 ' : ''}있습니다. 거래 자체보다 받는 계좌가 맞는지가 핵심입니다.`;
         },
       });
       const same = top.같은사람 === '예';
@@ -88,26 +93,37 @@ WHERE p.entity_code = ${ent} AND ${q.within('p.paid_at')} AND p.created_by = (SE
     }
 
     interface Odd extends Row { entity_code: string; payment_id: string; 법인: string; 거래처: string; 지급일시: string; 지급금액: number; 변경기록: string }
+    const logged = q.having(...CHANGES);
     const odd = await q.look<Odd>({
-      title: '거래처에 등록된 계좌와 다른 계좌로 나간 지급을 찾습니다', why: top ? '변경 기록을 남기지 않고 지급할 때만 계좌를 바꿔 적는 방법도 있기 때문입니다.' : '계좌 변경 쪽에서 눈에 띄는 건이 없어, 변경 기록 없이 다른 계좌로 보낸 경우를 봅니다.', as: '등록된 계좌와 다른 계좌로 나간 지급', exact: true, keys: ['entity_code'], hints: { payment_id: { label: '지급번호' }, 변경기록: { label: '이 계좌의 변경 기록' } }, chart: { type: 'table' },
-      sql: `SELECT p.entity_code, p.payment_id, e.short_name AS 법인, v.vendor_name AS 거래처, p.paid_at AS 지급일시, p.amount_krw AS 지급금액, CASE WHEN EXISTS (SELECT 1 FROM vendor_changes c WHERE c.entity_code = p.entity_code AND c.vendor_id = p.vendor_id AND c.field = '계좌번호' AND digits(p.payee_account) IN (digits(c.old_value), digits(c.new_value))) THEN '있음' ELSE '없음' END AS 변경기록
+      title: '거래처에 등록된 계좌와 다른 계좌로 나간 지급을 찾습니다', why: top ? '변경 기록을 남기지 않고 지급할 때만 계좌를 바꿔 적는 방법도 있기 때문입니다.' : '계좌 변경 쪽에서 눈에 띄는 건이 없어, 변경 기록 없이 다른 계좌로 보낸 경우를 봅니다.', as: '등록된 계좌와 다른 계좌로 나간 지급', exact: true, needs: ['payments.payee_account', 'vendors.bank_account'], keys: ['entity_code'], hints: { payment_id: { label: '지급번호' }, 변경기록: { label: '이 계좌의 변경 기록' } }, chart: { type: 'table' },
+      sql: `SELECT p.entity_code, p.payment_id, e.short_name AS 법인, v.vendor_name AS 거래처, p.paid_at AS 지급일시, p.amount_krw AS 지급금액, CASE WHEN EXISTS (SELECT 1 FROM vendor_changes c WHERE c.entity_code = p.entity_code AND c.vendor_id = p.vendor_id AND c.field = '계좌번호' AND digits(p.payee_account) IN (digits(c.old_value), digits(c.new_value))) THEN '있음' WHEN p.entity_code IN ${inList(logged)} THEN '없음' ELSE '모름' END AS 변경기록
 FROM payments p JOIN vendors v ON v.entity_code = p.entity_code AND v.vendor_id = p.vendor_id JOIN entities e ON e.entity_code = p.entity_code
-WHERE ${q.within('p.paid_at')} AND p.payee_account IS NOT NULL AND v.bank_account IS NOT NULL AND digits(p.payee_account) <> digits(v.bank_account) ORDER BY 변경기록 DESC, p.amount_krw DESC`,
-      tell: (r) => { const none = r.filter((x) => x.변경기록 === '없음'); return !r.length ? '지급 기록에 적힌 돈은 모두 등록된 계좌로 나갔습니다. 지급 기록 없이 은행에서 바로 나간 이체는 자금 지표가 따로 봅니다.' : none.length ? `변경 기록이 없는데 다른 계좌로 나간 지급이 ${none.length}건 있습니다.` : `${r.length}건이 지금 등록된 계좌와 다르지만, 모두 변경 기록에 있는 예전 계좌로 나간 지급입니다.`; },
+WHERE ${q.within('p.paid_at')} AND p.payee_account IS NOT NULL AND v.bank_account IS NOT NULL AND digits(p.payee_account) <> digits(v.bank_account) ORDER BY 변경기록 = '있음', 변경기록 = '모름', p.amount_krw DESC`,
+      tell: (r) => { const none = r.filter((x) => x.변경기록 === '없음'); const blind = r.filter((x) => x.변경기록 === '모름'); return !r.length ? '지급 기록에 적힌 돈은 모두 등록된 계좌로 나갔습니다. 지급 기록 없이 은행에서 바로 나간 이체는 자금 지표가 따로 봅니다.' : none.length ? `변경 기록이 없는데 다른 계좌로 나간 지급이 ${none.length}건 있습니다.` : blind.length ? `지금 등록된 계좌와 다른 곳으로 나간 지급이 ${blind.length}건 있습니다. 계좌를 바꾼 기록은 받지 않아 예전 계좌인지는 알 수 없습니다.` : `${r.length}건이 지금 등록된 계좌와 다르지만, 모두 변경 기록에 있는 예전 계좌로 나간 지급입니다.`; },
     });
     const bare = odd.rows.filter((x) => x.변경기록 === '없음');
+    /** 계좌를 바꾼 기록을 받지 않아 예전 계좌로 나간 것인지 가릴 수 없는 지급 */
+    const blind = bare.length ? [] : odd.rows.filter((x) => x.변경기록 === '모름');
 
-    interface Ctl extends Row { entity_code: string; 법인: string; 변경건수: number; 혼자처리: number; 두권한계정: number }
+    /** 자료를 받지 않아 모르는 수는 null */
+    interface Ctl extends Row { entity_code: string; 법인: string; 변경건수: number | null; 혼자처리: number | null; 두권한계정: number | null }
+    const [signed, roles] = [q.having('vendor_changes.field', 'vendor_changes.approved_by'), q.having('user_roles.role_name')];
     const ctl = await q.look<Ctl>({
-      tool: 'compare_entities', title: q.single ? '계좌 변경을 혼자 끝낼 수 있는지 봅니다' : '계좌 변경을 혼자 끝낼 수 있는 법인이 있는지 견줍니다', why: '거래처 정보를 바꾸는 권한과 돈을 보내는 권한을 한 사람이 함께 가지면 막을 사람이 없습니다.', as: '계좌 변경 통제', keys: ['entity_code'],
-      sql: `SELECT e.entity_code, e.short_name AS 법인, (SELECT count(*) FROM vendor_changes c WHERE c.entity_code = e.entity_code AND c.field = '계좌번호') AS 변경건수,
-  (SELECT count(*) FROM vendor_changes c WHERE c.entity_code = e.entity_code AND c.field = '계좌번호' AND (c.approved_by IS NULL OR c.approved_by = c.changed_by)) AS 혼자처리,
-  (SELECT count(*) FROM user_roles x JOIN user_roles y ON y.entity_code = x.entity_code AND y.account_id = x.account_id AND y.role_name = '지급실행' WHERE x.entity_code = e.entity_code AND x.role_name = '거래처등록') AS 두권한계정
+      tool: 'compare_entities', title: q.single ? '계좌 변경을 혼자 끝낼 수 있는지 봅니다' : '계좌 변경을 혼자 끝낼 수 있는 법인이 있는지 견줍니다', why: '거래처 정보를 바꾸는 권한과 돈을 보내는 권한을 한 사람이 함께 가지면 막을 사람이 없습니다.', as: '계좌 변경 통제', keys: ['entity_code'], needs: ['vendor_changes.approved_by|user_roles.role_name'],
+      sql: `SELECT e.entity_code, e.short_name AS 법인, CASE WHEN e.entity_code IN ${inList(signed)} THEN (SELECT count(*) FROM vendor_changes c WHERE c.entity_code = e.entity_code AND c.field = '계좌번호') END AS 변경건수,
+  CASE WHEN e.entity_code IN ${inList(signed)} THEN (SELECT count(*) FROM vendor_changes c WHERE c.entity_code = e.entity_code AND c.field = '계좌번호' AND (c.approved_by IS NULL OR c.approved_by = c.changed_by)) END AS 혼자처리,
+  CASE WHEN e.entity_code IN ${inList(roles)} THEN (SELECT count(*) FROM user_roles x JOIN user_roles y ON y.entity_code = x.entity_code AND y.account_id = x.account_id AND y.role_name = '지급실행' WHERE x.entity_code = e.entity_code AND x.role_name = '거래처등록') END AS 두권한계정
 FROM entities e WHERE e.status = '운영' ORDER BY 두권한계정 DESC, 혼자처리 DESC, 법인`,
       hints: { 변경건수: { label: '계좌를 바꾼 건수', format: 'int' }, 혼자처리: { label: '승인자가 없거나 본인', format: 'int' }, 두권한계정: { label: '등록과 지급 권한을 함께 가진 계정', format: 'int' } }, chart: { type: 'table' },
-      tell: (r) => { const a = r.filter((x) => x.두권한계정 > 0); const n = sum(r, (x) => x.혼자처리); return `${a.length ? `${names(a.map((x) => x.법인))}에 두 권한을 함께 가진 계정이 ${sum(a, (x) => x.두권한계정)}개 있습니다.` : '두 권한을 함께 가진 계정은 없습니다.'} ${n ? `다른 사람의 승인 없이 바꾼 계좌가 ${n}건입니다.` : '계좌 변경은 모두 다른 사람이 승인했습니다.'}`; },
+      tell: (r) => {
+        const a = r.filter((x) => (x.두권한계정 ?? 0) > 0); const n = sum(r, (x) => x.혼자처리);
+        return [
+          a.length ? `${names(a.map((x) => x.법인))}에 두 권한을 함께 가진 계정이 ${sum(a, (x) => x.두권한계정)}개 있습니다.` : roles.length ? '두 권한을 함께 가진 계정은 없습니다.' : '',
+          n ? `다른 사람의 승인 없이 바꾼 계좌가 ${n}건입니다.` : sum(r, (x) => x.변경건수) ? '계좌 변경은 모두 다른 사람이 승인했습니다.' : signed.length ? '계좌를 바꾼 기록은 없습니다.' : '',
+        ].filter(Boolean).join(' ');
+      },
     });
-    const weak = ctl.rows.filter((x) => x.두권한계정 > 0 || x.혼자처리 > 0);
+    const weak = ctl.rows.filter((x) => (x.두권한계정 ?? 0) > 0 || (x.혼자처리 ?? 0) > 0);
 
     const findings: AgentFinding[] = [];
     if (top) {
@@ -121,27 +137,39 @@ FROM entities e WHERE e.status = '운영' ORDER BY 두권한계정 DESC, 혼자�
       const rest = near.slice(1);
       if (rest.length) findings.push(finding(`바꾼 지 ${RISK_DAYS}일 안에 나간 고액 지급이 ${rest.length}건 더 있습니다`, `${names(rest.map((x) => x.거래처))}에 모두 ${josa(won(sum(rest, (x) => x.지급금액)), '이', '가')} 나갔습니다. ${rest.some((x) => x.같은사람 === '예') ? '계좌를 바꾼 사람이 지급도 작성한 건이 섞여 있습니다.' : '계좌를 바꾼 사람과 지급을 작성한 사람은 모두 다릅니다.'} 거래처 확인서가 있는지 함께 보면 됩니다.`, 2, sum(rest, (x) => x.지급금액), paid.ids, q.alertIds({ refs: rest.map((x) => ({ table: 'payments', entity: x.entity_code, id: String(x.payment_id) })) })));
     } else if (list.rows.length) {
-      findings.push(finding('바뀐 계좌로 급하게 나간 큰돈은 없습니다', `거래처 ${vendors}곳이 계좌를 바꿨고, ${paidText}.${paid.rows.length ? ` 바꾼 지 ${RISK_DAYS}일 안에 ${won(RISK_KRW)} 이상 나간 건은 없었습니다.` : ''}`, 1, null, [...list.ids, ...paid.ids]));
+      findings.push(finding(paid.ok ? '바뀐 계좌로 급하게 나간 큰돈은 없습니다' : `계좌를 바꾼 거래처가 ${vendors}곳 있습니다`, `거래처 ${vendors}곳이 계좌를 바꿨고, ${paid.ok ? paidText : '그 뒤에 나간 지급은 받는 계좌를 받지 않아 보지 못했습니다'}.${paid.rows.length ? ` 바꾼 지 ${RISK_DAYS}일 안에 ${won(RISK_KRW)} 이상 나간 건은 없었습니다.` : ''}`, 1, null, [...list.ids, ...paid.ids]));
     }
     if (bare.length) {
       const b = maxBy(bare, (x) => x.지급금액)!;
       findings.push(finding(`변경 기록 없이 다른 계좌로 나간 지급이 ${bare.length}건 있습니다`, `${names(bare.map((x) => x.거래처))}에 모두 ${josa(won(sum(bare, (x) => x.지급금액)), '이', '가')} 등록된 계좌가 아닌 곳으로 나갔습니다. 가장 큰 건은 ${q.day(b.지급일시)} ${b.거래처}에 나간 ${won(b.지급금액)}입니다.`, 3, sum(bare, (x) => x.지급금액), odd.ids, q.alertIds({ refs: bare.map((x) => ({ table: 'payments', entity: x.entity_code, id: x.payment_id })) })));
       q.act(b.entity_code, 'P2P', 3, `${b.거래처} 지급의 받는 계좌를 왜 바꿔 적었는지 확인하고, 맞는 계좌면 거래처 정보에 반영합니다.`);
+    } else if (blind.length) {
+      const b = maxBy(blind, (x) => x.지급금액)!;
+      findings.push(finding(`지금 등록된 계좌와 다른 곳으로 나간 지급이 ${blind.length}건 있습니다`, `${names(blind.map((x) => x.거래처))}에 모두 ${josa(won(sum(blind, (x) => x.지급금액)), '이', '가')} 나갔습니다. 가장 큰 건은 ${q.day(b.지급일시)} ${b.거래처}에 나간 ${won(b.지급금액)}입니다. 계좌를 바꾼 기록을 받지 않아, 예전에 쓰던 계좌로 나간 것인지는 알 수 없습니다.`, 2, sum(blind, (x) => x.지급금액), odd.ids, q.alertIds({ refs: blind.map((x) => ({ table: 'payments', entity: x.entity_code, id: x.payment_id })) })));
+      q.act(b.entity_code, 'P2P', 5, `${b.거래처} 지급의 받는 계좌가 예전에 등록했던 계좌인지 거래처 정보의 변경 이력에서 확인합니다.`);
     }
     if (weak.length) {
-      const both = weak.filter((x) => x.두권한계정 > 0);
-      const alone = weak.filter((x) => x.혼자처리 > 0);
+      const both = weak.filter((x) => (x.두권한계정 ?? 0) > 0);
+      const alone = weak.filter((x) => (x.혼자처리 ?? 0) > 0);
       findings.push(finding(both.length ? `${josa(names(both.map((x) => x.법인)), '은', '는')} 한 계정으로 거래처 등록과 지급을 모두 할 수 있습니다` : '승인 없이 바꾼 계좌가 있습니다', `${both.length ? `두 권한을 함께 가진 계정이 ${sum(both, (x) => x.두권한계정)}개입니다. ` : ''}${alone.length ? `자료가 있는 전체 기간에 승인자가 없거나 본인이 승인한 계좌 변경은 ${names(alone.map((x) => x.법인))}의 ${sum(alone, (x) => x.혼자처리)}건입니다. ` : ''}이런 빈틈이 있으면 가짜 요청이 와도 중간에서 멈추기 어렵습니다.`, 3, null, ctl.ids, q.alertIds({ indicators: ['ITG-02'], limit: 6 })));
       q.act(weak[0].entity_code, 'ITG', 7, both.length ? `${both[0].법인}의 거래처 등록 권한과 지급 권한을 서로 다른 사람에게 나눕니다.` : `${alone[0].법인}에서 계좌를 바꾼 사람이 아닌 다른 사람이 승인해야 새 계좌를 쓸 수 있게 합니다.`);
     }
+    if (!findings.length) {
+      const paidOut = await q.count('payments', '이 기간의 지급을 셉니다', '이 기간의 지급', q.within('t.paid_at'));
+      const n = int(sum(paidOut.rows, (x) => x.건수));
+      findings.push(!paidOut.rows.length ? finding('이 기간에는 맞춰 볼 지급이 없습니다', '기간을 넓혀 다시 살펴보면 됩니다.', 1, null, ctl.ids)
+        : odd.ok ? finding('등록된 계좌가 아닌 곳으로 나간 지급을 찾지 못했습니다', `${q.period.label} 동안 나간 지급 ${n}건의 받는 계좌를 거래처에 등록된 계좌와 맞춰 봤고, 확인할 건은 없었습니다.`, 1, null, [...paidOut.ids, ...ctl.ids])
+          : finding('지급의 받는 계좌를 맞춰 보지 못했습니다', `${q.period.label} 동안 나간 지급은 ${n}건입니다. 받는 계좌나 거래처에 등록된 계좌를 받지 않아, 맞는 곳으로 나갔는지는 알 수 없습니다. 원천에 있는 값이면 데이터 연결 화면에서 그 열을 이어 주세요.`, 1, null, [...paidOut.ids, ...ctl.ids]));
+    }
     return {
       title: '바뀐 계좌로 나간 지급 추적',
-      headline: top ? `${top.법인}에서 계좌를 바꾼 지 ${top.지난날수}일 만에 ${top.거래처}로 ${josa(won(top.지급금액), '이', '가')} 나갔고, 거래처에 직접 확인해야 합니다.` : bare.length ? `계좌를 바꾼 거래처에서는 눈에 띄는 지급이 없지만, 변경 기록 없이 다른 계좌로 나간 지급이 ${bare.length}건 있습니다.` : '바뀐 계좌로 급하게 나간 지급은 찾지 못했습니다.',
+      headline: top ? `${top.법인}에서 계좌를 바꾼 지 ${top.지난날수}일 만에 ${top.거래처}로 ${josa(won(top.지급금액), '이', '가')} 나갔고, 거래처에 직접 확인해야 합니다.` : bare.length ? `계좌를 바꾼 거래처에서는 눈에 띄는 지급이 없지만, 변경 기록 없이 다른 계좌로 나간 지급이 ${bare.length}건 있습니다.` : blind.length ? `지금 등록된 계좌와 다른 곳으로 나간 지급이 ${blind.length}건 있어, 예전에 쓰던 계좌인지 확인해야 합니다.`
+        : list.ok && paid.ok ? '바뀐 계좌로 급하게 나간 지급은 찾지 못했습니다.' : odd.ok ? '등록된 계좌가 아닌 곳으로 나간 지급은 찾지 못했습니다.' : '계좌를 바꾼 기록이나 받는 계좌를 받지 않아 살펴보지 못했습니다.',
       summary: [
-        list.rows.length ? `${widened ? '자료가 있는 전체 기간에' : `${q.period.label} 동안`} 계좌를 바꾼 거래처는 ${vendors}곳이고, ${paidText}.` : '계좌를 바꾼 거래처가 없습니다.',
-        ...(top ? [`이 가운데 변경한 지 ${RISK_DAYS}일 안에 나간 고액 지급은 ${near.length}건, ${won(sum(near, (x) => x.지급금액))}입니다.`, `${top.거래처} 건은 ${top.같은사람 === '예' ? '계좌를 바꾼 사람이 지급까지 작성해' : '변경과 지급 사이가 짧아'} 가장 먼저 확인할 필요가 있습니다.`] : ['변경 직후에 큰돈이 나간 건은 없었습니다.']),
-        bare.length ? `변경 기록 없이 등록된 계좌와 다른 곳으로 나간 지급도 ${bare.length}건 있습니다.` : '변경 기록 없이 다른 계좌로 나간 지급은 없었습니다.',
-        weak.length ? `${names(weak.map((x) => x.법인))}에는 계좌 변경을 혼자 끝낼 수 있는 빈틈이 있습니다.` : '계좌 변경은 모두 다른 사람이 승인했습니다.',
+        list.rows.length ? `${widened ? '자료가 있는 전체 기간에' : `${q.period.label} 동안`} 계좌를 바꾼 거래처는 ${vendors}곳이고, ${paid.ok ? paidText : '그 뒤에 나간 지급은 받는 계좌를 받지 않아 보지 못했습니다'}.` : list.ok ? '계좌를 바꾼 거래처가 없습니다.' : '거래처의 계좌를 바꾼 기록은 받지 않아 보지 못했습니다.',
+        ...(top ? [`이 가운데 변경한 지 ${RISK_DAYS}일 안에 나간 고액 지급은 ${near.length}건, ${won(sum(near, (x) => x.지급금액))}입니다.`, `${top.거래처} 건은 ${top.같은사람 === '예' ? '계좌를 바꾼 사람이 지급까지 작성해' : '변경과 지급 사이가 짧아'} 가장 먼저 확인할 필요가 있습니다.`] : list.rows.length && paid.ok ? ['변경 직후에 큰돈이 나간 건은 없었습니다.'] : []),
+        ...(bare.length ? [`변경 기록 없이 등록된 계좌와 다른 곳으로 나간 지급도 ${bare.length}건 있습니다.`] : blind.length ? [`지금 등록된 계좌와 다른 곳으로 나간 지급은 ${blind.length}건입니다.`] : odd.ok ? [logged.length ? '변경 기록 없이 다른 계좌로 나간 지급은 없었습니다.' : '등록된 계좌와 다른 곳으로 나간 지급은 없었습니다.'] : []),
+        ...(weak.length ? [`${names(weak.map((x) => x.법인))}에는 계좌 변경을 혼자 끝낼 수 있는 빈틈이 있습니다.`] : sum(ctl.rows, (x) => x.변경건수) ? ['계좌 변경은 모두 다른 사람이 승인했습니다.'] : roles.length ? ['거래처 등록과 지급 권한을 함께 가진 계정은 없습니다.'] : []),
       ],
       findings,
       limits: [OUTSIDE, ...(top ? ['거래처가 실제로 계좌를 바꾸고 급한 대금을 요청했을 수도 있습니다. 거래처의 확인이 있으면 정상 거래입니다.'] : [])],
@@ -166,7 +194,7 @@ export const purchase: Book = {
   async run(q): Promise<Draft> {
     const word = q.period.label;
     const noPo = await q.look<NoPo>({
-      title: `${word} 동안 발주 없이 받은 500만 원 이상 송장을 ${q.single ? '셉니다' : '법인별로 셉니다'}`, as: '발주 없이 받은 송장', keys: ['entity_code'], chart: { type: 'bar', x: '법인', y: ['발주없는금액'], format: 'krw' },
+      title: `${word} 동안 발주 없이 받은 500만 원 이상 송장을 ${q.single ? '셉니다' : '법인별로 셉니다'}`, as: '발주 없이 받은 송장', needs: ['ap_invoices.po_no', 'ap_invoices.posting_date'], keys: ['entity_code'], chart: { type: 'bar', x: '법인', y: ['발주없는금액'], format: 'krw' },
       hints: { 발주없는송장: { label: '발주 없는 송장', format: 'int' }, 전체송장: { label: '전체 송장', format: 'int' }, 비중: { label: '금액 비중', format: 'pct' } },
       sql: `SELECT i.entity_code, e.short_name AS 법인, sum(i.po_no IS NULL AND i.amount_krw >= 5000000) AS 발주없는송장, sum(CASE WHEN i.po_no IS NULL AND i.amount_krw >= 5000000 THEN i.amount_krw ELSE 0 END) AS 발주없는금액, count(*) AS 전체송장, round(100.0 * sum(CASE WHEN i.po_no IS NULL AND i.amount_krw >= 5000000 THEN i.amount_krw ELSE 0 END) / sum(i.amount_krw), 1) AS 비중
 FROM ap_invoices i JOIN entities e ON e.entity_code = i.entity_code WHERE ${q.within('i.posting_date')} GROUP BY i.entity_code HAVING 발주없는송장 > 0 ORDER BY 발주없는금액 DESC`,
@@ -181,7 +209,7 @@ FROM ap_invoices i JOIN entities e ON e.entity_code = i.entity_code WHERE ${q.wi
     });
 
     const split = await q.look<Split>({
-      title: '같은 사람이 같은 거래처에 일주일 안에 나눠 낸 발주를 찾습니다', why: '한 건씩은 전결 한도 아래지만 합치면 한도를 넘는 경우입니다.', as: '나눠 낸 것으로 보이는 발주', keys: ['entity_code', 'vendor_id', 'requester_id', 'last_po'], chart: { type: 'table' },
+      title: '같은 사람이 같은 거래처에 일주일 안에 나눠 낸 발주를 찾습니다', why: '한 건씩은 전결 한도 아래지만 합치면 한도를 넘는 경우입니다.', as: '나눠 낸 것으로 보이는 발주', needs: ['purchase_orders.requester_id'], keys: ['entity_code', 'vendor_id', 'requester_id', 'last_po'], chart: { type: 'table' },
       hints: { 나눈건수: { label: '나눈 건수', format: 'int' }, 전결한도: { label: '전결 한도', format: 'krw' }, 가장큰금액: { label: '가장 큰 한 건', format: 'krw' } },
       sql: `WITH o AS (SELECT po.*, count(*) OVER w AS n, sum(po.amount_krw) OVER w AS s, min(po.po_date) OVER w AS d0, max(po.amount_krw) OVER w AS top FROM purchase_orders po JOIN entities x ON x.entity_code = po.entity_code WHERE ${q.within('po.po_date')} AND po.amount_krw < x.approval_limit_krw
   WINDOW w AS (PARTITION BY po.entity_code, po.vendor_id, po.requester_id ORDER BY julianday(po.po_date) RANGE BETWEEN 6 PRECEDING AND CURRENT ROW)), r AS (SELECT o.*, row_number() OVER (PARTITION BY o.entity_code, o.vendor_id, o.requester_id ORDER BY o.s DESC, o.po_date) AS k FROM o)
@@ -190,22 +218,24 @@ FROM r JOIN entities e ON e.entity_code = r.entity_code JOIN vendors v ON v.enti
       tell: (r) => (r.length ? `${r.length}묶음을 찾았습니다. ${r[0].법인}에서 ${josa(r[0].요청자 ?? '한 직원', '이', '가')} ${r[0].거래처}에 ${r[0].나눈건수}번 나눠 낸 발주가 합쳐 ${won(r[0].합계금액)}입니다.` : '한도를 피해 나눈 것으로 보이는 발주는 없습니다.'),
     });
 
+    const pays = q.having('payments.created_by', 'payments.approved_by').length > 0;
+    const asks = q.having('purchase_orders.requester_id', 'purchase_orders.approver_id').length > 0;
     const self = await q.look<Self>({
-      tool: 'compare_entities', title: '작성한 사람이 직접 승인한 지급과 발주를 셉니다', why: '다른 사람이 한 번 더 보는 절차가 지켜졌는지 확인합니다.', as: '혼자 작성하고 승인한 건', keys: ['entity_code'], chart: { type: 'bar', x: '법인', y: ['혼자처리한지급', '혼자처리한발주'], format: 'int' },
+      tool: 'compare_entities', title: '작성한 사람이 직접 승인한 지급과 발주를 셉니다', why: '다른 사람이 한 번 더 보는 절차가 지켜졌는지 확인합니다.', as: '혼자 작성하고 승인한 건', needs: ['payments.approved_by|purchase_orders.approver_id|user_roles.role_name'], keys: ['entity_code'], chart: { type: 'bar', x: '법인', y: ['혼자처리한지급', '혼자처리한발주'], format: 'int' },
       hints: { 혼자처리한지급: { label: '혼자 처리한 지급', format: 'int' }, 혼자처리한발주: { label: '혼자 처리한 발주', format: 'int' }, 충돌권한계정: { label: '함께 가지면 안 되는 권한을 가진 계정', format: 'int' } },
       sql: `WITH p AS (SELECT entity_code, count(*) AS n, sum(amount_krw) AS s FROM payments WHERE ${q.within('paid_at')} AND created_by = approved_by GROUP BY entity_code), o AS (SELECT entity_code, count(*) AS n FROM purchase_orders WHERE ${q.within('po_date')} AND requester_id = approver_id GROUP BY entity_code),
 c AS (SELECT x.entity_code, count(DISTINCT x.account_id) AS n FROM sod_rules s JOIN user_roles x ON x.role_name = s.role_a JOIN user_roles y ON y.entity_code = x.entity_code AND y.account_id = x.account_id AND y.role_name = s.role_b GROUP BY x.entity_code)
 SELECT e.entity_code, e.short_name AS 법인, coalesce(p.n, 0) AS 혼자처리한지급, coalesce(p.s, 0) AS 혼자처리금액, coalesce(o.n, 0) AS 혼자처리한발주, coalesce(c.n, 0) AS 충돌권한계정 FROM entities e LEFT JOIN p ON p.entity_code = e.entity_code LEFT JOIN o ON o.entity_code = e.entity_code LEFT JOIN c ON c.entity_code = e.entity_code
 WHERE coalesce(p.n, 0) + coalesce(o.n, 0) + coalesce(c.n, 0) > 0 ORDER BY 혼자처리금액 DESC, 혼자처리한발주 DESC, 충돌권한계정 DESC`,
-      tell: (r) => { const n = sum(r, (x) => x.혼자처리한지급); const o = sum(r, (x) => x.혼자처리한발주); return n || o ? `${n ? `혼자 처리한 지급이 ${n}건, ${won(sum(r, (x) => x.혼자처리금액))}입니다.` : '혼자 처리한 지급은 없습니다.'} ${o ? `혼자 처리한 발주는 ${o}건입니다.` : '발주는 모두 다른 사람이 승인했습니다.'}` : r.length ? `혼자 처리한 건은 없지만, 그렇게 할 수 있는 계정이 ${sum(r, (x) => x.충돌권한계정)}개 있습니다.` : '작성과 승인이 모두 나뉘어 있습니다.'; },
+      tell: (r) => { const n = sum(r, (x) => x.혼자처리한지급); const o = sum(r, (x) => x.혼자처리한발주); return n || o ? [n ? `혼자 처리한 지급이 ${n}건, ${won(sum(r, (x) => x.혼자처리금액))}입니다.` : pays ? '혼자 처리한 지급은 없습니다.' : '', o ? `혼자 처리한 발주는 ${o}건입니다.` : asks ? '발주는 모두 다른 사람이 승인했습니다.' : ''].filter(Boolean).join(' ') : r.length ? `${pays || asks ? '혼자 처리한 건은 없지만, 그렇게' : '혼자 작성하고 승인'}할 수 있는 계정이 ${sum(r, (x) => x.충돌권한계정)}개 있습니다.` : pays || asks ? `${[pays ? '지급' : '', asks ? '발주' : ''].filter(Boolean).join('과 ')}의 작성과 승인이 모두 나뉘어 있습니다.` : '함께 가지면 안 되는 권한을 가진 계정은 없습니다.'; },
     });
 
     const method = await q.look<Method>({
-      tool: 'compare_entities', title: '경쟁 없이 맺은 발주의 비중을 봅니다', as: '계약 방식별 발주', keys: ['entity_code'], chart: { type: 'hbar', x: '법인', y: ['수의계약비중'], format: 'pct' },
+      tool: 'compare_entities', title: '경쟁 없이 맺은 발주의 비중을 봅니다', as: '계약 방식별 발주', needs: ['purchase_orders.contract_method'], keys: ['entity_code'], chart: { type: 'hbar', x: '법인', y: ['수의계약비중'], format: 'pct' },
       hints: { 단독입찰건수: { label: '한 곳만 참여한 입찰', format: 'int' } },
       sql: `SELECT o.entity_code, e.short_name AS 법인, sum(o.amount_krw) AS 발주금액, sum(CASE WHEN o.contract_method = '수의계약' THEN o.amount_krw ELSE 0 END) AS 수의계약금액, round(100.0 * sum(CASE WHEN o.contract_method = '수의계약' THEN o.amount_krw ELSE 0 END) / sum(o.amount_krw), 1) AS 수의계약비중, sum(o.contract_method = '경쟁입찰' AND o.bid_count = 1) AS 단독입찰건수, sum(CASE WHEN o.contract_method = '경쟁입찰' AND o.bid_count = 1 THEN o.amount_krw ELSE 0 END) AS 단독입찰금액
 FROM purchase_orders o JOIN entities e ON e.entity_code = o.entity_code WHERE ${q.within('o.po_date')} GROUP BY o.entity_code ORDER BY 수의계약비중 DESC`,
-      tell: (r) => { if (!r.length) return '이 기간에 낸 발주가 없습니다.'; const b = sum(r, (x) => x.단독입찰건수); return `${r[0].법인}의 수의계약 비중${r.length > 1 ? '이' : '은'} ${pct(r[0].수의계약비중)}${r.length > 1 ? '로 가장 높습니다' : '입니다'}. ${b ? `입찰을 붙였지만 한 곳만 들어온 발주도 ${b}건 있습니다.` : '한 곳만 들어온 입찰은 없습니다.'}`; },
+      tell: (r) => { if (!r.length) return '이 기간에 낸 발주가 없습니다.'; const b = sum(r, (x) => x.단독입찰건수); return `${r[0].수의계약금액 ? `${r[0].법인}의 수의계약 비중${r.length > 1 ? '이' : '은'} ${pct(r[0].수의계약비중)}${r.length > 1 ? '로 가장 높습니다' : '입니다'}.` : '수의계약으로 낸 발주는 없습니다.'}${b ? ` 입찰을 붙였지만 한 곳만 들어온 발주도 ${b}건 있습니다.` : q.having('purchase_orders.bid_count').length ? ' 한 곳만 들어온 입찰은 없습니다.' : ''}`; },
     });
 
     // 파고들 거래처를 앞 단계 결과로 정한다. 나눠 낸 발주가 가장 뚜렷한 신호이고, 없으면 발주 없는 송장이 가장 많은 곳을 본다
@@ -224,7 +254,7 @@ FROM purchase_orders o JOIN vendors v ON v.entity_code = o.entity_code AND v.ven
         tell: (r) => { if (!r.length) return '이 거래처에는 이 기간에 낸 발주가 하나도 없습니다. 송장만 들어왔습니다.'; const by = maxBy([...new Set(r.map((x) => x.요청자 ?? '알 수 없음'))], (n) => r.filter((x) => x.요청자 === n).length); const n = r.filter((x) => (x.요청자 ?? '알 수 없음') === by).length; return `${r.length}건, ${won(sum(r, (x) => x.발주금액))}입니다. ${n === r.length ? `모두 ${josa(by ?? '', '이', '가')} 요청했습니다.` : `${josa(by ?? '', '이', '가')} ${n}건을 요청했습니다.`}`; },
       });
       tie = await q.look<Tie>({
-        title: `${focus.name}의 계좌나 전화번호가 임직원의 것과 같은지 맞춰 봅니다`, why: '통제를 건너뛴 거래 상대가 직원과 이어져 있으면 확인할 순서가 달라집니다.', as: `${focus.name}과 정보가 같은 임직원`, exact: true, chart: { type: 'table' },
+        title: `${focus.name}의 계좌나 전화번호가 임직원의 것과 같은지 맞춰 봅니다`, why: '통제를 건너뛴 거래 상대가 직원과 이어져 있으면 확인할 순서가 달라집니다.', as: `${josa(focus.name, '과', '와')} 정보가 같은 임직원`, exact: true, needs: SHARED, chart: { type: 'table' },
         sql: `SELECT w.emp_name AS 직원, d.dept_name AS 부서, w.position AS 직위, CASE WHEN digits(w.bank_account) = digits(v.bank_account) AND digits(w.phone) = digits(v.phone) THEN '계좌번호와 전화번호' WHEN digits(w.bank_account) = digits(v.bank_account) THEN '계좌번호' ELSE '전화번호' END AS 같은정보
 FROM vendors v JOIN employees w ON w.entity_code = v.entity_code AND (digits(w.bank_account) = digits(v.bank_account) OR digits(w.phone) = digits(v.phone)) JOIN departments d ON d.entity_code = w.entity_code AND d.dept_code = w.dept_code WHERE ${at}`,
         tell: (r) => (r.length ? `${r[0].부서 ?? ''} ${r[0].직원} ${r[0].직위 ?? ''}의 ${josa(r[0].같은정보, '이', '가')} 거래처와 같습니다.`.trim() : '임직원과 같은 계좌나 전화번호는 없습니다.'),
@@ -232,7 +262,7 @@ FROM vendors v JOIN employees w ON w.entity_code = v.entity_code AND (digits(w.b
     }
 
     const late = await q.look<Late>({
-      title: '송장을 받은 뒤에야 낸 100만 원 이상 발주를 찾습니다', why: '이미 산 물건에 서류를 맞춘 것일 수 있습니다.', as: '송장보다 늦은 발주', keys: ['entity_code'], hints: { po_no: { label: '발주번호' } }, chart: { type: 'table' },
+      title: '송장을 받은 뒤에야 낸 100만 원 이상 발주를 찾습니다', why: '이미 산 물건에 서류를 맞춘 것일 수 있습니다.', as: '송장보다 늦은 발주', needs: ['ap_invoices.po_no', 'ap_invoices.invoice_date'], keys: ['entity_code'], hints: { po_no: { label: '발주번호' } }, chart: { type: 'table' },
       sql: `SELECT o.entity_code, o.po_no, e.short_name AS 법인, v.vendor_name AS 거래처, o.po_date AS 발주일, min(i.invoice_date) AS 송장일, o.amount_krw AS 발주금액 FROM purchase_orders o JOIN ap_invoices i ON i.entity_code = o.entity_code AND i.po_no = o.po_no JOIN vendors v ON v.entity_code = o.entity_code AND v.vendor_id = o.vendor_id JOIN entities e ON e.entity_code = o.entity_code
 WHERE ${q.within('o.po_date')} AND o.amount_krw >= 1000000 GROUP BY o.entity_code, o.po_no HAVING 송장일 < o.po_date ORDER BY o.amount_krw DESC`,
       tell: (r) => (r.length ? `${r.length}건, ${won(sum(r, (x) => x.발주금액))}입니다. 가장 큰 건은 ${r[0].법인}의 ${r[0].거래처}입니다.` : '송장을 받은 뒤에 낸 100만 원 이상 발주는 없습니다.'),
@@ -263,17 +293,22 @@ WHERE ${q.within('o.po_date')} AND o.amount_krw >= 1000000 GROUP BY o.entity_cod
     if (late.rows.length) findings.push(finding(`송장을 받은 뒤에 낸 100만 원 이상 발주가 ${late.rows.length}건 있습니다`, `${names(late.rows.map((x) => x.법인))}에서 모두 ${won(sum(late.rows, (x) => x.발주금액))}입니다. 가장 큰 건은 ${late.rows[0].법인}의 ${late.rows[0].거래처} ${won(late.rows[0].발주금액)}으로, 송장은 ${q.day(late.rows[0].송장일)}, 발주는 ${q.day(late.rows[0].발주일)}입니다.`, 2, sum(late.rows, (x) => x.발주금액), late.ids, q.alertIds({ refs: late.rows.map((x) => ({ table: 'purchase_orders', entity: x.entity_code, id: x.po_no })), limit: 8 })));
     const single = sum(method.rows, (x) => x.단독입찰건수);
     if (single && findings.length < 5) findings.push(finding(`한 곳만 참여한 입찰이 ${single}건 있습니다`, `모두 ${won(sum(method.rows, (x) => x.단독입찰금액))}입니다. 경쟁이 없었던 셈이라 값이 적정했는지 따로 견줄 자료가 필요합니다.`, 2, sum(method.rows, (x) => x.단독입찰금액), method.ids, q.alertIds({ indicators: ['P2P-14'], since: q.period.from, limit: 6 })));
-    if (!findings.length) findings.push(finding('통제를 건너뛴 거래를 찾지 못했습니다', `${word} 동안의 송장, 발주, 지급을 살폈고 발주 없는 고액 송장, 나눠 낸 발주, 혼자 처리한 건이 모두 없었습니다.`, 1, null, method.ids));
+    // 받지 않은 자료로는 보지 못했으므로 본 것만 적는다
+    const clear = [noPo.ok ? '발주 없는 고액 송장' : '', split.ok ? '나눠 낸 발주' : '', pays || asks ? '혼자 처리한 건' : '', late.ok ? '송장보다 늦은 발주' : ''].filter(Boolean);
+    if (!findings.length) {
+      const seen = method.ids.length ? method : await q.count('purchase_orders', '이 기간에 낸 발주를 셉니다', '이 기간에 낸 발주', q.within('t.po_date'));
+      findings.push(clear.length ? finding('통제를 건너뛴 거래를 찾지 못했습니다', `${word} 동안의 거래를 살폈고 ${josa(clear.join(', '), '은', '는')} ${clear.length > 1 ? '모두 ' : ''}없었습니다.`, 1, null, seen.ids) : finding('통제를 건너뛴 거래가 있는지 볼 수 없었습니다', '발주번호와 요청자, 승인자처럼 통제를 볼 수 있는 열을 받지 않았습니다. 원천에 있는 값이면 데이터 연결 화면에서 그 열을 이어 주세요.', 1, null, seen.ids));
+    }
 
     return {
       title: '구매와 지급 통제 점검',
-      headline: s ? `${s.법인}에서 ${josa(s.요청자 ?? '한 직원', '이', '가')} ${s.거래처}에 ${s.나눈건수}번 나눠 낸 발주가 합쳐 ${won(s.합계금액)}이고, 전결 한도 ${won(s.전결한도)}을 넘습니다.` : worst ? `${word} 동안 발주 없이 받은 500만 원 이상 송장이 ${int(sum(noPo.rows, (x) => x.발주없는송장))}건, ${won(sum(noPo.rows, (x) => x.발주없는금액))}입니다.` : alone.length ? `작성한 사람이 직접 승인한 건이 ${sum(alone, (x) => x.혼자처리한지급 + x.혼자처리한발주)}건 있습니다.` : '이 기간에 구매와 지급 통제를 건너뛴 거래는 찾지 못했습니다.',
+      headline: s ? `${s.법인}에서 ${josa(s.요청자 ?? '한 직원', '이', '가')} ${s.거래처}에 ${s.나눈건수}번 나눠 낸 발주가 합쳐 ${won(s.합계금액)}이고, 전결 한도 ${won(s.전결한도)}을 넘습니다.` : worst ? `${word} 동안 발주 없이 받은 500만 원 이상 송장이 ${int(sum(noPo.rows, (x) => x.발주없는송장))}건, ${won(sum(noPo.rows, (x) => x.발주없는금액))}입니다.` : alone.length ? `작성한 사람이 직접 승인한 건이 ${sum(alone, (x) => x.혼자처리한지급 + x.혼자처리한발주)}건 있습니다.` : clear.length ? '이 기간에 구매와 지급 통제를 건너뛴 거래는 찾지 못했습니다.' : '통제를 볼 수 있는 자료를 받지 않아 살펴보지 못했습니다.',
       summary: [
-        worst ? `${word} 동안 발주 없이 받은 500만 원 이상 송장은 ${int(sum(noPo.rows, (x) => x.발주없는송장))}건, ${won(sum(noPo.rows, (x) => x.발주없는금액))}입니다.` : `소액을 빼면 ${word} 동안 받은 송장에는 모두 발주가 있었습니다.`,
-        split.rows.length ? `전결 한도 아래로 나눠 낸 것으로 보이는 발주는 ${split.rows.length}묶음입니다.` : '전결 한도를 피해 나눈 발주는 없었습니다.',
+        ...(worst ? [`${word} 동안 발주 없이 받은 500만 원 이상 송장은 ${int(sum(noPo.rows, (x) => x.발주없는송장))}건, ${won(sum(noPo.rows, (x) => x.발주없는금액))}입니다.`] : noPo.ok ? [`소액을 빼면 ${word} 동안 받은 송장에는 모두 발주가 있었습니다.`] : []),
+        ...(split.rows.length ? [`전결 한도 아래로 나눠 낸 것으로 보이는 발주는 ${split.rows.length}묶음입니다.`] : split.ok ? ['전결 한도를 피해 나눈 발주는 없었습니다.'] : []),
         ...(tie?.rows.length ? [`${focus?.name}의 ${josa(tie.rows[0].같은정보, '이', '가')} ${tie.rows[0].직원}의 것과 같아 이 거래처를 가장 먼저 봐야 합니다.`] : []),
-        alone.length ? `작성자와 승인자가 같은 지급과 발주도 ${sum(alone, (x) => x.혼자처리한지급 + x.혼자처리한발주)}건 있습니다.` : '작성자와 승인자가 같은 지급이나 발주는 없었습니다.',
-        ...(method.rows.length ? [`수의계약 비중은 ${q.single ? '' : `${josa(method.rows[0].법인, '이', '가')} `}${pct(method.rows[0].수의계약비중)}${q.single ? '입니다' : '로 가장 높습니다'}.`] : []),
+        ...(alone.length ? [`작성자와 승인자가 같은 지급과 발주도 ${sum(alone, (x) => x.혼자처리한지급 + x.혼자처리한발주)}건 있습니다.`] : pays || asks ? [`작성자와 승인자가 같은 ${josa([pays ? '지급' : '', asks ? '발주' : ''].filter(Boolean).join('이나 '), '은', '는')} 없었습니다.`] : []),
+        ...(method.rows.length ? [method.rows[0].수의계약금액 ? `수의계약 비중은 ${method.rows.length < 2 ? '' : `${josa(method.rows[0].법인, '이', '가')} `}${pct(method.rows[0].수의계약비중)}${method.rows.length < 2 ? '입니다' : '로 가장 높습니다'}.` : '수의계약으로 낸 발주는 없습니다.'] : []),
       ],
       findings: findings.slice(0, 5),
       limits: ['발주 없이 살 수 있게 정한 품목(전기료, 임차료 등)이 있다면 정상 거래입니다. 회사마다 다른 예외 규정은 자료에 없습니다.', '구두로 받은 승인이나 종이 결재는 볼 수 없습니다.'],
@@ -302,7 +337,7 @@ export const links: Book = {
   plan: ['임직원과 계좌나 전화번호가 같은 거래처 찾기', '서로 정보가 같은 거래처 찾기', '임직원과 이어진 거래처에 나간 돈 보기', '특수관계 거래처의 계약 방식 보기', '한 계좌로 받는 급여 찾기', '주의 명단과 이름 맞추기'],
   async run(q): Promise<Draft> {
     const link = await q.look<Link>({
-      title: '계좌나 전화번호가 임직원의 것과 같은 거래처를 찾습니다', as: '임직원과 정보가 같은 거래처', exact: true, keys: ['entity_code', 'vendor_id', 'emp_id'], chart: { type: 'table' },
+      title: '계좌나 전화번호가 임직원의 것과 같은 거래처를 찾습니다', as: '임직원과 정보가 같은 거래처', exact: true, needs: SHARED, keys: ['entity_code', 'vendor_id', 'emp_id'], chart: { type: 'table' },
       sql: `WITH v AS MATERIALIZED (SELECT entity_code, vendor_id, vendor_name, '계좌번호' AS kind, digits(bank_account) AS k FROM vendors WHERE bank_account IS NOT NULL UNION ALL SELECT entity_code, vendor_id, vendor_name, '전화번호', digits(phone) FROM vendors WHERE phone IS NOT NULL),
 m AS MATERIALIZED (SELECT entity_code, emp_id, emp_name, dept_code, position, '계좌번호' AS kind, digits(bank_account) AS k FROM employees WHERE bank_account IS NOT NULL UNION ALL SELECT entity_code, emp_id, emp_name, dept_code, position, '전화번호', digits(phone) FROM employees WHERE phone IS NOT NULL)
 SELECT v.entity_code, v.vendor_id, m.emp_id, e.short_name AS 법인, v.vendor_name AS 거래처, m.emp_name AS 직원, (SELECT d.dept_name FROM departments d WHERE d.entity_code = m.entity_code AND d.dept_code = m.dept_code) AS 부서, m.position AS 직위, CASE count(DISTINCT v.kind) WHEN 1 THEN min(v.kind) ELSE '계좌번호와 전화번호' END AS 같은정보
@@ -314,7 +349,7 @@ FROM v JOIN m ON m.entity_code = v.entity_code AND m.kind = v.kind AND m.k = v.k
     const orders = (what: string, vendor: string): string => `(SELECT ${what} FROM purchase_orders o WHERE ${vendor} AND ${q.within('o.po_date')} AND o.status IS NOT '취소')`;
     const paidTo = (vendor: string): string => `(SELECT coalesce(sum(p.amount_krw), 0) FROM payments p WHERE ${vendor} AND ${q.within('p.paid_at')})`;
     const ring = await q.look<Ring>({
-      title: '이름은 다르지만 계좌, 전화번호, 주소가 같은 거래처를 묶습니다', why: '한 사람이 여러 업체를 세워 견적이나 발주를 나눠 받는 경우를 봅니다.', as: '정보가 같은 거래처 묶음', exact: true, keys: ['entity_code', 'ids'], chart: { type: 'table' },
+      title: '이름은 다르지만 계좌, 전화번호, 주소가 같은 거래처를 묶습니다', why: '한 사람이 여러 업체를 세워 견적이나 발주를 나눠 받는 경우를 봅니다.', as: '정보가 같은 거래처 묶음', exact: true, needs: ['vendors.bank_account|vendors.phone|vendors.address'], keys: ['entity_code', 'ids'], chart: { type: 'table' },
       sql: `WITH ${tied}, k AS (SELECT entity_code, vendor_id, vendor_name, created_date, '계좌번호' AS kind, digits(bank_account) AS k FROM vendors WHERE bank_account IS NOT NULL UNION ALL SELECT entity_code, vendor_id, vendor_name, created_date, '전화번호', digits(phone) FROM vendors WHERE phone IS NOT NULL UNION ALL SELECT entity_code, vendor_id, vendor_name, created_date, '주소', trim(address) FROM vendors WHERE address IS NOT NULL),
 g AS (SELECT entity_code, kind, count(DISTINCT vendor_name) AS n, json_group_array(vendor_id ORDER BY vendor_id) AS ids, group_concat(vendor_name, ', ' ORDER BY vendor_id) AS who, min(created_date) AS d FROM k WHERE length(k) >= 7 GROUP BY entity_code, kind, k HAVING n > 1)
 SELECT g.entity_code, g.ids, e.short_name AS 법인, group_concat(g.kind, ', ') AS 같은정보, g.n AS 거래처수, g.who AS 거래처들, g.d AS 첫등록일, ${YES('EXISTS (SELECT 1 FROM json_each(g.ids) j JOIN s ON s.entity_code = g.entity_code AND s.vendor_id = j.value)')} AS 임직원연결,
@@ -338,25 +373,25 @@ FROM vendors v JOIN entities e ON e.entity_code = v.entity_code WHERE EXISTS (SE
     });
     let fresh: Look<Fresh> | null = null;
     if (!link.rows.length) fresh = await q.look<Fresh>({
-      title: '등록한 지 60일 안에 1억 원 이상 받은 새 거래처가 있는지 봅니다', why: '임직원과 바로 이어지는 곳이 없어, 이름만 있는 업체일 가능성이 있는 새 거래처로 눈을 돌립니다.', as: '새 거래처에 나간 지급', keys: ['entity_code', 'vendor_id'], chart: { type: 'hbar', x: '거래처', y: ['지급금액'], format: 'krw' },
+      title: '등록한 지 60일 안에 1억 원 이상 받은 새 거래처가 있는지 봅니다', why: `${link.ok ? '임직원과 바로 이어지는 곳이 없어' : '임직원과 맞춰 볼 수 없어'}, 이름만 있는 업체일 가능성이 있는 새 거래처로 눈을 돌립니다.`, as: '새 거래처에 나간 지급', needs: ['vendors.created_date', 'payments.vendor_id'], keys: ['entity_code', 'vendor_id'], chart: { type: 'hbar', x: '거래처', y: ['지급금액'], format: 'krw' },
       sql: `SELECT v.entity_code, v.vendor_id, e.short_name AS 법인, v.vendor_name AS 거래처, v.created_date AS 등록일, count(*) AS 지급건수, sum(p.amount_krw) AS 지급금액 FROM vendors v JOIN payments p ON p.entity_code = v.entity_code AND p.vendor_id = v.vendor_id AND p.paid_at < date(v.created_date, '+61 days') JOIN entities e ON e.entity_code = v.entity_code WHERE ${q.within('v.created_date')} GROUP BY v.entity_code, v.vendor_id HAVING 지급금액 >= 100000000 ORDER BY 지급금액 DESC`,
       tell: (r) => (r.length ? `${r.length}곳입니다. ${josa(r[0].거래처, '은', '는')} ${q.day(r[0].등록일)}에 등록한 뒤 ${josa(won(r[0].지급금액), '을', '를')} 받았습니다.` : '등록하자마자 큰돈을 받은 새 거래처는 없습니다.'),
     });
 
     const rel = await q.look<Rel>({
-      title: '특수관계 거래처와 경쟁 없이 맺은 계약을 찾습니다', as: '특수관계 거래처와 맺은 수의계약', keys: ['entity_code'], hints: { po_no: { label: '발주번호' } }, chart: { type: 'table' },
+      title: '특수관계 거래처와 경쟁 없이 맺은 계약을 찾습니다', as: '특수관계 거래처와 맺은 수의계약', needs: ['vendors.related_party', 'purchase_orders.contract_method'], keys: ['entity_code'], hints: { po_no: { label: '발주번호' } }, chart: { type: 'table' },
       sql: `SELECT o.entity_code, o.po_no, e.short_name AS 법인, v.vendor_name AS 거래처, o.po_date AS 발주일, o.contract_method AS 계약방식, o.amount_krw AS 발주금액 FROM purchase_orders o JOIN vendors v ON v.entity_code = o.entity_code AND v.vendor_id = o.vendor_id AND v.related_party = 1 JOIN entities e ON e.entity_code = o.entity_code WHERE o.contract_method = '수의계약' AND o.amount_krw >= 50000000 AND ${q.within('o.po_date')} AND o.status IS NOT '취소' ORDER BY o.amount_krw DESC`,
       tell: (r) => (r.length ? `5,000만 원 이상이 ${r.length}건, ${won(sum(r, (x) => x.발주금액))}입니다.` : '5,000만 원 이상인 특수관계 수의계약은 없습니다.'),
     });
     const month = q.env.mart.get<{ m: string | null }>('SELECT max(month) AS m FROM payroll WHERE entity_code IN (SELECT value FROM json_each(:codes)) AND month <= :to', { codes: JSON.stringify(q.codes), to: q.period.to.slice(0, 7) })?.m;
-    const pay = month ? await q.look<Pay>({
-      title: `${Number(month.slice(5))}월 급여를 한 계좌로 함께 받은 직원이 있는지 봅니다`, why: '실제로 일하지 않는 사람 앞으로 급여가 나가는 경우를 확인합니다.', as: '한 계좌로 나간 여러 명의 급여', exact: true, keys: ['entity_code'], chart: { type: 'table' },
-      sql: `WITH k AS (SELECT p.entity_code, digits(p.bank_account) AS k, p.gross_pay_krw AS g, w.emp_name AS n FROM payroll p JOIN employees w ON w.entity_code = p.entity_code AND w.emp_id = p.emp_id WHERE p.month = ${lit(month)}) SELECT k.entity_code, e.short_name AS 법인, count(*) AS 인원수, group_concat(k.n, ', ') AS 직원들, sum(k.g) AS 급여금액 FROM k JOIN entities e ON e.entity_code = k.entity_code WHERE length(k.k) >= 7 GROUP BY k.entity_code, k.k HAVING count(*) > 1 ORDER BY 인원수 DESC, 급여금액 DESC`,
+    const pay = await q.look<Pay>({
+      title: `${month ? `${Number(month.slice(5))}월 ` : ''}급여를 한 계좌로 함께 받은 직원이 있는지 봅니다`, why: '실제로 일하지 않는 사람 앞으로 급여가 나가는 경우를 확인합니다.', as: '한 계좌로 나간 여러 명의 급여', exact: true, needs: ['payroll.bank_account'], keys: ['entity_code'], chart: { type: 'table' },
+      sql: `WITH k AS (SELECT p.entity_code, digits(p.bank_account) AS k, p.gross_pay_krw AS g, w.emp_name AS n FROM payroll p JOIN employees w ON w.entity_code = p.entity_code AND w.emp_id = p.emp_id WHERE p.month = ${lit(month ?? '')}) SELECT k.entity_code, e.short_name AS 법인, count(*) AS 인원수, group_concat(k.n, ', ') AS 직원들, sum(k.g) AS 급여금액 FROM k JOIN entities e ON e.entity_code = k.entity_code WHERE length(k.k) >= 7 GROUP BY k.entity_code, k.k HAVING count(*) > 1 ORDER BY 인원수 DESC, 급여금액 DESC`,
       hints: { 직원들: { label: '직원' } },
       tell: (r) => (r.length ? `${r[0].법인}에서 ${r[0].인원수}명의 급여 ${josa(won(r[0].급여금액), '이', '가')} 한 계좌로 나갔습니다.${r.length > 1 ? ` 이런 계좌는 모두 ${r.length}개입니다.` : ''}` : '한 계좌로 여러 명의 급여가 나간 곳은 없습니다.'),
-    }) : null;
+    });
     const watch = await q.look<Watch>({
-      title: '거래처 이름을 제재나 주의 명단과 맞춰 봅니다', as: '주의 명단과 이름이 같은 거래처', keys: ['entity_code', 'vendor_id'], chart: { type: 'table' },
+      title: '거래처 이름을 제재나 주의 명단과 맞춰 봅니다', as: '주의 명단과 이름이 같은 거래처', needs: ['watchlist.party_name'], keys: ['entity_code', 'vendor_id'], chart: { type: 'table' },
       sql: `SELECT v.entity_code, v.vendor_id, e.short_name AS 법인, v.vendor_name AS 거래처, group_concat(DISTINCT w.reason) AS 등재사유, ${paidTo('p.entity_code = v.entity_code AND p.vendor_id = v.vendor_id')} AS 지급금액 FROM vendors v JOIN watchlist w ON norm_name(w.party_name) = norm_name(v.vendor_name) JOIN entities e ON e.entity_code = v.entity_code GROUP BY v.entity_code, v.vendor_id ORDER BY 지급금액 DESC`,
       tell: (r) => (r.length ? `${names(r.map((x) => x.거래처))}의 이름이 명단과 같습니다.` : '명단과 이름이 같은 거래처는 없습니다.'),
     });
@@ -383,7 +418,7 @@ FROM vendors v JOIN entities e ON e.entity_code = v.entity_code WHERE EXISTS (SE
       const x = maxBy(lone, (r) => r.발주금액)!;
       findings.push(finding(`이름은 다른데 ${josa(same, '이', '가')} 같은 거래처가 ${lone.length}묶음 있습니다`, `${lone.length > 1 && x.발주금액 ? '발주가 가장 많은 ' : ''}${x.법인}의 ${josa(x.거래처들, '은', '는')} ${josa(x.같은정보, '이', '가')} 같고, 이곳에 ${q.period.label} 동안 ${moved(x.발주금액, x.지급금액)}. 같은 회사가 두 번 등록됐거나 한 사람이 운영하는 업체일 수 있습니다.`, 2, null, ring.ids, q.alertIds({ refs: lone.flatMap((r) => vendorRefs(r.entity_code, JSON.parse(r.ids) as string[])), limit: 4 })));
     }
-    if (pay?.rows.length) {
+    if (pay.rows.length) {
       const x = pay.rows[0];
       findings.push(finding(`${x.법인}에서 ${x.인원수}명의 급여가 한 계좌로 나갔습니다`, `${x.직원들}의 급여 ${josa(won(x.급여금액), '이', '가')} 같은 계좌로 들어갔습니다. ${pay.rows.length > 1 ? `이런 계좌는 모두 ${pay.rows.length}개입니다. ` : ''}가족이 함께 일하는 경우도 있으므로 실제 근무 기록을 먼저 확인합니다.`, 3, x.급여금액, pay.ids, q.alertIds({ indicators: ['HRM-02'], entity: x.entity_code, limit: 4 })));
       q.act(x.entity_code, 'HRM', 5, `${x.직원들}의 출퇴근 기록과 근로계약서를 확인하고, 계좌를 함께 쓰는 까닭을 듣습니다.`);
@@ -401,20 +436,22 @@ FROM vendors v JOIN entities e ON e.entity_code = v.entity_code WHERE EXISTS (SE
         sql: `SELECT e.short_name AS 법인, (SELECT count(*) FROM vendors v WHERE v.entity_code = e.entity_code) AS 거래처수, (SELECT count(*) FROM employees w WHERE w.entity_code = e.entity_code) AS 임직원수 FROM entities e WHERE e.entity_code IN ${inList(q.codes)} ORDER BY 거래처수 DESC`,
         tell: (r) => `거래처 ${int(sum(r, (x) => x.거래처수))}곳과 임직원 ${int(sum(r, (x) => x.임직원수))}명을 맞춰 봤습니다.`,
       });
-      findings.push(finding('거래처와 임직원을 잇는 정보를 찾지 못했습니다', `거래처 ${int(sum(all.rows, (x) => x.거래처수))}곳과 임직원 ${int(sum(all.rows, (x) => x.임직원수))}명의 계좌, 전화번호, 주소, 급여 계좌를 맞춰 보고 주의 명단까지 살폈지만 겹치는 곳이 없었습니다.`, 1, null, all.ids));
+      const [v, w] = [int(sum(all.rows, (x) => x.거래처수)), int(sum(all.rows, (x) => x.임직원수))];
+      findings.push(link.ok ? finding('거래처와 임직원을 잇는 정보를 찾지 못했습니다', `거래처 ${v}곳과 임직원 ${w}명의 ${[...(q.having('vendors.bank_account', 'employees.bank_account').length ? ['계좌'] : []), ...(q.having('vendors.phone', 'employees.phone').length ? ['전화번호'] : [])].join('와 ')}를 맞춰 봤지만 겹치는 곳이 없었습니다.${[ring.ok ? ' 거래처끼리 정보가 같은 곳도' : '', pay.ok ? ' 한 계좌로 나간 여러 명의 급여도' : '', watch.ok ? ' 주의 명단과 이름이 같은 거래처도' : ''].filter(Boolean).map((x) => `${x} 없었습니다.`).join('')}`, 1, null, all.ids)
+        : finding('거래처와 임직원의 정보를 맞춰 보지 못했습니다', '거래처와 임직원 가운데 계좌나 전화번호를 받지 않은 쪽이 있습니다. 원천에 있는 값이면 데이터 연결 화면에서 그 열을 이어 주세요.', 1, null, all.ids));
     }
 
     const first = people[0];
     const worst = maxBy(findings, (f) => f.severity)!;
     return {
       title: '거래처와 임직원의 연결 고리',
-      headline: first ? `${[first.p.법인, first.p.직원, first.p.직위].filter(Boolean).join(' ')}의 ${josa(shared(first.mine, '계좌번호나 전화번호'), '이', '가')} 거래처 ${first.mine.length === 1 ? first.mine[0].거래처 : `${first.mine.length}곳`}의 것과 같고, 이곳에 ${q.period.label} 동안 ${moved(first.ordered, first.ordered ? 0 : first.paid)}.` : worst.severity > 1 ? `임직원과 바로 이어지는 거래처는 없지만, ${worst.title}.` : `${worst.title}.`,
+      headline: first ? `${[first.p.법인, first.p.직원, first.p.직위].filter(Boolean).join(' ')}의 ${josa(shared(first.mine, '계좌번호나 전화번호'), '이', '가')} 거래처 ${first.mine.length === 1 ? first.mine[0].거래처 : `${first.mine.length}곳`}의 것과 같고, 이곳에 ${q.period.label} 동안 ${moved(first.ordered, first.ordered ? 0 : first.paid)}.` : worst.severity > 1 ? `${link.ok ? '임직원과 바로 이어지는 거래처는 없지만' : '임직원과는 맞춰 보지 못했지만'}, ${worst.title}.` : `${worst.title}.`,
       summary: [
-        !link.rows.length ? '임직원과 계좌나 전화번호가 같은 거래처는 없습니다.' : !deal?.rows.length ? `임직원과 계좌나 전화번호가 같은 거래처가 있지만, 나간 돈은 조회하지 못했습니다.` : `임직원과 계좌나 전화번호가 같은 거래처는 ${deal.rows.length}곳이고, 이곳에 ${q.period.label} 동안 ${moved(sum(deal.rows, (x) => x.발주금액), sum(deal.rows, (x) => x.지급금액))}.`,
+        !link.ok ? '임직원과 계좌나 전화번호가 같은 거래처가 있는지는 자료를 받지 않아 보지 못했습니다.' : !link.rows.length ? '임직원과 계좌나 전화번호가 같은 거래처는 없습니다.' : !deal?.rows.length ? `임직원과 계좌나 전화번호가 같은 거래처가 있지만, 나간 돈은 조회하지 못했습니다.` : `임직원과 계좌나 전화번호가 같은 거래처는 ${deal.rows.length}곳이고, 이곳에 ${q.period.label} 동안 ${moved(sum(deal.rows, (x) => x.발주금액), sum(deal.rows, (x) => x.지급금액))}.`,
         ...(lone.length ? [`${link.rows.length ? '그 밖에 ' : ''}이름은 다른데 ${josa(same, '이', '가')} 같은 거래처가 ${lone.length}묶음 있습니다.`] : []),
-        rel.rows.length ? `특수관계 거래처와 경쟁 없이 맺은 5,000만 원 이상 계약은 ${rel.rows.length}건입니다.` : '특수관계 거래처와 경쟁 없이 맺은 큰 계약은 없습니다.',
-        ...(pay ? [`급여를 한 계좌로 함께 받는 직원은 ${pay.rows.length ? `${sum(pay.rows, (x) => x.인원수)}명입니다` : '없습니다'}.`] : []),
-        `주의 명단과 이름이 같은 거래처는 ${watch.rows.length ? `${watch.rows.length}곳입니다` : '없습니다'}.`,
+        ...(rel.ok ? [rel.rows.length ? `특수관계 거래처와 경쟁 없이 맺은 5,000만 원 이상 계약은 ${rel.rows.length}건입니다.` : '특수관계 거래처와 경쟁 없이 맺은 큰 계약은 없습니다.'] : []),
+        ...(pay.ok ? [`급여를 한 계좌로 함께 받는 직원은 ${pay.rows.length ? `${sum(pay.rows, (x) => x.인원수)}명입니다` : '없습니다'}.`] : []),
+        ...(watch.ok ? [`주의 명단과 이름이 같은 거래처는 ${watch.rows.length ? `${watch.rows.length}곳입니다` : '없습니다'}.`] : []),
       ],
       findings: findings.sort((a, b) => b.severity - a.severity).slice(0, 5),
       limits: ['등록된 정보가 글자 그대로 같은 경우만 찾습니다. 가족 명의나 다른 계좌를 쓴 관계는 드러나지 않습니다.', '정보가 같다고 잘못이 있었다는 뜻은 아닙니다. 회사가 미리 알고 승인한 관계일 수 있습니다.'],

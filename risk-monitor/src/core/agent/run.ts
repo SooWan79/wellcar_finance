@@ -73,6 +73,7 @@ export async function runBook(job: Job, notice: string | null = null): Promise<A
   const bare = q.env.mart.all<{ code: string }>(`SELECT e.entity_code AS code FROM entities e WHERE e.entity_code IN (SELECT value FROM json_each(:codes)) AND NOT EXISTS (SELECT 1 FROM ${book.needs} t WHERE t.entity_code = e.entity_code)`, { codes: JSON.stringify(q.codes) }).map((x) => x.code);
   if (bare.length === q.codes.length) return assemble(job, await nothing(q, book, label), BUILTIN);
   const draft = await book.run(q, job.fields);
+  for (const s of q.unreceived(bare)) q.limit(s);
   if (bare.length) q.limit(`${names(bare.map((c) => q.name(c)))}에는 '${label}' 자료가 없어 이 점검에서 빠졌습니다.`);
   return assemble(job, draft, BUILTIN);
 }
