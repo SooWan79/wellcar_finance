@@ -1,12 +1,14 @@
 // 상황판. 숫자판이 아니라 지금 가장 먼저 확인할 한 건으로 시작한다.
+import { useEffect } from 'react';
 import type { AlertList, Dashboard, EntityRow } from '../../../core/api/contract.ts';
 import { kriText } from '../../../core/detect/kri.ts';
 import { dateTimeKo, dec, int, won } from '../../../core/format.ts';
 import { SEVERITY_LABEL } from '../../../core/types.ts';
 import type { Severity } from '../../../core/types.ts';
+import { api } from '../../lib/api.ts';
 import { go, href } from '../../lib/router.ts';
 import { useScoped, useSession } from '../../lib/session.tsx';
-import { useApi, useMedia } from '../../lib/store.ts';
+import { refreshAll, useApi, useMedia } from '../../lib/store.ts';
 import { Circle, Columns, Empty, Health, HBars, LevelTag, LinkBtn, Load, Sheet, Spark, Table, unitText } from '../../ui/index.ts';
 import { AlertLines } from '../../views/alerts.tsx';
 import { Guide, useGuide } from './guide.tsx';
@@ -88,7 +90,7 @@ function Sources({ d }: { d: Dashboard }) {
   if (!d.sources.length) return <Sheet title="연결한 자료가 없습니다"><Empty title="ERP나 카드사 자료를 연결하면 점검할 수 있습니다" action={<LinkBtn href={href('connect')} icon="plug">데이터 연결하기</LinkBtn>} /></Sheet>;
   return (
     <Sheet title={bad.length ? `자료 연결 ${int(d.sources.length)}개 가운데 ${int(bad.length)}개를 살펴봐야 합니다` : `자료 연결 ${int(d.sources.length)}개가 모두 정상입니다`} actions={<a href={href('connect')}>연결 모두 보기</a>}>
-      <ul className="bd-src">{list.map((s) => <li key={s.entity_code + s.name}><Health value={s.status} /><span><strong>{s.short_name} {s.name}</strong><small>{s.message ?? (s.last_sync_at ? `${dateTimeKo(s.last_sync_at, session.today)}에 받았습니다.` : '아직 받은 자료가 없습니다.')}</small></span></li>)}</ul>
+      <ul className="bd-src">{list.map((s) => <li key={s.entity_code + s.name}><Health value={s.status} /><span><strong>{s.short_name} {s.name}</strong><small>{(s.status !== '미확인' && s.message) || (s.last_sync_at ? `${dateTimeKo(s.last_sync_at, session.today)}에 받았습니다.` : '아직 받은 자료가 없습니다.')}</small></span></li>)}</ul>
     </Sheet>
   );
 }
@@ -101,7 +103,14 @@ function First({ d }: { d: Dashboard }) {
 }
 function FirstView({ d, rows, any }: { d: Dashboard; rows: EntityRow[]; any: boolean }) {
   const g = useGuide(rows);
-  if (any || g.next < 0) return <Panels d={d} />;
+  const waiting = !any && g.next >= 0;
+  // 예약된 첫 점검은 이 화면을 열어 둔 사이에 끝나기도 한다. 알림이 나오면 바로 상황판으로 바꾼다
+  useEffect(() => {
+    if (!waiting) return;
+    const t = setInterval(() => { if (document.visibilityState === 'visible') api.get<AlertList>('/api/alerts?scope=ALL&size=1').then((a) => { if (a.total) refreshAll(); }, () => {}); }, 15_000);
+    return () => clearInterval(t);
+  }, [waiting]);
+  if (!waiting) return <Panels d={d} />;
   return <div className="stack bd"><Guide {...g} />{d.sources.some((s) => s.status !== '정상') && <Sources d={d} />}</div>;
 }
 

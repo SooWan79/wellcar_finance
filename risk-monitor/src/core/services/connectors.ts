@@ -13,7 +13,7 @@ import type { User } from '../types.ts';
 import { can } from '../auth/permissions.ts';
 import { listUsers } from './users.ts';
 import { automap, guessTarget } from '../connect/automap.ts';
-import { askCompany, awaySheets, companiesIn, companyFilter, recode, respell } from '../connect/company.ts';
+import { askCompany, awaySheets, companiesIn, companyValues, recode, respell } from '../connect/company.ts';
 import type { Company } from '../connect/company.ts';
 import { unreadRows } from '../connect/unread.ts';
 import { settleClocks, settleDates, withOrders } from '../connect/dates.ts';
@@ -102,22 +102,37 @@ function othersOf(ctx: AppContext, c: ConnectorRow): Map<string, (OtherSource & 
   return out;
 }
 
+/** 올린 뒤 아직 수집하지 않은 파일. 받는 표에 쓰는 것만 본다. 수집은 시작할 때 있던 파일만 읽으므로 끝난 때가 아니라 시작한 때와 견준다 */
+function waitingOf(ctx: AppContext, c: ConnectorRow): string[] {
+  if (c.kind !== 'file' || !c.last_sync_at) return [];
+  const from = ctx.sys.get<{ at: string | null }>("SELECT max(started_at) AS at FROM sync_runs WHERE connector_id = :id AND status IN ('완료', '주의')", { id: c.id })?.at ?? '';
+  return filesOf(ctx, c).filter((f) => f.used.length && f.uploaded_at > from).map((f) => f.name);
+}
+/** 화면에 보일 상태와 까닭. 접속이 되거나 파일을 올린 것만으로는 자료를 잘 받고 있다고 하지 않는다 */
+export function stateOf(ctx: AppContext, c: ConnectorRow): Pick<ConnectorView, 'status' | 'message' | 'waiting'> {
+  // 수집하던 서버가 꺼지면 '수집중'이 그대로 남는다
+  if (c.status === '수집중' && !runningIn(ctx.sys).has(c.id)) return { status: '오류', message: '수집이 끝나기 전에 서버가 멈췄습니다. 기존 자료는 그대로입니다. 다시 수집해 주세요.', waiting: 0 };
+  if (c.status === '정상' && !c.last_sync_at) return { status: '미확인', message: c.message, waiting: 0 };
+  const files = c.status === '정상' || c.status === '주의' ? waitingOf(ctx, c) : [];
+  if (files.length) return { status: '주의', message: `올린 파일 ${int(files.length)}개를 아직 수집하지 않았습니다(${files.slice(0, 3).join(', ')}${files.length > 3 ? ' 등' : ''}). 수집해야 새 자료가 들어옵니다.`, waiting: files.length };
+  return { status: c.status, message: c.message, waiting: 0 };
+}
+export const connectorsIn = (ctx: AppContext, codes: string[]): ConnectorRow[] => ctx.sys.all<ConnectorRow>('SELECT * FROM connectors WHERE entity_code IN (SELECT value FROM json_each(:codes)) ORDER BY created_at, id', { codes: JSON.stringify(codes) });
+
 export function viewOf(ctx: AppContext, c: ConnectorRow, tree: EntityNode[]): ConnectorView {
   const config = JSON.parse(c.config) as ConnectorConfig;
   const mappings = mappingsOf(ctx, c.id).filter((m) => m.enabled);
   const rows = c.last_sync_at ? mappings.reduce((n, m) => n + rowsOf(ctx, c, m.target), 0) : 0;
-  // 수집하던 서버가 꺼지면 '수집중'이 그대로 남는다
-  const stuck = c.status === '수집중' && !runningIn(ctx.sys).has(c.id);
   return {
     id: c.id, entity_code: c.entity_code, short_name: tree.find((e) => e.entity_code === c.entity_code)?.short_name ?? c.entity_code, name: c.name, kind: c.kind, kind_label: KIND[c.kind].label, endpoint: endpointOf(c.kind, config), config, has_secret: !!c.secret,
-    schedule: c.schedule, status: stuck ? '오류' : c.status, message: stuck ? '수집이 끝나기 전에 서버가 멈췄습니다. 기존 자료는 그대로입니다. 다시 수집해 주세요.' : c.message, last_test_at: c.last_test_at, last_sync_at: c.last_sync_at,
+    schedule: c.schedule, ...stateOf(ctx, c), last_test_at: c.last_test_at, last_sync_at: c.last_sync_at,
     mapped: mappings.length, rows, next_sync_at: mappings.length ? nextRun(c.schedule, lastTry(ctx, c)) : null,
   };
 }
 
 export const listConnectors = (ctx: AppContext, codes: string[], tree: EntityNode[]): ConnectorView[] => {
   const order = new Map(codes.map((c, i) => [c, i]));
-  return ctx.sys.all<ConnectorRow>('SELECT * FROM connectors WHERE entity_code IN (SELECT value FROM json_each(:codes)) ORDER BY created_at, id', { codes: JSON.stringify(codes) })
+  return connectorsIn(ctx, codes)
     .sort((a, b) => order.get(a.entity_code)! - order.get(b.entity_code)!).map((c) => viewOf(ctx, c, tree));
 };
 
@@ -330,7 +345,7 @@ export async function uploadFiles(ctx: AppContext, input: { entity_code: string;
   files = tellKinds(files, same ? fileList(ctx, same).map((f) => f.name) : []);
   const hidden: string[] = [];
   let tables = await readFiles(files, hidden);
-  if (!tables.length) throw badRequest('파일에서 표를 찾지 못했습니다. 첫 줄에 열 이름이 있는지 확인해 주세요.');
+  if (!tables.length) throw badRequest('파일에서 표를 찾지 못했습니다. 열 이름이 적힌 줄과 그 아래의 자료가 있는지 확인해 주세요.');
 
   const apart = same ? await otherPeriods(ctx, same, files, tables) : new Map<string, Apart>();
   if (apart.size) {
@@ -345,7 +360,7 @@ export async function uploadFiles(ctx: AppContext, input: { entity_code: string;
     }
     const all = ctx.sys.all<{ name: string }>('SELECT name FROM upload_files WHERE connector_id = :c ORDER BY name', { c: c.id }).map((r) => r.name);
     const config = { ...(JSON.parse(c.config) as ConnectorConfig), files: all.join(', ') };
-    ctx.sys.run("UPDATE connectors SET config = :config, status = '정상', message = :message, last_test_at = :at WHERE id = :id", { id: c.id, config: JSON.stringify(config), message: `파일 ${files.length}개에서 표 ${tables.length}개를 읽었습니다.`, at: ctx.now() });
+    ctx.sys.run("UPDATE connectors SET config = :config, status = CASE WHEN status = '수집중' THEN status ELSE '정상' END, message = :message, last_test_at = :at WHERE id = :id", { id: c.id, config: JSON.stringify(config), message: `파일 ${files.length}개에서 표 ${tables.length}개를 읽었습니다.`, at: ctx.now() });
     return findConnector(ctx, c.id);
   });
   const fresh = await freshSheets(ctx, row, tables.map((t) => t.name));
@@ -552,8 +567,8 @@ const LOOK_VALUES = 40;
 /** 읽을지 말지 사람이 고를 수 있는 값의 수 */
 const CHOICES = 200;
 
-/** 저장하기 전에 사람이 확인할 것: 모르는 코드값, 잇지 않은 원천 표, 함께 채우는 다른 연결, 열마다 기대는 지표 */
-export async function reviewMappings(ctx: AppContext, c: ConnectorRow, mappings: TableMapping[], pii: boolean): Promise<MapReview> {
+/** 저장하기 전에 사람이 확인할 것: 모르는 코드값, 잇지 않은 원천 표, 함께 채우는 다른 연결, 열마다 기대는 지표. code는 화면에서 골랐지만 아직 연결에 저장하지 않은 회사 코드 */
+export async function reviewMappings(ctx: AppContext, c: ConnectorRow, mappings: TableMapping[], pii: boolean, code?: string): Promise<MapReview> {
   const e = entityOf(ctx, c.entity_code);
   const others = othersOf(ctx, c);
   return withSource(ctx, c, async (s) => {
@@ -564,12 +579,12 @@ export async function reviewMappings(ctx: AppContext, c: ConnectorRow, mappings:
     const plants: MapReview['plants'] = {};
     const companies: MapReview['companies'] = {};
     const unread: MapReview['unread'] = {};
-    const who = whoOf(ctx, c);
+    const who = { ...whoOf(ctx, c), ...(code ? { code } : {}) };
     for (const given of mappings.filter((x) => x.enabled && TABLE[x.target])) {
       try {
         const m = await respell(s, given, who.code);
         const note = await askCompany(s, m, who);
-        if (note) (companyFilter(m)?.values.length ? plants : company)[m.target] = note;
+        if (note) (companyValues(m).length ? plants : company)[m.target] = note;
         const list = await companiesIn(s, m);
         if (list.length) companies[m.target] = list.slice(0, CHOICES);
         const rows = await unreadRows(s, m, mappings);

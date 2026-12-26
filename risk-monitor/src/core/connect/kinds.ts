@@ -11,7 +11,7 @@ const host: Field = { key: 'host', label: '서버 주소', type: 'text', require
 const port = (n: number): Field => ({ key: 'port', label: '포트', type: 'number', required: true, default: n });
 const user: Field = { key: 'user', label: '사용자', type: 'text', required: true, help: '읽기 권한만 있는 계정을 따로 만들어 쓰시기를 권합니다.' };
 const secret: Field = { key: 'secret', label: '비밀번호', type: 'password' };
-const company: Field = { key: 'company', label: '회사 코드', type: 'text', placeholder: '예: 1000', help: '한 DB에 여러 회사의 자료가 함께 있으면 이 법인의 코드를 적습니다. 그 회사의 자료만 읽습니다.' };
+const company: Field = { key: 'company', label: '회사 코드', type: 'text', placeholder: '예: 1000', help: '여러 회사의 자료가 한데 섞여 있으면 이 법인의 코드를 적습니다. 그 회사의 자료만 읽습니다.' };
 const tls = (def: string): Field => ({ key: 'tls', label: '암호화 접속(TLS)', type: 'select', options: TLS_OPTIONS, default: def });
 const ca: Field = { key: 'ca', label: '인증서', type: 'textarea', placeholder: '-----BEGIN CERTIFICATE-----', help: '회사에서 직접 만든 인증서를 쓰면 붙여 넣습니다.' };
 

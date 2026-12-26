@@ -17,7 +17,7 @@ function Look({ list }: { list: ConnectorView[] }) {
           <Health value={c.status} />
           <div>
             <strong><a href={href('connect', {}, c.id)}>{c.name}</a><small>{c.short_name}</small></strong>
-            <p>{c.message ?? (c.mapped ? `아직 자료를 받지 않았습니다.${can('connector.sync') ? " '첫 수집'을 눌러 받아 주세요." : ''}` : '표를 아직 맞추지 않아 자료를 받을 수 없습니다.')}{c.last_sync_at && c.status === '오류' && ` 지금 보는 자료는 ${dateTimeKo(c.last_sync_at, session.today)}에 받은 것입니다.`}</p>
+            <p>{(c.status !== '미확인' && c.message) || (c.mapped ? `아직 자료를 받지 않았습니다.${can('connector.sync') ? " '첫 수집'을 눌러 받아 주세요." : ''}` : '표를 아직 맞추지 않아 자료를 받을 수 없습니다.')}{c.last_sync_at && c.status === '오류' && ` 지금 보는 자료는 ${dateTimeKo(c.last_sync_at, session.today)}에 받은 것입니다.`}</p>
           </div>
           {c.mapped > 0 && can('connector.sync') ? <LinkBtn icon="refresh" href={href('connect', { sync: 1 }, c.id)}>{c.last_sync_at ? '다시 수집' : '첫 수집'}</LinkBtn> : !c.mapped && can('connector.edit') ? <LinkBtn icon="table" href={href('connect', { view: 'map' }, c.id)}>표 맞추기</LinkBtn> : null}
         </li>

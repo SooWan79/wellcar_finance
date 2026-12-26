@@ -3,7 +3,7 @@ import { TABLE, hasEntity } from '../dict/tables.ts';
 import { josa } from '../format.ts';
 import { saysTotal, toText } from './parse.ts';
 import { TRADE } from './trade.ts';
-import type { RowFilter, SourceColumn, SourceConnection, SourceFilter, TableMapping } from './types.ts';
+import type { Lookup, RowFilter, SourceColumn, SourceConnection, SourceFilter, TableMapping } from './types.ts';
 
 /** 이름만 봐도 회사 코드인 열 */
 const SURE = /^(z{0,2}bukrs(_vf)?|cd_company|co_?cd|company_?(code|cd|id|seq)?|comp_?(code|cd)|entity_?(code|cd|id)|corp_?(code|cd)|회사(코드)?|법인(코드)?)$/i;
@@ -105,9 +105,32 @@ export function companyColumn(columns: SourceColumn[], { code, names = [] }: Com
 
 /** 회사 열과 이 법인을 적은 값으로 거르는 조건 */
 export const companyFilter = (m: TableMapping): RowFilter | undefined => { const c = m.columns.entity_code?.from?.[0]; return c ? m.filter?.find((f) => f.column === c) : undefined; };
+/** 회사가 함께 읽는 표에만 적혀 있을 때 그 표와 열. 전표 줄에는 없고 전표 머리에만 있는 자료가 그렇다 */
+export function joinedCompany(m: TableMapping): { lookup: Lookup; column: string } | undefined {
+  const c = m.columns.entity_code?.from?.[0];
+  const lookup = c ? m.lookups?.find((l) => c.startsWith(`${l.as ?? l.source}.`)) : undefined;
+  return lookup && { lookup, column: c!.slice((lookup.as ?? lookup.source).length + 1) };
+}
+/** 이 법인을 적은 값으로 고른 것. 회사 열이 어느 표에 있든 같다 */
+export function companyValues(m: TableMapping): string[] {
+  const j = joinedCompany(m);
+  return (j ? (j.lookup.required ? j.lookup.filter?.find((f) => f.column === j.column) : undefined) : companyFilter(m))?.values ?? [];
+}
 
 /** 회사 열을 잇고, 값을 주면 그 값인 행만 읽게 한다. 열을 비우면 회사로 거르지 않는다. 저절로 맞출 때와 사람이 고를 때 함께 쓴다. skip은 읽지 않기로 사람이 확인한 값이다 */
 export function filterBy(m: TableMapping, column: string | null, values: string[] = [], skip?: string[]): TableMapping {
+  const j = joinedCompany(m);
+  if (j) {
+    // 함께 읽는 표에서 거르면, 그 표에 짝이 없는 줄은 다른 회사의 것이라 읽지 않는다
+    const here = column === m.columns.entity_code!.from![0];
+    const only = here && values.length ? [{ column: j.column, values }] : [];
+    const { filter: was = [], required, ...base } = j.lookup;
+    const kept = [...was.filter((f) => f.column !== j.column), ...only];
+    const lookups = m.lookups!.map((l) => (l === j.lookup ? { ...base, ...(kept.length ? { filter: kept } : {}), ...(only.length || (required && kept.length) ? { required: true } : {}) } : l));
+    const { whole: _, ...same } = m;
+    if (here) return { ...same, lookups };
+    m = { ...m, lookups };
+  }
   const { whole: _, filter, ...rest } = m;
   const was = m.columns.entity_code?.from?.[0];
   const list = [...(filter ?? []).filter((f) => f.column !== was && f.column !== column), ...(column && values.length ? [{ column, values, ...(skip ? { skip } : {}) }] : [])];
@@ -136,7 +159,7 @@ export function recode(m: TableMapping, was: string | undefined, code: string | 
   const next = own ? { ...m, ...swap({ filter: [own] }) } : m;
   const others = (m.filter ?? []).filter((f) => f !== own);
   const all = own ? [...others, ...(next.filter ?? [])] : others;
-  return { ...m, filter: all.length ? all : undefined, ...(m.lookups ? { lookups: m.lookups.map(swap) } : {}) };
+  return { ...m, filter: all.length ? all : undefined, ...(m.lookups ? { lookups: m.lookups.map((l) => { const to = swap(l); return to === l || to.filter ? to : { ...to, required: undefined }; }) } : {}) };
 }
 
 /**
@@ -155,8 +178,10 @@ export async function respell(source: SourceConnection, m: TableMapping, code?: 
   };
   const own = companyFilter(m);
   const out = own ? { ...m, filter: await Promise.all(m.filter!.map((f) => (f === own ? widen([m.source, ...(m.more ?? [])], f) : f))) } : m;
-  if (!code || !m.lookups?.some((l) => l.filter?.some((f) => f.values.includes(code)))) return out;
-  return { ...out, lookups: await Promise.all(m.lookups.map(async (l) => ({ ...l, ...(l.filter ? { filter: await Promise.all(l.filter.map((f) => (f.values.includes(code) ? widen([l.source, ...(l.more ?? [])], f) : f))) } : {}) }))) };
+  const j = joinedCompany(m);
+  const ours = (l: Lookup, f: RowFilter): boolean => (!!code && f.values.includes(code)) || (l === j?.lookup && f.column === j.column);
+  if (!m.lookups?.some((l) => l.filter?.some((f) => ours(l, f)))) return out;
+  return { ...out, lookups: await Promise.all(m.lookups.map(async (l) => ({ ...l, ...(l.filter ? { filter: await Promise.all(l.filter.map((f) => (ours(l, f) ? widen([l.source, ...(l.more ?? [])], f) : f))) } : {}) }))) };
 }
 
 /** 함께 읽을 표에서 이 법인의 행만 고르는 조건. 회사 열이 없으면 없음 */
@@ -170,6 +195,20 @@ export function ofCompany(m: TableMapping, columns: SourceColumn[], who: Company
   const name = companyColumn(columns, who, takenBy(m));
   return name ? filterBy(m, name, who.code ? spelled(who.code, columns.find((c) => c.name === name)!.sample ?? []) : []) : m;
 }
+
+// ───────────── 여러 표에 한 번만 묻기 ─────────────
+
+/** 표마다 회사 열에 적힌 값. 많이 적힌 것부터 */
+type Written = Record<string, string[]>;
+/** 회사 열은 이었지만 어느 값이 이 법인인지 정하지 않아, 이대로면 수집이 멈추는 표 */
+export const mixedIn = (list: TableMapping[], seen: Written): TableMapping[] => list.filter((m) => m.enabled && !m.whole && m.columns.entity_code?.from?.length && !companyValues(m).length && (seen[m.target]?.length ?? 0) > 1);
+/** 고른 값만 읽게 한다. 다른 회사의 자료만 있는 표도 거른다. 0100과 100처럼 적은 모양이 다르면 그 표에 적힌 대로 고른다 */
+export const onlyOurs = (list: TableMapping[], seen: Written, picked: string[]): TableMapping[] => list.map((m) => {
+  const [column, all] = [m.columns.entity_code?.from?.[0], seen[m.target] ?? []];
+  if (!m.enabled || m.whole || !column || !all.length || companyValues(m).length) return m;
+  const own = all.filter((v) => picked.some((p) => sameCompany(p, v)));
+  return filterBy(m, column, own.length ? own : picked);
+});
 
 const LOOK = 5000;
 /** 회사 차례로 적힌 자료는 앞쪽만 보면 한 회사만 있는 것 같다. 올린 파일은 끝까지 보고, 큰 DB는 앞쪽만 본다 */
@@ -213,11 +252,13 @@ export async function seekCompany(source: SourceConnection, m: TableMapping, col
 
 /** 거르지 않으면 회사 열에 어떤 값이 적혀 있는지. 많이 적힌 것부터 적고, 모양만 다른 것은 하나로 본다. 적은 코드의 자료가 하나도 없을 때와 사람이 이 법인의 값을 고를 때 보인다 */
 export async function companiesIn(source: SourceConnection, m: TableMapping): Promise<string[]> {
-  const column = m.columns.entity_code?.from?.[0];
-  if (!column || (m.lookups ?? []).some((l) => column.startsWith(`${l.as ?? l.source}.`))) return [];
+  const j = joinedCompany(m);
+  const column = j?.column ?? m.columns.entity_code?.from?.[0];
+  if (!column) return [];
   const seen = new Map<string, number>();
-  const where: SourceFilter[] = (m.filter ?? []).filter((f) => f.column !== column).map((f) => ({ column: f.column, op: 'in', value: f.values }));
-  for (const name of [m.source, ...(m.more ?? [])]) {
+  const at = j?.lookup ?? m;
+  const where: SourceFilter[] = (at.filter ?? []).filter((f) => f.column !== column).map((f) => ({ column: f.column, op: 'in', value: f.values }));
+  for (const name of [at.source, ...(at.more ?? [])]) {
     for await (const rows of source.read(name, { columns: [column], where, ...upTo(source) })) for (const r of rows) { const v = toText(r[column]); if (v && !saysTotal(v)) seen.set(v, (seen.get(v) ?? 0) + 1); }
   }
   const out: string[] = [];
@@ -226,7 +267,7 @@ export async function companiesIn(source: SourceConnection, m: TableMapping): Pr
 }
 
 /** 이 법인의 행만 읽고 있는지. 붙인 표로 거르는 것도 본다 */
-const readsOnly = (m: TableMapping, code: string): boolean => !!companyFilter(m)?.values.length || [...(m.filter ?? []), ...(m.lookups ?? []).flatMap((l) => (l.required ? l.filter ?? [] : []))].some((f) => f.values.includes(code));
+const readsOnly = (m: TableMapping, code: string): boolean => !!companyValues(m).length || [...(m.filter ?? []), ...(m.lookups ?? []).flatMap((l) => (l.required ? l.filter ?? [] : []))].some((f) => f.values.includes(code));
 
 /** 공장이나 지점은 한 회사 안에도 여럿이라 뺀다 */
 const NAMES_COMPANY = /회사|법인|계열|관계사|회원사|그룹사|firm|corp|company|entity/i;
@@ -291,7 +332,7 @@ async function plantNote(source: SourceConnection, m: TableMapping): Promise<str
 /** 저장하기 전에 하는 말. 회사 열을 이어 놓고 이 법인의 값을 고르지 않은 것까지 본다. 그대로 두면 적재 점검이 멈춘다 */
 export async function askCompany(source: SourceConnection, m: TableMapping, who: Company): Promise<string | null> {
   const note = await companyNote(source, m, who);
-  if (note || m.whole || companyFilter(m)?.values.length) return note;
+  if (note || m.whole || companyValues(m).length) return note;
   const list = await companiesIn(source, m);
   return list.length > 1 ? `${m.columns.entity_code.from![0]} 열에 ${list.length > 3 ? `${quote(list)} 등 ${list.length}가지가` : josa(quote(list), '이', '가')} 함께 적혀 있습니다. '받는 방식과 함께 읽는 표'에서 이 법인을 적은 값에 표시해 주세요. 정하지 않으면 수집이 멈춥니다. 모두 이 법인의 자료면 그렇다고 골라 주세요.` : null;
 }
@@ -301,7 +342,7 @@ export async function companyNote(source: SourceConnection, m: TableMapping, who
   const { code } = who;
   if (m.whole || !hasEntity(TABLE[m.target])) return null;
   // 파일 이름에 다른 법인이 적혀 있다. 회사 열로 거르고 있으면 그 열이 말해 준다
-  if (!companyFilter(m)?.values.length) {
+  if (!companyValues(m).length) {
     const files = [m.source, ...(m.more ?? [])].map((sheet) => ({ sheet, hit: namedIn(sheet, who) }));
     const rival = files.find((x) => x.hit && !x.hit.own);
     if (rival && !files.some((x) => x.hit?.own)) return `'${rival.sheet}'에는 다른 법인의 이름(${rival.hit!.name})이 적혀 있습니다. 이 법인의 자료가 맞으면 '받는 방식과 함께 읽는 표'에서 '모두 이 법인의 자료'를 골라 주세요.`;

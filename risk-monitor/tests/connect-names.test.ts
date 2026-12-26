@@ -2,6 +2,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { demoApp } from './helpers/demo.ts';
+import { feed } from './helpers/files.ts';
+import { fixture } from './helpers/fixture.ts';
 import { openFiles } from '../src/core/connect/files.ts';
 import { valueOf } from '../src/core/connect/aliases.ts';
 import { automap } from '../src/core/connect/automap.ts';
@@ -233,4 +235,21 @@ test('상태와 구분에 흔히 적는 말을 정해진 말로 바꾸고, 사�
   // 무엇을 묻는지 모르는 예와 아니오는 사람이 잇는다
   assert.deepEqual([say('vendors.status', 'Y', '구분'), say('items.item_group', 'Y', '사용여부'), say('vendors.status', '갑'), say('employees.status', '1', '재직구분')], [null, null, null, null]);
   assert.deepEqual([say('employees.status', '1', '재직여부'), say('employees.status', '0', '재직여부')], ['재직', '퇴직']);
+});
+
+test('맞출 때는 없던 말이 나중에 나와도 같은 사전으로 읽고, 맞는 값이 없다고 정한 말은 더 묻지 않는다', async () => {
+  const kinds = (extra: string[]): string => `승인번호,카드번호,승인일시,가맹점명,업종명,승인금액\n${[...Array.from({ length: 5200 }, (_, i) => ['일반음식점', '카페', '편의점'][i % 3]), ...extra].map((k, i) => `${100000 + i},1234-****-****-5678,2026-11-${String((i % 28) + 1).padStart(2, '0')} 12:${String(i % 60).padStart(2, '0')}:00,가게${i % 90},${k},${9000 + i}`).join('\n')}`;
+  const CATEGORY = "SELECT merchant_category AS k, count(*) AS n FROM card_transactions WHERE merchant_category NOT IN ('일반음식점', '카페', '편의점') GROUP BY 1 ORDER BY 1";
+  const f = fixture();
+  const r = await feed(f, { 카드승인내역: kinds(['대형마트', '한식', '전자제품', '전자제품']) });
+  assert.deepEqual(r.mappings.find((m) => m.target === 'card_transactions')!.columns.merchant_category.codes, undefined, '앞쪽만 보면 바꿀 말이 없다');
+  assert.deepEqual(r.all(CATEGORY), [{ k: '마트', n: 1 }, { k: '전자제품', n: 2 }]);
+  assert.match(String(r.said('모르는 값')), /주의,업종에 모르는 값이 있습니다\('전자제품' 2건\).*'이 가운데 없음'/);
+
+  const next = r.mappings.map((m) => (m.target === 'card_transactions' ? { ...m, columns: { ...m.columns, merchant_category: { ...m.columns.merchant_category, transform: 'code' as const, codes: { 전자제품: '전자제품' } } } } : m));
+  const again = await feed(f, { 카드승인내역: kinds(['대형마트', '한식', '전자제품', '전자제품']) }, { mappings: next });
+  assert.deepEqual([again.said('모르는 값'), again.all(CATEGORY)], [[], [{ k: '마트', n: 1 }, { k: '전자제품', n: 2 }]]);
+  // 그 뒤에 처음 보는 말이 또 나오면 그 말만 묻는다
+  const later = await feed(f, { 카드승인내역: kinds(['전자제품', '서적']) }, { mappings: next });
+  assert.match(String(later.said('모르는 값')), /주의,업종에 모르는 값이 있습니다\('서적' 1건\)/);
 });

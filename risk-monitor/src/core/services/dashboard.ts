@@ -12,6 +12,7 @@ import { isState } from '../detect/refs.ts';
 import { PROCESSES } from '../library/axes.ts';
 import { addDays, addMonths, diffDays, monthEnd, monthOf, monthsBetween, weekStart } from '../time.ts';
 import { alertItems, alertTotals } from './alert-items.ts';
+import { connectorsIn, stateOf } from './connectors.ts';
 import { headlineFor, pickHeadline, quietHeadline } from './headline.ts';
 
 const WEEKS = 13;
@@ -126,12 +127,12 @@ function breaches(ctx: AppContext, nodes: EntityNode[], codes: string, cfg: Dete
 }
 
 /** 연결별 상태. 예약해 둔 연결이 하루 넘게 새 자료를 받지 못했으면 '정상'이어도 '주의'로 보인다 */
-function sources(ctx: AppContext, nodes: EntityNode[], codes: string): SourceHealth[] {
+function sources(ctx: AppContext, nodes: EntityNode[]): SourceHealth[] {
+  const codes = nodes.map((e) => e.entity_code);
   const now = ctx.now();
   const dayAgo = `${addDays(now.slice(0, 10), -1)}${now.slice(10)}`;
   const place = new Map(nodes.map((e, i) => [e.entity_code, { i, name: e.short_name }]));
-  return ctx.sys.all<{ entity_code: string; name: string; status: string; message: string | null; schedule: string | null; last_sync_at: string | null; created_at: string | null }>(
-    `SELECT entity_code, name, status, message, schedule, last_sync_at, created_at FROM connectors WHERE ${IN_SCOPE} ORDER BY created_at, id`, { codes })
+  return connectorsIn(ctx, codes).map((row) => ({ ...row, ...stateOf(ctx, row) }))
     .map((c) => {
       const late = !!c.schedule && (c.last_sync_at ?? c.created_at ?? now) < dayAgo;
       const warn = late && c.status === '정상';
@@ -176,6 +177,6 @@ export function buildDashboard(ctx: AppContext, nodes: EntityNode[]): Dashboard 
     headline: top ? headlineFor(ctx, top) : quietHeadline(ctx, { codes: list, running: nodes.some((e) => e.status === '운영'), indicators: on.indicators.size, detectors: on.detectors.size, waiting: [...on.empty.values()].some((l) => l.length > 0) }),
     heat: heatRows(ctx, nodes, codes, on), todo, severity, trend: [...weeks.values()],
     flow: ALERT_STATUSES.map((status) => ({ status, count: flow.get(status) ?? 0 })),
-    ...breaches(ctx, nodes, codes, cfg), sources: sources(ctx, nodes, codes), avgCloseDays: days == null ? null : Math.round(days * 10) / 10,
+    ...breaches(ctx, nodes, codes, cfg), sources: sources(ctx, nodes), avgCloseDays: days == null ? null : Math.round(days * 10) / 10,
   };
 }

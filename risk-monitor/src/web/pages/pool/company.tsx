@@ -130,7 +130,7 @@ function ByProcess({ items, f }: { items: PoolItem[]; f: Filter }) {
   // 같은 수인 업무가 여럿이면 하나만 가장 많다고 하지 않는다
   const same = rows.filter((r) => r.high === top?.high).map((r) => r.p.short);
   const title = !top?.high ? '업무별 리스크 수' : same.length === 1 ? `위험 단계는 ${josa(processName(top.p.code), '이', '가')} ${int(top.high)}개로 가장 많습니다`
-    : same.length <= 3 ? `위험 단계는 ${josa(same.join(', '), '이', '가')} ${int(top.high)}개씩으로 가장 많습니다` : `위험 단계가 업무 ${int(same.length)}곳에 ${int(top.high)}개씩 있습니다`;
+    : same.length <= 3 ? `위험 단계는 ${josa(same.join(', '), '이', '가')} 각각 ${int(top.high)}개로 가장 많습니다` : `위험 단계가 업무 ${int(same.length)}곳에 ${int(top.high)}개씩 있습니다`;
   return (
     <Sheet className="pl-byproc" title={title} sub={top?.high ? '빨간 부분이 위험 단계입니다. 누르면 그 업무만 봅니다.' : '누르면 그 업무만 봅니다.'}>
       <HBars label="업무별 리스크 수" format="int" rows={rows.map((r) => ({ key: r.p.code, label: PROCESS_SHORT[r.p.code], value: r.n, flagged: r.high, title: `${processName(r.p.code)} ${r.n}개 가운데 위험 ${r.high}개`, onClick: () => patchQuery({ process: f.process === r.p.code ? null : r.p.code, page: null }) }))} />

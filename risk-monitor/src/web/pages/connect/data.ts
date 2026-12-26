@@ -3,7 +3,7 @@ import type { ConnectorView, Kin, LoadCheck, MapReview, Ref, TableMapping } from
 import { SOURCE_TABLES, TABLE } from '../../../core/dict/tables.ts';
 import type { ColType, ColumnDef, TableDef } from '../../../core/dict/tables.ts';
 import { TRANSFORM_LABEL } from '../../../core/connect/transform.ts';
-import { companyFilter, sameCompany } from '../../../core/connect/company.ts';
+import { companyFilter, companyValues, sameCompany } from '../../../core/connect/company.ts';
 import type { ColumnMapping, TransformName } from '../../../core/connect/types.ts';
 import { int, josa } from '../../../core/format.ts';
 import { valueOf } from '../../../core/connect/aliases.ts';
@@ -33,9 +33,15 @@ export const SURE = 80;
 export const mustHave = (t: TableDef, c: ColumnDef): boolean => c.name !== 'entity_code' && (t.key.includes(c.name) || !!c.required);
 export const filled = (x: ColumnMapping | undefined): boolean => !!x && (!!x.from?.length || (x.value != null && x.value !== '') || x.transform === 'fx_krw');
 /** 원천에 있지만 아직 정해진 값에 잇지 않은 값 */
-export function unknownValues(t: TableDef, c: ColumnDef, x: ColumnMapping | undefined, values: { value: string; n: number }[] | undefined): { value: string; n: number; guess: string | null }[] {
+export function unknownValues(t: TableDef, c: ColumnDef, x: ColumnMapping | undefined, values: { value: string; n: number }[] | undefined): { value: string; n: number }[] {
+  return unlisted(c, x, values).filter((v) => !valueOf(t.name, c, v.value, x!.from![0]));
+}
+/** 변환표에는 없지만 사전이 뜻을 아는 말. 수집할 때도 이대로 읽는다 */
+export const heardValues = (t: TableDef, c: ColumnDef, x: ColumnMapping | undefined, values: { value: string; n: number }[] | undefined): [string, string][] =>
+  unlisted(c, x, values).flatMap((v): [string, string][] => { const to = valueOf(t.name, c, v.value, x!.from![0]); return to ? [[v.value, to]] : []; });
+function unlisted(c: ColumnDef, x: ColumnMapping | undefined, values: { value: string; n: number }[] | undefined): { value: string; n: number }[] {
   if (!c.enum || !x?.from?.length || !values || x.transform === 'side' || x.codes?.['*'] !== undefined) return [];
-  return values.filter((v) => !c.enum!.includes(v.value) && !(x.transform === 'code' && x.codes?.[v.value])).map((v) => ({ ...v, guess: valueOf(t.name, c, v.value, x.from![0]) }));
+  return values.filter((v) => !c.enum!.includes(v.value) && !(x.transform === 'code' && x.codes?.[v.value]));
 }
 /** 이름만 적은 목록. 길면 뒤를 줄인다 */
 export const refText = (list: Ref[], max = 3): string => `${list.slice(0, max).map((x) => x.name).join(', ')}${list.length > max ? ` 외 ${int(list.length - max)}개` : ''}`;
@@ -62,7 +68,7 @@ export function review(m: TableMapping, seen?: MapReview | null): Review {
     const values = x ? undecided(f, x, f === own).filter((v) => !f.values.includes(v)) : [];
     return values.length ? [{ column: f.column, values, n: x!.values.filter((v) => values.includes(v.value)).reduce((n, v) => n + v.n, 0) }] : [];
   });
-  return { mixed: m.whole ? null : own?.values.length ? (open ? seen?.plants[m.target] ?? null : null) : seen?.company[m.target] ?? null, left, missing, undated, weak: on.filter((c) => (m.columns[c.name].confidence ?? 100) < SURE || odd(c)), blind: cols.filter((c) => !filled(m.columns[c.name]) && !missing.includes(c) && !undated.includes(c) && seen?.needs[m.target]?.[c.name]), done: on.length, total: cols.length, low: marks.length ? Math.min(...marks) : null };
+  return { mixed: m.whole ? null : companyValues(m).length ? (open ? seen?.plants[m.target] ?? null : null) : seen?.company[m.target] ?? null, left, missing, undated, weak: on.filter((c) => (m.columns[c.name].confidence ?? 100) < SURE || odd(c)), blind: cols.filter((c) => !filled(m.columns[c.name]) && !missing.includes(c) && !undated.includes(c) && seen?.needs[m.target]?.[c.name]), done: on.length, total: cols.length, low: marks.length ? Math.min(...marks) : null };
 }
 export const problems = (r: Review): number => (r.mixed ? 1 : 0) + r.left.length + r.missing.length + r.undated.length + r.weak.length;
 

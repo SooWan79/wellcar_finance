@@ -5,7 +5,7 @@ import { fixture } from './helpers/fixture.ts';
 import { KR, feed } from './helpers/files.ts';
 import type { FeedOptions } from './helpers/files.ts';
 import { automap } from '../src/core/connect/automap.ts';
-import { companyNote, filterBy, recode, sameCompany } from '../src/core/connect/company.ts';
+import { askCompany, companiesIn, companyNote, companyValues, filterBy, joinedCompany, mixedIn, onlyOurs, recode, sameCompany } from '../src/core/connect/company.ts';
 import { syncAll } from '../src/core/connect/sync.ts';
 import type { TableMapping } from '../src/core/connect/types.ts';
 
@@ -172,4 +172,37 @@ test('연결 설정의 회사 코드를 바꾸면 거르던 값도 바뀌고, �
   assert.deepEqual([recode(m, '1000', undefined).filter, recode(m, '1000', undefined).lookups![0].filter], [[{ column: '상태', values: ['1000'] }], undefined]);
   assert.equal(recode(m, undefined, '2000'), m);
   assert.deepEqual(recode({ ...m, filter: [{ column: '회사코드', values: ['한빛유통'] }], lookups: undefined }, '1000', '2000').filter, [{ column: '회사코드', values: ['한빛유통'] }]);
+});
+
+test('여러 표에 회사가 섞여 있으면 한 번 고른 값을 모든 표에 적용한다. 회사가 전표 머리에만 적힌 자료도 그렇다', async () => {
+  const files = {
+    지급내역: paid('회사코드', ['1000', '2000', '1000']),
+    매입송장: '회사코드,송장번호,거래처코드,작성일자,금액\n2000,I1,V1,2026-12-01,5000\n2000,I2,V1,2026-12-02,6000',
+    전표머리: '회사코드,전표번호,전표일자,적요\n1000,D1,2026-12-01,사무용품\n2000,D2,2026-12-02,수선비\n1000,D3,2026-12-03,통신비',
+    전표줄: `전표번호,줄번호,계정코드,차대구분,금액\n${['D1', 'D2', 'D3'].map((d, i) => `${d},1,8300,차변,${1000 * (i + 1)}\n${d},2,1010,대변,${1000 * (i + 1)}`).join('\n')}`,
+  };
+  const f = fixture();
+  const first = await feed(f, files);
+  assert.deepEqual([first.out.status, first.said('회사 구분').map((x) => x[0]).sort()], ['실패', ['실패', '실패']], '여러 회사가 적힌 두 표에서 멈춘다');
+  const journal = first.mappings.find((m) => m.target === 'journal_entries')!;
+  assert.deepEqual([journal.columns.entity_code.from, joinedCompany(journal)?.column], [['전표머리.회사코드'], '회사코드']);
+
+  const seen: Record<string, string[]> = {};
+  for (const m of first.mappings) { const list = await companiesIn(first.source, m); if (list.length) seen[m.target] = list; }
+  assert.deepEqual(seen, { payments: ['1000', '2000'], ap_invoices: ['2000'], journal_entries: ['1000', '2000'] });
+  assert.deepEqual(mixedIn(first.mappings, seen).map((m) => m.target).sort(), ['journal_entries', 'payments']);
+  assert.match(String(await askCompany(first.source, journal, { names: ['누리벨전자'] })), /전표머리\.회사코드 열에 '1000', '2000'이 함께 적혀 있습니다/);
+
+  const next = onlyOurs(first.mappings, seen, ['1000']);
+  assert.deepEqual([mixedIn(next, seen), next.map((m) => companyValues(m)[0])], [[], next.map(() => '1000')]);
+  const r = await feed(f, files, { mappings: next });
+  assert.deepEqual([r.out.status, r.all(ids).map((x) => x.id), r.all('SELECT count(*) AS n FROM ap_invoices'), r.all('SELECT je_no AS no, amount_krw AS krw FROM journal_entries ORDER BY 1')], [r.out.status, ['P1', 'P3'], [{ n: 0 }], [{ no: 'D1', krw: 1000 }, { no: 'D3', krw: 3000 }]]);
+  assert.deepEqual(r.said('회사 구분').filter((x) => x[0] !== '통과'), []);
+  assert.deepEqual(r.said('짝 없는 줄'), [], '다른 회사의 줄을 짝이 없다고 하지 않는다');
+
+  // 고른 것을 무르거나 다른 열로 바꾸면 함께 읽는 표의 조건도 사라진다
+  const back = filterBy(next.find((m) => m.target === 'journal_entries')!, '전표머리.회사코드', []);
+  assert.deepEqual([back.lookups![0].filter, back.lookups![0].required, back.columns.entity_code.from], [undefined, undefined, ['전표머리.회사코드']]);
+  const whole = filterBy(next.find((m) => m.target === 'journal_entries')!, null);
+  assert.deepEqual([whole.lookups![0].filter, whole.columns.entity_code], [undefined, undefined]);
 });

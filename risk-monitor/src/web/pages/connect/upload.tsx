@@ -127,7 +127,7 @@ export function UploadBox({ u }: { u: ReturnType<typeof useUpload> }) {
   const parts = batches(u.files).length;
   return (
     <div className="stack-s">
-      <FileDrop multiple accept=".csv,.tsv,.txt,.xlsx" disabled={u.done != null} onFiles={u.add}><strong>CSV나 엑셀 파일을 끌어다 놓거나 눌러서 고르세요</strong><span>첫 줄에 열 이름이 있어야 합니다. 엑셀은 시트마다 표 하나로 읽습니다.</span></FileDrop>
+      <FileDrop multiple accept=".csv,.tsv,.txt,.xlsx" disabled={u.done != null} onFiles={u.add}><strong>CSV나 엑셀 파일을 끌어다 놓거나 눌러서 고르세요</strong><span>열 이름이 적힌 줄이 있어야 합니다. 그 위에 있는 제목은 건너뜁니다. 엑셀은 시트마다 표 하나로 읽습니다.</span></FileDrop>
       {u.error && <Notice tone="bad">{u.error}</Notice>}
       {u.files.length > 0 && <ul className="cn-files">{u.files.map((f) => <li key={f.name}><Icon name="table" size={16} /><span className="clip">{f.name}</span><small className="num">{sizeText(f.size)}</small><Btn size="sm" kind="quiet" icon="close" aria-label={`${f.name} 빼기`} disabled={u.done != null} onClick={() => u.drop(f.name)} /></li>)}</ul>}
       {u.files.length > 1 && <p className="hint">파일 {int(u.files.length)}개, 모두 {sizeText(total)}입니다.{parts > 1 && ` 한 번에 보낼 수 있는 크기를 넘어 ${int(parts)}번에 나눠 올립니다.`}</p>}

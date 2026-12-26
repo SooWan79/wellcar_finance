@@ -451,6 +451,8 @@ export interface ConnectorView {
   id: string; entity_code: string; short_name: string; name: string; kind: ConnectorKind; kind_label: string; endpoint: string; config: ConnectorConfig; has_secret: boolean;
   schedule: string | null; status: '정상' | '오류' | '주의' | '미확인' | '수집중'; message: string | null; last_test_at: string | null; last_sync_at: string | null;
   mapped: number; rows: number; next_sync_at: string | null;
+  /** 올린 뒤 아직 수집하지 않은 파일 수 */
+  waiting: number;
 }
 export interface LoadCheck { table: string; label: string; name: string; status: '통과' | '주의' | '실패'; detail: string; /** 사람이 고를 수 있는 일. drop은 자료가 크게 줄어 멈춘 것이고 수집할 때 allowDrop을 보내면 넘어간다. full은 새것만 더하다 놓친 자료가 있는 것이고 full을 보내면 처음부터 다시 받는다 */ ask?: 'drop' | 'full' }
 export interface SyncTable { target: string; label: string; read: number; written: number; skipped: number; ms: number; error: string | null }

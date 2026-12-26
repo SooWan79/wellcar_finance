@@ -4,7 +4,7 @@ import type { MapReview, Ref, ResultColumn, SourceColumn, SourceTable, TableMapp
 import type { ColumnDef, TableDef } from '../../../core/dict/tables.ts';
 import type { ColumnMapping, DateOrder, Lookup, RowFilter, TransformName } from '../../../core/connect/types.ts';
 import type { Unread } from '../../../core/connect/unread.ts';
-import { companyFilter, companyRows, filterBy, sameCompany } from '../../../core/connect/company.ts';
+import { companyFilter, companyRows, companyValues, filterBy, joinedCompany, sameCompany } from '../../../core/connect/company.ts';
 import { readsNumber } from '../../../core/connect/dots.ts';
 import { isPaired, offers, pairOff } from '../../../core/connect/lines.ts';
 import { canMake, contentOf } from '../../../core/connect/made.ts';
@@ -16,7 +16,7 @@ import { api } from '../../lib/api.ts';
 import { messageOf, useApi } from '../../lib/store.ts';
 import { Btn, Check, DataGrid, Dialog, Fail, Field, Fold, Input, Notice, Segment, Select, Skeleton, Tag } from '../../ui/index.ts';
 import type { Option } from '../../ui/index.ts';
-import { PAIR, SURE, TWO, UNITS, defaultTransform, editable, filled, halfway, mustHave, problems, refText, review, targetOf, transformLabel, unknownValues, valueText, ways } from './data.ts';
+import { PAIR, SURE, TWO, UNITS, defaultTransform, editable, filled, halfway, heardValues, mustHave, problems, refText, review, targetOf, transformLabel, unknownValues, valueText, ways } from './data.ts';
 import type { Left } from './data.ts';
 import { PairForm, pairName, pairSay, withPairs } from './pair.tsx';
 
@@ -61,6 +61,7 @@ function Codes({ t, col, x, seen, onChange, edit }: { t: TableDef; col: ColumnDe
   const pairs = Object.entries(codes);
   const unknown = unknownValues(t, col, x, seen);
   const times = new Map(seen?.map((v) => [v.value, v.n]));
+  const heard = heardValues(t, col, x, seen);
   const set = (next: [string, string][]) => {
     const to: ColumnMapping = { ...x, transform: 'code', codes: Object.fromEntries(next) };
     // 모르는 값을 모두 이었으면 다 확인한 것이다
@@ -71,20 +72,23 @@ function Codes({ t, col, x, seen, onChange, edit }: { t: TableDef; col: ColumnDe
   const order = useRef<string[]>([]);
   const asked = useRef(false);
   if (unknown.length && !asked.current) { asked.current = true; order.current = []; }
-  const rows = [...unknown.map((v) => ({ k: v.value, v: null as string | null, n: v.n as number | undefined, guess: v.guess })), ...pairs.filter(([k, v]) => (v || !col.enum) && !unknown.some((u) => u.value === k)).map(([k, v]) => ({ k, v: v as string | null, n: times.get(k), guess: undefined }))];
+  const rows = [...unknown.map((v) => ({ k: v.value, v: null as string | null, n: v.n as number | undefined })), ...[...pairs.filter(([k, v]) => (v || !col.enum) && !unknown.some((u) => u.value === k)), ...heard].map(([k, v]) => ({ k, v: v as string | null, n: times.get(k) }))];
+  const put = (k: string, to: string) => set([...pairs.filter(([p]) => p !== k), [k, to]]);
+  /** 정해진 값 가운데 맞는 것이 없으면 원천에 적힌 대로 넣는다 */
+  const asIs = (k: string) => ({ value: k, label: '이 가운데 없음' });
   for (const r of rows) if (!order.current.includes(r.k)) order.current.push(r.k);
   rows.sort((a, b) => order.current.indexOf(a.k) - order.current.indexOf(b.k));
   const say = (k: string) => (k === '' ? '빈칸' : k === '*' ? '나머지 모두' : k.split('|').join(', '));
-  if (!edit) return <p className="hint">{[...pairs.map(([k, v]) => `${say(k)}: ${v}`), ...unknown.map((v) => `${say(v.value)}: 모르는 값 ${int(v.n)}건`)].join(', ')}</p>;
+  if (!edit) return <p className="hint">{[...[...pairs, ...heard].map(([k, v]) => `${say(k)}: ${v}`), ...unknown.map((v) => `${say(v.value)}: 모르는 값 ${int(v.n)}건`)].join(', ')}</p>;
   return (
     <div className="cn-codes">
       {asked.current && <p className="hint">{unknown.length ? `원천에 모르는 값이 ${int(unknown.length)}가지 있습니다. 무슨 뜻인지 골라 주세요. 잇지 않으면 이 열을 보는 지표가 엉뚱하게 셀 수 있습니다.` : '원천에 있던 모르는 값의 뜻을 모두 골랐습니다. 잘못 고른 것이 있으면 여기에서 바로 바꿀 수 있습니다.'}</p>}
-      {rows.map(({ k, v, n, guess }) => (
+      {rows.map(({ k, v, n }) => (
         <div key={k}><span className="num">{say(k)}{n != null && <small> {int(n)}건</small>}</span>
-          {v == null ? <Select aria-label={`${say(k)}의 뜻`} value="" onPick={(to) => to && set([...pairs.filter(([p]) => p !== k), [k, to]])} options={[{ value: '', label: guess ? `고르기 (${guess}?)` : '뜻을 골라 주세요' }, ...col.enum!.map((o) => ({ value: o, label: o }))]} />
-            : col.enum ? <Select aria-label={`${say(k)}의 뜻`} value={v} onPick={(to) => set(pairs.map((p) => (p[0] === k ? [k, to] : p)))} options={[...new Set([v, ...col.enum])].map((o) => ({ value: o, label: o }))} />
+          {v == null ? <Select aria-label={`${say(k)}의 뜻`} value="" onPick={(to) => to && put(k, to)} options={[{ value: '', label: '뜻을 골라 주세요' }, ...col.enum!.map((o) => ({ value: o, label: o })), ...(k && k !== '*' ? [asIs(k)] : [])]} />
+            : col.enum ? <Select aria-label={`${say(k)}의 뜻`} value={v} onPick={(to) => put(k, to)} options={[...(v === k || col.enum.includes(v) ? [] : [{ value: v, label: v }]), ...col.enum.map((o) => ({ value: o, label: o })), ...(k && k !== '*' && !col.enum.includes(k) ? [asIs(k)] : [])]} />
             : <Input aria-label={`${say(k)}의 뜻`} value={v} onChange={(e) => set(pairs.map((p) => (p[0] === k ? [k, e.target.value] : p)))} />}
-          {v != null && <Btn size="sm" kind="quiet" icon="close" aria-label={`${say(k)} 빼기`} onClick={() => set(pairs.filter((p) => p[0] !== k))} />}</div>
+          {v != null && pairs.some((p) => p[0] === k) && <Btn size="sm" kind="quiet" icon="close" aria-label={`${say(k)} 빼기`} onClick={() => set(pairs.filter((p) => p[0] !== k))} />}</div>
       ))}
       <div><Input aria-label="원천의 값" placeholder="원천의 다른 값" value={from} onChange={(e) => setFrom(e.target.value)} /><Btn size="sm" icon="plus" disabled={!from.trim() || pairs.some(([k]) => k === from.trim())} onClick={() => { set([...pairs, [from.trim(), col.enum?.[0] ?? '']]); setFrom(''); }}>값 더하기</Btn></div>
     </div>
@@ -253,16 +257,17 @@ function CompanyForm({ m, main, company, found, left, unread, onChange }: { m: T
   const [other, setOther] = useState('');
   const column = m.columns.entity_code?.from?.[0] ?? '';
   const own = companyFilter(m);
-  const picked = own?.values ?? [];
+  const picked = companyValues(m);
   // 모양만 다른 이름은 하나로 보인다. 회사가 빈 줄이 있으면 그것도 고를 수 있다
   const list = [...new Set([...found, ...picked.filter((v) => !v || !found.some((x) => sameCompany(x, v))), ...(company && ![...found, ...picked].some((v) => sameCompany(v, company)) ? [company] : []), ...(unread?.values.some((v) => !v.value) ? [''] : [])])];
   const set = (values: string[], skip?: string[]) => onChange(filterBy(m, column, values, skip));
-  // 표준 ERP는 회사 열이 함께 읽는 표에 있다
-  const joined = m.lookups?.find((l) => l.required && company && l.filter?.some((f) => f.values.includes(company)));
+  // 표준 ERP나 전표 머리처럼 회사 열이 함께 읽는 표에 있을 때도 있다
+  const joined = joinedCompany(m)?.lookup ?? m.lookups?.find((l) => l.required && company && l.filter?.some((f) => f.values.includes(company)));
+  const ours = picked.length ? picked : company ? [company] : [];
   const pick = (v: string) => onChange(v === WHOLE ? { ...filterBy(m, null), whole: true } : v ? filterBy(m, v, main.find((s) => s.name === v)?.sample?.filter((x) => company && sameCompany(x, company))) : filterBy(m, null));
   return (
     <>
-      <Field label="회사가 적힌 열" hint={joined ? `함께 읽는 ${joined.source} 표에서 ${company}의 행만 붙입니다.` : column ? undefined : '한 표에 여러 회사의 자료가 함께 있을 때 고릅니다.'}><Select value={m.whole ? WHOLE : column} onPick={pick} options={[{ value: '', label: '고르지 않음' }, { value: WHOLE, label: '모두 이 법인의 자료' }, ...(!column || main.some((s) => s.name === column) ? [] : [{ value: column, label: column }]), ...main.map((s) => ({ value: s.name, label: colName(s) }))]} /></Field>
+      <Field label="회사가 적힌 열" hint={joined?.required && ours.length ? `함께 읽는 ${joined.source} 표에서 ${ours.join(', ')}의 행만 붙입니다.` : column ? undefined : '한 표에 여러 회사의 자료가 함께 있을 때 고릅니다.'}><Select value={m.whole ? WHOLE : column} onPick={pick} options={[{ value: '', label: '고르지 않음' }, { value: WHOLE, label: '모두 이 법인의 자료' }, ...(!column || main.some((s) => s.name === column) ? [] : [{ value: column, label: column }]), ...main.map((s) => ({ value: s.name, label: colName(s) }))]} /></Field>
       {column && <fieldset className="cn-who"><legend>이 법인을 적은 값</legend>
         {list.length > 0 && <Picks picked={picked} list={list} unread={unread} onPick={set} />}
         <span className="row"><Input aria-label="이 법인을 적은 다른 값" placeholder="목록에 없는 값" value={other} maxLength={100} onChange={(e) => setOther(e.target.value)} /><Btn size="sm" icon="plus" disabled={!other.trim() || picked.includes(other.trim())} onClick={() => { set([...picked, other.trim()], own?.skip); setOther(''); }}>값 더하기</Btn></span>

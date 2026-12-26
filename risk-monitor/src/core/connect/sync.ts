@@ -12,7 +12,7 @@ import type { LoadStats } from './checks.ts';
 import { pairRange, voucherNo } from '../dict/voucher.ts';
 import { pairStats } from './lines.ts';
 import { joinedRows, mainFilters } from './reader.ts';
-import { companiesIn, companyFilter, companyNote, respell, sameCompany } from './company.ts';
+import { companiesIn, companyFilter, companyNote, companyValues, joinedCompany, respell, sameCompany } from './company.ts';
 import { settleClocks, settleDates, withOrders } from './dates.ts';
 import { plainNumbers } from './dots.ts';
 import { likelyRate, saysWon, unitOf } from './fx.ts';
@@ -160,13 +160,13 @@ async function stage(input: SyncInput, t: TableDef, saved: TableMapping, envOf: 
   const past = since == null ? undefined : o.tallies?.get(t.name);
   const total = past ? await countAll(o.source, m, null) : null;
   const uneven = m.mode === 'append' && await comparesAsText(o.source, m);
-  const filter = companyFilter(m);
+  const filter = companyFilter(m) ?? (companyValues(m).length ? { column: joinedCompany(m)!.column, values: companyValues(m) } : undefined);
   const amount = t.columns.findIndex((c) => c.name === 'amount_krw');
   const stats: LoadStats = {
     table: t, mode: m.mode, expected: await countAll(o.source, m, since), read: 0, dropped: 0, skipped: new Map(), issues: new Map(), duplicates: 0, amountRead: 0, staged: 0, amountLoaded: 0,
     ...(m.pair ? { pairs: pairStats() } : {}), once: m.once, later: since != null, dots,
     companies: new Set(), loose: await companyNote(o.source, m, { code: o.company, names: o.entity.names, rivals: o.entity.rivals }) ?? undefined, before: existing(o, t), src: o.src ?? null, allowDrop: o.allowDrop,
-    ...(filter ? { filtered: filter } : {}), filters: m.filter, made: t.key.some((k) => m.columns[k]?.transform === 'made'), orders: orders.filter((x) => !x.sure).map((x) => ({ label: x.label, order: ORDER_LABEL[x.order], example: x.example })),
+    ...(filter ? { filtered: filter } : {}), filters: m.filter, kept: Object.fromEntries(t.columns.flatMap((c) => { const own = c.enum ? Object.values(m.columns[c.name]?.codes ?? {}).filter((v) => !c.enum!.includes(v)) : []; return own.length ? [[c.name, own]] : []; })), made: t.key.some((k) => m.columns[k]?.transform === 'made'), orders: orders.filter((x) => !x.sure).map((x) => ({ label: x.label, order: ORDER_LABEL[x.order], example: x.example })),
     asIs: o.entity.currency === 'KRW' ? [] : t.columns.filter((c) => { const x = m.columns[c.name]; return c.type === 'krw' && x?.from?.length && x.transform !== 'fx_krw' && x.transform !== 'fx_either' && !saysWon(...x.from); }).map((c) => c.label),
   };
   stats.units = await unitsIn(o.source, m);

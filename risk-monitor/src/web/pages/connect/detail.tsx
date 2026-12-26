@@ -79,6 +79,7 @@ export function Detail({ d, reload }: { d: ConnectorDetail; reload: () => void }
         {error && <Notice tone="bad">{error}</Notice>}
         {!flow && failed && <Notice tone="bad" action={drops.length && sync ? <Btn size="sm" onClick={() => void shrink()}>줄어든 자료로 바꾸기</Btn> : edit && !test.result && !last?.checks.length ? <Btn size="sm" busy={test.busy} onClick={() => void retest()}>접속 시험</Btn> : undefined}><strong>{c.message}</strong> {c.last_sync_at ? `지금 화면들은 ${dateTimeKo(c.last_sync_at, session.today)}에 받은 자료로 점검합니다.` : ''} {sync ? (last?.checks.length ? '점검 결과를 보고 고친 뒤 다시 수집해 주세요.' : '원천이 켜져 있는지 확인하고 다시 수집해 주세요.') : '그룹 리스크관리실에 알려 주세요.'}</Notice>}
         {!flow && gaps.length > 0 && <Notice tone="warn" action={sync ? <Btn size="sm" onClick={() => void refill()}>처음부터 다시 받기</Btn> : undefined}><strong>{gaps.map((x) => x.label).join(', ')}에서 받지 못한 자료가 있습니다.</strong> 앞서 받은 것보다 앞 날짜로 늦게 들어온 자료입니다. 자세한 건수는 점검 결과에 있습니다.</Notice>}
+        {!flow && c.waiting > 0 && <Notice tone="warn" action={sync ? <Btn size="sm" onClick={() => { patchQuery({ run: null }); void start(); }}>지금 수집</Btn> : undefined}>{c.message}</Notice>}
         {test.result && <TestResult r={test.result} />}
         {waiting && next && <Notice action={next.step === 'start' && can('entity.edit') ? <StartButton e={c} size="sm" kind="plain" /> : <LinkBtn size="sm" href={next.href}>{next.label}</LinkBtn>}>{josa(c.short_name, '은', '는')} 아직 준비 중입니다. {next.text}</Notice>}
         {flow && <FlowView flow={flow} mappings={d.mappings} />}

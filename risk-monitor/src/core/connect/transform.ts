@@ -3,6 +3,7 @@ import type { SqlValue } from '../db/types.ts';
 import type { ColType, ColumnDef, TableDef } from '../dict/tables.ts';
 import type { ColumnMapping, SourceValue, TransformName } from './types.ts';
 import { josa } from '../format.ts';
+import { valueOf } from './aliases.ts';
 import { parseClock, parseDate, parseDateTime, parseFlag, parseMonth, parseNumber, shiftDecimal, toText } from './parse.ts';
 import type { DateStyle } from './parse.ts';
 import { PER_HUNDRED, currencyOf, times } from './fx.ts';
@@ -74,6 +75,14 @@ export function compileRow(table: TableDef, columns: Record<string, ColumnMappin
   /** 이 행의 통화. 통화 칸이 비어 있으면 이 법인의 통화다 */
   const codeIn = (get: Getter): string => (columns.currency?.from?.[0] ? currencyOf(toText(get(columns.currency.from[0])))?.code.toUpperCase() : undefined) ?? env.entity.currency;
 
+  /** 정해진 말이 있는 열에 맞출 때는 없던 말이 나오면 같은 사전으로 읽는다. 뒤늦게 나온 '대형마트'도 '마트'가 된다 */
+  const heard = new Map<string, string | null>();
+  const meant = (c: ColumnDef, m: ColumnMapping, raw: string): string | null => {
+    const key = `${c.name}|${raw}`;
+    if (!heard.has(key)) heard.set(key, valueOf(table.name, c, raw, m.from?.[0]));
+    return heard.get(key)!;
+  };
+
   const read = (c: ColumnDef, v: SourceValue | undefined): SqlValue => {
     const out = coerce(c.type, v, styled(c));
     if (out === undefined) { env.issue(`${c.label} 값을 ${TYPE_NAME[c.type]}로 읽지 못해 비워 두었습니다`, toText(v) ?? ''); return null; }
@@ -118,7 +127,7 @@ export function compileRow(table: TableDef, columns: Record<string, ColumnMappin
       case 'code': {
         if (from.every((f) => get(f) == null)) return null;
         const key = from.map((f) => toText(get(f)) ?? '').join('|');
-        const hit = m.codes?.[key] ?? m.codes?.['*'];
+        const hit = m.codes?.[key] ?? m.codes?.['*'] ?? (c.enum && !c.enum.includes(key) ? meant(c, m, key) ?? undefined : undefined);
         if (hit !== undefined) return read(c, hit);
         if (!c.enum?.includes(key)) env.issue(`${c.label}의 변환표에 없는 값이 있어 원래 값을 그대로 넣었습니다`, key);
         return read(c, key);
@@ -144,6 +153,7 @@ export function compileRow(table: TableDef, columns: Record<string, ColumnMappin
   };
 
   const finish = (c: ColumnDef, m: ColumnMapping, v: SqlValue): SqlValue => {
+    if (c.enum && m.transform !== 'code' && typeof v === 'string' && v && !c.enum.includes(v)) return meant(c, m, v) ?? v;
     if (m.factor && typeof v === 'number') return c.type === 'int' ? Math.round(times(v, m.factor)) : times(v, m.factor);
     return m.prefix && c.type === 'text' && v != null && v !== '' ? m.prefix + v : v;
   };

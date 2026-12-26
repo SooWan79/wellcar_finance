@@ -56,6 +56,8 @@ export interface LoadStats {
   filters?: RowFilter[];
   /** 거래의 상대가 이 법인 자신으로 적힌 행과, 상대가 적힌 행 */
   self?: { n: number; of: number; name: string };
+  /** 정해진 값에 없지만 그대로 넣기로 사람이 정한 값. 열마다 */
+  kept?: Record<string, string[]>;
   /** 회사 코드를 적었는데 그 회사로 거르지 못했다는 말 */
   loose?: string;
   /** 적은 회사 코드의 자료가 한 건도 없을 때, 원천에 적힌 회사 코드. wrong은 다른 표에도 없다는 뜻이다 */
@@ -186,7 +188,7 @@ export function checkLoad(mart: Db, entity: string, s: LoadStats, today: string)
     const list = seen.length ? ` 원천에는 ${more ? `${names} 등 ${int(seen.length + more)}가지가` : josa(names, '이', '가')} 적혀 있습니다.` : '';
     if (wrong) add('회사 구분', '실패', `회사 코드 '${code}'의 자료가 한 건도 없습니다.${list} 연결 설정의 회사 코드를 고친 뒤 '맞춘 표 고치기'에서 '다시 맞추기'를 누르거나, 이 표를 열고 '받는 방식과 함께 읽는 표'에서 이 법인의 값을 골라 주세요.`);
     else add('회사 구분', '통과', `이 표에는 회사 코드 '${code}'의 자료가 없습니다.`);
-  } else if (s.companies.size > 1) add('회사 구분', '실패', `한 표에 회사 코드 ${[...s.companies].slice(0, 4).map((c) => `'${c}'`).join(', ')} 자료가 섞여 있습니다. ${s.loose ?? "'맞춘 표 고치기'에서 이 표를 열고, '받는 방식과 함께 읽는 표'에서 이 법인의 값을 골라 주세요."}`);
+  } else if (s.companies.size > 1) add('회사 구분', '실패', `한 표에 회사 코드 ${[...s.companies].slice(0, 4).map((c) => `'${c}'`).join(', ')} 자료가 섞여 있습니다. ${s.loose ?? "'맞춘 표 고치기'를 누르면 어느 값이 이 법인인지 한 번에 고를 수 있습니다."}`);
   else if (s.loose) add('회사 구분', '주의', s.loose);
   else if (s.filtered?.values.length && s.read) add('회사 구분', '통과', `${s.filtered.column} 열의 값이 ${quote(s.filtered.values)}인 자료만 읽었습니다.${unreadText(s.unread?.find((x) => x.column === s.filtered!.column)?.values.filter((v) => v.value), '다른 회사의 자료로 보고')}`);
   // 조건 때문에 읽지 않은 줄. 다른 회사의 것은 위에서 적었다. 읽지 않기로 확인한 값은 다시 묻지 않는다
@@ -309,8 +311,8 @@ export function checkLoad(mart: Db, entity: string, s: LoadStats, today: string)
   // 정해진 값
   for (const c of t.columns) {
     if (!c.enum || c.name === 'entity_code') continue;
-    const odd = mart.all<{ v: string; n: number }>(`SELECT x.${c.name} AS v, count(*) AS n FROM ${t.name} x WHERE ${scope} AND x.${c.name} IS NOT NULL AND x.${c.name} NOT IN (SELECT value FROM json_each(:list)) GROUP BY 1 ORDER BY 2 DESC LIMIT 4`, { ...p, list: JSON.stringify(c.enum) });
-    if (odd.length) add('모르는 값', '주의', `${c.label}에 모르는 값이 있습니다(${odd.map((o) => `'${o.v}' ${int(o.n)}건`).join(', ')}). 이 열을 보는 지표가 엉뚱하게 셀 수 있으니 열 맞추기에서 ${c.enum.slice(0, 4).join(', ')} 같은 값에 이어 주세요.`);
+    const odd = mart.all<{ v: string; n: number }>(`SELECT x.${c.name} AS v, count(*) AS n FROM ${t.name} x WHERE ${scope} AND x.${c.name} IS NOT NULL AND x.${c.name} NOT IN (SELECT value FROM json_each(:list)) GROUP BY 1 ORDER BY 2 DESC LIMIT 4`, { ...p, list: JSON.stringify([...c.enum, ...(s.kept?.[c.name] ?? [])]) });
+    if (odd.length) add('모르는 값', '주의', `${c.label}에 모르는 값이 있습니다(${odd.map((o) => `'${o.v}' ${int(o.n)}건`).join(', ')}). 이 열을 보는 지표가 엉뚱하게 셀 수 있으니 열 맞추기에서 ${c.enum.slice(0, 4).join(', ')} 같은 값에 이어 주세요. 맞는 것이 없으면 '이 가운데 없음'을 고르시면 됩니다.`);
   }
 
   // 차변과 대변

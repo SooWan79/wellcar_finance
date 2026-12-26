@@ -84,7 +84,7 @@ export function StatusTag({ value, verdict }: { value: AlertStatus; verdict?: Ve
 export function Health({ value, title }: { value: string; title?: string }) {
   const ok = ['정상', '완료', '통과', '일치', '운영'].includes(value);
   const bad = ['오류', '실패', '불일치', '중단'].includes(value);
-  return <span className={cx('health', ok && 'health-ok', bad && 'health-bad')} title={title}><Icon name={ok ? 'check' : bad ? 'close' : value === '수집중' || value === '읽는 중' ? 'refresh' : 'info'} size={15} />{value}</span>;
+  return <span className={cx('health', ok && 'health-ok', bad && 'health-bad')} title={title}><Icon name={ok ? 'check' : bad ? 'close' : value === '수집중' || value === '읽는 중' ? 'refresh' : 'info'} size={15} />{value === '미확인' ? '수집 전' : value}</span>;
 }
 
 // ───────────── 색연필 표시 ─────────────

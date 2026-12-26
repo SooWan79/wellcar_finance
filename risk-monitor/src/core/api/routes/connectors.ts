@@ -128,8 +128,8 @@ connectors.post('/:id/unused', allow('connector.edit'), async (c) => {
 
 connectors.post('/:id/review', allow('connector.sync'), async (c) => {
   const r = target(c);
-  const b = await readBody(c, z.object({ mappings: z.array(mapping).max(100) }));
-  return c.json(await S.reviewMappings(c.get('ctx'), r, b.mappings, can(c.get('user').role, 'pii')));
+  const b = await readBody(c, z.object({ mappings: z.array(mapping).max(100), company: z.string().trim().max(100).optional() }));
+  return c.json(await S.reviewMappings(c.get('ctx'), r, b.mappings, can(c.get('user').role, 'pii'), b.company));
 });
 
 connectors.post('/:id/preview', allow('connector.sync'), async (c) => {

@@ -10,6 +10,7 @@ import { dec, int, josa, won } from '../format.ts';
 import { allowedCodes, descendants, entityTree } from '../scope.ts';
 import type { Entity, EntityType, IndustryCode, Level, User } from '../types.ts';
 import { ENTITY_TYPE_LABEL } from '../types.ts';
+import { connectorsIn, stateOf } from './connectors.ts';
 import { dropHidden } from './notifications.ts';
 import { seedHolidays } from './setup.ts';
 import { listUsers } from './users.ts';
@@ -46,20 +47,20 @@ export function entityRows(ctx: AppContext, nodes: EntityNode[]): EntityRow[] {
   const open = by<{ e: string; n: number }>(ctx.mart, "SELECT entity_code AS e, count(*) AS n FROM risk_alerts WHERE status <> '종결' GROUP BY entity_code");
   const score = by<{ e: string; score: number; level: number }>(ctx.mart, "SELECT entity_code AS e, score, level, max(score_date) FROM risk_scores WHERE process = 'ALL' GROUP BY entity_code");
   const pool = by<{ e: string; n: number }>(ctx.sys, "SELECT entity_code AS e, count(*) AS n FROM pool_items WHERE status = '적용' GROUP BY entity_code");
-  const links = by<{ e: string; n: number; statuses: string; last: string | null }>(ctx.sys, 'SELECT entity_code AS e, count(*) AS n, group_concat(DISTINCT status) AS statuses, max(last_sync_at) AS last FROM connectors GROUP BY entity_code');
+  const links = connectorsIn(ctx, nodes.map((e) => e.entity_code));
   const tables = rowCounts(ctx);
   // 창립기념일 같은 하루짜리 행만 있는 해는 휴일 자료가 있는 것으로 보지 않는다
   const holidays = by<{ e: string; y: number }>(ctx.mart, `SELECT country AS e, max(y) AS y FROM (SELECT country, CAST(substr(holiday_date, 1, 4) AS INTEGER) AS y FROM holidays GROUP BY 1, 2 HAVING count(*) >= ${FULL_YEAR}) GROUP BY country`);
   return nodes.map((e) => {
     const c = e.entity_code;
     const own = tables.map((t) => t.get(c) ?? 0);
-    const link = links.get(c);
-    const has = link?.statuses.split(',') ?? [];
+    const link = links.filter((x) => x.entity_code === c);
+    const has: string[] = link.map((x) => stateOf(ctx, x).status);
     // 열린 알림이 하나도 없으면 오늘 점수 행이 없고 지난 점수만 남아 있다
     const s = open.has(c) ? score.get(c) : undefined;
     return {
       ...e, score: s?.score ?? 0, level: (s?.level ?? 0) as Level, open: open.get(c)?.n ?? 0, risks: pool.get(c)?.n ?? 0,
-      connectors: link?.n ?? 0, connector_status: STATUS_ORDER.find((x) => has.includes(x)) ?? null, last_sync_at: link?.last ?? null,
+      connectors: link.length, connector_status: STATUS_ORDER.find((x) => has.includes(x)) ?? null, last_sync_at: link.map((x) => x.last_sync_at ?? '').sort().at(-1) || null,
       tables: own.filter(Boolean).length, rows: own.reduce((a, b) => a + b, 0), holiday_year: holidays.get(e.country)?.y ?? null,
     };
   });

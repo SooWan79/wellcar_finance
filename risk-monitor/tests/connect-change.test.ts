@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { testApp } from './helpers/app.ts';
 import { xlsx } from './helpers/files.ts';
-import type { ConnectorDetail, ConnectorView, FreshSheet, LoadCheck, MapReview, SyncRun, TableMapping } from '../src/core/api/contract.ts';
+import type { ConnectorDetail, ConnectorView, Dashboard, EntityRow, FreshSheet, LoadCheck, MapReview, SyncRun, TableMapping } from '../src/core/api/contract.ts';
 import type { ConnectorDrivers, SourceConnection } from '../src/core/connect/types.ts';
 
 type Files = Record<string, string | Uint8Array>;
@@ -228,4 +228,30 @@ test('받은 자료에서 빠진 거래의 알림은 닫고 까닭을 알리며,
 
   const back = await load([...usual, ...twice]);
   assert.deepEqual([alerts(), back.status], [[{ title, status: '신규', verdict: null }], '완료']);
+});
+
+test('아직 받지 않은 연결과 새로 올린 파일을 기다리는 연결은 어느 화면에서도 정상이라고 하지 않는다', async () => {
+  const c = linked();
+  /** 연결 목록, 상황판, 법인 관리에 보이는 상태 */
+  const seen = async () => {
+    const [view, board, rows] = [(await c.view()).connector, await c.ok<Dashboard>('GET', '/api/dashboard?scope=ALL'), await c.ok<EntityRow[]>('GET', '/api/entities?scope=ALL')];
+    return { said: [...new Set([view.status, board.sources.find((s) => s.name === '장부')!.status, rows.find((e) => e.entity_code === 'KR10')!.connector_status])], waiting: view.waiting, message: view.message };
+  };
+  await c.up({ '지급내역_11월.csv': pays(days('A', '2026-11', 5)) });
+  assert.deepEqual([(await seen()).said, (await seen()).waiting], [['미확인'], 0]);
+  await c.save(await c.maps());
+  assert.deepEqual((await seen()).said, ['미확인'], '맞추기만 해서는 자료가 들어오지 않는다');
+  assert.equal((await c.sync()).status, '완료');
+  assert.deepEqual([(await seen()).said, (await seen()).waiting], [['정상'], 0]);
+
+  // 같은 표로 읽는 파일을 새로 올리면 수집할 때까지 옛 자료다. 어느 표에도 쓰지 않는 파일은 기다리는 것이 아니다
+  c.a.sys.exec("UPDATE upload_files SET uploaded_at = '2026-12-01 09:00:00'; UPDATE sync_runs SET started_at = '2026-12-01 09:05:00', finished_at = '2026-12-01 09:05:05'");
+  await c.up({ '회의실.csv': '이름,자리\n가,10\n' });
+  assert.deepEqual([(await seen()).said, (await seen()).waiting], [['정상'], 0]);
+  await c.up({ '지급내역_11월.csv': pays(days('A', '2026-11', 6)) });
+  const now = await seen();
+  assert.deepEqual([now.said, now.waiting], [['주의'], 1]);
+  assert.match(String(now.message), /올린 파일 1개를 아직 수집하지 않았습니다.*지급내역_11월/);
+  await c.sync();
+  assert.deepEqual([(await seen()).waiting, c.all(PAID)], [0, [{ n: 6, s: 21000 }]]);
 });

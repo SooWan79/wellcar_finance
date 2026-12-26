@@ -47,7 +47,8 @@ test('비밀번호는 암호화해 두고 어디에도 내보내지 않는다', 
   const tested = await a.call('admin', 'POST', '/api/connectors/test', { id, kind: 'postgres', config: PG });
   assert.equal(tested.json.ok, true);
   assert.deepEqual(d.seen, [SECRET]);
-  assert.equal((await a.call('admin', 'GET', `/api/connectors/${id}`)).json.connector.status, '정상');
+  // 접속은 되지만 아직 받은 자료가 없으니 정상이라고 하지 않는다
+  assert.equal((await a.call('admin', 'GET', `/api/connectors/${id}`)).json.connector.status, '미확인');
 
   // 접속하는 곳이나 사용자, 암호화 방법을 바꾸면서 비밀번호를 비워 두면 저장된 것을 쓰지 않는다
   for (const change of [{ host: 'evil.example.com' }, { port: 9999 }, { user: 'other' }, { tls: '켬(인증서 확인 안 함)' }]) {
@@ -143,7 +144,7 @@ test('올린 파일을 이어 수집한다', async () => {
   const up = await a.call('admin', 'POST', '/api/connectors/upload', { entity_code: 'KR10', name: '엑셀 장부', files: [{ name: 'C:\\자료\\거래처.xlsx', data: b64(xlsx) }] });
   assert.equal(up.status, 200, JSON.stringify(up.json));
   const id = up.json.id;
-  assert.deepEqual([up.json.kind, up.json.status, up.json.config.files], ['file', '정상', '거래처.xlsx']);
+  assert.deepEqual([up.json.kind, up.json.status, up.json.config.files], ['file', '미확인', '거래처.xlsx']);
   const maps = (await a.call('admin', 'POST', `/api/connectors/${id}/automap`, {})).json;
   assert.deepEqual(maps.map((m: { target: string }) => m.target), ['vendors']);
   assert.equal((await a.call('admin', 'PUT', `/api/connectors/${id}/mappings`, { mappings: maps })).status, 200);

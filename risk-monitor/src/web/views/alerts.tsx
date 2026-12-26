@@ -5,7 +5,8 @@ import { won } from '../../core/format.ts';
 import { href } from '../lib/router.ts';
 import { Sev, StatusTag, Tag } from '../ui/index.ts';
 
-export const ageText = (days: number): string => (days <= 0 ? '오늘' : days === 1 ? '어제' : `${days}일 전`);
+/** 거래처를 등록한 날처럼 오래된 날이 근거인 알림은 해로 적는다 */
+export const ageText = (days: number): string => (days <= 0 ? '오늘' : days === 1 ? '어제' : days < 365 ? `${days}일 전` : `${Math.floor(days / 365)}년 전`);
 
 /** 알림 한 건을 가리키는 줄. 누르면 상세로 간다. 상황판, 지표, 카드, 문서처럼 목록 밖에서 쓴다 */
 export function AlertLine({ a, hideEntity, status, note }: { a: AlertItem; /** 법인이 이미 정해진 화면 */ hideEntity?: boolean; /** 처리 상태도 보일 때 */ status?: boolean; note?: ReactNode }) {
