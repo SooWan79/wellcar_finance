@@ -86,10 +86,23 @@ function tangle(seed) {
   return { g, items: [...datas, ...units.filter((_, i) => i % 5 === 0), ...g.all('Unit').filter((u) => u.level <= 4).map((u) => u.id)] };
 }
 
+const asOps = (g) => { const { nodes, edges } = g.toJSON(); return [...nodes.map(({ id, t, ...v }) => ({ op: 'add', t, id, v })), ...edges.map(({ t, from, to, ...v }) => ({ op: 'link', t, from, to, ft: g.node(from).t, tt: g.node(to).t, v }))]; };
+
+test('Ladybug: 고치기와 영향 범위 질의를 오래 되풀이해도 메모리가 차지 않는다', async () => {
+  const backend = await ladybugBackend(path.join(tmp, 'long')), store = await backend.open('p1'), { g, items } = tangle(7), unit = g.all('Unit').at(-1).id;
+  await store.apply(asOps(g), change);
+  for (let i = 0; i < 400; i++) {
+    if (i % 4 === 0) await store.apply([{ op: 'set', t: 'Unit', id: unit, v: { effort: `${i}분` }, was: {} }], { ...change, seq: i + 2 });
+    await store.cypher(CYPHER[i % 2 ? 'ahead' : 'back'](g, items[i % items.length], 'ladybug'));
+    if (i % 80 === 0) await assert.rejects(store.cypher('MATCH (u:Unit) RETURN u.없는열'));
+  }
+  assert.equal((await store.cypher(`MATCH (u:Unit {id: '${unit}'}) RETURN u.effort`)).rows[0][0], '396분');
+  await store.close(); await backend.close();
+});
+
 for (const [name, dialect, make] of backends) {
   test(`${name}: 분석 결과가 Cypher 질의와 같다`, async () => {
     const backend = await make();
-    const asOps = (g) => { const { nodes, edges } = g.toJSON(); return [...nodes.map(({ id, t, ...v }) => ({ op: 'add', t, id, v })), ...edges.map(({ t, from, to, ...v }) => ({ op: 'link', t, from, to, ft: g.node(from).t, tt: g.node(to).t, v }))]; };
     for (const [i, make2] of [() => { const { g, plan, a, d, a1 } = company(); return { g, items: [...g.all('Data').map((x) => x.id), plan, a, d], two: [a1, d] }; }, () => tangle(7), () => tangle(42)].entries()) {
       const pid = `cmp${i}`;
       const store = await backend.open(pid), { g, items, two } = make2();

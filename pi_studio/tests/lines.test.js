@@ -106,7 +106,7 @@ test('다시 분해해도 사람이 확인한 내용은 고치지 않고 제안�
     { t: 'unit', k: '1.4', name: '결과 회신', ev: [3] },
   ], { root: l3, answers, keys });
   assert.equal(g.node(recv).name, '제출본 접수');
-  assert.match(commentsOf(g, recv)[0].body, /보완 답변 3번에 따른 제안.*다른 이름/);
+  assert.match(commentsOf(g, recv)[0].body, /답변 3번에 따른 제안.*다른 이름/);
   assert.deepEqual([g.node(check).effort, g.node(check).inferred, orgOf(g, check).node.name], ['2일', false, '재무팀']);
   assert.ok(g.node(keys.get('1')), '확인된 하위가 있으면 지우지 않는다');
   assert.equal(r.made.unit, 1);
@@ -207,4 +207,42 @@ test('업무의 일부만 그려도 전체와 같은 흐름이고, 잘린 선은
   assert.deepEqual(tell(b), ['[1.2 맞는지] -> 보고서 (달성)', '보완할지 --> [1.3 조정] (보완)', '승인 -> [예산 편성] (예산으로)'].sort(), '묶음의 가운데에서 오면 어느 업무인지까지 적는다');
   assert.deepEqual(tell(top), ['시작 -> 추정', '승인 -> [예산 편성] (예산으로)'].sort(), '업무 전체에는 다른 업무로 가는 것만 남는다');
   assert.equal(mapOf(k.g, a, 5).boxes.find((x) => x.name === '2 확정').unit, b, '이름표를 누르면 그 업무로 간다');
+});
+
+test('텍스트로 넣기: 같은 이름이 여러 번 나와도 따로 만들고, 갈 곳은 같은 묶음에서 먼저 찾는다', () => {
+  const { g, l3 } = start();
+  const text = `서울
+  접수
+  검토? | →반려: 접수, 적합: 발송
+  발송
+부산
+  접수
+  검토? | →반려: 접수, 적합: 발송
+  발송
+  검토`;
+  const { lines, problems } = parseOutline(text);
+  assert.deepEqual(problems, []);
+  const r = applyLines(g, lines, { root: l3, stated: true });
+  assert.deepEqual([r.made.unit, r.skipped.length], [9, 0]);
+  const jumps = g.all('Unit').flatMap((u) => g.outs(u.id, 'NEXT').filter((e) => e.label).map((e) => `${shortCode(g, e.from)}>${shortCode(g, e.to)}`)).sort();
+  assert.deepEqual(jumps, ['1.2>1.1', '1.2>1.3', '2.2>2.1', '2.2>2.3']);
+  assert.equal(kidsOf(g, keyMapOf(g, l3).get('2')).length, 4, '한 묶음 안의 같은 이름도 하나로 뭉개지 않는다');
+  const size = g.nodes.size;
+  applyLines(g, parseOutline(text).lines, { root: l3, stated: true });
+  assert.equal(g.nodes.size, size, '같은 글을 다시 넣으면 늘어나지 않는다');
+  assert.match(parseOutline('가\n  검토\n나\n  검토\n다 | →반려: 검토').problems[0], /‘검토’.*둘 이상/);
+});
+
+test('주관 부서가 협조에도 적혀 있으면 주관으로 둔다', () => {
+  const { g, l3 } = start();
+  applyLines(g, [{ t: 'unit', k: '1', name: '마감', org: '재무팀', with: ['재무팀', '기획팀'] }], { root: l3 });
+  assert.deepEqual(g.outs(findByName(g, 'Unit', '마감').id, 'DONE_BY').map((e) => [g.node(e.to).name, e.role]), [['재무팀', '주관'], ['기획팀', '협조']]);
+});
+
+test('배열로 묶거나 여러 줄로 펼쳐 쓴 답도 읽는다', () => {
+  const read = (text) => { const r = new LineReader(); for (const p of text.match(/[\s\S]{1,7}/g)) r.push(p); return [r.end().map((o) => o.k), r.bad]; };
+  assert.deepEqual(read('[{"t":"unit","k":"1","name":"가"},{"t":"unit","k":"2","name":"나 {둘}"}]'), [['1', '2'], 0]);
+  assert.deepEqual(read('[\n  {"t":"unit","k":"1"},\n  {"t":"unit","k":"2"}\n]'), [['1', '2'], 0]);
+  assert.deepEqual(read('```json\n{\n  "t": "unit",\n  "k": "1"\n}\n{\n  "t": "unit",\n  "k": "2"\n}\n```'), [['1', '2'], 0]);
+  assert.deepEqual(read('{"t":"unit","k":"1"}\n{"t":"unit","k":"2",}\n{"t":"unit","k":"3"}'), [['1', '3'], 1], '틀린 줄 하나가 뒤의 줄을 삼키지 않는다');
 });

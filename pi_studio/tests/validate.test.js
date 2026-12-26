@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { Kit, LEAD, SME } from './helper.js';
 import { check, openFindings, RULES, likeness } from '../core/validate.js';
 import { flowOf } from '../core/flow.js';
-import { Tx } from '../core/graph.js';
+import { Graph, Tx } from '../core/graph.js';
 
 const base = () => {
   const k = new Kit(), l3 = k.path('경영관리 > 경영기획 > 사업계획'), [p, q] = k.kids(l3, ['취합', '확정']), [a, b, c] = k.kids(p, ['제출본 접수', '정합성 점검', '결과 보고']), [d] = k.kids(q, ['최종안 확정하기']);
@@ -134,4 +134,22 @@ test('끝나는 길이 없는 되돌이를 찾는다. 다른 갈래가 끝나거
   assert.deepEqual(draw(['취합', '점검', '다시 요청'], loop), [['F4', '다시 요청']]);
   assert.deepEqual(draw(['취합', '점검', '다시 요청'], loop, '다시 요청'), [['F2', '다시 요청']]);
   assert.deepEqual(draw(['취합', '점검', '다시 요청', '마감'], [...loop, ['점검', '마감', '적합']]), []);
+});
+
+test('비슷한 이름 찾기는 데이터가 많아도 빠르고, 하나씩 견준 것과 결과가 같다', () => {
+  let s = 7;
+  const pick = (list) => { s = (s * 48271) % 2147483647; return list[s % list.length]; };
+  const A = ['부문', '부문별', '전년', '전년도', '올해', '사업', '투자', '인력', '매출', '배출량', '협력사', '리스크'], B = ['계획', '실적', '등급', '목표', '점검', '취합', '평가'], C = ['', '서', '표', '안', ' 자료', ' 파일', ' 목록', ' 결과'];
+  const names = [...new Set(Array.from({ length: 700 }, () => `${pick(A)} ${pick(B)}${pick(C)}`))], g = new Graph();
+  g.apply(names.map((name, i) => ({ op: 'add', t: 'Data', id: `d${i}`, v: { name } })));
+  const want = [];
+  names.forEach((a, i) => names.slice(i + 1).forEach((b) => { if (likeness(a, b) >= 0.85) want.push([a, b].sort().join('|')); }));
+  const got = check(g).filter((f) => f.rule === 'D3').map((f) => [f.name, f.also[0].name].sort().join('|'));
+  assert.ok(want.length > 20);
+  assert.deepEqual(got.sort(), want.sort());
+  const big = new Graph(), word = () => String.fromCharCode(0xac00 + (s = (s * 48271) % 2147483647) % 3000);
+  big.apply(Array.from({ length: 2000 }, (_, i) => ({ op: 'add', t: 'Data', id: `d${i}`, v: { name: Array.from({ length: 9 }, word).join('') } })));
+  const t = performance.now();
+  check(big);
+  assert.ok(performance.now() - t < 600, `${Math.round(performance.now() - t)}ms`);
 });

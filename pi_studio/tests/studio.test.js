@@ -7,7 +7,8 @@ import { slotsFor, readCoverage, answersOf, pendingOf, stageProgress, readyToSpl
 import { askPrompt, parseAsk, peekAsk, skeletonPrompt, detailPrompt, patchPrompt, sourcesOf } from '../core/prompts.js';
 import { findByName, kidsOf, levelCounts, evidenceOf, shortCode, statusOf, underIds, commentsOf } from '../core/views.js';
 import { openFindings } from '../core/validate.js';
-import { Graph } from '../core/graph.js';
+import { Graph, Tx } from '../core/graph.js';
+import { demoLog } from '../demo/seed/index.js';
 
 // 정해 둔 답을 차례로 돌려주는 가짜 AI
 const fakeAi = (reply, seen = []) => ({
@@ -30,6 +31,9 @@ async function open(ai = null, { mode = 'ai', goal = 'redesign' } = {}) {
   const { result } = await s.exec(LEAD, 'interview.add', { path: ['경영관리', '경영기획', '연간 사업계획 수립'], person: '김담당', dept: '경영기획팀', mode });
   return { back, store, s, g: s.g, iv: result.id, l3: result.unit };
 }
+// 두 그래프에서 서로 다른 줄만. 통째로 견주면 틀렸을 때 읽을 수가 없습니다.
+const changesIn = (a, b) => { const [x, y] = [a, b].map((g) => new Set(g.flat())); return { 빠짐: [...x].filter((r) => !y.has(r)), 더함: [...y].filter((r) => !x.has(r)) }; };
+const SAME = { 빠짐: [], 더함: [] };
 const reopened = async (back) => Graph.from(await (await back.open('p1')).load());
 const plain = (g) => { const { nodes, edges } = g.toJSON(); const k = (x) => JSON.stringify(x); return [nodes.map(k).sort(), edges.map(k).sort()]; };
 
@@ -254,7 +258,7 @@ test('AI가 거절하거나 아무것도 못 만들면 그래프는 그대로다
 
 test('나누기는 컨설턴트만, 같은 업무에 두 번 겹쳐서는 안 된다', async () => {
   let release; const gate = new Promise((r) => { release = r; });
-  const { s, iv, l3 } = await open(fakeAi(async (req) => { await gate; return partOf(req) ? '' : SKELETON; }));
+  const { s, iv, l3 } = await open(fakeAi(async (req) => { await gate; return partOf(req) ? DETAIL[partOf(req)] : SKELETON; }));
   await heard(s, iv, ['내용', '내용 둘']);
   await assert.rejects(s.split(SME, l3), /컨설턴트가/);
   const first = s.split(LEAD, l3);
@@ -344,4 +348,202 @@ test('지시문에 빈칸이나 undefined가 없고, 들은 내용과 이미 쓰
   assert.equal(sourcesOf(g, l3).length, 3);
   assert.equal(parseAsk('{"question":"","enough":false}', 'redesign'), null);
   assert.equal(statusOf(g, l3), 'draft');
+});
+
+test('저장이 끝나기 전의 변경은 다른 화면에 보이지 않는다', async () => {
+  const { store, s, l3 } = await open(), apply = store.apply.bind(store);
+  let fail;
+  store.apply = () => new Promise((_, no) => { fail = () => no(new Error('디스크가 가득 참')); });
+  const job = s.exec(LEAD, 'unit.add', { parent: l3, name: '유령 업무' });
+  while (!fail) await new Promise((r) => setTimeout(r, 1));
+  assert.ok(!s.snapshot().graph.nodes.some((n) => n.name === '유령 업무'));
+  assert.equal(findByName(s.g, 'Unit', '유령 업무'), null);
+  fail();
+  await assert.rejects(job, /디스크/);
+  store.apply = apply;
+  await s.exec(LEAD, 'unit.add', { parent: l3, name: '진짜 업무' });
+  assert.deepEqual(kidsOf(s.g, l3).map((u) => u.name), ['진짜 업무']);
+});
+
+test('되돌리기도 승인 잠금을 지킨다: 현업은 막고, 컨설턴트가 하면 다시 초안', async () => {
+  const { s, g, l3 } = await open();
+  const id = (await s.exec(LEAD, 'unit.add', { parent: l3, name: '처음 이름' })).result.id;
+  const edit = await s.exec(SME, 'unit.set', { id, props: { name: '현업이 고친 이름' } });
+  const link = await s.exec(SME, 'io.add', { unit: id, dir: 'in', name: '제출본' }), note = await s.exec(SME, 'comment.add', { on: id, body: '의견' });
+  await s.exec(SME, 'review.check', { ids: [id] });
+  await s.exec(LEAD, 'review.approve', { ids: [id] });
+  for (const c of [edit, link]) await assert.rejects(s.undo(SME, c.seq), (e) => e.code === 'locked');
+  assert.deepEqual([g.node(id).name, g.node(id).status, g.ins(id, 'INPUT').length], ['현업이 고친 이름', 'approved', 1]);
+  await s.undo(SME, note.seq); // 내용이 아닌 의견은 거둘 수 있다
+  await s.undo(LEAD, edit.seq);
+  assert.deepEqual([g.node(id).name, g.node(id).status], ['처음 이름', 'draft'], '승인받은 내용과 달라졌으니 다시 확인받는다');
+  // 승인된 것을 고쳤다가 바로 되돌리면 승인받은 그 내용이므로 승인도 함께 돌아온다
+  await s.exec(SME, 'review.check', { ids: [id] });
+  await s.exec(LEAD, 'review.approve', { ids: [id] });
+  const slip = await s.exec(LEAD, 'unit.set', { id, props: { name: '잘못 고침' } });
+  assert.equal(g.node(id).status, 'draft');
+  await s.undo(LEAD, slip.seq);
+  assert.deepEqual([g.node(id).name, g.node(id).status], ['처음 이름', 'approved']);
+});
+
+test('텍스트로 넣기도 확인된 업무에는 아무것도 붙이지 않고, 왜 두었는지 알린다', async () => {
+  const { s, g, l3 } = await open();
+  await s.outline(LEAD, l3, '접수');
+  const { id } = findByName(g, 'Unit', '접수');
+  await s.exec(SME, 'review.check', { ids: [id] });
+  await s.exec(LEAD, 'review.approve', { ids: [id] });
+  const r = await s.outline(SME, l3, '접수 | <몰래 자료 | !몰래 문제점\n  몰래 하위\n점검 | <취합본');
+  assert.deepEqual([g.ins(id, 'INPUT').length, g.outs(id, 'HAS_ISSUE').length, kidsOf(g, id).length, g.node(id).status], [0, 0, 0, 'approved']);
+  assert.equal(findByName(g, 'Data', '몰래 자료'), null);
+  assert.ok(findByName(g, 'Unit', '점검') && findByName(g, 'Data', '취합본'), '나머지는 들어간다');
+  assert.match(r.result.problems.join(' '), /‘접수’.*확인/);
+});
+
+test('텍스트로 넣기: 이미 하위가 있는 곳에 넣어도 →끝이 남는다', async () => {
+  const { s, g, l3 } = await open();
+  await s.outline(LEAD, l3, '기존 업무\n  기존 하위');
+  const r = await s.outline(LEAD, l3, '맞는지? | →적합: 다음 일, 반려: 돌려주기\n돌려주기 | →끝\n다음 일');
+  assert.deepEqual(r.result.problems, []);
+  const id = (n) => findByName(g, 'Unit', n).id;
+  assert.deepEqual(g.outs(id('돌려주기'), 'NEXT').length, 0);
+  assert.equal(g.outs(id('맞는지'), 'NEXT').length, 2);
+  const under = await s.outline(LEAD, id('기존 업무'), '확인? | →적합: 저장, 반려: 되돌리기\n되돌리기 | →끝\n저장');
+  assert.deepEqual(under.result.problems, []);
+});
+
+// AI의 보완 반영을 흉내 냅니다. during은 AI가 답하는 사이에 사람이 하는 일입니다.
+async function patching(text, { during, stop = 'end' } = {}) {
+  const o = await open(fakeAi(async () => { await during?.(o); return { text, stop }; }));
+  o.a = (await o.s.exec(LEAD, 'unit.add', { parent: o.l3, name: '접수' })).result.id;
+  o.b = (await o.s.exec(LEAD, 'unit.add', { parent: o.l3, name: '점검' })).result.id;
+  o.d = (await o.s.exec(LEAD, 'io.add', { unit: o.b, dir: 'in', name: '기준표' })).result.id;
+  await heard(o.s, o.iv, ['새로 들은 내용']);
+  return o;
+}
+
+test('AI는 확인·승인된 업무와 데이터에 아무것도 붙이지 않고, 한 건의 의견으로 모아 제안한다', async () => {
+  const o = await patching(lines({ t: 'in', u: '1', d: '새 자료', ev: [1] }, { t: 'issue', u: '1', name: '제출이 늦음', ev: [1] }, { t: 'next', from: '1', to: '2', label: '적합' }, { t: 'set', k: '1', effort: '2일', ev: [1] },
+    { t: 'data', name: '기준표', owner: '재무팀', store: '공유폴더', ev: [1] }, { t: 'out', u: '2', d: '기준표', ev: [1] }, { t: 'unit', k: '1.1', name: '새 하위', ev: [1] }));
+  const { s, g, iv, a, d } = o;
+  await s.exec(SME, 'review.check', { ids: [a, d] });
+  await s.exec(LEAD, 'review.approve', { ids: [a] });
+  const links = g.edges.size;
+  await s.patch(LEAD, iv);
+  assert.deepEqual([g.node(a).status, g.node(a).effort, kidsOf(g, a).length], ['approved', '', 0]);
+  assert.deepEqual([g.ins(a, 'INPUT').length, g.outs(a, 'HAS_ISSUE').length, g.outs(a, 'NEXT').length, g.outs(d, 'OWNED_BY').length, g.outs(d, 'STORED_IN').length], [0, 0, 0, 0, 0]);
+  // 만드는 업무가 새로 드러난 데이터는 잇되, 확인을 풀어 만드는 쪽에서 다시 보게 한다
+  assert.deepEqual([g.ins(d, 'OUTPUT').length, g.node(d).status], [1, 'draft']);
+  assert.equal(findByName(g, 'Data', '새 자료'), null, '쓰이지 않는 데이터를 남기지 않는다');
+  const [note, ...more] = commentsOf(g, a);
+  assert.equal(more.length, 0);
+  for (const part of ['새 자료', '제출이 늦음', '점검', '2일', '새 하위']) assert.ok(note.body.includes(part), part);
+  assert.match(commentsOf(g, d)[0].body, /재무팀.*공유폴더/);
+  assert.ok(g.edges.size - links <= 5, '의견, 근거, 만드는 업무 말고는 늘어난 연결이 없다');
+  // 같은 제안을 두 번 남기지 않는다
+  await heard(s, iv, ['한 번 더']);
+  await s.patch(LEAD, iv);
+  assert.equal(commentsOf(g, a).length, 1);
+});
+
+test('AI가 답하는 동안 사람이 고친 것은 덮어쓰지 않는다', async () => {
+  const o = await patching(lines({ t: 'set', k: '1', name: 'AI가 바꾼 이름', ev: [1] }, { t: 'drop', k: '2' }, { t: 'data', name: '기준표', kind: '엑셀', detail: 'AI의 설명', ev: [1] }), {
+    during: async ({ s, a, b, d }) => {
+      await new Promise((r) => setTimeout(r, 3));
+      await s.exec(SME, 'unit.set', { id: a, props: { name: '현업이 방금 고친 이름' } });
+      await s.exec(SME, 'unit.set', { id: b, props: { effort: '3일' } });
+      await s.exec(SME, 'data.set', { id: d, props: { kind: '시스템 데이터' } });
+    },
+  });
+  const { s, g, iv, a, b, d } = o;
+  await s.patch(LEAD, iv);
+  assert.deepEqual([g.node(a).name, g.node(b)?.effort, g.node(d).kind], ['현업이 방금 고친 이름', '3일', '시스템 데이터']);
+  assert.match(commentsOf(g, a)[0].body, /AI가 바꾼 이름/);
+  assert.match(commentsOf(g, b)[0].body, /빼는/);
+});
+
+test('AI의 답을 읽지 못했거나 중간에 끊겼으면 답변을 반영한 것으로 치지 않는다', async () => {
+  for (const [text, stop] of [['{"t":"set","k":"1","na', 'length'], ['{"t":"set","k":"1",name:}', 'end']]) {
+    const { s, iv, l3 } = await patching(text, { stop });
+    await assert.rejects(s.patch(LEAD, iv), /읽지 못했습니다/);
+    assert.equal(freshAnswers(s.g, l3).length, 1, '다시 반영할 수 있다');
+  }
+  const cut = await patching(`${JSON.stringify({ t: 'set', k: '1', effort: '2일', ev: [1] })}\n{"t":"set","k":"2","na`, { stop: 'length' });
+  await cut.s.patch(LEAD, cut.iv);
+  assert.deepEqual([cut.g.node(cut.a).effort, freshAnswers(cut.g, cut.l3).length], ['2일', 1], '읽은 데까지 반영하고, 이어서 다시 반영할 수 있다');
+  const none = await patching(''); // 바꿀 것이 없다는 답
+  await none.s.patch(LEAD, none.iv);
+  assert.equal(freshAnswers(none.g, none.l3).length, 0);
+});
+
+test('처음부터 다시 나누기는 새 분해가 만들어진 뒤에야 옛것을 지운다', async () => {
+  const { back, s, g, iv, l3 } = await open(fakeAi((req) => (partOf(req) ? DETAIL[partOf(req)] : SKELETON)));
+  await s.outline(LEAD, l3, '옛 단계\n  옛 업무');
+  await heard(s, iv, ['내용', '내용 둘']);
+  const old = () => !!findByName(g, 'Unit', '옛 업무'), seq = s.seq;
+  for (const reply of [new Error('사용 한도를 다 썼습니다.'), '무슨 말인지 모르겠습니다.', { text: '', stop: 'refusal' }]) {
+    s.ai = fakeAi(() => reply);
+    await assert.rejects(s.split(LEAD, l3, { restart: true }));
+    assert.ok(old() && s.seq === seq, '실패하면 그대로');
+  }
+  // AI가 답하는 동안 현업이 확인했으면 지우지 않는다
+  s.ai = fakeAi(async () => { await s.exec(SME, 'review.check', { ids: [findByName(g, 'Unit', '옛 업무').id] }); return SKELETON; });
+  await assert.rejects(s.split(LEAD, l3, { restart: true }), /현업이 확인한/);
+  assert.ok(old() && !findByName(g, 'Unit', '계획 취합'));
+  assert.deepEqual(plain(await reopened(back)), plain(g));
+  await s.exec(LEAD, 'review.reopen', { ids: [findByName(g, 'Unit', '옛 업무').id] });
+  s.ai = fakeAi((req) => (partOf(req) ? DETAIL[partOf(req)] : SKELETON));
+  await s.split(LEAD, l3, { restart: true });
+  assert.ok(!old() && findByName(g, 'Unit', '메일 접수'));
+  assert.deepEqual(plain(await reopened(back)), plain(g));
+});
+
+test('명령이 중간에 실패하면 그때까지 바뀐 것도 모두 되돌린다', async () => {
+  const { back, s, g, l3 } = await open(), before = plain(g);
+  await assert.rejects(s.commit(LEAD, (gr) => { new Tx(gr).set(l3, { name: '반쯤 바뀐 이름' }); throw new Error('중간 오류'); }), /중간 오류/);
+  assert.deepEqual(plain(g), before);
+  assert.deepEqual(plain(await reopened(back)), before);
+});
+
+test('이미 반영한 답을 고치면 다시 반영할 수 있다', async () => {
+  const { s, g, iv, l3 } = await patching('');
+  await s.patch(LEAD, iv);
+  assert.equal(freshAnswers(g, l3).length, 0);
+  const a = answersOf(g, iv).at(-1);
+  await s.exec(SME, 'answer.set', { id: a.id, body: a.body });
+  assert.equal(freshAnswers(g, l3).length, 0, '달라진 것이 없으면 그대로');
+  await s.exec(SME, 'answer.set', { id: a.id, body: '고쳐 적은 내용' });
+  assert.equal(freshAnswers(g, l3).length, 1);
+});
+
+test('무엇을 고치든 바로 되돌리면 그대로 돌아오고, 현업은 어떤 명령으로도 승인된 것을 바꾸지 못한다', async () => {
+  const s = await Studio.open(await memoryBackend().open('p1')), g = s.g;
+  await s.replay(demoLog());
+  let seed = 20261226; const rnd = (n) => { seed = (seed * 1103515245 + 12345) % 2147483648; return Math.floor((seed / 2147483648) * n); }, pick = (list) => list[rnd(list.length)];
+  const tried = new Map(), failed = new Set();
+  for (let i = 0; i < 360; i++) {
+    const U = g.all('Unit'), D = g.all('Data'), u = pick(U), d = pick(D), who = rnd(3) ? LEAD : SME, dir = pick(['in', 'out', 'share']);
+    const flows = kidsOf(g, g.to(u.id, 'HAS')[0]?.id || '').map((x) => x.id), drawn = g.from(u.id, 'NEXT')[0], used = g.from(u.id, 'INPUT')[0] || g.to(u.id, 'OUTPUT')[0], issue = pick(g.all('Issue'));
+    const [name, args] = pick([
+      ['unit.add', { parent: u.id, name: `새 업무 ${i}` }], ['unit.set', { id: u.id, props: { effort: `${i}분`, rule: '기준' } }], ['unit.del', { id: u.id }], ['unit.org', { id: u.id, name: `부서 ${rnd(4)}`, role: pick(['주관', '협조']) }],
+      ['unit.place', { id: u.id, parent: pick(U.filter((x) => x.level === u.level - 1))?.id }], ['unit.system', { id: u.id, name: '새 시스템' }],
+      ['flow.link', { from: u.id, to: pick(flows), label: '맞음' }], ['flow.unlink', { from: u.id, to: drawn?.id }], ['flow.reset', { parent: u.id }],
+      ['io.add', { unit: u.id, dir, name: rnd(2) ? d.name : `새 자료 ${i}` }], ['io.del', { unit: u.id, dir: g.from(u.id, 'INPUT')[0] ? 'in' : 'out', data: used?.id }],
+      ['data.set', { id: d.id, props: { detail: `설명 ${i}` } }], ['data.owner', { id: d.id, name: `부서 ${rnd(4)}` }], ['data.store', { id: d.id, name: '새 시스템' }], ['data.merge', { from: d.id, to: pick(D).id }], ['data.del', { id: d.id }],
+      ['issue.add', { unit: u.id, name: `문제 ${i}`, kind: '지연·대기' }], ['issue.set', { id: issue?.id, props: { idea: `생각 ${i}` } }], ['issue.del', { id: issue?.id }], ['name.set', { id: pick(g.all('Org')).id, name: `부서 이름 ${i}` }],
+      ['comment.add', { on: u.id, body: `의견 ${i}`, kind: 'fix' }], ['review.check', { ids: [u.id] }], ['review.approve', { ids: [u.id] }], ['review.reopen', { ids: [u.id] }],
+    ]);
+    const before = plain(g), sealed = new Set([...U, ...D].filter((x) => x.status === 'approved').map((x) => x.id));
+    let r;
+    try { r = await s.exec(who, name, args); } catch (e) { assert.equal(e.name, 'GraphError', `${name}: ${e.stack}`); assert.deepEqual(changesIn(before, plain(g)), SAME, `실패한 ${name}이 흔적을 남겼다`); failed.add(`${name}: ${e.message.slice(0, 60)}`); continue; }
+    if (!r.ops.length) continue;
+    if (who === SME) {
+      const { 빠짐, 더함 } = changesIn(before, plain(g));
+      for (const x of [...빠짐, ...더함].map((row) => JSON.parse(row))) if (!['NEXT', 'ON_ITEM'].includes(x.t)) assert.ok(!sealed.has(x.id || (x.t === 'INPUT' ? x.to : x.from)), `${name}이 승인된 것을 바꿨다: ${JSON.stringify(x)}`);
+    }
+    tried.set(name, (tried.get(name) || 0) + 1);
+    await s.undo(who, r.seq); // 다른 사람이 되돌리면 확인이 풀릴 수 있어, 고친 사람이 되돌립니다
+    assert.deepEqual(changesIn(before, plain(g)), SAME, `${name} ${JSON.stringify(args)}`);
+    if (rnd(2)) await s.exec(who, name, args).catch(() => {}); // 되돌린 뒤 다시 해 두고 이어 간다
+  }
+  assert.ok(tried.size >= 20, `${tried.size}가지: ${[...tried].join(' ')} 실패: ${[...failed].join(' | ')}`);
 });

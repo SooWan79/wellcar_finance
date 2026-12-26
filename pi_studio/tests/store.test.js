@@ -8,7 +8,7 @@ import path from 'node:path';
 import { Graph, Tx } from '../core/graph.js';
 import { memoryBackend } from '../server/store/memory.js';
 import { ladybugBackend } from '../server/store/ladybug.js';
-import { readOnlyProblem, squash } from '../core/cypher.js';
+import { readOnlyProblem, readQuery, squash } from '../core/cypher.js';
 import { LogStore, memoryShelf } from '../demo/shelf.js';
 import { Engine } from '../demo/engine.js';
 import { testNeo4j } from './helper.js';
@@ -121,6 +121,45 @@ test('읽기 전용 검사: 파일을 읽거나 여러 문장을 잇는 질의�
   assert.equal(readOnlyProblem("MATCH (n:Data) WHERE n.name CONTAINS 'SET 목록; DELETE' RETURN n.name;"), '');
   assert.equal(readOnlyProblem('  match (a)-[:NEXT]->(b) return a.name // CREATE 아님'), '');
   assert.match(readOnlyProblem(''), /입력하세요/);
+});
+
+// 검사를 피하려는 수법. 검사한 글과 실행하는 글이 달라지거나, 문자열·주석의 경계를 헷갈리게 합니다.
+const TRICKS = [
+  "RETURN 1 // don't\n; COPY (MATCH (u:Unit) RETURN u.name) TO 'FILE' //'",
+  "MATCH (n:Meta) // '\nWITH count(n) AS c LOAD FROM 'FILE' RETURN * //'",
+  "RETURN 1 // '\n; COMMIT; CREATE (:Unit {id:'evil', name:'evil'}) //'",
+  "RETURN 'x' AS a /* ' */ UNION ALL LOAD FROM 'FILE' (header=false) RETURN column0 AS a /* ' */",
+  "RETURN '/*' AS a UNION ALL LOAD FROM 'FILE' (header=false) RETURN column0 AS a // '*/'",
+  "RETURN '//' AS a UNION ALL LOAD FROM 'FILE' (header=false) RETURN column0 AS a",
+  "RETURN `a'` AS a UNION ALL LOAD FROM 'FILE' (header=false) RETURN column0 AS a /* ' */",
+  "WITH 1 AS x WHERE x = 1LOAD FROM 'FILE' RETURN *",
+  "RETURN 'a\\'' AS a UNION ALL LOAD FROM 'FILE' (header=false) RETURN column0 AS a /* ' */",
+  "RETURN '\\u0027 AS a UNION ALL LOAD FROM \\u0027FILE\\u0027 RETURN column0 AS a",
+  "RETURN 1 AS a /* 닫지 않은 주석 LOAD FROM 'FILE'",
+  "RETURN 1 AS a, '닫지 않은 문자열 LOAD FROM",
+];
+
+test('읽기 전용 검사: 주석·따옴표로 검사를 피하는 질의를 모두 막는다', () => {
+  for (const q of TRICKS) assert.notEqual(readOnlyProblem(q), '', q);
+  // 멀쩡한 질의는 그대로 통과하고, 실행할 글에서는 주석만 빠진다
+  for (const q of ["MATCH (n:Unit) WHERE n.name = 'it\\'s // 주석 아님' RETURN n.name AS `이름 DELETE` // don't", 'MATCH (a)-[:NEXT*1..4]->(b) RETURN a.name, 1.5e3 AS x /* 여러 줄\n주석 */ LIMIT 5', "MATCH (n) WHERE n.name1 = \"SET\" RETURN n.load1 AS set_1"]) assert.equal(readOnlyProblem(q), '', q);
+  assert.equal(readQuery("RETURN '/* 문자열 */' AS a /* 주석 */, 1 AS b // 끝").text, "RETURN '/* 문자열 */' AS a  , 1 AS b");
+});
+
+test('Ladybug: 검사를 피하려는 질의로 서버 파일을 읽거나 쓰거나 자료를 바꿀 수 없다', async () => {
+  const backend = await ladybugBackend(path.join(tmp, 'tricks')), store = await backend.open('p1');
+  const secret = path.join(tmp, 'secret.csv'), out = path.join(tmp, 'out.csv');
+  fs.writeFileSync(secret, 'SECRET,1\n');
+  await store.apply(build().ops, change(1));
+  const size = (await store.load()).nodes.length;
+  for (const q of TRICKS) for (const file of [secret, out]) await assert.rejects(store.cypher(q.replaceAll('FILE', file)), undefined, q);
+  assert.ok(!fs.existsSync(out));
+  assert.equal((await store.load()).nodes.length, size);
+  // 검사를 지나친다고 해도 한 문장만, 읽기 거래 안에서만 실행된다
+  await assert.rejects(store.read("MATCH (u:Unit) RETURN u.id; COMMIT; CREATE (:Unit {id: 'evil'})"), /multiple/);
+  await assert.rejects(store.read("MATCH (u:Unit) SET u.name = 'x'"), /read-only/);
+  assert.equal((await store.cypher("MATCH (u:Unit) RETURN count(*) AS n // don't")).rows[0][0], 3);
+  await store.close(); await backend.close();
 });
 
 test('같은 노드를 여러 번 고친 묶음은 한 문장으로 준다', () => {

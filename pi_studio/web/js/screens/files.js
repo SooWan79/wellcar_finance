@@ -54,8 +54,10 @@ export function Files(app) {
   const g = app.g, procs = processesOf(g).filter((p) => kidIds(g, p.id).length), name = g.node('project')?.name || app.p.info.name, names = levelNames(g);
   const s = app.keep(`files:${app.p.id}`, () => ({ book: '', maps: true, talks: false, unit: '', level: 5, data: true, busy: '' }));
   if (!procs.length) return h('main', { class: 'page' }, h('h1', null, '산출물'), Empty({ title: '받을 산출물이 아직 없습니다.' }, h('p', null, '업무를 나누면 엑셀 정의서와 흐름도를 받을 수 있습니다.')));
-  if (!g.is(s.unit, 'Unit')) s.unit = procs[0].id;
-  if (s.book && !g.is(s.book, 'Unit')) s.book = '';
+  // 고른 업무가 그 사이 지워졌거나 비워졌으면 목록의 것으로 바꿉니다
+  const here = (id) => procs.some((p) => p.id === id);
+  if (!here(s.unit)) s.unit = procs[0].id;
+  if (!here(s.book)) s.book = '';
   const map = mapOf(g, s.unit, s.level, { data: s.data });
   const pick = (k, options, label) => h('select', { class: 'field', 'aria-label': label, value: s[k], onchange: (e) => { s[k] = k === 'level' ? Number(e.target.value) : e.target.value; app.draw(); } }, options.map(([v, n]) => h('option', { key: v, value: v }, n)));
   const tick = (k, label, hint) => h('label', { class: 'tick' }, h('input', { type: 'checkbox', checked: s[k], onchange: (e) => { s[k] = e.target.checked; app.draw(); } }), h('span', null, label, hint && h('small', null, hint)));

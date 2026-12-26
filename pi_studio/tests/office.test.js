@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { Kit, LEAD } from './helper.js';
 import { zip, xml, crc32 } from '../core/zip.js';
 import { workbook, sheetNames, colName } from '../core/xlsx.js';
+import { Graph, Tx } from '../core/graph.js';
 import { bookOf, bookFile } from '../core/book.js';
 import { deckOf, deckFile } from '../core/deck.js';
 import { cypherScript } from '../core/script.js';
@@ -135,4 +136,12 @@ test('흐름도의 갈래 이름은 상자, 데이터 표시, 다른 이름을 �
   }
   assert.ok(seen > 80);
   assert.deepEqual(bad, []);
+});
+
+test('아직 나누지 않은 업무를 고르면 까닭을 알려 준다', () => {
+  const g = demoGraph(), k = g.all('Unit').find((u) => u.level === 3).id, tx = new Tx(g);
+  const empty = tx.add('Unit', { name: '새로 만든 업무', level: 3 });
+  assert.throws(() => bookOf(g, { unit: empty }), /‘새로 만든 업무’는 아직 나누지 않아/);
+  assert.throws(() => bookOf(new Graph()), /아직 나눈 업무가 없어/);
+  assert.ok(bookOf(g, { unit: k }).sheets.length > 5);
 });

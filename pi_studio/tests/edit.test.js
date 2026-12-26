@@ -161,3 +161,67 @@ test('쓰는 쪽에서 확인해 둔 데이터라도 만드는 업무가 생기�
   k.do(SME, 'io.add', { unit: make, dir: 'out', data: other });
   assert.equal(k.g.node(other).status, 'checked');
 });
+
+// 업무 셋을 모두 승인해 둔 상태
+const sealed = () => {
+  const s = base(), { k, l3, l4, a, b, c } = s;
+  k.next(a, c, '급한 건');
+  const d = k.io(a, 'in', '부문 제출본'), i = k.do(LEAD, 'issue.add', { unit: a, name: '제출이 늦음' }).result.id;
+  k.do(LEAD, 'data.set', { id: d, props: { isExternal: true } });
+  for (const x of [a, b, c]) k.org(x, '기획팀');
+  k.do(SME, 'review.check', { ids: [l3, l4, a, b, c, d] });
+  assert.equal(k.do(LEAD, 'review.approve', { ids: [l3, l4, a, b, c, d] }).result.done, 6);
+  return { ...s, d, i };
+};
+
+test('승인된 업무와 데이터는 어떤 명령으로도 현업이 바꿀 수 없다', () => {
+  const { k, g, l4, a, b, c, d, i } = sealed(), before = JSON.stringify(g.toJSON());
+  for (const [cmd, args] of [
+    ['unit.set', { id: a, props: { effort: '2일' } }], ['unit.org', { id: a, name: '재무팀' }], ['unit.system', { id: a, name: 'ERP' }],
+    ['unit.add', { parent: l4, name: '몰래 넣기' }], ['unit.place', { id: c, after: a }], ['unit.del', { id: c }],
+    ['flow.link', { from: b, to: a, label: '반려' }], ['flow.unlink', { from: a, to: c }], ['flow.reset', { parent: l4 }],
+    ['io.add', { unit: a, dir: 'in', name: '몰래 자료' }], ['io.del', { unit: a, dir: 'in', data: d }],
+    ['data.set', { id: d, props: { detail: 'x' } }], ['data.owner', { id: d, name: '재무팀' }], ['data.store', { id: d, name: '공유폴더' }], ['data.del', { id: d }],
+    ['issue.add', { unit: a, name: '몰래 문제점' }], ['issue.set', { id: i, props: { name: 'x' } }], ['issue.del', { id: i }],
+  ]) assert.throws(() => k.do(SME, cmd, args), (e) => ['locked', 'denied'].includes(e.code), cmd);
+  assert.equal(JSON.stringify(g.toJSON()), before);
+});
+
+test('초안 업무를 고치면서 옆에 있는 승인된 것을 바꿀 수도 없다', () => {
+  const { k, g, l4, a, b, d } = sealed();
+  const x = k.do(LEAD, 'unit.add', { parent: l4, name: '새 업무' }).result.id, y = k.io(x, 'in', '새 자료');
+  k.do(LEAD, 'io.add', { unit: x, dir: 'share', name: '함께 쓰는 자료' });
+  for (const [cmd, args] of [
+    ['flow.link', { from: x, to: a }], ['unit.del', { id: x }], ['unit.place', { id: x, after: a }],
+    ['io.add', { unit: x, dir: 'out', data: d }], // 만드는 곳이 생기면 데이터의 승인이 풀린다
+  ]) assert.throws(() => k.do(SME, cmd, args), (e) => e.code === 'locked', cmd);
+  assert.equal(g.node(d).status, 'approved');
+  k.do(SME, 'unit.set', { id: x, props: { effort: '1일' } }); // 자기 초안은 고칠 수 있다
+  k.do(LEAD, 'io.add', { unit: b, dir: 'in', data: y }); // b는 다시 초안
+  k.do(SME, 'review.check', { ids: [b] }); k.do(LEAD, 'review.approve', { ids: [b] });
+  assert.throws(() => k.do(SME, 'data.del', { id: y }), (e) => e.code === 'locked', '승인된 업무가 쓰는 데이터');
+  k.do(LEAD, 'data.del', { id: y });
+  assert.equal(g.node(b).status, 'draft', '컨설턴트가 지우면 쓰던 업무는 다시 확인받는다');
+});
+
+test('컨설턴트가 승인된 것의 순서나 문제점을 고치면 그 업무는 다시 초안이 된다', () => {
+  const one = sealed();
+  one.k.do(LEAD, 'issue.add', { unit: one.a, name: '새 문제점' });
+  assert.deepEqual([one.a, one.b].map((x) => one.g.node(x).status), ['draft', 'approved']);
+  const two = sealed();
+  two.k.do(LEAD, 'issue.del', { id: two.i });
+  assert.equal(two.g.node(two.a).status, 'draft');
+  const three = sealed();
+  three.k.do(LEAD, 'flow.reset', { parent: three.l4 });
+  assert.deepEqual([three.a, three.b, three.c].map((x) => three.g.node(x).status), ['draft', 'draft', 'approved'], '화살표가 바뀐 업무만');
+});
+
+test('주관 부서를 협조로 다시 적어도 주관이 사라지지 않는다', () => {
+  const { k, g, a } = base();
+  k.org(a, '재무팀');
+  assert.throws(() => k.do(LEAD, 'unit.org', { id: a, name: '재무팀', role: '협조' }), /주관/);
+  assert.deepEqual(g.outs(a, 'DONE_BY').map((e) => e.role), ['주관']);
+  k.do(LEAD, 'unit.org', { id: a, name: '기획팀', role: '협조' });
+  k.do(LEAD, 'unit.org', { id: a, name: '기획팀' }); // 협조하던 부서를 주관으로 올리기
+  assert.deepEqual(g.outs(a, 'DONE_BY').map((e) => [g.node(e.to).name, e.role]), [['기획팀', '주관']]);
+});

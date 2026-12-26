@@ -56,25 +56,35 @@ export const edgeQueries = (scope = false) => Object.entries(EDGES).flatMap(([t,
 
 // ── 직접 쓰는 질의 ─────────────────────────────────────────
 
-// 그래프를 바꾸거나 서버의 파일·확장 기능에 닿는 말은 막습니다. 문자열·주석 안의 글자는 보지 않습니다.
-const BLOCKED = /\b(CREATE|MERGE|SET|DELETE|DETACH|REMOVE|DROP|ALTER|COPY|LOAD|ATTACH|USE|INSTALL|UNINSTALL|UPDATE|IMPORT|EXPORT|BEGIN|COMMIT|ROLLBACK|CHECKPOINT|FOREACH|CALL|PROFILE|EXPLAIN|MACRO|EXTENSION)\b/i;
-const START = /^\s*(MATCH|OPTIONAL\s+MATCH|WITH|UNWIND|RETURN)\b/i;
+// 문자열, 따옴표 이름, 주석을 앞에서부터 한 번에 읽습니다. 따로따로 지우면 주석 속 따옴표나 문자열 속 //로 검사를 피할 수 있습니다.
+// 끝에 홀로 남은 따옴표나 /*는 닫히지 않은 것입니다.
+const TOKEN = /'(?:[^'\\]|\\[\s\S])*'|"(?:[^"\\]|\\[\s\S])*"|`[^`]*`|\/\*[\s\S]*?\*\/|\/\/[^\r\n]*|['"`]|\/\*/g;
+const isComment = (t) => t.startsWith('//') || (t.startsWith('/*') && t.length > 2);
 
-export function readOnlyProblem(query) {
-  const bare = String(query || '')
-    .replace(/'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|`[^`]*`/g, "''")
-    .replace(/\/\*[\s\S]*?\*\//g, ' ')
-    .replace(/\/\/[^\n]*/g, ' ')
-    .trim()
-    .replace(/;\s*$/, '');
-  if (!bare) return '질의를 입력하세요.';
-  if (bare.length > 5000) return '질의가 너무 깁니다.';
-  if (bare.includes(';')) return '질의는 한 번에 하나만 실행할 수 있습니다.';
-  if (!START.test(bare)) return 'MATCH, WITH, UNWIND, RETURN으로 시작하는 읽기 질의만 실행할 수 있습니다.';
+// 그래프를 바꾸거나 서버의 파일·확장 기능에 닿는 말은 막습니다. 엔진은 1LOAD를 1과 LOAD로 나눠 읽으므로 앞에 숫자가 붙은 것도 찾습니다.
+const WORDS = 'CREATE|MERGE|SET|DELETE|DETACH|REMOVE|DROP|ALTER|COPY|LOAD|ATTACH|USE|INSTALL|UNINSTALL|UPDATE|IMPORT|EXPORT|BEGIN|COMMIT|ROLLBACK|CHECKPOINT|FOREACH|CALL|PROFILE|EXPLAIN|MACRO|EXTENSION';
+const BLOCKED = new RegExp(`(?<![\\p{L}_$][\\p{L}\\p{N}_$]*)(${WORDS})(?![\\p{L}\\p{N}_$])`, 'iu');
+const START = /^(MATCH|OPTIONAL\s+MATCH|WITH|UNWIND|RETURN)\b/i;
+const STUCK = /(?<![\p{L}\p{N}_$.])(?!\d+(?:\.\d+)?e-?\d+(?![\p{L}\p{N}_]))\d[\d.]*[\p{L}_]/iu; // 숫자 뒤에 바로 붙은 글자(1e5는 숫자)
+
+// 실행해도 되는 질의인지 보고, 실제로 실행할 글(주석을 뺀 것)을 함께 돌려줍니다. 검사한 글과 실행하는 글이 늘 같아야 합니다.
+export function readQuery(query) {
+  const raw = String(query ?? '');
+  const no = (problem) => ({ problem, text: '' });
+  if (raw.length > 10000) return no('질의가 너무 깁니다.');
+  if (/\\u/i.test(raw)) return no('\\u로 바꿔 적은 글자는 쓸 수 없습니다. 글자를 그대로 적으세요.');
+  const text = raw.replace(TOKEN, (t) => (isComment(t) ? ' ' : t)).trim().replace(/;\s*$/, '').trim();
+  const bare = text.replace(TOKEN, (t) => (t.length < 2 || t === '/*' ? '\u0000' : t[0] === '`' ? '``' : "''"));
+  if (!bare) return no('질의를 입력하세요.');
+  if (bare.includes('\u0000')) return no('따옴표나 주석이 닫히지 않았습니다.');
+  if (bare.includes(';')) return no('질의는 한 번에 하나만 실행할 수 있습니다.');
+  if (!START.test(bare)) return no('MATCH, WITH, UNWIND, RETURN으로 시작하는 읽기 질의만 실행할 수 있습니다.');
   const hit = bare.match(BLOCKED);
-  if (hit) return `${hit[1].toUpperCase()}은(는) 쓸 수 없습니다. 여기서는 읽기만 할 수 있습니다.`;
-  return '';
+  if (hit) return no(`${hit[1].toUpperCase()}은(는) 쓸 수 없습니다. 여기서는 읽기만 할 수 있습니다.`);
+  if (STUCK.test(bare)) return no('숫자 뒤에 글자가 바로 붙어 있습니다. 띄어 적으세요.');
+  return { problem: '', text };
 }
+export const readOnlyProblem = (query) => readQuery(query).problem;
 
 // 결과 값을 화면에 보낼 수 있는 모양으로 바꿉니다(노드·관계는 핵심만).
 export function plain(value, depth = 0) {

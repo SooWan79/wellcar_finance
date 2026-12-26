@@ -1,6 +1,6 @@
 // Neo4j 저장소(선택). 여러 프로젝트가 한 DB에 들어가므로 모든 노드에 pid를 붙여 나눕니다.
 import { NODES } from '../../core/schema.js';
-import { statementFor, squash, nodeQuery, edgeQueries, readOnlyProblem, CHANGE_PROPS } from '../../core/cypher.js';
+import { statementFor, squash, nodeQuery, edgeQueries, readQuery, CHANGE_PROPS } from '../../core/cypher.js';
 import { changeRecord, readChange } from '../../core/lbug.js';
 
 export async function neo4jBackend({ url, user, password, database }) {
@@ -64,10 +64,10 @@ class Neo4jProject {
   }
 
   async cypher(query, { limit = 500 } = {}) {
-    const problem = readOnlyProblem(query);
+    const { problem, text } = readQuery(query);
     if (problem) throw new Error(problem);
     return this.read(async (tx) => {
-      const result = tx.run(String(query), { pid: this.pid }), columns = await result.keys(), { records } = await result;
+      const result = tx.run(text, { pid: this.pid }), columns = await result.keys(), { records } = await result;
       return { columns, rows: records.slice(0, limit).map((r) => columns.map((k) => tidy(r.get(k), this.neo4j))), more: records.length > limit };
     }, { timeout: 8000 });
   }

@@ -28,6 +28,7 @@ export class Graph {
     this.inMap = new Map();
     this.rev = 0;             // 바뀔 때마다 늘어나는 번호(계산 결과를 다시 쓸지 판단)
     this.cache = new Map();
+    this.trail = null;        // draft() 안에서 바뀐 것을 차례로 적어 두는 곳
   }
 
   static from({ nodes = [], edges = [] } = {}) {
@@ -93,8 +94,15 @@ export class Graph {
       else if (o.op === 'del') this.dropNode(o.id);
       else if (o.op === 'link' || o.op === 'relink') this.putEdge(o.t, o.from, o.to, { ...this.edge(o.t, o.from, o.to), ...o.v });
       else if (o.op === 'unlink') this.dropEdge(o.t, o.from, o.to);
+      this.trail?.push(o);
     }
     return this;
+  }
+
+  // 바꿔 보고, 원래대로 돌려놓고, 그 결과만 돌려줍니다. 중간에 오류가 나도 그래프는 그대로입니다.
+  draft(make) {
+    const trail = (this.trail = []);
+    try { return make(this); } finally { this.trail = null; this.apply(invert(trail)); }
   }
 }
 

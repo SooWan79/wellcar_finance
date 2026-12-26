@@ -23,12 +23,21 @@ class Work {
   data(id) { const n = this.g.node(id); return n?.t === 'Data' ? n : fail('데이터를 찾을 수 없습니다. 다른 사람이 지웠을 수 있습니다.', 'gone'); }
   item(id) { const n = this.g.node(id); return n?.t === 'Unit' || n?.t === 'Data' ? n : fail('항목을 찾을 수 없습니다. 다른 사람이 지웠을 수 있습니다.', 'gone'); }
 
+  // 승인된 것은 컨설턴트만 바꿀 수 있습니다.
+  guard(id) {
+    const n = this.g.node(id);
+    if (n?.status === 'approved' && !isLead(this.who)) fail(`${quote(n)}은(는) 이미 승인되어 바꿀 수 없습니다. 고칠 내용이 있으면 수정 요청을 남겨 주세요.`, 'locked');
+    return n;
+  }
+
   // 내용을 고쳤을 때의 상태 규칙.
-  // 승인된 것은 컨설턴트만 고칠 수 있고 다시 초안이 됩니다. 현업이 확인한 것을 컨설턴트가 고치면 다시 확인을 받아야 합니다.
+  // 승인된 것을 고치면 다시 초안이 됩니다. 현업이 확인한 것을 컨설턴트가 고치면 다시 확인을 받아야 합니다.
+  // 이 사람이 고치면 확인·승인이 풀리는가. 현업이 고친 것은 현업이 확인한 것이므로 그대로 둡니다.
+  unseals(n) { return n.status === 'approved' || (n.status === 'checked' && this.who.role !== 'sme'); }
+
   touch(id) {
-    const n = this.g.node(id), v = { author: this.who.name, updatedAt: this.now };
-    if (n.status === 'approved' && !isLead(this.who)) fail('승인된 항목입니다. 고칠 내용이 있으면 수정 요청을 남겨 주세요.', 'locked');
-    if (n.status === 'approved' || (n.status === 'checked' && this.who.role !== 'sme')) Object.assign(v, REOPEN);
+    const n = this.guard(id), v = { author: this.who.name, updatedAt: this.now };
+    if (this.unseals(n)) Object.assign(v, REOPEN);
     if (this.who.role === 'sme' && n.inferred) v.inferred = false; // 현업이 직접 고쳤으면 더는 추정이 아님
     this.tx.set(id, v);
   }
@@ -62,6 +71,13 @@ class Work {
     this.tx.set(parent, { drawn: true });
   }
 
+  // 화살표를 긋거나 지우기 전에: 떠나는 업무의 내용이 바뀌는 것이고, 현업은 승인된 업무로 가는 화살표도 건드릴 수 없습니다.
+  arrow(from, to) {
+    const parent = commonParent(this.g, from, to);
+    this.touch(from); this.guard(to); this.guard(parent);
+    this.writeOrder(parent);
+  }
+
   // 흐름에서 이 단위를 빼면서 앞뒤를 이어 줍니다.
   heal(id) {
     const ins = this.g.ins(id, 'NEXT'), outs = this.g.outs(id, 'NEXT');
@@ -91,7 +107,7 @@ class Work {
     const parent = parentId ? this.unit(parentId) : null;
     const level = parent ? parent.level + 1 : 1;
     if (level > LEVELS.length) fail(`L${LEVELS.length}보다 더 나눌 수 없습니다.`);
-    if (parent?.status === 'approved' && !isLead(this.who)) fail('승인된 업무입니다. 고칠 내용이 있으면 수정 요청을 남겨 주세요.', 'locked');
+    if (parent) this.guard(parentId);
     const name = String(props.name || '').trim();
     if (!name) fail('이름을 입력하세요.');
     const id = this.tx.add('Unit', { ...props, name: name.slice(0, 200), level, status: 'draft', author: this.who.name, updatedAt: this.now });
@@ -130,6 +146,7 @@ class Work {
   // 만드는 곳이 처음 생긴 데이터는 더는 범위 밖 자료가 아닙니다. 정의를 확인할 책임도 만드는 업무로 옮겨 가므로,
   // 쓰는 쪽에서 해 둔 확인·승인은 풀고 만드는 쪽에서 다시 확인하게 합니다.
   adopt(d) {
+    this.guard(d);
     if (this.g.ins(d, 'OUTPUT').length !== 1) return;
     const n = this.g.node(d), reopen = n.status === 'approved' || (n.status === 'checked' && this.who.role !== 'sme');
     this.tx.set(d, { isExternal: false, ...(reopen ? REOPEN : {}) });
@@ -194,6 +211,7 @@ const COMMANDS = {
       if (w.unit(dest).level !== n.level - 1) fail(`L${n.level}은 L${n.level - 1} 아래로만 옮길 수 있습니다.`);
       if (after === id) return { label: '' };
       if (after && parentOf(w.g, after)?.id !== dest) fail('옮길 자리를 찾을 수 없습니다.');
+      w.guard(old.id); w.guard(dest);
       // 앞뒤가 하나씩인 업무는 흐름에서도 함께 옮깁니다. 갈래가 있으면 화살표를 그대로 둡니다.
       const moved = old.id !== dest, simple = w.g.ins(id, 'NEXT').length <= 1 && w.g.outs(id, 'NEXT').length <= 1;
       const rethread = moved || (simple && orderWritten(w.g, dest));
@@ -214,17 +232,19 @@ const COMMANDS = {
       if (all.some((u) => u.status === 'approved')) fail('승인된 업무가 들어 있어 지울 수 없습니다. 먼저 승인을 취소하세요.', 'locked');
       if (!isLead(w.who) && all.some((u) => u.status !== 'draft')) fail('확인이 끝난 업무가 들어 있습니다. 컨설턴트에게 수정 요청을 남겨 주세요.', 'denied');
       if (w.g.ins(id, 'ABOUT').length && !isLead(w.who)) fail('인터뷰가 연결된 업무는 컨설턴트만 지울 수 있습니다.', 'denied');
+      w.guard(parentOf(w.g, id)?.id);
       w.removeUnit(id);
       return { label: `${eul(n)} 지움${all.length > 1 ? ` (하위 ${all.length - 1}개 포함)` : ''}` };
     },
   },
   'unit.org': {
     run(w, { id, name, role = '주관' }) {
-      const n = w.unit(id);
+      const n = w.unit(id), text = String(name || '').trim(), same = text && findByName(w.g, 'Org', text);
+      if (role !== '주관' && same && (w.g.edge('DONE_BY', id, same.id)?.role ?? '') === '주관') fail(`‘${same.name}’은(는) 이미 이 업무의 주관 부서입니다.`);
       w.touch(id);
       for (const e of w.g.outs(id, 'DONE_BY')) if ((e.role || '주관') === role) w.tx.unlink('DONE_BY', id, e.to);
-      if (String(name || '').trim()) w.tx.link('DONE_BY', id, w.named('Org', name), { role });
-      return { label: `${quote(n)}의 ${role} 부서를 ${String(name || '').trim() ? `‘${name.trim()}’(으)로 정함` : '비움'}` };
+      if (text) w.tx.link('DONE_BY', id, w.named('Org', text), { role });
+      return { label: `${quote(n)}의 ${role} 부서를 ${text ? `‘${text}’(으)로 정함` : '비움'}` };
     },
   },
   'unit.system': {
@@ -242,8 +262,7 @@ const COMMANDS = {
       const a = w.unit(from), b = w.unit(to);
       if (from === to) fail('같은 업무끼리는 이을 수 없습니다.');
       if (ancestorsOf(w.g, from).some((x) => x.id === to) || ancestorsOf(w.g, to).some((x) => x.id === from)) fail('상위 업무와 하위 업무는 순서로 이을 수 없습니다.');
-      w.touch(from);
-      w.writeOrder(commonParent(w.g, from, to));
+      w.arrow(from, to);
       w.tx.link('NEXT', from, to, { label });
       return { label: `${quote(a)} 다음을 ${quote(b)}(으)로 이음` };
     },
@@ -251,8 +270,7 @@ const COMMANDS = {
   'flow.unlink': {
     run(w, { from, to }) {
       const a = w.unit(from), b = w.unit(to);
-      w.touch(from);
-      w.writeOrder(commonParent(w.g, from, to));
+      w.arrow(from, to);
       if (!w.tx.unlink('NEXT', from, to)) fail('이미 끊어진 흐름입니다.', 'gone');
       return { label: `${quote(a)}에서 ${quote(b)}(으)로 가는 흐름을 끊음` };
     },
@@ -261,7 +279,12 @@ const COMMANDS = {
   'flow.reset': { // 직접 그은 화살표를 지우고 적힌 차례대로 다시 잇기(되돌이는 남김)
     run(w, { parent }) {
       const n = w.unit(parent), rank = new Map(kidIds(w.g, parent).map((k, i) => [k, i]));
-      for (const k of rank.keys()) for (const e of w.g.outs(k, 'NEXT')) if (rank.has(e.to) && rank.get(e.to) > rank.get(k)) w.tx.unlink('NEXT', k, e.to);
+      w.guard(parent);
+      for (const k of rank.keys()) {
+        const ahead = w.g.outs(k, 'NEXT').filter((e) => rank.has(e.to) && rank.get(e.to) > rank.get(k));
+        if (ahead.length) w.touch(k);
+        for (const e of ahead) w.tx.unlink('NEXT', k, e.to);
+      }
       w.tx.set(parent, { drawn: false });
       return { label: `${quote(n)} 안의 순서를 차례대로 다시 이음` };
     },
@@ -283,6 +306,7 @@ const COMMANDS = {
     run(w, { unit, dir, data }) {
       const u = w.unit(unit), d = w.data(data), [type, title] = IO[dir] || fail('Input, Output, 공유 데이터 가운데 고르세요.');
       w.touch(unit);
+      if (dir === 'out') w.guard(data);
       if (dir === 'in') w.tx.unlink(type, data, unit); else w.tx.unlink(type, unit, data);
       w.dropIfUnused(data);
       return { label: `${quote(u)}의 ${title}에서 ${quote(d)} 뺌` };
@@ -351,6 +375,7 @@ const COMMANDS = {
       const n = w.data(id);
       if (n.status === 'approved') fail('승인된 데이터입니다. 먼저 승인을 취소하세요.', 'locked');
       if (!isLead(w.who) && n.status !== 'draft') fail('확인이 끝난 데이터입니다. 컨설턴트에게 수정 요청을 남겨 주세요.', 'denied');
+      for (const u of new Set([...w.g.outs(id, 'INPUT').map((e) => e.to), ...w.g.ins(id, 'OUTPUT').map((e) => e.from), ...w.g.ins(id, 'SHARES').map((e) => e.from)])) w.touch(u);
       for (const e of w.g.ins(id, 'ON_ITEM')) w.tx.del(e.from);
       w.tx.del(id);
       return { label: `데이터 ${eul(n)} 지움` };
@@ -362,6 +387,7 @@ const COMMANDS = {
     run(w, { unit, name, kind = '', effect = '', idea = '' }) {
       const u = w.unit(unit);
       if (!String(name || '').trim()) fail('문제점을 입력하세요.');
+      w.touch(unit);
       const id = w.tx.add('Issue', { name: String(name).trim(), kind, effect, idea, author: w.who.name, updatedAt: w.now });
       w.tx.link('HAS_ISSUE', unit, id);
       return { label: `${quote(u)}에 문제점을 적음`, result: { id } };
@@ -373,6 +399,7 @@ const COMMANDS = {
       const v = pick(props, ['name', 'kind', 'effect', 'idea']);
       if ('name' in v && !String(v.name).trim()) fail('문제점을 입력하세요.');
       w.expect(id, pick(was, ['name', 'kind', 'effect', 'idea']));
+      for (const u of w.g.from(id, 'HAS_ISSUE')) w.touch(u.id);
       w.tx.set(id, { ...v, author: w.who.name, updatedAt: w.now, ...(w.who.role === 'sme' ? { inferred: false } : {}) });
       return { label: '문제점을 고침' };
     },
@@ -380,6 +407,7 @@ const COMMANDS = {
   'issue.del': {
     run(w, { id }) {
       if (!w.g.is(id, 'Issue')) fail('문제점을 찾을 수 없습니다.', 'gone');
+      for (const u of w.g.from(id, 'HAS_ISSUE')) w.touch(u.id);
       w.tx.del(id);
       return { label: '문제점을 지움' };
     },
@@ -525,7 +553,9 @@ const COMMANDS = {
       const n = w.g.node(id);
       if (n?.t !== 'Answer') fail('답변을 찾을 수 없습니다.', 'gone');
       w.expect(id, pick(was, ['body']));
-      w.tx.set(id, { body: String(body || '').trim().slice(0, 20000), answeredAt: n.answeredAt || w.now, author: n.author || w.who.name });
+      const text = String(body || '').trim().slice(0, 20000);
+      if (text === n.body) return { label: '' };
+      w.tx.set(id, { body: text, answeredAt: n.answeredAt || w.now, author: n.author || w.who.name, used: false }); // 고친 답은 다시 반영할 수 있게 합니다
       return { label: `인터뷰 답변 ${n.ord}번을 고침` };
     },
   },
@@ -575,6 +605,31 @@ export function run(g, who, name, args = {}) {
     w.tx.rollback();
     throw e;
   }
+}
+
+// 되돌리기 뒤에: 내용이 달라진 업무와 데이터에 고칠 때와 같은 규칙을 적용합니다. ops는 이미 그래프에 반영된 되돌림 묶음이고, at은 되돌린 변경이 있었던 때입니다.
+// - 현업은 승인된 것을 되돌릴 수 없습니다.
+// - 확인·승인 상태까지 함께 돌아온 것은 그때 확인한 내용 그대로이므로 둡니다.
+// - 그 변경 뒤에 확인·승인한 것은 확인한 내용이 달라지므로 다시 초안으로 엽니다. 현업이 고친 것을 컨설턴트가 되돌릴 때도 같습니다.
+const MARKS = new Set([...Object.keys(REOPEN), 'author', 'updatedAt', 'inferred', 'drawn']);
+const HOLDER = { NEXT: 'from', OUTPUT: 'from', SHARES: 'from', DONE_BY: 'from', USES: 'from', HAS_ISSUE: 'from', STORED_IN: 'from', OWNED_BY: 'from', INPUT: 'to' };
+export function reopen(g, who, ops, at = '') {
+  const w = new Work(g, who), settled = new Set(), changed = new Set(), touched = new Set(), moved = ops.some((o) => o.t === 'HAS');
+  for (const o of ops) {
+    if (o.op === 'add') settled.add(o.id);
+    else if (o.op === 'set') {
+      if ('status' in o.v) settled.add(o.id);
+      if ('author' in o.v || 'updatedAt' in o.v) touched.add(o.id);
+      if (Object.keys(o.v).some((k) => !MARKS.has(k))) for (const id of o.t === 'Issue' ? g.from(o.id, 'HAS_ISSUE').map((u) => u.id) : [o.id]) changed.add(id);
+    } else if (o.t === 'HAS') w.guard(o.from); // 업무를 넣고 빼는 일은 묶음(상위 업무)의 내용이 바뀌는 것입니다
+    else if (HOLDER[o.t] && !(moved && o.t === 'NEXT')) changed.add(o[HOLDER[o.t]]);
+  }
+  for (const id of changed) {
+    const n = w.guard(id);
+    if (settled.has(id) || !['Unit', 'Data'].includes(n?.t) || !w.unseals(n)) continue;
+    if (touched.has(id) || n.checkedAt > at || n.approvedAt > at) w.touch(id);
+  }
+  return w.tx.ops;
 }
 
 export { Work, isLeaf };

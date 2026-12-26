@@ -154,21 +154,42 @@ function scan(g) {
 // 뜻을 바꾸지 않는 말을 덜어 낸 이름: ‘부문별 계획서’와 ‘부문 계획’은 같은 것으로 봅니다.
 const core = (s) => norm(s).replace(/별/g, '').replace(/년도/g, '년').replace(/(서|표|안|자료|파일|목록|내역|현황|리스트|양식)$/, '');
 
+const grams = (s) => { const m = new Map(); for (let i = 0; i < s.length - 1; i++) { const k = s.slice(i, i + 2); m.set(k, (m.get(k) || 0) + 1); } return m; };
+
 // 이름이 닮은 정도(0~1). 덜어 낸 이름이 같으면 1, 아니면 두 글자씩 잘라 겹치는 비율.
 export function likeness(a, b) {
   const x = norm(a), y = norm(b);
   if (!x || !y) return 0;
   if (x === y || (core(a) && core(a) === core(b))) return 1;
-  const grams = (s) => { const m = new Map(); for (let i = 0; i < s.length - 1; i++) { const k = s.slice(i, i + 2); m.set(k, (m.get(k) || 0) + 1); } return m; };
   const p = grams(x), q = grams(y);
   let hit = 0;
   for (const [k, c] of p) hit += Math.min(c, q.get(k) || 0);
   return (2 * hit) / Math.max(1, x.length - 1 + y.length - 1);
 }
+
+// 닮은 이름의 짝. 하나씩 모두 견주면 데이터가 많을 때 느리므로, 두 글자 조각을 함께 가진 것끼리만 겹친 수를 셉니다.
+const ALIKE = 0.85;
 function similarPairs(list) {
-  const out = [];
-  for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) if (likeness(list[i].name, list[j].name) >= 0.85) out.push([list[i], list[j]]);
-  return out;
+  const names = list.map((d) => norm(d.name)), index = new Map(), groups = new Map(), hits = new Int32Array(names.length), pairs = [];
+  names.forEach((x, j) => {
+    if (!x) return;
+    const near = new Set();
+    for (const key of [`=${x}`, core(x) && `~${core(x)}`]) { // 이름이나 덜어 낸 이름이 같은 것
+      if (!key) continue;
+      const same = groups.get(key);
+      if (same) { for (const i of same) near.add(i); same.push(j); } else groups.set(key, [j]);
+    }
+    const met = [];
+    for (const [k, c] of grams(x)) {
+      let at = index.get(k); // [번호, 개수, 번호, 개수 …]
+      if (!at) index.set(k, (at = []));
+      for (let p = 0; p < at.length; p += 2) { if (!hits[at[p]]) met.push(at[p]); hits[at[p]] += Math.min(c, at[p + 1]); }
+      at.push(j, c);
+    }
+    for (const i of met) { if ((2 * hits[i]) / Math.max(1, x.length + names[i].length - 2) >= ALIKE) near.add(i); hits[i] = 0; }
+    for (const i of near) pairs.push([i, j]);
+  });
+  return pairs.sort((p, q) => p[0] - q[0] || p[1] - q[1]).map(([i, j]) => [list[i], list[j]]);
 }
 
 const RANK = { error: 0, warn: 1, info: 2 };

@@ -112,11 +112,18 @@ async function editInterview(app, v) {
 }
 
 // ── 업무 나누기 ──
+// 확인된 항목은 AI가 바꾸지 않고 의견으로 남기므로, 어디로 갔는지 알려 줍니다.
+const left = (x) => (x.suggest ? ` 이미 확인된 항목은 그대로 두고 제안 ${x.suggest}건을 의견으로 남겼습니다.` : '');
 const split = (app, u, restart) => app.run(`work:${u.id}`, 'split', { unit: u.id, restart }).then((r) => {
   if (!r) return;
   const x = r.result;
-  app.toast(`L4~L7 ${x.unit}개와 데이터 ${x.data}개를 만들었습니다.${x.failed?.length ? ` ${x.failed.map((f) => `‘${f.name}’`).join(', ')}은(는) 나누지 못했습니다. ${x.failed[0].why}` : ''}`, { act: '흐름도 보기', run: () => app.go('map', u.id) });
+  app.toast(`L4~L7 ${x.unit}개와 데이터 ${x.data}개를 만들었습니다.${x.failed?.length ? ` ${x.failed.map((f) => `‘${f.name}’`).join(', ')}은(는) 나누지 못했습니다. ${x.failed[0].why}` : ''}${left(x)}`, { act: '흐름도 보기', run: () => app.go('map', u.id) });
 });
+function patched(app, count, x) {
+  const same = !['unit', 'data', 'link', 'issue', 'set', 'drop', 'suggest'].some((k) => x[k]);
+  if (x.cut) app.toast(`답이 길어 앞부분만 반영했습니다. ‘새 답변 반영하기’를 한 번 더 눌러 주세요.${left(x)}`, { bad: true });
+  else app.toast(same ? `새 답변 ${count}개를 읽었습니다. 바꿀 것은 없었습니다.` : `새 답변 ${count}개를 반영했습니다.${left(x)}`);
+}
 const SplitButton = (app, u, kind = 'main') => Btn({ kind, icon: 'split', disabled: !app.ai?.ok || !!app.p.runs.get(`work:${u.id}`), title: app.ai?.ok ? undefined : 'AI가 연결되어 있어야 합니다', onclick: () => split(app, u, false) }, 'AI로 L7까지 나누기');
 
 function Working(app, run) {
@@ -160,7 +167,7 @@ function Work(app, v, u, done, goal, cover) {
       : h('p', { class: 'dim' }, readyToSplit(goal, cover) ? '나누기에 충분히 들었습니다.' : '순서와 담당을 더 들은 뒤에 나누면 빈칸이 줄어듭니다.'),
     h('div', { class: 'col' },
       !done && SplitButton(app, u, readyToSplit(goal, cover) ? 'main' : 'line'),
-      done && fresh ? Btn({ kind: 'main', disabled: busy || !app.ai?.ok, title: app.ai?.ok ? undefined : 'AI가 연결되어 있어야 합니다', onclick: () => app.run(`work:${u.id}`, 'patch', { interview: v.id }).then((r) => r && app.toast(`새 답변 ${fresh}개를 반영했습니다.`)) }, `새 답변 ${fresh}개 반영하기`) : null,
+      done && fresh ? Btn({ kind: 'main', disabled: busy || !app.ai?.ok, title: app.ai?.ok ? undefined : 'AI가 연결되어 있어야 합니다', onclick: () => app.run(`work:${u.id}`, 'patch', { interview: v.id }).then((r) => r && patched(app, fresh, r.result)) }, `새 답변 ${fresh}개 반영하기`) : null,
       done && askable ? Btn({ onclick: follow, disabled: busy }, '빠진 것 보완 질문 만들기') : null,
       Btn({ onclick: () => addDoc(app, v), icon: 'doc' }, '참고 자료 붙이기'),
       Btn({ onclick: () => addOutline(app, u.id), icon: 'pen' }, '텍스트로 넣기'),

@@ -1,4 +1,5 @@
 // 엑셀 정의서: 그래프에 쌓인 As-Is를 컨설팅 산출물 모양의 시트로 옮깁니다.
+import { GraphError } from './graph.js';
 import { GOALS, LEVELS, STATUS, COMMENT_KINDS, ANSWER_KINDS } from './schema.js';
 import { kidIds, kidsOf, underIds, ancestorsOf, atLevel, processOf, codeOf, shortCode, levelNames, orgOf, dutiesOf, systemsOf, ioOf, usesOf, isShared, itemsOf, evidenceOf, interviewOf, issuesOf, commentsOf, statusOf, progressOf, levelCounts, pathOf } from './views.js';
 import { flowOf, nearOf } from './flow.js';
@@ -227,7 +228,9 @@ function coverSheet(g, procs, sheets, { date, whole }) {
 
 // unit: L3 하나만 담을 때의 id. talks: 인터뷰 원문과 검토 의견도 넣을지. pictures: [{ unit, level, png, w, h }]
 export function bookOf(g, { unit = '', talks = false, pictures = [], date = day(new Date().toISOString()) } = {}) {
-  const whole = !unit, procs = (whole ? processesOf(g) : [g.node(unit)]).filter((p) => p && kidIds(g, p.id).length), datas = dataOf(g, procs, whole), names = levelNames(g);
+  const whole = !unit, procs = (whole ? processesOf(g) : [g.node(unit)]).filter((p) => p && kidIds(g, p.id).length);
+  if (!procs.length) throw new GraphError(whole ? '아직 나눈 업무가 없어 정의서를 만들 수 없습니다.' : `‘${g.node(unit)?.name || '고른 업무'}’은(는) 아직 나누지 않아 정의서를 만들 수 없습니다.`);
+  const datas = dataOf(g, procs, whole), names = levelNames(g);
   const maps = pictures.map((p) => ({ name: `흐름도 ${g.node(p.unit).name}`, note: `${g.node(p.unit).name} As-Is 흐름도 (L${p.level} ${names[p.level - 1]})`, cols: [], rows: [{ cells: [c(`${pathOf(g, p.unit)}: As-Is 흐름도`, S.h2)], h: 26 }], pictures: [{ png: p.png, w: p.w, h: p.h, col: 0, row: 2, name: `${g.node(p.unit).name} 흐름도` }], paper: 8 }));
   const items = itemSheet(g, datas), body = [...maps, outlineSheet(g, procs), unitSheet(g, procs), linkSheet(g, procs), dataSheet(g, datas, unit), items.filter ? items : null, matrixSheet(g, procs, datas), dutySheet(g, procs), systemSheet(g, procs), issueSheet(g, procs), checkSheet(g, whole ? check(g) : checkUnder(g, unit)), talks && talkSheet(g, procs), talks && noteSheet(g, procs, datas)].filter(Boolean);
   return { title: `${g.node('project')?.name || ''} As-Is 프로세스 정의서`, sheets: [coverSheet(g, procs, body, { date, whole }), ...body] };

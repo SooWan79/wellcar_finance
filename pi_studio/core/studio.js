@@ -1,7 +1,7 @@
 // 프로젝트 하나를 맡는 서비스. 명령 실행, 저장, 이력, 되돌리기와 AI 작업(질문·분해·보완 반영)을 한곳에서 합니다.
 // 서버는 그래프DB 저장소를, 데모는 브라우저 저장소를 끼워 같은 코드를 씁니다.
 import { Graph, GraphError, Tx, invert, undoBlocker } from './graph.js';
-import { run } from './edit.js';
+import { run, reopen } from './edit.js';
 import { applyLines, keyMapOf, LineReader } from './lines.js';
 import { parseOutline } from './outline.js';
 import { askPrompt, parseAsk, peekAsk, ASK_SCHEMA, skeletonPrompt, detailPrompt, patchPrompt, sampleAnswerPrompt, sourcesOf } from './prompts.js';
@@ -37,13 +37,15 @@ export class Studio {
     return { seq: this.seq, changes };
   }
 
-  // 변경은 한 번에 하나씩: 그래프에 반영 → 저장 → 실패하면 원래대로
+  // 변경은 한 번에 하나씩: 만들어 보고 → 저장하고 → 저장이 끝나면 그래프에 반영합니다.
+  // 저장되지 않은 것은 어느 화면에도 보이지 않고, 중간에 실패하면 아무것도 바뀌지 않습니다.
   commit(who, make, extra = {}) {
     const job = async () => {
-      const { ops, label: raw, result = null, ...rest } = make(this.g), label = say(raw);
+      const { ops, label: raw, result = null, ...rest } = this.g.draft(make), label = say(raw);
       if (!ops.length) return { seq: this.seq, ops, result, label: '', ...rest };
       const change = { seq: this.seq + 1, at: new Date().toISOString(), author: who.name, role: who.role, label, ...extra };
-      try { await this.store.apply(ops, change); } catch (e) { this.g.apply(invert(ops)); throw e; }
+      await this.store.apply(ops, change);
+      this.g.apply(ops);
       this.seq = change.seq;
       this.recent.push({ ...change, ops });
       if (this.recent.length > KEEP) this.recent.splice(0, this.recent.length - KEEP);
@@ -64,13 +66,13 @@ export class Studio {
   async undo(who, seq) {
     const [change] = await this.store.changes({ limit: 1, before: seq + 1 });
     if (!change || change.seq !== seq) deny('이력을 찾을 수 없습니다.', 'gone');
-    if (!isLead(who) && change.author !== who.name) deny('다른 사람이 고친 것은 컨설턴트만 되돌릴 수 있습니다.', 'denied');
+    if (!isLead(who) && (change.author !== who.name || change.role !== who.role)) deny('다른 사람이 고친 것은 컨설턴트만 되돌릴 수 있습니다.', 'denied');
     return this.commit(who, (g) => {
       const why = undoBlocker(g, change.ops);
       if (why) deny(`되돌릴 수 없습니다. ${why}`, 'conflict');
       const ops = invert(change.ops);
       g.apply(ops);
-      return { ops, label: `되돌림: ${change.label}` };
+      return { ops: [...ops, ...reopen(g, who, ops, change.at)], label: `되돌림: ${change.label}` };
     }, { undoOf: seq });
   }
 
@@ -83,7 +85,7 @@ export class Studio {
     if (!lines.length) deny('넣을 내용이 없습니다.');
     return this.commit(who, (g) => {
       const keys = keyMapOf(g, l3), shift = kidsOf(g, unitId).length;
-      const r = applyLines(g, shift ? renumber(lines, base, shift) : lines, { root: l3, keys, who, stated: true });
+      const r = applyLines(g, shift ? renumber(lines, base, shift) : lines, { root: l3, keys, who, stated: true, into: unitId });
       return { ops: r.ops, label: `텍스트로 ‘${unit.name}’ 아래에 ${r.made.unit}개 업무를 넣음`, result: { ...r.made, problems: [...problems, ...r.skipped.map((s) => s.why)] } };
     });
   }
@@ -213,26 +215,27 @@ export class Studio {
     if (!this.ai) deny('AI가 연결되어 있지 않습니다. ‘텍스트로 넣기’나 직접 입력을 쓰세요.', 'no-ai');
     const unit = this.g.node(unitId);
     if (unit?.t !== 'Unit' || unit.level < 3 || unit.level > 6) deny('L3~L6 단위를 고르세요.');
+    if (unit.status === 'approved') deny('승인된 업무입니다. 나누려면 먼저 승인을 취소하세요.', 'locked');
     const l3 = processOf(this.g, unitId).id;
     if (!sourcesOf(this.g, l3).length) deny('먼저 인터뷰 답변이나 참고 자료를 넣어 주세요.');
     return this.alone(l3, '업무 나누기', async () => {
-      const total = { unit: 0, data: 0, issue: 0, skipped: 0, failed: [] };
-      const count = (r) => { total.unit += r.made.unit; total.data += r.made.data; total.issue += r.made.issue; total.skipped += r.skipped; };
+      const total = { unit: 0, data: 0, issue: 0, suggest: 0, skipped: 0, failed: [] };
+      const count = (r) => { for (const k of ['unit', 'data', 'issue', 'suggest']) total[k] += r.made[k]; total.skipped += r.skipped; };
       if (unit.level > 3) {
         if (!isLeaf(this.g, unitId)) deny('이미 나뉜 업무입니다. 하위 업무를 고르거나 직접 고쳐 주세요.');
         on({ type: 'stage', text: say(`‘${unit.name}’을(를) 스텝까지 나누는 중`) });
         count(await this.expand(who, l3, unitId, { on, signal }));
         return total;
       }
-      if (kidsOf(this.g, l3).length) {
-        if (!restart) deny('이미 나뉜 업무입니다.', 'exists');
-        await this.clear(who, l3);
-      }
+      // 다시 나눌 때: AI에게는 빈 업무로 보여 주고, 옛 분해는 새것을 받은 뒤에 한 번에 바꿉니다. 실패하면 옛것이 그대로 남습니다.
+      const again = kidsOf(this.g, l3).length > 0, bare = again ? this.g.clone() : this.g;
+      if (again) { if (!restart) deny('이미 나뉜 업무입니다.', 'exists'); clear(bare, who, l3); }
       on({ type: 'stage', text: '인터뷰를 읽고 큰 단계(L4·L5)를 나누는 중' });
       const heard = sourcesOf(this.g, l3).map((s) => s.answer.id);
-      const first = await this.lines(who, l3, skeletonPrompt(this.g, l3), { on, signal, used: heard, only: (l) => l.t !== 'unit' || String(l.k).split('.').length <= 2, label: (m) => `AI가 L4·L5 ${m.unit}개를 나눔` });
-      count(first);
-      if (!kidsOf(this.g, l3).length) deny('AI의 답에서 업무를 읽지 못했습니다. 다시 시도해 주세요.', 'ai');
+      count(await this.lines(who, l3, skeletonPrompt(bare, l3), {
+        on, signal, used: heard, again, only: (l) => l.t !== 'unit' || String(l.k).split('.').length <= 2,
+        label: (m) => `AI가 ${again ? '처음부터 다시 ' : ''}L4·L5 ${m.unit}개를 나눔`,
+      }));
       const parts = kidsOf(this.g, l3).filter((u) => u.kind === 'work').map((u) => u.id);
       let done = 0, stop = '';
       on({ type: 'parts', total: parts.length, done });
@@ -271,40 +274,35 @@ export class Studio {
       const r = await this.lines(who, l3, patchPrompt(this.g, l3, { fresh, findings: openFindings(this.g, l3).slice(0, 25) }), {
         on, signal, used: fresh, patch: true, label: () => `AI가 보완 답변 ${fresh.length}개를 반영함`,
       });
-      return { ...r.made, skipped: r.skipped };
+      return { ...r.made, skipped: r.skipped, cut: r.cut };
     });
   }
 
   // AI의 답을 줄 단위로 받아 한 번에 반영합니다. 중간에 끊기면 읽은 데까지만 반영합니다.
-  // used: 이 작업으로 반영이 끝나는 답변
-  async lines(who, l3, { system, prompt }, { on, signal, only = () => true, label, used = [], patch = false }) {
-    let reader = new LineReader((l) => on({ type: 'line', line: l })), heard = false;
+  // used: 이 작업으로 반영이 끝나는 답변, again: 있던 분해를 비우고 새로 넣음
+  async lines(who, l3, { system, prompt }, { on, signal, only = () => true, label, used = [], patch = false, again = false }) {
+    const listen = () => new LineReader((l) => on({ type: 'line', line: l }));
+    let reader = listen(), heard = false;
     const answers = sourcesOf(this.g, l3).map((s) => s.answer.id), was = keyMapOf(this.g, l3);
-    const res = await this.ai.run({ system, prompt, effort: 'medium', maxTokens: 64000, signal, onText: (t) => { heard = true; reader.push(t); }, onRestart: () => { reader = new LineReader((l) => on({ type: 'line', line: l })); on({ type: 'restart' }); } });
+    const seen = new Map([...this.g.all('Unit'), ...this.g.all('Data')].map((n) => [n.id, n.updatedAt])); // 그 사이 사람이 고친 것을 알아보려고
+    const res = await this.ai.run({ system, prompt, effort: 'medium', maxTokens: 64000, signal, onText: (t) => { heard = true; reader.push(t); }, onRestart: () => { reader = listen(); on({ type: 'restart' }); } });
     if (!heard) reader.push(res.text);
-    const all = reader.end().filter(only);
+    const all = reader.end(), cut = res.stop === 'length';
     if (res.stop === 'refusal') deny('AI가 이 내용의 처리를 거절했습니다. 답변의 표현을 바꾸거나 직접 입력해 주세요.', 'ai');
+    if (!all.length && (!patch || cut || reader.bad || reader.talk)) deny('AI의 답을 읽지 못했습니다. 다시 시도해 주세요.', 'ai'); // 보완 반영에서 빈 답은 바꿀 것이 없다는 뜻입니다
     const out = await this.commit({ name: 'AI', role: 'consultant' }, (g) => {
+      const cleared = again ? clear(g, who, l3) : [];
       // AI가 답하는 동안 사람이 업무를 넣고 빼서 번호가 달라졌을 수 있으므로, 물어볼 때의 번호표를 씁니다.
-      const r = applyLines(g, all, { root: l3, answers, keys: new Map([...was].filter(([, id]) => g.node(id))), patch });
+      const keys = again ? new Map() : new Map([...was].filter(([, id]) => g.node(id)));
+      const r = applyLines(g, all.filter(only), { root: l3, answers, keys, patch, seen });
+      if (again && !r.made.unit) deny('AI의 답에서 업무를 읽지 못했습니다. 다시 시도해 주세요.', 'ai');
       const tx = new Tx(g);
-      for (const a of used) if (g.node(a)) tx.set(a, { used: true });
-      r.ops.push(...tx.ops);
-      return { ops: r.ops, label: label(r.made), result: { made: r.made, skipped: r.skipped.length + reader.bad, cut: res.stop === 'length' } };
+      if (!cut) for (const a of used) if (g.node(a)) tx.set(a, { used: true }); // 다 읽지 못했으면 이어서 다시 반영할 수 있게 둡니다
+      return { ops: [...cleared, ...r.ops, ...tx.ops], label: label(r.made), result: { made: r.made, skipped: r.skipped.length + reader.bad, cut } };
     });
-    if (out.result.cut) on({ type: 'note', text: 'AI의 답이 중간에 끊겼습니다. 읽은 데까지 반영했습니다.' });
+    if (cut) on({ type: 'note', text: 'AI의 답이 중간에 끊겼습니다. 읽은 데까지 반영했습니다.' });
     on({ type: 'commit', seq: out.seq });
     return out.result;
-  }
-
-  // 처음부터 다시 나누기: 사람이 확인한 것이 없을 때만
-  clear(who, l3) {
-    if (underIds(this.g, l3).slice(1).some((u) => this.g.node(u).status !== 'draft')) deny('현업이 확인한 업무가 있어 처음부터 다시 나눌 수 없습니다. 보완 답변을 반영하거나 직접 고쳐 주세요.', 'locked');
-    return this.commit(who, (g) => {
-      const ops = [];
-      for (const k of kidsOf(g, l3)) ops.push(...run(g, who, 'unit.del', { id: k.id }).ops);
-      return { ops, label: `‘${g.node(l3).name}’의 분해를 비움` };
-    });
   }
 
   // 같은 업무에 AI 작업이 둘 겹치지 않게 합니다.
@@ -334,9 +332,15 @@ async function pool(items, size, work) {
   await Promise.all(Array.from({ length: Math.min(size, queue.length) }, async () => { while (queue.length) await work(queue.shift()); }));
 }
 
-// 이미 하위가 있는 단위 아래에 이어 붙일 때 번호를 뒤로 밉니다.
+// 있던 분해를 비웁니다. 사람이 확인한 것이 있으면 비우지 않습니다.
+function clear(g, who, l3) {
+  if (underIds(g, l3).slice(1).some((u) => g.node(u).status !== 'draft')) deny('현업이 확인한 업무가 있어 처음부터 다시 나눌 수 없습니다. 보완 답변을 반영하거나 직접 고쳐 주세요.', 'locked');
+  return kidsOf(g, l3).flatMap((k) => run(g, who, 'unit.del', { id: k.id }).ops);
+}
+
+// 이미 하위가 있는 단위 아래에 이어 붙일 때 번호를 뒤로 밉니다(‘끝’은 번호가 아니므로 그대로).
 function renumber(lines, base, shift) {
   const at = base ? base.split('.').length : 0;
-  const move = (k) => { const p = String(k).split('.'); p[at] = String(Number(p[at]) + shift); return p.join('.'); };
+  const move = (k) => { if (!/^[\d.]+$/.test(k)) return k; const p = String(k).split('.'); p[at] = String(Number(p[at]) + shift); return p.join('.'); };
   return lines.map((l) => { const o = { ...l }; for (const f of ['k', 'u', 'from', 'to']) if (o[f]) o[f] = move(o[f]); return o; });
 }
