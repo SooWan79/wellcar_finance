@@ -185,12 +185,27 @@ const VALUES: Record<string, Record<string, string[]>> = {
     '병원과 약국': ['병원', '약국', '의원'], 귀금속: ['금은방', '귀금속점'], 주차: ['주차장'], '택배와 물류': ['택배', '물류', '퀵서비스'],
   },
 };
+/** 해외법인의 자료에 적히는 말 */
+const ABROAD: Record<string, Record<string, string[]>> = {
+  'employees.status': { 재직: ['在职', 'đang làm việc', 'active', 'aktif', 'aktiv'], 휴직: ['休假', 'on leave'], 퇴직: ['离职', 'đã nghỉ việc', 'terminated', 'resigned', 'ausgeschieden'] },
+  'vendors.status': { 정상: ['正常', '启用', 'đang hoạt động', 'active', 'aktif', 'aktiv'], 거래중지: ['停用', '冻结', 'ngừng giao dịch', 'inactive', 'blocked', 'gesperrt', 'nonaktif'] },
+  'customers.status': { 정상: ['正常', '启用', 'đang hoạt động', 'active', 'aktif', 'aktiv'], 거래중지: ['停用', '冻结', 'ngừng giao dịch', 'inactive', 'blocked', 'gesperrt', 'nonaktif'] },
+  'goods_receipts.result': { 합격: ['合格', 'đạt', 'pass', 'passed', 'accepted', 'ok'], 불합격: ['不合格', 'không đạt', 'fail', 'failed', 'rejected'] },
+  'ap_invoices.status': { 미지급: ['未付', '未付款', 'chưa thanh toán', 'unpaid', 'open', 'offen', 'belum dibayar'], 지급완료: ['已付', '已付款', 'đã thanh toán', 'paid', 'bezahlt', 'lunas'], 보류: ['暂停付款', 'on hold', 'tạm giữ'] },
+  'payments.method': { 계좌이체: ['电汇', '转账', '银行转账', '网银', 'chuyển khoản', 'bank transfer', 'wire', 'wire transfer', 'transfer', 'transfer bank', 't/t', 'ach', 'neft', 'rtgs', 'überweisung'], 어음: ['承兑汇票', '银行承兑汇票', '商业承兑汇票'], 현금: ['现金', 'tiền mặt', 'cash', 'tunai', 'bar'], 카드: ['信用卡', 'thẻ', 'credit card', 'kartu kredit', 'kreditkarte'] },
+  'ar_invoices.status': { 미수: ['未收', '未收款', 'chưa thu', 'unpaid', 'open', 'offen'], 부분수금: ['部分收款', 'thu một phần', 'partially paid', 'partial'], 완납: ['已收', '已收款', 'đã thu', 'paid', 'bezahlt', 'lunas'] },
+  'bank_transactions.direction': { 입금: ['收入', '转入', 'thu', 'tiền vào', 'deposit', 'credit', 'masuk', 'eingang'], 출금: ['支出', '转出', 'chi', 'tiền ra', 'withdrawal', 'debit', 'keluar', 'ausgang'] },
+  'card_transactions.approval_status': { 승인: ['成功', '已入账', 'thành công', 'approved', 'posted'], 취소: ['撤销', '退款', 'đã hủy', 'cancelled', 'canceled', 'reversed', 'refund'] },
+};
+const same = (a: string, b: string): boolean => a.normalize('NFC').replace(/\s/g, '').toLowerCase() === b;
 /** 원천의 값과 뜻이 같은 정해진 값. 모르면 null */
 export function valueOf(table: string, c: { name: string; enum?: string[] }, raw: string): string | null {
   if (c.enum?.includes(raw)) return raw;
-  const v = raw.replace(/\s/g, '');
-  const same = c.enum?.find((x) => x.replace(/\s/g, '') === v);
-  return same ?? Object.entries(VALUES[`${table}.${c.name}`] ?? {}).find(([, list]) => list.includes(v))?.[0] ?? null;
+  const v = raw.normalize('NFC').replace(/\s/g, '').toLowerCase();
+  const own = c.enum?.find((x) => same(x, v));
+  if (own) return own;
+  for (const words of [VALUES, ABROAD]) { const hit = Object.entries(words[`${table}.${c.name}`] ?? {}).find(([, list]) => list.some((x) => same(x, v))); if (hit) return hit[0]; }
+  return null;
 }
 
 /** 원천에서 자주 보는 표 이름 */

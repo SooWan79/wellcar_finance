@@ -1,5 +1,6 @@
 // 올린 CSV와 엑셀을 표로 읽는다. 시트 하나가 표 하나다.
 import { badRequest } from '../context.ts';
+import { inKorean } from './abroad.ts';
 import { memorySource } from './memory.ts';
 import type { MemoryTable } from './memory.ts';
 import { scaleOf } from './fx.ts';
@@ -104,15 +105,16 @@ const cellText = (c: Cell | undefined): string => (filled(c) ? String(c).replace
 function unitAbove(rows: Cell[][]): number | undefined {
   for (const r of rows) {
     const line = r.filter(filled).map(cellText).join(' ');
-    const said = /단\s*위\s*[:：)\]]?\s*[([]?\s*([^)\]]*)/.exec(line)?.[1] ?? /\bunits?\s*[:：]\s*([^)\]]*)/i.exec(line)?.[1] ?? /\bin\s+((?:thousands?|millions?|billions?)\b)/i.exec(line)?.[1];
+    const said = /단\s*위\s*[:：)\]]?\s*[([]?\s*([^)\]]*)/.exec(line)?.[1] ?? /(?:单\s*位|đơn vị(?: tính)?|đvt|satuan|einheit)\s*[:：]\s*([^)）\]]*)/i.exec(line.normalize('NFC'))?.[1] ?? /\bunits?\s*[:：]\s*([^)\]]*)/i.exec(line)?.[1] ?? /\bin\s+((?:thousands?|millions?|billions?)\b)/i.exec(line)?.[1];
     if (said == null) continue;
-    const k = scaleOf(said) ?? (/^(krw|usd|원|￦|₩)?\s*1,?000\b/i.test(said) || /^천\b|^천$/.test(said.trim()) ? 1000 : /^백만$/.test(said.trim()) ? 1e6 : null);
+    const k = scaleOf(said) ?? (/^(krw|usd|원|￦|₩)?\s*1[,.]?000\b/i.test(said) || /^천\b|^천$/.test(said.trim()) ? 1000 : /^백만$/.test(said.trim()) ? 1e6 : null);
     if (k) return k;
   }
   return undefined;
 }
 /** 합친 칸을 풀어 아랫줄에도 넣지 않을 열. 한 번 지급한 금액이 줄마다 되풀이되면 합계가 몇 배가 된다 */
 const COUNTED = /금액|액$|액\(|잔액|수량|단가|합계|세액|공급가|amount|amt|qty|quantity|price|balance|total/i;
+const counted = (name: string): boolean => COUNTED.test(name) || COUNTED.test(inKorean(name) ?? '');
 
 function toTable(g: Grid): MemoryTable | null {
   if (!g.rows.length) return null;
@@ -124,7 +126,7 @@ function toTable(g: Grid): MemoryTable | null {
   const first = (top < 0 ? at : top + 1) + 1;
   for (const d of g.down ?? []) {
     const v = g.rows[d.from]?.[d.col];
-    if (d.from < first || !filled(v) || COUNTED.test(cellText(low[d.col]) || cellText(up[d.col]))) continue;
+    if (d.from < first || !filled(v) || counted(cellText(low[d.col]) || cellText(up[d.col]))) continue;
     for (let i = d.from + 1; i <= d.to && i < g.rows.length; i += 1) { const r = g.rows[i]; while (r.length < d.col) r.push(null); if (!filled(r[d.col])) r[d.col] = v; }
   }
   const above = g.rows.slice(0, top < 0 ? at : top);
@@ -137,8 +139,9 @@ function toTable(g: Grid): MemoryTable | null {
     if (!name) { if (!body.some((r) => filled(r[i]))) return []; name = `열 ${i + 1}`; }
     const n = (names.get(name) ?? 0) + 1;
     names.set(name, n);
-    // 아랫줄이 '코드'뿐이어도 무엇의 코드인지 알 수 있게 윗줄 이름을 함께 적어 둔다
-    return [{ i, name: n > 1 ? `${name} (${n})` : name, ...(groups[i] ? { label: `${groups[i]} ${name}` } : {}) }];
+    // 아랫줄이 '코드'뿐이어도 무엇의 코드인지 알 수 있게 윗줄 이름을 함께 적어 둔다. 다른 나라 말로 적은 이름은 우리말을 함께 적는다
+    const label = groups[i] ? `${groups[i]} ${name}` : inKorean(name);
+    return [{ i, name: n > 1 ? `${name} (${n})` : name, ...(label ? { label } : {}) }];
   });
   if (!head.length) return null;
   const rows = body.map((r) => { const o: SourceRow = {}; for (const h of head) o[h.name] = r[h.i] ?? null; return o; });

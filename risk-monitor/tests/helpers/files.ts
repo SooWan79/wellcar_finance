@@ -11,13 +11,13 @@ import type { Fixture } from './fixture.ts';
 
 export const KR = { entity_code: 'KR10', currency: 'KRW', timezone: 'Asia/Seoul', country: 'KR' };
 
-export interface FeedOptions { company?: string; names?: string[]; /** 등록해 둔 다른 법인의 이름들 */ rivals?: string[]; country?: string; mappings?: TableMapping[]; watermarks?: Map<string, Watermark>; today?: string }
+export interface FeedOptions { company?: string; names?: string[]; /** 등록해 둔 다른 법인의 이름들 */ rivals?: string[]; country?: string; currency?: string; mappings?: TableMapping[]; watermarks?: Map<string, Watermark>; today?: string }
 
 /** 파일 이름마다 CSV 글이나 엑셀 파일을 주면 저절로 맞추고 수집까지 한다. CSV는 줄 앞뒤의 빈칸을 뺀다 */
 export async function feed(f: Fixture, files: Record<string, string | Uint8Array>, o: FeedOptions = {}) {
   const tables = await readFiles(Object.entries(files).map(([name, x]) => (typeof x === 'string' ? { name: `${name}.csv`, data: Buffer.from(x.trim().split('\n').map((l) => l.trim()).join('\n')) } : { name: `${name}.xlsx`, data: x })));
   const source = memorySource({ version: '시험', tables: async () => tables });
-  const entity = { ...KR, country: o.country ?? 'KR', names: o.names, rivals: o.rivals };
+  const entity = { ...KR, country: o.country ?? 'KR', currency: o.currency ?? 'KRW', names: o.names, rivals: o.rivals };
   const mappings = o.mappings ?? await automap(source, { entity, company: o.company });
   const out = await syncAll({ mart: f.mart, runId: 'R1', entity, source, mappings, watermarks: o.watermarks ?? new Map(), today: o.today ?? TODAY, send: () => {}, company: o.company });
   const of = (target: string) => mappings.find((m) => m.target === target);

@@ -210,10 +210,10 @@ const TELLS: Record<string, string[]> = {
   goods_receipts: ['item_code', 'qty', 'po_no', 'inspected_by'],
 };
 
-/** 누구와 한 거래인지 알 수 있는 자료인지. 출금액과 입금액이 따로 있으면 상대 없이 적요만 있어도 통장 거래다. 현금출납장은 아니다 */
+/** 누구와 한 거래인지 알 수 있는 자료인지. 출금액과 입금액이 따로 있으면 상대 없이 적요만 있어도 통장 거래다. 현금출납장은 아니다. 분개장은 차변 계정과 대변 계정이 상대를 갈음한다 */
 function tellsWho(def: TableDef, t: Loaded, columns: Record<string, ColumnMapping>): boolean {
   const sure = (name: string): boolean => !!columns[name]?.from && (columns[name].confidence ?? 0) >= 80;
-  return def.columns.some((c) => WHO.test(c.name) && sure(c.name)) || (def.name === 'bank_transactions' && columns.direction?.transform === 'side' && sure('memo') && !/현금|시재|출납|소액|cash/i.test(`${t.name} ${t.label ?? ''}`));
+  return def.columns.some((c) => WHO.test(c.name) && sure(c.name)) || (def.name === 'journal_entries' && sure('account_debit') && sure('account_credit')) || (def.name === 'bank_transactions' && columns.direction?.transform === 'side' && sure('memo') && !/현금|시재|출납|소액|cash/i.test(`${t.name} ${t.label ?? ''}`));
 }
 
 /** 이 표가 어느 표준 표일 수 있는지와 그럴듯한 정도 */
@@ -226,7 +226,8 @@ async function fitsOf(source: SourceConnection, l: Loaded, targets: TableDef[], 
     if (!m) continue;
     const mapped = target.columns.filter((c) => c.name !== 'entity_code' && m.columns[c.name]);
     const cover = mapped.length / (target.columns.length - 1);
-    const sure = (name: string): boolean => !!m.columns[name]?.from && (m.columns[name].confidence ?? 0) >= 80;
+    // 해외법인의 금액은 환율을 곱해야 해서 확신을 낮춰 두었을 뿐, 금액인 것은 분명하다
+    const sure = (name: string): boolean => { const x = m.columns[name]; return !!x?.from && (x.confidence ?? 0) >= (x.transform === 'fx_krw' ? 70 : 80); };
     const tells = TELLS[target.name];
     if (target.name === 'card_transactions' && !tells.some((name) => m.columns[name]) && !/카드|card/i.test(l.name)) continue;
     const made = target.key.some((k) => m.columns[k]?.transform === 'made');

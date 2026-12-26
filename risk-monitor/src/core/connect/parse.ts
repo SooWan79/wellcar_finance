@@ -205,7 +205,7 @@ export function parseDateTime(v: SourceValue | undefined, style: DateStyle = {})
   if (m) { day = ymd(+m[1], +m[2], +m[3]); rest = m[4] ? `${m[4]}:${m[5]}:${m[6] ?? '00'}` : ''; }
   else if (/^\d{5}(\.\d+)?$/.test(s) && Number(s) >= 20000 && Number(s) < 80000) return serialToDateTime(Number(s));
   else if (/^\d{13}$/.test(s)) return inZone(Number(s), style.timezone);
-  else if ((m = /^(\d{4})\s*[-./년]\s*(\d{1,2})\s*[-./월]\s*(\d{1,2})\s*[일.]?(.*)$/.exec(s))) { day = ymd(+m[1], +m[2], +m[3]); rest = m[4]; }
+  else if ((m = /^(\d{4})\s*[-./년年]\s*(\d{1,2})\s*[-./월月]\s*(\d{1,2})\s*[일日号.]?(.*)$/.exec(s))) { day = ymd(+m[1], +m[2], +m[3]); rest = m[4]; }
   else if ((m = /^(\d{1,2})([-./])(\d{1,2})\2(\d{4})(.*)$/.exec(s))) {
     const [a, b] = [+m[1], +m[3]];
     const monthFirst = style.order ? style.order === 'mdy' : m[2] !== '.' && (b > 12 || (a <= 12 && !!style.monthFirst));
@@ -243,7 +243,7 @@ export function parseDate(v: SourceValue | undefined, style: DateStyle = {}): st
 export function parseMonth(v: SourceValue | undefined, style: DateStyle = {}): string | null | undefined {
   const s = toText(v);
   if (s == null) return null;
-  const m = /^(\d{4})\s*[-./년]?\s*(\d{1,2})\s*월?$/.exec(s);
+  const m = /^(\d{4})\s*[-./년年]?\s*(\d{1,2})\s*[월月]?$/.exec(s);
   if (m && (m[2].length === 2 || !/^\d+$/.test(s))) return +m[2] >= 1 && +m[2] <= 12 ? `${m[1]}-${pad(+m[2])}` : undefined;
   const d = parseDateTime(v, style);
   return d ? d.slice(0, 7) : d;
@@ -260,14 +260,16 @@ export function parseFlag(v: SourceValue | undefined): 0 | 1 | null | undefined 
 
 // 엑셀에는 소계와 합계 줄이 섞여 있다. 칸 전체가 그런 말일 때만 합계로 본다.
 // '총계정원장 입력' 같은 권한 이름이나 '12월 식대 합계' 같은 적요는 자료다. 그런 칸은 행 전체를 보고 정한다(totals.ts).
-const SUM = '(?:총\\s*)?합\\s*계|소\\s*계|총\\s*계|누\\s*계|(?:grand|sub)?[\\s-]*total';
+const SUM = '(?:총\\s*)?합\\s*계|소\\s*계|총\\s*계|누\\s*계|合\\s*计|小\\s*计|总\\s*计|tổng\\s*cộng|(?:grand|sub)?[\\s-]*total';
+/** 이름 뒤에 붙으면 사람 이름일 수도 있어(Nguyễn Văn Cộng) 칸 전체가 그 말일 때만 합계로 보는 말 */
+const ALONE = '本\\s*[日月年期]\\s*(?:合\\s*计|累\\s*计|小\\s*计)|累\\s*计|tổng|cộng(?:\\s*phát\\s*sinh)?|(?:zwischen|gesamt)?summe|gesamt|jumlah';
 /** '합계: 3건', '합계 (3건)', '합계금액'처럼 뒤에 붙는 말 */
 const TAIL = '(?:\\s*금액)?\\s*[:(\\[]*\\s*(?:총?\\s*[\\d,]+\\s*(?:건|개|행|줄|매|명)?)?\\s*[)\\]]*\\s*[:.]?';
-const WHOLE = new RegExp(`^[<(\\[*\\s-]*(?:${SUM}|[일월년]?\\s*계)[>)\\]*\\s-]*${TAIL}$`, 'i');
+const WHOLE = new RegExp(`^[<(\\[*\\s-]*(?:${SUM}|${ALONE}|[일월년]?\\s*계)[>)\\]*\\s-]*${TAIL}$`, 'i');
 /** '한빛정밀 소계', '12월 합계', '2026-12-01 소계'처럼 앞에 이름이나 날짜가 붙은 말 */
-const NAMED = new RegExp(`[\\s\\d월일:_/)\\]-](?:${SUM})[>)\\]*\\s-]*${TAIL}$`, 'i');
+const NAMED = new RegExp(`[\\s\\d월일月日:_/)\\]-](?:${SUM})[>)\\]*\\s-]*${TAIL}$`, 'i');
 /** '11월 01일 계', '2026-11-01 합계', '3건 합계', '당일 계'처럼 날짜나 건수 말고는 다른 말이 없는 것 */
-const WHEN = '(?:(?:\\d{2,4}\\s*[-./년]\\s*)?\\d{1,2}\\s*[-./월]\\s*(?:\\d{1,2}\\s*일?)?|\\d{1,2}\\s*일|[\\d,]+\\s*건|[당금]\\s*[일월]|전\\s*체)';
+const WHEN = '(?:(?:\\d{2,4}\\s*[-./년年]\\s*)?\\d{1,2}\\s*[-./월月]\\s*(?:\\d{1,2}\\s*[일日]?)?|\\d{1,2}\\s*일|[\\d,]+\\s*건|[당금]\\s*[일월]|전\\s*체)';
 const DATED = new RegExp(`^[<(\\[*\\s-]*${WHEN}[>)\\]*\\s-]*(${SUM}|계)[>)\\]*\\s-]*${TAIL}$`, 'i');
 /** 칸 전체가 합계라는 말인지 */
 export const saysTotal = (v: unknown): boolean => typeof v === 'string' && !/total[\s-]*\d/i.test(v) && WHOLE.test(v.trim());
