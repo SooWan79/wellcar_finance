@@ -132,6 +132,7 @@ const MEANT = /^(어디|누구|누군|누가|언제|내역|목록|리스트|명�
 const COMMON = ['이번 달 매출', '지난달 매입액', '올해 카드 사용액', '법인별 매출', '거래처별 지급액', '미수금 합계', '알림 건수', '수기 전표 건수', '부서별 카드 사용액', '접대비 합계', '재고 금액', '직원 수', '발주 건수', '월별 매출 추이'];
 const TWISTS: ((q: string) => string)[] = [
   (q) => `전자 빼고 ${q}`, (q) => `리테일 말고 ${q}`, (q) => `접대비 제외한 ${q}`, (q) => `주말 아닌 ${q}`, (q) => `새벽 ${q}`, (q) => `하루 평균 ${q}`, (q) => `월평균 ${q}`, (q) => `안 된 ${q}`, (q) => `못 한 ${q}`, (q) => `${q} 아닌 것`, (q) => `${q} 빼고`, (q) => `${q} 안 한 것`, (q) => `${q} 외`, (q) => `${q} 매일`, (q) => `${q} 또는 원자재`, (q) => `부가세 포함 ${q}`, (q) => `${q} 비교`,
+  (q) => `확인할 ${q}`, (q) => `기준에 걸린 ${q}`, (q) => `해외 ${q}`, (q) => `개인 ${q}`, (q) => `취소된 ${q}`,
 ];
 test('답을 바꾸는 말을 붙이면 SQL이 바뀌거나 거절한다', async () => {
   const asked = (await app.call('risk', 'GET', '/api/ask/suggestions')).json as { items: string[] }[];
@@ -145,7 +146,7 @@ test('답을 바꾸는 말을 붙이면 SQL이 바뀌거나 거절한다', async
     assert.ok(turn.data, `${q}: ${turn.answer}`);
     for (const twist of TWISTS) {
       const { turn: t } = await ask(twist(q));
-      if (/^새벽 심야/.test(twist(q))) continue; // 두 말은 겹치는 때라 넓은 쪽 하나로 본다
+      if (/^새벽 심야|^(?:확인할|기준에 걸린) .*열려 있는/.test(twist(q))) continue; // 두 말은 겹치는 때라 넓은 쪽 하나로 보고, 열려 있는 알림이 곧 확인할 알림이다
       // '법인별 매출 비교'처럼 이미 나누어 본 것은 그 표가 견준 것이다
       const told = /비교$/.test(twist(q)) && /GROUP BY|LIMIT/.test(turn.sql ?? '');
       if (t.data && t.sql === turn.sql && !told && !/함께 (보지|나누지) 못했습니다/.test(t.answer)) missed.push(twist(q)); else heard += 1;

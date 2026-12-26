@@ -8,6 +8,7 @@ import { badRequest } from '../core/context.ts';
 import { openSqlJsDb } from '../core/db/sqljs.ts';
 import { bootDemo } from '../core/demo/boot.ts';
 import { runDetection } from '../core/detect/engine.ts';
+import { newId } from '../core/id.ts';
 import { getSetting } from '../core/sys/schema.ts';
 import { demoNow, demoToday } from '../core/time.ts';
 import type { LlmProvider } from '../core/llm/types.ts';
@@ -32,7 +33,6 @@ export async function startDemo(llm: () => LlmProvider | null, report: Report): 
   let day = saved ? mart.get<{ value: string }>("SELECT value FROM mart_meta WHERE key = 'today'")?.value ?? demoToday() : demoToday();
   /** 자료를 만든 날에 시계를 맞춘다. 며칠 뒤에 다시 열어도 '오늘' 자료가 있다 */
   const now = (): string => demoNow(day);
-  const newId = (p: string): string => `${p}-${crypto.randomUUID().slice(0, 8)}`;
   const seal = (s: string): string => `demo:${encodeURIComponent(s)}`;
 
   // 자료를 만들고, 탐지하고, 저장하는 일은 한 번에 하나씩만 한다

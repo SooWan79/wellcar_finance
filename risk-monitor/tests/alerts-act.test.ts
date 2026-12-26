@@ -219,6 +219,7 @@ describe('작은 자료에서 알림 처리', () => {
     const x = free.json.alert;
     assert.deepEqual([x.source, x.indicator_id, x.indicator_name, x.status, x.event_date, x.amount_krw, x.party, x.ref_type], ['MANUAL', 'MANUAL', '직접 등록', '신규', '2026-12-24', 1_234_567, '가온상사', 'custom']);
     assert.ok(free.json.logic && free.json.why && free.json.checklist.length >= 3 && free.json.records.length === 1);
+    assert.equal(free.json.records[0].ref_id, '', '시스템이 붙인 번호는 상세에 보이지 않는다');
     assert.deepEqual(events(x.alert_id).map((e) => [e.actor, e.kind]), [['전자 담당', '탐지']]);
     const tied = await add({ ref_type: 'payments', ref_id: 'P-1' });
     assert.deepEqual([tied.json.alert.event_date, tied.json.alert.amount_krw, tied.json.records[0].table], ['2026-12-10', 5_000_000, 'payments']);

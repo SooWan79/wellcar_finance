@@ -15,5 +15,5 @@ const head = (x: string): string => `substr(${x}, 1, instr(${x}, '['))`;
 export const voucherSql = (x: string): string => `CASE WHEN ${x} LIKE '%]' THEN substr(${x}, 1, instr(${x}, '[') - 1) ELSE ${x} END`;
 /** 규칙 SQL의 {voucher:j}에 그 행이 속한 전표의 합계 금액을 끼운다 */
 export const bindVoucher = (sql: string): string => sql.replace(/\{voucher:(\w+)\}/g, (_, a: string) => voucherSum(a));
-/** 그 행이 속한 전표의 합계. account를 주면 그 전표에서 같은 차변 계정에 적힌 금액만 더한다 */
-export const voucherSum = (a: string, account = false): string => `coalesce((SELECT sum(s.amount_krw) FROM journal_entries s WHERE ${a}.je_no LIKE '%]' AND s.entity_code = ${a}.entity_code AND s.je_no BETWEEN ${head(`${a}.je_no`)} AND ${head(`${a}.je_no`)} || '~'${account ? ` AND s.account_debit = ${a}.account_debit` : ''}), ${a}.amount_krw)`;
+/** 그 행이 속한 전표의 합계. same을 주면 그 전표의 줄(s) 가운데 그 조건에 맞는 것만 더한다 */
+export const voucherSum = (a: string, same?: string): string => `coalesce((SELECT sum(s.amount_krw) FROM journal_entries s WHERE ${a}.je_no LIKE '%]' AND s.entity_code = ${a}.entity_code AND s.je_no BETWEEN ${head(`${a}.je_no`)} AND ${head(`${a}.je_no`)} || '~'${same ? ` AND ${same}` : ''}), ${a}.amount_krw)`;

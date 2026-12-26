@@ -28,12 +28,14 @@ export const eatThan = (t: Reading, end: number): boolean => eatAt(t, end, THAN)
 export const isAmong = (t: Reading, end: number): boolean => AMONG.test(t.s.slice(end));
 
 /** 때와 곳은 이름 앞에 그대로 붙인다: '심야 카드 사용' */
-export const BEFORE: Record<string, string> = { workday: '평일', foreign: '외화', night: '심야', dawn: '새벽', weekend: '주말', holiday: '휴일', public_holiday: '공휴일', abroad: '해외', domestic: '국내' };
+export const BEFORE: Record<string, string> = { workday: '평일', foreign: '외화', night: '심야', dawn: '새벽', weekend: '주말', holiday: '휴일', public_holiday: '공휴일', abroad: '해외', domestic: '국내', vendor_abroad: '해외 거래처', vendor_domestic: '국내 거래처', customer_abroad: '해외 고객', customer_domestic: '국내 고객' };
 /** 조건으로 읽지만 값의 하나이기도 한 것. 같은 기준의 다른 값과 견줄 때는 값으로 본다 */
 export const AS_VALUE: Record<string, [DimKey, string]> = { manual: ['source', '수기'] };
 
 /** 견줄 한쪽. 'only:leave_type=병가=병가'처럼 측정값 앞에 붙여 그 가운데 이쪽만 더한다 */
 export const sideOf = (dim: string, value: string | number, say: string): string | null => (/[:=]/.test(`${value}${say}`) ? null : `only:${dim}=${value}=${say}`);
+/** 한 값에만 건 조건과 기준의 이름. 조건은 '#weekend'처럼 #이 앞에 붙는다 */
+export const sideKeys = (measures: string[]): string[] => measures.flatMap((k) => [...k.matchAll(/only:([^=]*)=/g)].map(([, d]) => d));
 export interface Side { say: string; sql: string; joins: string[] }
 /** 견줄 한쪽을 고르는 식. 이 자료에서 고를 수 없으면 비운다 */
 export function readSide(key: string, table: string): Side | null {
@@ -43,8 +45,8 @@ export function readSide(key: string, table: string): Side | null {
   if (dim === 'entity') return { say, sql: `${base.a}.entity_code = '${value}'`, joins: [] };
   if (dim.startsWith('#')) {
     const on = COND[dim.slice(1)]?.on[table];
-    // 날수나 시각이 든 조건은 한쪽만 떼어 셀 수 없다
-    return on?.sql && !/\{/.test(on.sql) ? { say, sql: / OR /.test(on.sql) ? `(${on.sql})` : on.sql, joins: on.joins ?? [] } : null;
+    // 날수나 시각이 든 조건은 한쪽만 떼어 셀 수 없다. 오늘 날짜는 SQL을 다 만든 뒤에 채운다
+    return on?.sql && !/\{(?!today\})/.test(on.sql) ? { say, sql: / OR /.test(on.sql) ? `(${on.sql})` : on.sql, joins: on.joins ?? [] } : null;
   }
   const word: ValueWord | undefined = VALUES.find((v) => v.dim === dim && String(v.value) === value && v.on[table]);
   const col = word?.on[table] ?? base.dims[dim as DimKey];

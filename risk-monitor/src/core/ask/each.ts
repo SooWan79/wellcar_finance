@@ -24,7 +24,7 @@ let dims: { re: RegExp; key: DimKey; doer?: true }[] | null = null;
 export function readOne(t: Reading, guests: boolean, places: DimKey[]): One | null {
   // '작성자당', '영업사원당'은 그 일을 한 사람의 수로 나눈다
   dims ??= [...(Object.entries(DIMS) as [DimKey, (typeof DIMS)[DimKey]][]).filter(([k, d]) => !d.time && !SKIP.has(k)).map(([key, d]) => ({ key, re: new RegExp(words(d.words)) })),
-    { key: 'emp', doer: true, re: new RegExp(words(DIMS.emp.words.filter((w) => !/^(?:임?직원|사원|사람|개인|인물)$/.test(w)))) }];
+    { key: 'emp', doer: true, re: new RegExp(words(DIMS.emp.words.filter((w) => !/^(?:임?직원|사원|사람|인물)$/.test(w)))) }];
   const head = guests ? null : t.take(HEAD);
   if (head) return { keys: ['emp'], say: head[0].trim() };
   const found = dims.map(({ re, key, doer }) => ({ key, doer, m: re.exec(t.s) })).filter((x): x is { key: DimKey; doer: true | undefined; m: RegExpExecArray } => !!x.m).sort((a, b) => b.m[0].length - a.m[0].length);

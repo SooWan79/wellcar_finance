@@ -1,12 +1,13 @@
 // 가상 그룹 전체(자료 7만여 건, 탐지, 석 달치 처리 이력)를 채운 앱. 만드는 데 5초쯤 걸려 한 번 만든 것을 임시 폴더에 두고 나눠 쓴다.
 // 앱마다 복사본을 열므로 시험끼리 서로 영향을 주지 않는다. 데모를 만드는 코드가 바뀌면 새로 만든다.
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { openNodeDb } from '../../src/core/db/node.ts';
 import type { Db } from '../../src/core/db/types.ts';
 import { bootDemo } from '../../src/core/demo/boot.ts';
+import { newId } from '../../src/core/id.ts';
 import { callable } from './app.ts';
 import type { AppOptions, TestApp } from './app.ts';
 import { TODAY } from './fixture.ts';
@@ -64,7 +65,7 @@ export async function demoApp(o: AppOptions & { today?: string } = {}): Promise<
   const dir = mkdtempSync(join(tmpdir(), 'rm-app-'));
   for (const n of NAMES) copyFileSync(join(from, n), join(dir, n));
   const [mart, sys] = NAMES.map((n) => openNodeDb(join(dir, n)));
-  const env = { mart, sys, now: () => `${today} ${CLOCK}`, today: () => today, newId: (p: string) => `${p}-${randomUUID().slice(0, 8)}` };
+  const env = { mart, sys, now: () => `${today} ${CLOCK}`, today: () => today, newId };
   const close = (): void => { try { mart.close(); sys.close(); } catch { /* 이미 닫았다 */ } rmSync(dir, { recursive: true, force: true }); };
   process.once('exit', close);
   return { mart, sys, ...callable(env, { demoData: true, ...o }), close };

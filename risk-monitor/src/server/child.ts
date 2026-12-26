@@ -1,12 +1,12 @@
 // 본체와 떨어져 도는 작업 프로세스. 'query'는 사용자 SQL을 읽기 전용으로, 'detect'는 탐지를, 'preview'는 기준을 바꾸기 전의 계산을 맡는다.
 // 스레드가 아니라 프로세스인 까닭: SQLite가 한 문장을 도는 중에는 스레드를 끊을 수 없지만 프로세스는 바로 끊을 수 있다.
-import { randomUUID } from 'node:crypto';
 import { openNodeDb } from '../core/db/node.ts';
 import { explainSqlError, runUserSql } from '../core/ask/execute.ts';
 import type { ExecuteOptions } from '../core/ask/execute.ts';
 import { runDetection } from '../core/detect/engine.ts';
 import type { AppContext, DetectOptions } from '../core/context.ts';
 import { publicError } from '../core/api/kit.ts';
+import { newId } from '../core/id.ts';
 import { runPreview } from '../core/services/preview.ts';
 import type { PreviewJob } from '../core/services/preview.ts';
 import { makeClock } from './clock.ts';
@@ -44,7 +44,7 @@ if (role === 'query') {
   const sys = openNodeDb(sysFile);
   process.on('message', (m: DetectJob) => {
     const clock = makeClock(m.frozenDay);
-    const env = { mart, sys, now: clock.now, today: clock.today, newId: (p: string) => `${p}-${randomUUID().slice(0, 8)}`,
+    const env = { mart, sys, now: clock.now, today: clock.today, newId,
       // 사이사이 쉬어야 본체가 사라진 것을 알고 멈춘다
       pause: () => new Promise<void>((ok) => { setImmediate(ok); }) };
     runDetection(env, { ...m.opts, onEvent: (event) => send({ id: m.id, event }) }).then(

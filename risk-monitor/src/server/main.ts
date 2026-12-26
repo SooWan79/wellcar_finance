@@ -1,5 +1,4 @@
 // 서버 시작점
-import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { serve } from '@hono/node-server';
@@ -11,6 +10,7 @@ import { createApp } from '../core/api/app.ts';
 import type { AppContext } from '../core/context.ts';
 import { openNodeDb } from '../core/db/node.ts';
 import { createMartSchema } from '../core/dict/ddl.ts';
+import { newId } from '../core/id.ts';
 import { runDueSyncs } from '../core/services/connectors.ts';
 import { nothingToRun } from '../core/services/detectors.ts';
 import { announce } from '../core/services/notify.ts';
@@ -40,7 +40,6 @@ createSystemSchema(sys);
 sys.run("UPDATE detect_runs SET status = '실패', error = '서버가 꺼져 중단됐습니다.' WHERE status = '실행중'");
 
 const box = sealer(loadKey(cfg.dataDir));
-const newId = (p: string): string => `${p}-${randomUUID().slice(0, 8)}`;
 const claude = await connectClaude();
 const queries = new QueryRunner({ mart: files.mart, timeoutMs: cfg.queryTimeoutMs });
 const detects = detectRunner(files);

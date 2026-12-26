@@ -332,6 +332,58 @@ const HEARD: [question: string, text: string, said: RegExp][] = [
   ['지급실행 권한 가진 사람 몇 명', "SELECT count(DISTINCT a.entity_code || a.emp_id) FROM user_roles r JOIN user_accounts a USING (entity_code, account_id) WHERE r.role_name = '지급실행' AND a.status <> '삭제'", /지급실행 권한/],
   ['유동비율 150% 아래인 법인', "SELECT count(*) FROM monthly_financials WHERE month = '2026-11' AND 100.0 * current_assets_krw / current_liabilities_krw < 150", /유동비율/],
   ['올해 산재 몇 건', "SELECT count(*) FROM safety_incidents WHERE severity <> '아차사고' AND occurred_at >= '2026-01-01'", /아차사고를 넣지 않았습니다/],
+  ['순이익률', "SELECT 100.0 * sum(net_income_krw) / sum(revenue_krw) FROM monthly_financials WHERE month BETWEEN '2026-01' AND '2026-12'", /순이익은 .+매출은/],
+  ['매출총이익률', "SELECT 100.0 * sum(revenue_krw - cogs_krw) / sum(revenue_krw) FROM monthly_financials WHERE month BETWEEN '2026-01' AND '2026-12'", /매출총이익은 .+매출은/],
+  ['미지급금 계정 전표 건수', "SELECT count(*) FROM journal_entries j JOIN accounts a ON a.account_code IN (j.account_debit, j.account_credit) WHERE a.account_name = '미지급금' AND j.posting_date >= '2026-01-01'", /차변에 적은 전표와 대변에 적은 전표를 모두/],
+  ['한 사람당 3만원 넘는 접대비 건수', "SELECT count(*) FROM card_transactions WHERE approval_status <> '취소' AND amount_krw > 0 AND purpose = '접대비' AND attendees > 0 AND amount_krw > 30000 * attendees AND used_at >= '2026-01-01'", /1인당 접대비가 3만 원 넘는/],
+  ['한 명당 5만원 넘는 식사 건수', "SELECT count(*) FROM card_transactions WHERE approval_status <> '취소' AND amount_krw > 0 AND merchant_category = '일반음식점' AND attendees > 0 AND amount_krw > 50000 * attendees AND used_at >= '2026-01-01'", /1인당 식사 금액이 5만 원 넘는/],
+  // 사는 쪽과 파는 쪽의 나라, 쓴 곳의 나라
+  ['해외 거래처 매입액', "SELECT sum(i.amount_krw) FROM ap_invoices i JOIN vendors v USING (entity_code, vendor_id) JOIN entities e USING (entity_code) WHERE v.country <> '' AND v.country <> e.country AND i.posting_date >= '2026-01-01'", /해외 거래처/],
+  ['국내 고객 매출액', "SELECT sum(r.amount_krw) FROM ar_invoices r JOIN customers c USING (entity_code, customer_id) JOIN entities e USING (entity_code) WHERE coalesce(c.country, '') IN ('', e.country) AND r.revenue_date >= '2026-01-01'", /국내 고객/],
+  ['해외 카드 사용 건수', "SELECT count(*) FROM card_transactions t JOIN entities e USING (entity_code) WHERE t.approval_status <> '취소' AND t.amount_krw > 0 AND t.country <> '' AND t.country <> e.country AND t.used_at >= '2026-01-01'", /해외 카드 사용은/],
+  // 건수가 아니라 그런 사람과 곳
+  ['연장근로 50시간 초과한 직원 몇 명', "SELECT count(DISTINCT entity_code || emp_id) FROM payroll WHERE overtime_hours > 50 AND month >= '2026-01'", /50시간 넘는 달이 있는 직원 수/],
+  ['올해 거래한 거래처 수', "SELECT count(*) FROM (SELECT entity_code, vendor_id FROM purchase_orders WHERE po_date >= '2026-01-01' UNION SELECT entity_code, vendor_id FROM ap_invoices WHERE posting_date >= '2026-01-01' UNION SELECT entity_code, vendor_id FROM payments WHERE paid_at >= '2026-01-01')", /발주와 송장, 지급 가운데 한 건이라도/],
+  ['카드 쓴 직원은 몇 명이야?', `SELECT count(DISTINCT entity_code || emp_id) FROM card_transactions WHERE ${CARD_OK}`, /카드 사용이 있는 직원 수/],
+  // 직원과 직급
+  ['인사팀 직원 명단', "SELECT count(*) FROM employees u JOIN departments d USING (entity_code, dept_code) WHERE d.dept_name = '인사팀' AND u.status <> '퇴직'", /인사팀 직원은 모두/],
+  ['사원 급여', "SELECT sum(p.gross_pay_krw) FROM payroll p JOIN employees u USING (entity_code, emp_id) WHERE u.position = '사원' AND p.month >= '2026-01'", /사원은 직급으로 읽었습니다/],
+  // 순위
+  ['누가 전표를 가장 많이 입력했어?', "SELECT u.emp_name FROM journal_entries j JOIN employees u ON u.entity_code = j.entity_code AND u.emp_id = j.created_by WHERE j.entry_at >= '2026-01-01' GROUP BY j.entity_code, j.created_by ORDER BY count(*) DESC LIMIT 1", /건으로 가장 많습니다/],
+  ['가장 오래 연체된 미수금', "SELECT count(*) FROM ar_invoices WHERE status <> '완납' AND due_date < '2026-12-24'", /가장 오래된 것은 회수 기일이/],
+  ['병가를 가장 많이 쓴 부서', "SELECT d.dept_name FROM leaves l JOIN employees u USING (entity_code, emp_id) JOIN departments d ON d.entity_code = u.entity_code AND d.dept_code = u.dept_code WHERE l.leave_type = '병가' AND l.start_date >= '2026-01-01' GROUP BY d.entity_code, d.dept_code ORDER BY count(*) DESC LIMIT 1", /병가 휴가 건수/],
+  ['광고비를 가장 많이 쓴 법인', "SELECT count(DISTINCT entity_code) FROM journal_entries WHERE account_debit IN (SELECT account_code FROM accounts WHERE account_name = '광고선전비') AND posting_date >= '2026-01-01'", /광고선전비 계정 전표 금액을 법인별로/],
+  // 확인할 거래와 새 알림
+  ['확인할 카드 사용 건수', "SELECT count(DISTINCT a.entity_code || a.ref_id) FROM risk_alerts a JOIN card_transactions t ON t.entity_code = a.entity_code AND t.txn_id = a.ref_id WHERE a.ref_type = 'card_transactions' AND a.status <> '종결' AND t.approval_status <> '취소' AND t.amount_krw > 0", /알림이 아직 끝나지 않은 것만/],
+  ['기준에 걸린 지급 건수', "SELECT count(DISTINCT entity_code || ref_id) FROM risk_alerts WHERE ref_type = 'payments' AND status <> '종결'", /알림이 아직 끝나지 않은 것만/],
+  ['지난달 새 알림 건수', "SELECT count(*) FROM risk_alerts WHERE detected_at LIKE '2026-11%'", /알림을 찾은 날 기준/],
+  // 빗금 날짜, 달의 앞과 가운데와 끝, 며칠 앞, '부터'
+  ['11/1~11/15 매출', "SELECT sum(amount_krw) FROM ar_invoices WHERE revenue_date BETWEEN '2026-11-01' AND '2026-11-15'", /11월 1일부터 2026년 11월 15일까지/],
+  ['11/1~15 매출', "SELECT sum(amount_krw) FROM ar_invoices WHERE revenue_date BETWEEN '2026-11-01' AND '2026-11-15'", /11월 15일까지/],
+  ['2026/11 매출', "SELECT sum(amount_krw) FROM ar_invoices WHERE revenue_date BETWEEN '2026-11-01' AND '2026-11-30'", /2026년 11월의/],
+  ['3/4분기 매출', "SELECT sum(amount_krw) FROM ar_invoices WHERE revenue_date BETWEEN '2026-07-01' AND '2026-09-30'", /2026년 3분기/],
+  ['12월 초 매출', "SELECT sum(amount_krw) FROM ar_invoices WHERE revenue_date BETWEEN '2026-12-01' AND '2026-12-10'", /12월 초\(2026년 12월 1일부터 12월 10일까지\)/],
+  ['11월 중순 매출', "SELECT sum(amount_krw) FROM ar_invoices WHERE revenue_date BETWEEN '2026-11-11' AND '2026-11-20'", /11월 11일부터 11월 20일까지/],
+  ['11월 하순 매출', "SELECT sum(amount_krw) FROM ar_invoices WHERE revenue_date BETWEEN '2026-11-21' AND '2026-11-30'", /11월 21일부터 11월 30일까지/],
+  ['3개월 전 매출', "SELECT sum(amount_krw) FROM ar_invoices WHERE revenue_date BETWEEN '2026-09-01' AND '2026-09-30'", /2026년 9월의/],
+  ['3일 전 매출', "SELECT sum(amount_krw) FROM ar_invoices WHERE revenue_date BETWEEN '2026-12-21' AND '2026-12-21'", /12월 21일의/],
+  ['3주 전 매출', "SELECT sum(amount_krw) FROM ar_invoices WHERE revenue_date BETWEEN '2026-11-30' AND '2026-12-06'", /3주 전\(/],
+  ['지난주부터 매출', "SELECT sum(amount_krw) FROM ar_invoices WHERE revenue_date BETWEEN '2026-12-14' AND '2026-12-24'", /지난주부터 오늘까지/],
+  ['작년 11월부터 매출', "SELECT sum(amount_krw) FROM ar_invoices WHERE revenue_date BETWEEN '2025-11-01' AND '2026-12-24'", /2025년 11월부터 오늘까지/],
+  ['지난달부터 이번 달까지 매출', "SELECT sum(amount_krw) FROM ar_invoices WHERE revenue_date BETWEEN '2026-11-01' AND '2026-12-24'", /지난달부터 이번 달까지/],
+  ['1분기부터 3분기까지 매출', "SELECT sum(amount_krw) FROM ar_invoices WHERE revenue_date BETWEEN '2026-01-01' AND '2026-09-30'", /1분기부터 2026년 3분기까지/],
+  ['2026년 11월 3일부터 2026년 11월 20일까지 매출', "SELECT sum(amount_krw) FROM ar_invoices WHERE revenue_date BETWEEN '2026-11-03' AND '2026-11-20'", /11월 3일부터 2026년 11월 20일까지/],
+  // 흔한 업무 말
+  ['미출하 수주 건수', "SELECT count(*) FROM sales_orders WHERE status = '접수'", /아직 출하하지 않은 수주/],
+  ['미출하 수주', "SELECT count(*) FROM sales_orders WHERE status = '접수'", /아직 출하하지 않은 수주는 모두/],
+  ['진행 중인 클레임 건수', "SELECT count(*) FROM quality_claims WHERE status IN ('접수', '조사중')", /처리하고 있는 클레임/],
+  ['올해 출장 일수', "SELECT sum(julianday(end_date) - julianday(start_date) + 1) FROM business_trips WHERE start_date BETWEEN '2026-01-01' AND '2026-12-24'", /시작일 기준/],
+  ['평균 근속 연수', "SELECT avg((julianday('2026-12-24') - julianday(hire_date)) / 365.25) FROM employees WHERE status <> '퇴직'", /근속 연수는 [\d.]+년/],
+  ['지난달 알림 처리율', "SELECT 100.0 * sum(status = '종결') / count(*) FROM risk_alerts WHERE event_date LIKE '2026-11%'", /처리를 끝낸 알림은 \d+건/],
+  ['직원이 가장 많은 법인', "SELECT count(DISTINCT entity_code) FROM employees WHERE status <> '퇴직'", /직원 수를 법인별로 보면 전자가 \d+명으로 가장 많습니다/],
+  ['연체 일수가 가장 긴 미수금', "SELECT count(*) FROM ar_invoices WHERE status <> '완납' AND due_date < '2026-12-24'", /가장 오래된 것은 회수 기일이/],
+  ['연체 일수가 30일 넘는 미수금', "SELECT count(*) FROM ar_invoices WHERE status <> '완납' AND due_date < date('2026-12-24', '-30 days')", /30일 넘게 지난/],
+  ['근속 연수 10년 이상 직원 수', "SELECT count(*) FROM employees WHERE status <> '퇴직' AND hire_date <= '2016-12-24'", /10년 이상/],
 ];
 for (const [q, text, said] of HEARD) test(`알아듣는다: ${q}`, async () => {
   const { turn } = await ask(q);
@@ -421,7 +473,9 @@ test('입사자와 퇴사자를 바꾸어 이어 물으면 앞의 조건을 남�
 });
 
 test('새로 배운 말도 답의 숫자를 바꾸면 흘려듣지 않는다', async () => {
-  const no = ['취소된 송장 건수', '퇴직자랑 입사자 수 비교', '일본 매출', '신입사원 카드 사용액', '적자 전환한 법인', '평일 매출', '지난주 금요일까지 지급액', '12월 15일까지 지급액', '9시 이후 로그인 기록', '부장급 이상이 승인한 발주', '오전 발주 건수', '지난달에 휴가 중인 직원 수', '발주작성이랑 발주승인 둘 다 가진 계정', '이력서 많은 직원', '많은 거래처 내역'];
+  const no = ['취소된 송장 건수', '퇴직자랑 입사자 수 비교', '일본 매출', '신입사원 카드 사용액', '적자 전환한 법인', '평일 매출', '지난주 금요일까지 지급액', '12월 15일까지 지급액', '9시 이후 로그인 기록', '부장급 이상이 승인한 발주', '오전 발주 건수', '지난달에 휴가 중인 직원 수', '발주작성이랑 발주승인 둘 다 가진 계정', '이력서 많은 직원', '많은 거래처 내역',
+    '취소된 전표 건수', '취소된 매출', '취소된 발주 없이 들어온 송장', '영업사원 카드 사용액', '순매출액', '순부채', '판매 단가', '카드 한도', '개인 카드 사용액', '할인 금액', '확인할 영업이익', '사고가 가장 많은 부서', '지급액이 가장 많은 품목', '위험 알림이 많은 창고', '매출은 몇 명이야?', '평균 주말 카드 사용액과 평일 카드 사용액', '광고비를 가장 많이 쓴 부서',
+    '만기 3개월 전 계약', '퇴사 1개월 전 발주', '2개월 전보다 매출이 늘었어?', '매출의 1/3', '12월 말 매출', '전체 매출 대비 전자 매출 비율', '직원이 50명 넘는 법인', '알림 조치율'];
   for (const q of no) {
     const { turn } = await ask(q);
     assert.equal(turn.data, null, `${q}: ${turn.answer}`);

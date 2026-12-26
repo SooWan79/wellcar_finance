@@ -656,10 +656,10 @@ function toBlocks(b: Book): RecordBlock[] {
   return blocks;
 }
 
-/** 원장에서 찾지 못한 건은 탐지하거나 등록할 때 남긴 값을 보인다 */
+/** 원장에서 찾지 못한 건은 탐지하거나 등록할 때 남긴 값을 보인다. 원장 건을 잇지 않은 알림의 번호는 시스템이 붙인 것이라 보이지 않는다 */
 function factBlock(a: RecordTarget): RecordBlock {
   return {
-    table: 'custom', label: a.source === 'MANUAL' ? '등록한 내용' : '탐지할 때 본 값', ref_id: a.ref_id,
+    table: 'custom', label: a.source === 'MANUAL' ? '등록한 내용' : '탐지할 때 본 값', ref_id: a.ref_type === 'custom' ? '' : a.ref_id,
     fields: a.evidence.facts.map((f, i) => ({ name: `fact_${i + 1}`, label: f.label, value: f.value, format: f.format ?? 'text', ...(f.flag ? { flag: true } : {}) })),
   };
 }

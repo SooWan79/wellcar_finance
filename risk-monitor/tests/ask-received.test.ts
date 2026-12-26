@@ -4,6 +4,9 @@ import assert from 'node:assert/strict';
 import { demoApp } from './helpers/demo.ts';
 import { asking } from './helpers/ask.ts';
 import { won } from '../src/core/format.ts';
+import { TABLE, hasEntity } from '../src/core/dict/tables.ts';
+import { BASES, MEASURES } from '../src/core/ask/semantic.ts';
+import type { AskTurn } from '../src/core/api/contract.ts';
 
 const app = await demoApp();
 after(() => app.close());
@@ -13,7 +16,92 @@ const run = (text: string): void => { app.mart.run(text, {}); };
 const Y = "BETWEEN '2026-01-01' AND '2026-12-24'";
 const USED = "coalesce(approval_status, '') <> '취소' AND amount_krw > 0";
 const said = (n: number): string => n.toLocaleString('ko-KR');
+/** 한 열을 잠시 비우고(모든 법인이 함께 쓰는 표는 통째로) 물어본 뒤 되돌린다 */
+async function without(column: string, entity: string, work: () => Promise<void>): Promise<void> {
+  const [t, c] = column.split('.');
+  const own = hasEntity(TABLE[t]) ? `entity_code = '${entity}'` : '1 = 1';
+  run(`CREATE TEMP TABLE kept AS SELECT rowid AS at, ${c} AS v FROM ${t} WHERE ${own}`);
+  run(`UPDATE ${t} SET ${c} = NULL WHERE ${own}`);
+  try { await work(); } finally {
+    run(`UPDATE ${t} SET ${c} = (SELECT v FROM kept WHERE at = ${t}.rowid) WHERE ${own}`);
+    run('DROP TABLE kept');
+  }
+}
+/** 답에 쓴 SQL이 읽는 원장의 열. 행을 가리키는 번호와 이 시스템이 채우는 표는 뺀다 */
+function read(t: AskTurn): string[] {
+  const at = Object.fromEntries([...Object.values(BASES).map((b) => [b.a, b.table]), ...[...t.sql!.matchAll(/\b(?:FROM|JOIN) ([a-z_]+) ([a-z]\w*)/g)].map(([, table, a]) => [a, table])]);
+  return [...new Set([...t.sql!.matchAll(/\b([a-z]\w*)\.([a-z_]+)/g)].filter(([, a, c]) => { const d = TABLE[at[a]]; return d && d.group !== 'RESULT' && c !== 'entity_code' && !d.key.includes(c) && d.columns.some((x) => x.name === c); }).map(([, a, c]) => `${at[a]}.${c}`))];
+}
 
+test('어느 볼 값이든 그 값이 읽는 열을 받지 않은 법인은 까닭을 말하고 뺀다', async () => {
+  // 뺄 것이 있는지 모를 뿐 셈할 수 있는 값이다. 취소한 결제와 지운 계정을 표시하지 않는 원천에는 그런 행이 아예 없는 때가 많다
+  const fine = new Set(['card_transactions.approval_status', 'user_accounts.status role_holders']);
+  const asks = new Map<string, { key: string; before: AskTurn }[]>();
+  for (const [key, m] of Object.entries(MEASURES)) {
+    if (!BASES[m.base] || TABLE[BASES[m.base].table]?.group === 'RESULT' || !m.words.length) continue;
+    const before = (await ask(`케미칼 ${m.label}`)).turn;
+    assert.ok(before.data, `${m.label}: ${before.answer}`);
+    for (const c of read(before)) if (!fine.has(c) && !fine.has(`${c} ${key}`)) asks.set(c, [...(asks.get(c) ?? []), { key, before }]);
+  }
+  assert.ok(asks.size > 80);
+  for (const [column, list] of asks) await without(column, 'KR20', async () => {
+    for (const { key, before } of list) {
+      const { turn } = await ask(before.question);
+      if (JSON.stringify(turn.data?.result.rows) !== JSON.stringify(before.data!.result.rows)) assert.match(turn.answer, /받지 않아/, `${column}을 비웠는데 ${key}에 말이 없습니다: ${turn.answer}`);
+    }
+  });
+});
+test('날짜, 묶음의 조건, 기한, 금액 기준에 쓰는 열도 본다', async () => {
+  const rest = "entity_code <> 'KR20'";
+  const last = one(`SELECT 100.0 * sum(total_liabilities_krw) / sum(equity_krw) FROM monthly_financials f WHERE ${rest} AND month = (SELECT max(month) FROM monthly_financials z WHERE z.entity_code = f.entity_code)`);
+  await without('monthly_financials.total_liabilities_krw', 'KR20', async () => {
+    const { turn } = await ask('그룹 부채비율');
+    assert.ok(Math.abs(Number(turn.data!.result.rows[0][0]) - last) < 1e-9, turn.answer);
+    assert.match(turn.answer, /케미칼은 월별 재무의 부채 총계를 한 건도 받지 않아 뺐습니다/);
+    // 견줄 기준이 된 법인에 값이 없으면 '큰 곳이 없다'고 하지 않는다
+    const more = (await ask('케미칼보다 부채비율이 높은 법인')).turn;
+    refused(more);
+    assert.match(more.answer, /^케미칼은 .*받지 않아 견줄 기준으로 쓸 수 없습니다/);
+  });
+  await without('employees.hire_date', 'KR20', async () => refused((await ask('케미칼 올해 입사자 수')).turn));
+  await without('employees.resign_date', 'KR20', async () => {
+    refused((await ask('케미칼 올해 퇴직자 수')).turn);
+    refused((await ask('케미칼 작년 말 직원 수')).turn);
+    // 때를 말하지 않으면 재직 상태로 센다
+    assert.deepEqual((await ask('케미칼 퇴직자 수')).turn.data!.result.rows, sql("SELECT count(*) FROM employees WHERE entity_code = 'KR20' AND status = '퇴직'"));
+  });
+  await without('payroll.overtime_hours', 'KR20', async () => {
+    refused((await ask('케미칼 연장근로 52시간 넘는 직원')).turn);
+    const { turn } = await ask('법인별 매출과 연장근로 시간');
+    assert.ok(!turn.data!.result.rows.some((r) => r.includes('케미칼')), turn.answer);
+    assert.match(turn.answer, /케미칼은 .*연장근로 시간을 한 건도 받지 않아 뺐습니다/);
+  });
+  await without('ap_invoices.due_date', 'KR20', async () => {
+    const { turn } = await ask('이번 주에 기한 되는 송장');
+    assert.match(turn.answer, new RegExp(`모두 ${one(`SELECT count(*) FROM ap_invoices WHERE ${rest} AND status IS NOT '지급완료' AND due_date BETWEEN '2026-12-21' AND '2026-12-27'`)}건`));
+    assert.match(turn.answer, /케미칼은 매입 송장의 지급 기일을 한 건도 받지 않아 뺐습니다/);
+  });
+  await without('customers.credit_limit_krw', 'KR20', async () => assert.match((await ask('여신 한도 100억 넘는 고객')).turn.answer, /케미칼은 .*한도.*받지 않아 뺐습니다/));
+  await without('ar_invoices.customer_id', 'KR20', async () => assert.match((await ask('고객별 매출')).turn.answer, /케미칼은 .*받지 않아 뺐습니다/));
+});
+test('퇴직한 사람이 없는 법인은 퇴사일이 비어 있어도 빼지 않는다', async () => {
+  const none = sql("SELECT entity_code FROM employees GROUP BY 1 HAVING sum(resign_date <> '') IS NOT 1 AND sum(CASE WHEN resign_date <> '' OR status = '퇴직' THEN 1 ELSE 0 END) = 0");
+  assert.ok(none.length > 0);
+  const { turn } = await ask('법인별 월별 직원 수');
+  assert.doesNotMatch(turn.answer, /받지 않아/);
+  assert.equal(new Set(turn.data!.result.rows.map((r) => r[1])).size, one('SELECT count(DISTINCT entity_code) FROM employees'));
+});
+test('내역은 금액을 받지 않아도 보이고, 합계에서 빠진 것을 알린다', async () => {
+  await without('contracts.amount_krw', 'KR20', async () => {
+    const n = one("SELECT count(*) FROM contracts WHERE end_date BETWEEN '2027-01-01' AND '2027-12-31' AND status IS NOT '해지'");
+    const { turn } = await ask('내년에 끝나는 계약');
+    assert.match(turn.answer, new RegExp(`모두 ${n}건`), turn.answer);
+    assert.match(turn.answer, /케미칼은 계약의 .*받지 않아 금액이 비어 있고 합계에도 들어 있지 않습니다/);
+    const own = (await ask('케미칼 내년에 끝나는 계약')).turn;
+    assert.ok(own.data!.result.rows.length > 0, own.answer);
+    assert.doesNotMatch(own.answer, /모두 더하면/);
+  });
+});
 test('취소 여부를 받지 않은 법인의 카드 사용도 빠뜨리지 않는다', async () => {
   run("UPDATE card_transactions SET approval_status = NULL WHERE entity_code = 'KR50'");
   const all = one(`SELECT sum(amount_krw) FROM card_transactions WHERE entity_code = 'KR50' AND date(used_at) ${Y}`);

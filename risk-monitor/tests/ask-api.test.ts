@@ -1,6 +1,8 @@
 // 질문하기 API: 순서, 권한, 대화 기록, 직접 쓴 SQL, 데이터 사전, 언어 모델(흉내), 데모 대화
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
 import { demoApp } from './helpers/demo.ts';
 import type { AskEvent, AskTurn, CatalogTable } from '../src/core/api/contract.ts';
 import { numbersHold } from '../src/core/ask/model.ts';
@@ -89,6 +91,14 @@ test('대화는 본인 것만 보고 지운다', async () => {
   assert.equal((await app.call('kr20', 'DELETE', `/api/ask/threads/${id}`)).status, 200);
   assert.equal((await app.call('kr20', 'GET', `/api/ask/threads/${id}`)).status, 404);
   assert.equal(app.sys.get<{ n: number }>('SELECT count(*) AS n FROM ask_messages WHERE thread_id = :id', { id })!.n, 0);
+});
+
+test('대화와 답의 번호는 잘라 쓰지 않는다', async () => {
+  const { turn, id } = await ask('admin', '지난달 매입액');
+  // 여덟 자리로 자르면 답이 몇만 개만 쌓여도 같은 번호가 나와 대화를 저장하지 못한다
+  for (const x of [turn.id, id]) assert.match(x, /^\w+-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/);
+  const src = join(import.meta.dirname, '../src');
+  for (const f of readdirSync(src, { recursive: true, encoding: 'utf8' })) if (/\.tsx?$/.test(f)) assert.doesNotMatch(readFileSync(join(src, f), 'utf8'), /randomUUID\(\)\s*\.(?:slice|substring|substr)/, f);
 });
 
 test('권한이 줄면 예전 답의 자료를 보이지 않는다', async () => {
