@@ -109,6 +109,20 @@ test('PPT 흐름도: 전체 한 장과 L4마다 한 장, 선은 상자에 붙어
   }
 });
 
+test('PPT 흐름도: 조건 이름은 두 줄로 접히지 않고, 선을 덮을 때만 바탕을 깐다', async () => {
+  const g = demoGraph(), of = (name) => processesOf(g).find((p) => p.name.startsWith(name)).id, seen = { plain: 0, over: 0 };
+  for (const id of [of('연간 사업계획'), of('ESG')]) for (const [n, s] of await texts(await deckFile(g, id))) {
+    if (!/^ppt\/slides\/slide\d+\.xml$/.test(n)) continue;
+    for (const [part] of s.matchAll(/<p:sp>(?:(?!<\/p:sp>).)*name="조건"(?:(?!<\/p:sp>).)*<\/p:sp>/gs)) {
+      assert.match(part, /<a:bodyPr wrap="none"/);
+      const look = part.slice(part.indexOf('<p:spPr>'), part.indexOf('</p:spPr>'));
+      seen[look.includes('<a:solidFill>') ? 'over' : 'plain']++;
+    }
+  }
+  assert.ok(seen.plain > 10, `바탕 없는 것 ${seen.plain}개`);
+  assert.ok(seen.plain > seen.over, JSON.stringify(seen));
+});
+
 test('Cypher 스크립트: 다시 실행해도 겹치지 않는 문장이고, 따옴표와 줄바꿈이 문장을 깨지 않는다', () => {
   const k = new Kit(), u = k.path('경영 > 기획 > 계획');
   k.do(LEAD, 'unit.set', { id: u, props: { name: '계획" }) DETACH DELETE n; //', detail: '첫 줄\n둘째 줄\\ 끝' }, was: {} });

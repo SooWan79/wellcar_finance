@@ -268,8 +268,9 @@ function placeLabels(lines, boxes, { left, width, height }) {
       return s.i * 3 + k * 0.1 + (out ? 200 : 0) + solid.filter((b) => hit(r, b)).length * 60 + put.filter((b) => hit(r, b)).length * 60 + wires.filter((b) => hit(r, b)).length * 14;
     };
     const best = spots.map((s, k) => ({ s, c: cost(s, k) })).sort((a, b) => a.c - b.c)[0].s;
-    l.labelAt = { x: best.x, y: best.y, anchor: 'start' };
-    put.push({ x: best.x - 2, y: best.y - 11, w: w + 4, h: 14 });
+    const r = { x: best.x - 2, y: best.y - 11, w: w + 4, h: 14 };
+    l.labelAt = { x: best.x, y: best.y, anchor: 'start', over: wires.some((b) => hit(r, b)) }; // over: 선 위에 놓여 바탕이 필요한지
+    put.push(r);
   }
 }
 

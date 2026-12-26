@@ -69,13 +69,25 @@ export const SLOT_STATE = { none: '아직', part: '일부', full: '파악', skip
 
 export const readCoverage = (interview) => { try { return JSON.parse(interview?.coverage || '{}') || {}; } catch { return {}; } };
 
+export const interviewsOf = (g, unitId) => g.from(unitId, 'ABOUT').filter((n) => n.t === 'Interview').sort((a, b) => (a.createdAt < b.createdAt ? -1 : 1));
+
+// 같은 업무를 여러 분께 물었으면 모아서 봅니다. 칸마다 더 잘 아는 쪽을, 같으면 지금 보는 인터뷰(own)를 따릅니다. by는 그 인터뷰입니다.
+const KNOWN = { full: 3, part: 2, skip: 1 };
+export function coverageOf(g, unitId, own = null) {
+  const out = {};
+  for (const v of interviewsOf(g, unitId).sort((a, b) => (b.id === own) - (a.id === own))) {
+    for (const [id, c] of Object.entries(readCoverage(v))) if ((KNOWN[c?.s] || 0) > (KNOWN[out[id]?.s] || 0)) out[id] = { ...c, by: v.id };
+  }
+  return out;
+}
+
 export const answersOf = (g, interviewId) => g.to(interviewId, 'ASKED').sort((a, b) => a.ord - b.ord);
 export const pendingOf = (g, interviewId) => answersOf(g, interviewId).filter((a) => a.kind !== 'doc' && !a.answeredAt);
 
-// 얼마나 알게 됐는지: 0~1
+// 얼마나 알게 됐는지: 0~1. 모른다고 하신 칸(skip)은 더 여쭙지 않지만, 아직 알게 된 것은 아닙니다.
 export function coverageRate(goal, coverage) {
   const slots = slotsFor(goal);
-  return slots.reduce((sum, s) => sum + ({ full: 1, skip: 1, part: 0.5 }[coverage[s.id]?.s] || 0), 0) / slots.length;
+  return slots.reduce((sum, s) => sum + ({ full: 1, part: 0.5 }[coverage[s.id]?.s] || 0), 0) / slots.length;
 }
 
 // 분해해도 될 만큼 들었는지: 순서와 담당을 알고, 전체의 절반 가까이 파악했을 때(순서, 담당, 받고 만드는 자료를 들으면 이만큼 됩니다)
@@ -135,7 +147,7 @@ export function scriptedQuestion(goal, coverage, answers, unitName) {
 export function stageProgress(goal, coverage) {
   return stagesFor(goal).map((st) => {
     const done = st.slots.filter((s) => ['full', 'skip'].includes(coverage[s.id]?.s)).length;
-    return { id: st.id, name: st.name, done, total: st.slots.length, slots: st.slots.map((s) => ({ id: s.id, name: s.name, state: coverage[s.id]?.s || 'none', note: coverage[s.id]?.note || '' })) };
+    return { id: st.id, name: st.name, done, total: st.slots.length, slots: st.slots.map((s) => ({ id: s.id, name: s.name, state: coverage[s.id]?.s || 'none', note: coverage[s.id]?.note || '', by: coverage[s.id]?.by || '' })) };
   });
 }
 

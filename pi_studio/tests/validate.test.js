@@ -144,6 +144,25 @@ test('추정한 스텝은 L5 하나로 모아 묻고, 문장의 조사가 맞는
   assert.equal(RULES.N1.ask({ name: '취합', missing: ['걸리는 시간'], also: [{ name: '정합성 점검' }] }), '‘취합’의 ‘정합성 점검’은 각각 걸리는 시간이 어떻게 되나요?');
 });
 
+// 이 화살표만 적었을 때 되돌이로 보는 것
+const returnsOf = (g, root, arrows) => {
+  const tx = new Tx(g);
+  for (const [from, to] of arrows) tx.link('NEXT', from, to, { label: '' });
+  return flowOf(g, root, 4).edges.filter((e) => e.back).map((e) => `${g.node(e.from).name}>${g.node(e.to).name}`).sort();
+};
+
+test('여러 부서가 나눠 내고 빠진 곳만 다시 받는 흐름: 되돌아가는 화살표만 되돌이로 본다', () => {
+  const k = new Kit(), g = k.g, l3 = k.path('가 > 나 > 다'), [ask, a, b, c, check, chase] = k.kids(l3, ['양식 발송', 'A 제출', 'B 제출', 'C 제출', '빠진 자료가 있는지', '독촉', '취합']);
+  k.do(LEAD, 'unit.set', { id: check, props: { kind: 'decision' } });
+  const back = returnsOf(g, l3, [[check, chase], [check, k.id('취합')], ...[a, b, c].flatMap((x) => [[ask, x], [x, check], [chase, x]])]);
+  assert.deepEqual(back, ['독촉>A 제출', '독촉>B 제출', '독촉>C 제출']);
+});
+
+test('적힌 차례와 달리 뒤의 업무에서 시작하는 고리는, 시작한 곳으로 돌아오는 화살표가 되돌이다', () => {
+  const k = new Kit(), g = k.g, l3 = k.path('가 > 나 > 다'), [start, a, b, c] = k.kids(l3, ['접수', '가공', '검사', '투입']);
+  assert.deepEqual(returnsOf(g, l3, [[start, c], [c, a], [a, b], [b, c]]), ['검사>투입']);
+});
+
 test('끝나는 길이 없는 되돌이를 찾는다. 다른 갈래가 끝나거나 판단의 갈래가 모자란 것이면 따로 알리지 않는다', () => {
   const draw = (names, list, kind) => {
     const k = new Kit(), ids = k.kids(k.path('경영 > 기획 > 계획 > 단계'), names), tx = new Tx(k.g), id = (n) => ids[names.indexOf(n)];

@@ -1,6 +1,6 @@
 // AI에게 주는 지시문. 서버(Claude API)와 데모(보는 사람의 Claude)가 같은 글을 씁니다.
 import { LEVELS, GOALS, DATA_KINDS, ISSUE_KINDS } from './schema.js';
-import { slotsFor, readCoverage, answersOf, SLOT_STATE } from './interview.js';
+import { slotsFor, readCoverage, coverageOf, interviewsOf, answersOf, SLOT_STATE } from './interview.js';
 import { underIds, kidIds, pathOf, shortCode, orgOf, levelNames, usesOf, itemsOf, statusOf, processOf, issuesOf } from './views.js';
 import { jsonFrom } from './lines.js';
 
@@ -13,14 +13,13 @@ const wrap = (tag, text) => `<${tag}>\n${text.replace(/<(\/?)\s*(답|자료)\s*>
 
 // 이 업무(L3)에 대해 지금까지 들은 모든 답변. 번호는 이 목록의 차례입니다.
 export function sourcesOf(g, l3) {
-  const interviews = g.from(l3, 'ABOUT').filter((n) => n.t === 'Interview').sort((a, b) => (a.createdAt < b.createdAt ? -1 : 1));
-  return interviews.flatMap((v) => answersOf(g, v.id).filter((a) => a.answeredAt && a.body).map((a) => ({ answer: a, interview: v })));
+  return interviewsOf(g, l3).flatMap((v) => answersOf(g, v.id).filter((a) => a.answeredAt && a.body).map((a) => ({ answer: a, interview: v })));
 }
 
 function transcript(g, sources, { from = 0 } = {}) {
   return sources.map(({ answer: a, interview: v }, i) => {
     if (i < from) return '';
-    const who = [v.dept, a.author || v.person].filter(Boolean).join(' ');
+    const who = [v.dept, v.person || a.author].filter(Boolean).join(' ');
     if (a.kind === 'doc') return `[${i + 1}] 참고 자료 ‘${cut(a.question, 100)}’\n${wrap('자료', cut(a.body, 12000))}`;
     return `[${i + 1}] 질문: ${a.question}\n${who || '현업'}\n${wrap('답', cut(a.body, 6000))}`;
   }).filter(Boolean).join('\n\n');
@@ -56,9 +55,11 @@ export const ASK_SCHEMA = {
 
 export function askPrompt(g, interview, l3) {
   const goal = g.node('project')?.goal || 'redesign';
-  const coverage = readCoverage(interview), sources = sourcesOf(g, l3), asked = {};
+  const coverage = readCoverage(interview), all = coverageOf(g, l3, interview.id), sources = sourcesOf(g, l3), asked = {}, name = (v) => [v.dept, v.person].filter(Boolean).join(' ');
+  const before = [...new Set(sources.filter((x) => x.interview.id !== interview.id).map((x) => name(x.interview) || '다른 분'))];
+  const elsewhere = (id) => (all[id] && all[id].by !== interview.id && all[id].s !== 'skip' ? ` | 다른 분께 들음${all[id].note ? `: ${all[id].note}` : ''}` : '');
   for (const a of answersOf(g, interview.id)) if (a.kind === 'ask') asked[a.slot] = (asked[a.slot] || 0) + 1;
-  const slots = slotsFor(goal).map((s) => `- ${s.id} | ${s.stageName} | ${s.name} | ${SLOT_STATE[coverage[s.id]?.s || 'none']}${asked[s.id] ? ` | ${asked[s.id]}번 물음(${s.max}번까지)` : ''}${coverage[s.id]?.note ? ` | ${coverage[s.id].note}` : ''}\n    알고 싶은 것: ${s.ask.replaceAll('{업무}', g.node(l3).name)}`);
+  const slots = slotsFor(goal).map((s) => `- ${s.id} | ${s.stageName} | ${s.name} | ${SLOT_STATE[coverage[s.id]?.s || 'none']}${asked[s.id] ? ` | ${asked[s.id]}번 물음(${s.max}번까지)` : ''}${coverage[s.id]?.note ? ` | ${coverage[s.id].note}` : ''}${elsewhere(s.id)}\n    알고 싶은 것: ${s.ask.replaceAll('{업무}', g.node(l3).name)}`);
 
   const system = `당신은 프로세스 혁신(PI) 프로젝트에서 현업을 인터뷰하는 수석 컨설턴트입니다.
 지금 업무의 As-Is를 화면 조작 수준까지 나누고, 받는 자료·함께 쓰는 자료·만드는 자료를 정의할 수 있을 만큼 듣는 것이 목표입니다.
@@ -67,6 +68,7 @@ export function askPrompt(g, interview, l3) {
 - 한 번에 한 가지만, 두 문장 안에서 묻습니다. ‘알고 싶은 것’이 여러 가지면 그 가운데 아직 듣지 못한 하나를 고릅니다.
 - 현업의 말로 묻습니다. ‘L4’, ‘액티비티’, ‘Input’ 같은 분석 용어 대신 ‘단계’, ‘받는 자료’, ‘만드는 자료’라고 합니다.
 - 이미 답한 것은 다시 묻지 않습니다. 앞 답에 나온 부서, 파일, 시스템 이름을 그대로 넣어 구체적으로 묻습니다.
+- 다른 분께 들은 것은 처음부터 다시 묻지 않습니다. 이번 분의 부서가 맡은 단계를 골라 그 안의 세부 작업, 받는 자료, 기다리는 시간, 힘든 점을 먼저 묻고, 앞의 답과 다르면 어느 쪽이 맞는지 확인합니다.
 - 답이 뭉뚱그려져 있으면 그 가운데 하나를 집어 누가, 무엇으로, 어떤 순서로 하는지 묻습니다.
 - 듣지 않은 내용을 사실처럼 넣거나 답을 유도하지 않습니다.
 - 모른다고 한 것은 skip으로 두고 다른 것으로 넘어갑니다. 물을 수 있는 횟수를 다 쓴 slot은 고르지 않습니다.
@@ -81,11 +83,11 @@ JSON 객체 하나만, 아래 차례대로 답합니다.
 - question: 이번 질문. 더 물을 것이 하나도 남지 않았을 때만 slot과 함께 빈 문자열로 둡니다.
 - why: 이 질문을 하는 까닭을 현업이 이해할 말로 한 문장.
 - hints: 답하기 쉽게 돕는 짧은 보기 2~4개. 이 업무에서 있을 법한 서로 다른 답이며, 예시일 뿐입니다.
-- coverage: 지금까지의 문답에 비추어 위 표의 상태나 내용이 달라져야 하는 slot만 모두 적습니다. 한 답이 여러 slot을 채우기도 합니다. state는 part(일부) full(충분) skip(다른 분께 확인)이고, note는 파악한 내용을 40자 안에서 적습니다. 예) [{"slot":"trigger","state":"full","note":"매년 9월 초, 연 1회"}]
+- coverage: 이번 분의 답에 비추어 위 표의 상태나 내용이 달라져야 하는 slot만 모두 적습니다. 한 답이 여러 slot을 채우기도 합니다. state는 part(일부) full(충분) skip(다른 분께 확인)이고, note는 파악한 내용을 40자 안에서 적습니다. 예) [{"slot":"trigger","state":"full","note":"매년 9월 초, 연 1회"}]
 - enough: 큰 단계의 순서, 단계별 담당, 주요 받는 자료와 만드는 자료를 들었고 큰 단계의 절반 넘게 세부 작업을 들었으면 true. true여도 물을 것이 남아 있으면 question을 계속 씁니다.`;
 
   const prompt = `${projectBlock(g, l3)}
-인터뷰 대상: ${[interview.dept, interview.person].filter(Boolean).join(' ') || '현업 담당'}
+인터뷰 대상: ${name(interview) || '현업 담당'}${before.length ? `\n먼저 들은 분: ${before.join(', ')}` : ''}
 
 알아야 할 것 (id | 단계 | 이름 | 상태)
 ${slots.join('\n')}

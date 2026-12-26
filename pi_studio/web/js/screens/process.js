@@ -9,7 +9,8 @@ import { savePicture } from './files.js';
 import { mapOf } from '../../core/map.js';
 import { contextOf } from '../../core/context.js';
 import { ancestorsOf, kidIds, kidsOf, underIds, orgOf, systemsOf, ioOf, statusOf, levelNames, progressOf, atLevel } from '../../core/views.js';
-import { processesOf, interviewsOf } from '../../core/todo.js';
+import { processesOf } from '../../core/todo.js';
+import { interviewsOf } from '../../core/interview.js';
 
 const VIEWS = [{ id: 'flow', name: '흐름도' }, { id: 'link', name: '연결·데이터' }, { id: 'table', name: '정의표' }];
 

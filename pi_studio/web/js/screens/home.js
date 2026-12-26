@@ -8,8 +8,8 @@ import { GOALS } from '../../core/schema.js';
 import { ancestorsOf, progressOf, levelCounts, kidIds, levelNames } from '../../core/views.js';
 import { openFindings } from '../../core/validate.js';
 import { processLinks } from '../../core/analyze.js';
-import { todoOf, processesOf, interviewsOf } from '../../core/todo.js';
-import { coverageRate, readCoverage } from '../../core/interview.js';
+import { todoOf, processesOf } from '../../core/todo.js';
+import { interviewsOf, coverageOf, coverageRate } from '../../core/interview.js';
 
 export function Home(app) {
   const g = app.g, meta = g.node('project') || {}, goal = GOALS[meta.goal], todo = todoOf(g, app.me), list = processesOf(g);
@@ -40,7 +40,7 @@ function Todo(app, todo) {
 function WorkRow(app, u) {
   const g = app.g, up = ancestorsOf(g, u.id).map((x) => x.name).join(' › '), split = kidIds(g, u.id).length > 0, c = levelCounts(g, u.id), found = openFindings(g, u.id);
   const bad = found.filter((f) => f.level === 'error').length, warn = found.filter((f) => f.level === 'warn').length, talks = interviewsOf(g, u.id);
-  const rate = talks.length ? Math.round(Math.max(...talks.map((v) => coverageRate(g.node('project')?.goal, readCoverage(v)))) * 100) : 0;
+  const rate = Math.round(coverageRate(g.node('project')?.goal, coverageOf(g, u.id)) * 100);
   return h('li', { key: u.id, class: 'work' },
     h('div', { class: 'work-name' }, h('small', null, up), h('a', { href: app.link('map', u.id) }, h('b', null, u.name)), h('p', { class: 'dim' }, talks.length ? `인터뷰 ${rate}% 파악${talks[0].person ? `, ${talks.map((v) => v.person).filter(Boolean).join(', ')}` : ''}` : '인터뷰 없음')),
     h('div', { class: 'work-size' }, split ? [4, 5, 6, 7].map((l) => h('span', { key: l }, h('i', null, `L${l}`), h('b', null, num(c[l])))) : h('span', { class: 'dim' }, '아직 나누지 않음')),

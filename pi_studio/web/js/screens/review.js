@@ -9,8 +9,8 @@ import { COMMENT_KINDS, STATUS } from '../../core/schema.js';
 import { kidsOf, kidIds, underIds, dataUnder, statusOf, progressOf, atLevel, processOf, orgOf, systemsOf, ioOf, evidenceOf, commentsOf, issuesOf, ancestorsOf, hasOpenFix, dutiesOf, usesOf, sheetsOf, shortCode } from '../../core/views.js';
 import { checkUnder, openFindings, blockersOf, RULES } from '../../core/validate.js';
 import { nearOf } from '../../core/flow.js';
-import { processesOf, interviewsOf, mineFirst } from '../../core/todo.js';
-import { answersOf } from '../../core/interview.js';
+import { processesOf, mineFirst } from '../../core/todo.js';
+import { interviewsOf, answersOf } from '../../core/interview.js';
 
 const ONLY = { '': '모두', open: '확인할 것', checked: '승인할 것', fix: '수정 요청' };
 

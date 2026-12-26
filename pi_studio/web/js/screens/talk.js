@@ -4,8 +4,8 @@ import { Btn, Edit, Empty, Name, Busy, Lv, grow, icon, when } from '../parts/bit
 import { ancestorsOf, kidIds, underIds, kidsOf, levelNames, levelCounts } from '../../core/views.js';
 import { openFindings, RULES } from '../../core/validate.js';
 import { freshAnswers } from '../../core/studio.js';
-import { answersOf, pendingOf, readCoverage, coverageRate, readyToSplit, stageProgress, SLOT_STATE } from '../../core/interview.js';
-import { processesOf, interviewsOf, mineFirst } from '../../core/todo.js';
+import { interviewsOf, answersOf, pendingOf, readCoverage, coverageOf, coverageRate, readyToSplit, stageProgress, SLOT_STATE } from '../../core/interview.js';
+import { processesOf, mineFirst } from '../../core/todo.js';
 
 const goalOf = (g) => g.node('project')?.goal || 'redesign';
 
@@ -43,7 +43,7 @@ export function Talk(app, id, q) {
   return h('main', { class: 'talk' },
     h('aside', { class: 'talk-list' }, app.small
       ? h('div', { class: 'row' }, h('label', { for: 'talk-pick' }, '인터뷰'), h('select', { id: 'talk-pick', class: 'field', value: now?.v.id || '', onchange: (e) => app.go('talk', e.target.value) }, list.map(({ v, u }) => h('option', { key: v.id, value: v.id }, `${u.name}${v.person ? `, ${v.person}` : ''}`))))
-      : h('ul', null, list.map(({ v, u }) => { const wait = pendingOf(g, v.id).length; return h('li', { key: v.id }, h('a', { href: app.link('talk', v.id), class: cx(v.id === now?.v.id && 'on') }, h('b', null, u.name), h('small', null, [v.person, v.dept].filter(Boolean).join(', ') || '답할 분 미정'), h('small', null, v.status === 'done' ? '끝남' : `${Math.round(coverageRate(goalOf(g), readCoverage(v)) * 100)}% 파악${wait ? `, 답할 질문 ${wait}개` : ''}`))); })),
+      : h('ul', null, list.map(({ v, u }) => { const wait = pendingOf(g, v.id).length; return h('li', { key: v.id }, h('a', { href: app.link('talk', v.id), class: cx(v.id === now?.v.id && 'on') }, h('b', null, u.name), h('small', null, [v.person, v.dept].filter(Boolean).join(', ') || '답할 분 미정'), h('small', null, [`답변 ${answersOf(g, v.id).filter((a) => a.answeredAt).length}개`, wait && `답할 질문 ${wait}개`, v.status === 'done' && '끝남'].filter(Boolean).join(', ')))); })),
     app.lead && !app.locked && Btn({ icon: 'plus', onclick: () => newInterview(app) }, '업무와 인터뷰 추가')),
     now ? [Script(app, now.v, now.u), Side(app, now.v, now.u)] : h('section', { class: 'script' }, Empty({ title: '지워졌거나 없는 인터뷰입니다.' })));
 }
@@ -159,8 +159,9 @@ async function addDoc(app, v) {
 
 // ── 오른쪽: 파악한 내용과 다음 일 ──
 function Side(app, v, u) {
-  const g = app.g, goal = goalOf(g), cover = readCoverage(v), stages = stageProgress(goal, cover), rate = Math.round(coverageRate(goal, cover) * 100), done = kidIds(g, u.id).length > 0;
-  const list = h('div', { class: 'cover' }, stages.map((st) => h('div', { key: st.id, class: 'cover-stage' }, h('h3', null, st.name), h('ul', null, st.slots.map((x) => h('li', { key: x.id, class: x.state }, h('i', { class: cx('dot', x.state), role: 'img', 'aria-label': SLOT_STATE[x.state] }), h('span', null, x.name, x.note && h('small', null, x.note))))))));
+  const g = app.g, goal = goalOf(g), cover = coverageOf(g, u.id, v.id), stages = stageProgress(goal, cover), rate = Math.round(coverageRate(goal, cover) * 100), done = kidIds(g, u.id).length > 0;
+  const said = (x) => [x.note, x.by && x.by !== v.id && x.state !== 'skip' && `${g.node(x.by).person || g.node(x.by).dept || '다른 분'}의 답`].filter(Boolean);
+  const list = h('div', { class: 'cover' }, stages.map((st) => h('div', { key: st.id, class: 'cover-stage' }, h('h3', null, st.name), h('ul', null, st.slots.map((x) => h('li', { key: x.id, class: x.state }, h('i', { class: cx('dot', x.state), role: 'img', 'aria-label': SLOT_STATE[x.state] }), h('span', null, x.name, said(x).map((t) => h('small', { key: t }, t)))))))));
   return h('aside', { class: 'talk-side' },
     app.lead && !app.locked && Work(app, v, u, done, goal, cover),
     app.small ? h('details', { class: 'fold' }, h('summary', null, `파악한 내용 ${rate}%`), list) : [h('h2', { key: 't' }, `파악한 내용 ${rate}%`), list]);

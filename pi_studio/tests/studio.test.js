@@ -3,10 +3,11 @@ import assert from 'node:assert/strict';
 import { Studio, freshAnswers } from '../core/studio.js';
 import { memoryBackend } from '../server/store/memory.js';
 import { LEAD, SME } from './helper.js';
-import { slotsFor, readCoverage, answersOf, pendingOf, stageProgress, readyToSplit, openSlots, scriptedQuestion, judgePlain, isDontKnow, coverageRate } from '../core/interview.js';
+import { slotsFor, readCoverage, coverageOf, answersOf, pendingOf, stageProgress, readyToSplit, openSlots, scriptedQuestion, judgePlain, isDontKnow, coverageRate } from '../core/interview.js';
 import { askPrompt, parseAsk, peekAsk, skeletonPrompt, detailPrompt, patchPrompt, sourcesOf } from '../core/prompts.js';
 import { findByName, kidsOf, levelCounts, evidenceOf, shortCode, statusOf, underIds, commentsOf } from '../core/views.js';
 import { openFindings } from '../core/validate.js';
+import { todoOf } from '../core/todo.js';
 import { Graph, Tx } from '../core/graph.js';
 import { demoLog } from '../demo/seed/index.js';
 
@@ -41,6 +42,8 @@ const plain = (g) => { const { nodes, edges } = g.toJSON(); const k = (x) => JSO
 async function heard(s, iv, bodies) {
   for (const body of bodies) await s.addDoc(SME, iv, { title: '들은 내용', body });
 }
+
+const cover = (s, id, c) => s.commit(LEAD, (g) => { const tx = new Tx(g); tx.set(id, { coverage: JSON.stringify(c) }); return { ops: tx.ops, label: '파악한 내용' }; });
 
 test('명령은 저장된 뒤에만 남고, 저장에 실패하면 화면의 그래프도 되돌아간다', async () => {
   const { back, store, s, l3 } = await open();
@@ -164,6 +167,41 @@ test('AI가 같은 것을 세 번째 물으려 하면 다른 질문으로 바꾼
   await s.ask(SME, iv);
   for (let i = 0; i < 3; i++) await s.ask(SME, iv, { answer: { answerId: pendingOf(g, iv)[0].id, body: '이것저것 순서대로 진행합니다. 자세히는 아래와 같습니다.' } });
   assert.deepEqual(answersOf(g, iv).map((a) => a.slot).slice(0, 4), ['purpose', 'steps', 'steps', 'trigger']);
+});
+
+test('같은 업무를 여러 분께 물으면 파악한 것을 모으고, 앞에서 들은 것은 다음 분께 되묻지 않게 알린다', async () => {
+  const { s, g, iv, l3 } = await open(), knows = (id, c) => cover(s, id, c);
+  const next = (await s.exec(LEAD, 'interview.add', { unit: l3, person: '이담당', dept: '재무팀' })).result.id;
+  await heard(s, iv, ['취합해서 이사회에 올립니다.', '9월에 시작합니다.']);
+  await knows(iv, { steps: { s: 'full', note: '취합, 확정' }, input: { s: 'part', note: '제출본' }, owner: { s: 'skip', note: '' }, pain: { s: 'full', note: '독촉' } });
+  await knows(next, { input: { s: 'full', note: '취합본' }, owner: { s: 'part', note: '재무팀이 손익' }, pain: { s: 'full', note: '마감이 겹침' } });
+
+  const all = coverageOf(g, l3, next), state = (c) => Object.fromEntries(Object.entries(c).map(([k, x]) => [k, `${x.s} ${x.note} ${x.by === next ? '이' : '김'}`]));
+  assert.deepEqual(state(all), { input: 'full 취합본 이', owner: 'part 재무팀이 손익 이', pain: 'full 마감이 겹침 이', steps: 'full 취합, 확정 김' }, '칸마다 더 잘 아는 쪽, 같으면 지금 인터뷰를 따른다');
+  assert.equal(coverageOf(g, l3, iv).pain.note, '독촉');
+  const rate = (c) => Math.round(coverageRate('redesign', c) * slotsFor('redesign').length * 2) / 2;
+  assert.deepEqual([rate(readCoverage(g.node(iv))), rate(readCoverage(g.node(next))), rate(all)], [2.5, 2.5, 3.5], '모른다고 한 칸은 파악한 것으로 세지 않는다');
+
+  const { prompt, system } = askPrompt(g, g.node(next), l3), row = (id) => prompt.split('\n').find((x) => x.startsWith(`- ${id} |`));
+  assert.match(prompt, /인터뷰 대상: 재무팀 이담당\n먼저 들은 분: 경영기획팀 김담당/);
+  assert.match(row('steps'), /아직.*다른 분께 들음: 취합, 확정/);
+  assert.ok(!row('input').includes('다른 분께') && row('input').includes('파악'), '이번 분께 이미 들은 칸에는 덧붙이지 않는다');
+  assert.match(system, /다른 분께 들은 것은/);
+  assert.ok(!askPrompt(g, g.node(iv), l3).prompt.includes('다른 분께 들음: 마감'), '들은 칸은 그대로');
+  const one = await open();
+  assert.ok(!/먼저 들은 분|다른 분께 들음/.test(askPrompt(one.g, one.g.node(one.iv), one.l3).prompt), '한 분께만 물을 때는 말하지 않는다');
+});
+
+test('할 일: 나눌 수 있으면 인터뷰가 여럿이어도, 끝냈어도 한 번만 알린다', async () => {
+  const { s, g, iv, l3 } = await open(), knows = (id, ...ids) => cover(s, id, Object.fromEntries(ids.map((x) => [x, { s: 'full', note: '' }])));
+  const kinds = () => todoOf(g, LEAD).map((t) => t.kind), next = (await s.exec(LEAD, 'interview.add', { unit: l3, person: '이담당', dept: '재무팀' })).result.id;
+  await heard(s, iv, ['들은 내용']); await heard(s, next, ['들은 내용']);
+  await knows(iv, 'purpose', 'trigger', 'people', 'steps', 'detail');
+  assert.deepEqual(kinds(), []);
+  await knows(next, 'decision', 'owner', 'input', 'output');
+  assert.deepEqual(kinds(), ['split'], '두 분께 들은 것을 합치면 나눌 만하다');
+  for (const id of [iv, next]) await s.exec(LEAD, 'interview.set', { id, props: { status: 'done' } });
+  assert.deepEqual(kinds(), ['split'], '인터뷰를 끝냈다고 ‘아직 인터뷰가 없다’고 하지 않는다');
 });
 
 test('아직 다 오지 않은 답에서도 질문을 먼저 보여 준다', () => {

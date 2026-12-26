@@ -162,12 +162,14 @@ export function markReturns(cells, edges, order = new Map(cells.map((c, i) => [c
   };
   for (const c of [...cells.filter((x) => !indeg.get(x)), ...cells]) if (!state.has(c)) visit(c);
   // 고리 안에서 차례를 거슬러, 앞 업무에서 이미 들어온 곳으로 다시 가는 화살표도 되돌아가는 것입니다.
-  const reach = (from, to) => { const seen = new Set([from]), queue = [from]; for (const c of queue) for (const e of outs.get(c)) { if (e.to === to) return true; if (!seen.has(e.to)) { seen.add(e.to); queue.push(e.to); } } return false; };
+  const reach = (from, to, on = () => true) => { const seen = new Set([from]), queue = [from]; for (const c of queue) for (const e of outs.get(c)) { if (!on(e)) continue; if (e.to === to) return true; if (!seen.has(e.to)) { seen.add(e.to); queue.push(e.to); } } return false; };
   for (const e of edges) {
     if (e.back || order.get(e.to) > order.get(e.from)) continue;
     const entered = edges.some((x) => x !== e && x.to === e.to && !x.back && order.get(x.from) < order.get(x.to));
     if (entered && reach(e.to, e.from)) e.back = true;
   }
+  // 재작업 길을 먼저 밟는 바람에 되돌이로 표시된, 차례대로 가는 화살표를 되살립니다. 되살려도 고리가 생기지 않는 것만입니다.
+  for (const e of edges) if (e.back && order.get(e.to) > order.get(e.from) && !reach(e.to, e.from, (x) => !x.back)) e.back = false;
   return edges;
 }
 

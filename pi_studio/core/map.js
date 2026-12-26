@@ -166,6 +166,6 @@ export function lineShapes(l) {
 // 갈래 이름은 다른 선에 가리지 않게 선을 모두 그린 뒤에 얹습니다.
 export function labelShapes(l) {
   if (!l.label || !l.labelAt) return [];
-  const { x, y } = l.labelAt;
-  return [rect(x - 2, y - 11, textWidth(l.label, 11.5) + 4, 14, { fill: 'paper', soft: true }), text(x, y, l.label, { size: 11.5 })];
+  const { x, y, over } = l.labelAt;
+  return [...(over ? [rect(x - 2, y - 11, textWidth(l.label, 11.5) + 4, 14, { fill: 'paper', soft: true })] : []), text(x, y, l.label, { size: 11.5 })];
 }

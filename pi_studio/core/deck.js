@@ -23,7 +23,7 @@ function draw(slide, map) {
   slide.parts = below;
   const site = (id, [x, y]) => { const { b, shape } = at.get(id), s = Math.abs(y - b.y) < 1 ? 0 : Math.abs(x - b.x) < 1 ? 1 : Math.abs(y - b.y - b.h) < 1 ? 2 : 3; return { id: shape, at: b.kind === 'start' || b.kind === 'end' ? s * 2 : s }; }; // 동그라미는 붙는 자리가 여덟 곳
   for (const l of map.lines) slide.link(l.points.map(([x, y]) => [X(x), Y(y)]), { stroke: l.implied ? INK.ink3 : l.back ? INK.ink : INK.ink2, sw: Math.max(0.9, 1.3 * k), dash: l.back, arrow: true }, site(l.from, l.points[0]), site(l.to, l.points.at(-1)));
-  for (const l of map.lines) if (l.label && l.labelAt) slide.shape(X(l.labelAt.x - 2), Y(l.labelAt.y - 12), (textWidth(l.label, 11.5) * 1.12 + 6) * k, 16 * k, { name: '조건', fill: INK.paper, text: [say(l.label, 11.5)] });
+  for (const l of map.lines) if (l.label && l.labelAt) slide.shape(X(l.labelAt.x - 2), Y(l.labelAt.y - 11), (textWidth(l.label, 11.5) + 4) * k, 14 * k, { name: '조건', fill: l.labelAt.over ? INK.paper : '', nowrap: true, pad: [2 * k, 0], text: [say(l.label, 11.5, { align: 'l' })] });
   slide.parts.push(...boxes);
 }
 
