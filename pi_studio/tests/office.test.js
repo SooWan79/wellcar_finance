@@ -8,7 +8,7 @@ import { Graph, Tx } from '../core/graph.js';
 import { bookOf, bookFile } from '../core/book.js';
 import { deckOf, deckFile } from '../core/deck.js';
 import { cypherScript } from '../core/script.js';
-import { mapOf } from '../core/map.js';
+import { mapOf, chipsOf } from '../core/map.js';
 import { textWidth } from '../core/text.js';
 import { check } from '../core/validate.js';
 import { kidIds } from '../core/views.js';
@@ -100,6 +100,26 @@ test('업무 연결 시트: 같은 목록을 이어서 고쳐도 바로 앞뒤�
   assert.ok(rows.length < 60, `${rows.length}줄`);
   const systems = sheets.get('시스템').rows.slice(4).map((r) => r.map(v));
   for (const r of systems) assert.equal(r[1], r[2] ? r[2].split('\n').filter((x) => !x.startsWith('[')).length : 0, `${r[0]}: 적힌 업무 수가 목록과 같다`);
+});
+
+test('흐름도의 데이터: 많아서 줄여 적어도 받는 것과 만드는 것이 모두 보인다', () => {
+  const k = new Kit(), l3 = k.path('경영 > 기획 > 계획'), [a, b] = k.kids(l3, ['취합', '보고']);
+  for (let i = 1; i <= 7; i++) k.io(a, 'in', `받은 자료 ${i}`);
+  k.io(a, 'share', '계정 기준표'); k.io(a, 'out', '취합 파일'); k.io(b, 'in', '취합 파일'); k.io(b, 'out', '보고서');
+  const chips = (id) => mapOf(k.g, l3, 4, { data: true }).boxes.find((x) => x.id === id).chips.map((c) => [c.dir, c.name]);
+  assert.deepEqual(chips(a), [['in', '받은 자료 1'], ['in', '받은 자료 2'], ['share', '계정 기준표'], ['out', '취합 파일'], ['more', '외 5개']]);
+  assert.deepEqual(chips(b), [['in', '취합 파일'], ['out', '보고서']], '다 적을 수 있으면 다 적는다');
+  const g = demoGraph();
+  for (const p of processesOf(g)) for (const x of mapOf(g, p.id, 5, { data: true }).boxes) if (x.chips?.some((c) => c.dir === 'more')) for (const dir of ['in', 'out']) if (chipsOf(g, x.id).some((c) => c.dir === dir)) assert.ok(x.chips.some((c) => c.dir === dir), `${x.name}: ${dir}`);
+});
+
+test('PPT 첫 장에는 언제 시작해 무엇이 되면 끝나는지 적는다', () => {
+  const g = demoGraph(), of = (name) => g.all('Unit').find((u) => u.level === 3 && u.name.startsWith(name)).id, [plan] = deckOf(g, of('연간')).slides;
+  assert.equal(plan.note, '시작: 매년 9월 첫째 주, 중장기 전략이 확정되면. 끝: 이사회가 승인한 예산이 ERP에 등록되고 합계가 맞으면.');
+  assert.match(deckOf(g, of('리스크')).slides[0].note, /^시작: 매주 월요일 아침\. 급한 신호는 들어오는 대로\. 끝: /);
+  const k = new Kit(), l3 = k.path('경영 > 기획 > 계획');
+  k.kids(l3, ['취합']);
+  assert.equal(deckOf(k.g, l3).slides[0].note, 'As-Is 전체 흐름 (L4 서브프로세스)');
 });
 
 test('PPT 흐름도: 전체 한 장과 L4마다 한 장, 선은 상자에 붙어 있다', async () => {

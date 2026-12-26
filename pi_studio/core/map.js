@@ -20,6 +20,14 @@ export function chipsOf(g, id) {
   ];
 }
 
+// 다 적기에 많으면 받는 것, 만드는 것, 함께 쓰는 것에서 번갈아 골라 어느 쪽도 통째로 빠지지 않게 합니다.
+function fewOf(all) {
+  if (all.length <= CHIPS) return all;
+  const lists = ['in', 'out', 'share'].map((dir) => all.filter((c) => c.dir === dir)), pick = new Set();
+  for (let i = 0; pick.size < CHIPS - 1; i++) for (const list of lists) if (list[i] && pick.size < CHIPS - 1) pick.add(list[i]);
+  return [...all.filter((c) => pick.has(c)), { dir: 'more', name: `외 ${all.length - pick.size}개` }];
+}
+
 // root를 level까지 펼친 흐름도
 export function mapOf(g, root, level, { data = false } = {}) {
   return g.memo(`map:${root}:${level}:${data}`, () => {
@@ -27,7 +35,7 @@ export function mapOf(g, root, level, { data = false } = {}) {
     if (!flow.cells.length) return null;
     const laneOf = (id) => orgOf(g, id)?.node.id || '';
     const cells = flow.cells.map((id) => {
-      const u = g.node(id), all = data ? chipsOf(g, id) : [], chips = all.length > CHIPS ? [...all.slice(0, CHIPS - 1), { dir: 'more', name: `외 ${all.length - CHIPS + 1}개` }] : all;
+      const u = g.node(id), chips = data ? fewOf(chipsOf(g, id)) : [];
       return {
         id, kind: u.kind === 'decision' ? 'decision' : 'work', lane: laneOf(id), chips, below: chips.length ? chips.length * CHIP + 8 : 0,
         name: u.name, code: shortCode(g, id), level: u.level, status: rollOf(g, id), inferred: u.inferred && u.status === 'draft',

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createApp } from '../server/app.js';
+import { createApp, exposed } from '../server/app.js';
 import { memoryBackend } from '../server/store/memory.js';
 import { Graph } from '../core/graph.js';
 import { kidsOf, ancestorsOf } from '../core/views.js';
@@ -124,6 +124,14 @@ test('초대 링크로 들어온 현업은 그 프로젝트만 보고, 컨설턴
   assert.equal((await sme.post(`/api/p/${pid}/do/cmd`, { name: 'project.set', args: { props: { name: '바꿈' } } })).status, 403);
   assert.equal((await sme.post(`/api/p/${pid}/cypher`, { query: 'MATCH (n) RETURN n' })).status, 403);
   assert.equal((await new Browser().post('/api/join', { token: 'wrong' })).status, 404);
+  // 화면에 단추가 없는 일은 주소를 직접 불러도 안 된다
+  for (const kind of ['followUps', 'doc']) { const r = await sme.post(`/api/p/${pid}/do/${kind}`, { interview: iv, title: '자료', body: '내용' }); assert.deepEqual([kind, r.status, r.data.error.code], [kind, 403, 'denied']); }
+  for (const kind of ['split', 'patch', 'sample']) { const ev = await sme.stream(`/api/p/${pid}/ai/${kind}`, { unit: l3, interview: iv }); assert.deepEqual([kind, ev.at(-1).type, ev.at(-1).code], [kind, 'error', 'denied']); }
+  assert.deepEqual((await sme.get(`/api/p/${pid}`)).data.jobs, []);
+});
+
+test('앞단 서버를 믿도록 켠 채 밖에서 바로 들어올 수 있으면 켤 때 알린다', () => {
+  for (const [env, warn] of [[{ PI_TRUST_PROXY: '1', PI_HOST: '0.0.0.0' }, true], [{ PI_TRUST_PROXY: '1', PI_HOST: '192.168.0.5' }, true], [{ PI_TRUST_PROXY: '1' }, false], [{ PI_TRUST_PROXY: '1', PI_HOST: '::1' }, false], [{ PI_HOST: '0.0.0.0' }, false], [{}, false]]) assert.equal(!!exposed(env), warn, JSON.stringify(env));
 });
 
 test('인터뷰: 답하면 AI의 다음 질문이 이어진다', async () => {

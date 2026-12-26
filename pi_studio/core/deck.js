@@ -2,7 +2,7 @@
 import { Slide, SLIDE, presentation } from './pptx.js';
 import { mapOf, INK, CHIP_AT } from './map.js';
 import { kidIds, codeOf, levelNames, shortCode } from './views.js';
-import { textWidth } from './text.js';
+import { clip, textWidth } from './text.js';
 
 const DIR = { in: '받음', share: '함께', out: '만듦', more: '' };
 const AREA = { x: 40, y: 98, w: SLIDE.w - 80, h: 570 };
@@ -55,11 +55,14 @@ function foot(slide, left, page) {
   slide.shape(740, 684, 500, 18, { name: '쪽 정보', text: [{ align: 'r', runs: [{ t: `${left}, ${page}쪽`, size: 11, color: INK.ink3 }] }] });
 }
 
+// 첫 장의 설명: 언제 시작해 무엇이 되면 끝나는지. 적힌 것이 없으면 무슨 그림인지만 적습니다.
+const spanOf = (u, level) => [u.trigger && `시작: ${u.trigger}`, u.finish && `끝: ${u.finish}`].filter(Boolean).map((t) => clip(t.trim().replace(/\.$/, ''), 560, 14)).map((t) => `${t}.`).join(' ') || `As-Is 전체 흐름 (L4 ${level})`;
+
 // unit: L3 업무, level: 자세한 장에 펼칠 단계(5~7), data: 데이터 표시
 export function deckOf(g, unit, { level = 5, data = true, date = '' } = {}) {
   const names = levelNames(g), project = g.node('project')?.name || '', top = g.node(unit), slides = [];
   const add = (map, title, note) => { if (!map) return; const s = new Slide(title, note); draw(s, map); foot(s, [project, date].filter(Boolean).join(', '), slides.push(s)); };
-  add(mapOf(g, unit, 4, { data }), `${codeOf(g, unit)} ${top.name}`, `As-Is 전체 흐름 (L4 ${names[3]})`);
+  add(mapOf(g, unit, 4, { data }), `${codeOf(g, unit)} ${top.name}`, spanOf(top, names[3]));
   if (level > 4) for (const id of kidIds(g, unit)) { const u = g.node(id); add(mapOf(g, id, level, { data }), `${shortCode(g, id)} ${u.name}`, u.detail || `As-Is 흐름 (L${level} ${names[level - 1]})`); }
   return { title: `${top.name} As-Is 흐름도`, slides };
 }

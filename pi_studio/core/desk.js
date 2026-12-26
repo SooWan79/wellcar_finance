@@ -1,6 +1,7 @@
 // 화면이 하는 일을 한곳에서 받는 창구. 서버와 데모가 같은 것을 씁니다.
 // 오래 걸리는 AI 작업은 창구가 맡아 두므로, 시작한 사람이 화면을 닫아도 끝까지 진행되고 다른 사람의 화면에도 보입니다.
 import { GraphError, newId } from './graph.js';
+import { say } from './words.js';
 
 // 바로 끝나는 일
 const QUICK = {
@@ -22,6 +23,10 @@ const LONG = {
   patch: { name: '보완 답변 반영', run: (s, who, b, o) => s.patch(who, b.interview, o) },
 };
 
+// 컨설턴트만 하는 일. 화면도 이 단추들은 컨설턴트에게만 보여 줍니다.
+// 답하기, 고치기, 확인, 글로 넣기, 되돌리기는 현업도 합니다. 승인한 것을 지키고 남의 것을 막는 일은 편집 명령(core/edit.js)과 되돌리기(core/studio.js)가 항목마다 살핍니다.
+const LEAD = { split: '업무 나누기', patch: '보완 답변 반영', sample: '예시 답 만들기', followUps: '보완 질문 만들기', doc: '참고 자료 붙이기' };
+
 export const isLong = (kind) => Object.hasOwn(LONG, kind);
 export const isQuick = (kind) => Object.hasOwn(QUICK, kind);
 
@@ -38,6 +43,7 @@ export class Desk {
   async act(who, kind, body, { on = () => {}, since = null } = {}) {
     const b = body && typeof body === 'object' ? body : {};
     if (!isQuick(kind) && !isLong(kind)) throw new GraphError(`알 수 없는 일입니다: ${kind}`);
+    if (LEAD[kind] && who.role === 'sme') throw new GraphError(say(`${LEAD[kind]}은(는) 컨설턴트가 할 수 있습니다.`), 'denied');
     const { ops, seq, label = '', result, ...rest } = isQuick(kind) ? await QUICK[kind](this.studio, who, b) : await this.work(kind, who, b, on);
     this.after(who, kind);
     return { label, ...rest, did: label ? seq : 0, result: result ?? null, ...(since == null ? { seq: this.studio.seq } : this.since(since)) };

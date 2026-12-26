@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createApp } from './app.js';
+import { createApp, exposed } from './app.js';
 import { lock } from './lock.js';
 
 const env = process.env;
@@ -27,6 +27,7 @@ app.server.listen(port, host, () => {
   say(`\nPI 프로세스 스튜디오가 켜졌습니다.\n  이 컴퓨터에서: http://localhost:${port}`);
   if (host === '0.0.0.0') for (const list of Object.values(os.networkInterfaces())) for (const n of list || []) if (n.family === 'IPv4' && !n.internal) say(`  같은 네트워크에서: http://${n.address}:${port}`);
   say(`  자료 폴더: ${dataDir}\n  저장소: ${app.store.label}\n  AI: ${app.aiState().text}`);
+  if (exposed(env)) say(`\n${exposed(env)}`);
   if (app.sys.empty) say(`\n처음 사용 설정 코드: ${app.setupCode}\n브라우저에서 위 주소를 열고 이 코드로 관리자 계정을 만드세요.`);
   say('');
 });

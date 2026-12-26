@@ -29,6 +29,13 @@ const fail = (message, code = 'bad') => { throw new GraphError(message, code); }
 const isLead = (u) => u.role === 'admin' || u.role === 'consultant';
 const same = (a, b) => { const x = Buffer.from(String(a)), y = Buffer.from(String(b)); return x.length === y.length && timingSafeEqual(x, y); };
 
+// 앞단 서버가 적어 주는 주소(X-Forwarded-For)를 믿도록 켰는데 누구나 이 서버로 바로 들어올 수 있으면, 주소를 지어내 로그인 시도 제한을 피할 수 있습니다.
+export function exposed(env) {
+  const host = env.PI_HOST || '127.0.0.1';
+  if (env.PI_TRUST_PROXY !== '1' || /^(127\.|localhost$|::1$)/.test(host)) return '';
+  return `주의: PI_TRUST_PROXY=1은 앞단 서버를 거친 접속만 들어올 때 쓰는 설정입니다. 지금은 이 서버(${host})로 바로 들어올 수도 있어 로그인 시도 제한을 피해 갈 수 있습니다. 앞단 서버가 이 컴퓨터에 있으면 PI_HOST를 지우고, 다른 컴퓨터에 있으면 방화벽에서 그 컴퓨터만 들어오게 하세요.`;
+}
+
 export async function createApp({ dataDir, env = {}, backend, ai: givenAi, log = () => {} }) {
   const sys = new System(dataDir), store = backend || await openBackend(env, dataDir);
   const model = env.PI_MODEL || DEFAULT_MODEL, proxied = env.PI_TRUST_PROXY === '1';
