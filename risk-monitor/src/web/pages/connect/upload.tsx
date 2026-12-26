@@ -25,7 +25,7 @@ function batches(files: File[]): File[][] {
 }
 const sizeText = (n: number): string => (n >= MB ? `${dec(n / MB)}MB` : `${int(Math.max(1, n / 1024))}KB`);
 
-type Uploaded = ConnectorView & { fresh: FreshSheet[] };
+type Uploaded = ConnectorView & { fresh: FreshSheet[]; hidden: string[] };
 
 export function useUpload(target: { entity_code: string; name: string }): { files: File[]; add: (f: File[]) => void; drop: (name: string) => void; error: string | null; done: number | null; send: () => Promise<Uploaded | null> } {
   const [files, setFiles] = useState<File[]>([]);
@@ -44,13 +44,16 @@ export function useUpload(target: { entity_code: string; name: string }): { file
       const parts = batches(files);
       let last: Uploaded | null = null;
       const fresh = new Map<string, FreshSheet>();
+      const hidden: string[] = [];
       for (const [i, part] of parts.entries()) {
         const body = { ...target, files: await Promise.all(part.map(async (f) => ({ name: f.name, data: await read(f) }))) };
         last = await api.post<Uploaded>('/api/connectors/upload', body);
         for (const x of last.fresh) fresh.set(x.table, x);
+        hidden.push(...last.hidden);
         setDone((i + 1) / parts.length);
       }
       setFiles([]);
+      if (hidden.length) toast(`숨긴 시트 ${int(hidden.length)}개는 읽지 않았습니다(${hidden.slice(0, 3).join(', ')}${hidden.length > 3 ? ' 등' : ''}). 필요하면 엑셀에서 숨기기를 풀고 다시 올려 주세요.`);
       return last && { ...(last as Uploaded), fresh: [...fresh.values()] };
     } catch (e) { setError(messageOf(e)); return null; } finally { setDone(null); }
   };
@@ -71,14 +74,16 @@ function place(mappings: TableMapping[], fresh: FreshSheet[], use: Record<string
 export function FreshDialog({ d, fresh, onClose }: { d: ConnectorDetail; fresh: FreshSheet[]; onClose: () => void }) {
   const known = fresh.filter((f) => f.same.length);
   const strange = fresh.filter((f) => !f.same.length);
-  // 같은 자료인데 열이 모자란 파일은 열 맞추기에서 할 일이 없다
-  const other = strange.filter((f) => !f.like);
+  // 같은 자료인데 열이 모자란 파일과 이름이 다른 회사인 시트는 열 맞추기에서 할 일이 없다
+  const other = strange.filter((f) => !f.like && !f.away);
   const [use, setUse] = useState<Record<string, Use>>(() => Object.fromEntries(known.map((f) => [f.table, 'add'])));
   const map = () => { onClose(); go('connect', { view: 'map' }, d.connector.id); };
   const label = (target: string) => targetOf({ target } as TableMapping).label;
   // 이름이 같은 앞 파일을 지우지 않은 까닭
   const apart = (f: FreshSheet) => (f.apart ? ` 앞서 올린 ${josa(f.apart.file, '은', '는')} ${f.apart.was}, 이 파일은 ${f.apart.now}의 자료라 지우지 않고 함께 두었습니다.` : '');
   const [save, busy] = useAction(async () => {
+    const none = known.filter((f) => use[f.table] === 'none').map((f) => f.table);
+    if (none.length) await api.post(`/api/connectors/${d.connector.id}/unused`, { sheets: none, off: true });
     const next = place(d.mappings, known, use);
     if (JSON.stringify(next) !== JSON.stringify(d.mappings)) {
       await api.put(`/api/connectors/${d.connector.id}/mappings`, { mappings: next });
@@ -90,10 +95,10 @@ export function FreshDialog({ d, fresh, onClose }: { d: ConnectorDetail; fresh: 
   const fresher = () => { onClose(); go('connect', { new: 1, entity: d.connector.entity_code, kind: 'file' }); };
   return (
     <Dialog open onClose={onClose} busy={busy} title="올린 시트를 어디에 쓸까요?" sub="파일은 올렸지만, 정하기 전에는 수집해도 이 시트를 읽지 않습니다."
-      foot={<><Btn onClick={onClose} disabled={busy}>나중에 정하기</Btn>{known.length ? <Btn kind="primary" busy={busy} onClick={() => void save()}>{other.length ? '정하고 열 맞추기로 가기' : '이대로 정하기'}</Btn> : other.length ? <Btn kind="primary" onClick={map}>열 맞추기로 가기</Btn> : <Btn kind="primary" onClick={fresher}>새 연결 만들기</Btn>}</>}>
+      foot={<><Btn onClick={onClose} disabled={busy}>나중에 정하기</Btn>{known.length ? <Btn kind="primary" busy={busy} onClick={() => void save()}>{other.length ? '정하고 열 맞추기로 가기' : '이대로 정하기'}</Btn> : other.length ? <Btn kind="primary" onClick={map}>열 맞추기로 가기</Btn> : strange.some((f) => f.like) ? <Btn kind="primary" onClick={fresher}>새 연결 만들기</Btn> : null}</>}>
       <ul className="cn-fresh">
         {known.map((f) => <li key={f.table}><Field label={`${f.table} (${int(f.rows)}행)`} hint={`지금 ${f.same.map((s) => label(s.target)).join(', ')}에 받는 ${kinText(f)}${apart(f)}`}><Select value={use[f.table]} onPick={(v) => setUse({ ...use, [f.table]: v as Use })} options={[{ value: 'add', label: '이어 붙이기. 지금 받는 자료와 함께 받습니다' }, { value: 'swap', label: '바꾸기. 앞으로는 이 시트만 받습니다' }, { value: 'none', label: '쓰지 않기' }]} /></Field></li>)}
-        {strange.map((f) => <li key={f.table}><strong className="cn-strong">{f.table} ({int(f.rows)}행)</strong><p className="hint">{f.like ? `지금 ${label(f.like.target)}에 받는 ${kinText(f)}` : '지금 받는 표와 열 이름이 달라 열 맞추기에서 넣을 곳을 정해야 합니다.'}{apart(f)}</p></li>)}
+        {strange.map((f) => <li key={f.table}><strong className="cn-strong">{f.table} ({int(f.rows)}행)</strong><p className="hint">{f.away ? '이름을 보면 다른 회사의 시트라 읽지 않습니다. 이 법인의 자료면 열 맞추기에서 넣을 곳을 정해 주세요.' : f.like ? `지금 ${label(f.like.target)}에 받는 ${kinText(f)}` : '지금 받는 표와 열 이름이 달라 열 맞추기에서 넣을 곳을 정해야 합니다.'}{apart(f)}</p></li>)}
       </ul>
     </Dialog>
   );

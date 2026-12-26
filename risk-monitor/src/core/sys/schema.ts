@@ -72,6 +72,10 @@ CREATE INDEX IF NOT EXISTS ix_notifications ON notifications (user_id, read_at);
 const ADDED_COLUMNS: [string, string, string][] = [
   // 새것만 더하는 표에서 원천의 건수를 세어 둔 것(connect/sync.ts의 Tally)
   ['connector_mappings', 'tally', 'TEXT'],
+  // 쓰지 않기로 정한 시트의 이름들. 같은 자료로 보여도 다시 묻지 않는다
+  ['connectors', 'unused', 'TEXT'],
+  // 맞춘 표에서 뺀 표들. 다음 수집 때 이 연결이 넣은 행을 지운다
+  ['connectors', 'gone', 'TEXT'],
 ];
 
 export function createSystemSchema(db: Db): void {

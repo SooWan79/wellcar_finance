@@ -92,8 +92,10 @@ test('이름이 같아도 다른 달의 파일이면 앞의 것을 지우지 않
   const next = await up(pays(NOV));
   assert.deepEqual([next.id, files(a, id)], [id, ['지급내역 2026-11.csv', '지급내역.csv']]);
   assert.deepEqual(next.fresh.map((x) => [x.table, x.same.map((s) => s.source), x.apart]), [['지급내역 2026-11', ['지급내역'], { file: '지급내역.csv', was: '2026-10', now: '2026-11' }]]);
-  // 어디에 쓸지 정하기 전에는 앞의 자료가 그대로다
-  assert.deepEqual([(await collect(id)).status, a.mart.all(total).map((r) => ({ ...r }))], ['완료', [{ n: 2, s: 3000 }]]);
+  // 어디에 쓸지 정하기 전에는 앞의 자료가 그대로다. 읽지 않은 파일이 있다고 알린다
+  const asked = await collect(id);
+  assert.deepEqual([asked.status, a.mart.all(total).map((r) => ({ ...r })), asked.checks.filter((x: { name: string }) => x.name === '받지 않은 파일').map((x: { detail: string }) => x.detail)],
+    ['주의', [{ n: 2, s: 3000 }], ["'지급내역 2026-11'은 지금 받는 '지급내역'과 열 이름이 같지만 어디에 쓸지 정하지 않아 읽지 않았습니다. '맞춘 표 고치기'에서 '함께 받기'나 '쓰지 않기'를 눌러 주세요."]]);
   const [m] = (await a.call('admin', 'GET', `/api/connectors/${id}`)).json.mappings;
   await a.call('admin', 'PUT', `/api/connectors/${id}/mappings`, { mappings: [{ ...m, more: ['지급내역 2026-11'] }] });
   assert.deepEqual([(await collect(id)).status, a.mart.all(total).map((r) => ({ ...r }))], ['완료', [{ n: 4, s: 15000 }]]);

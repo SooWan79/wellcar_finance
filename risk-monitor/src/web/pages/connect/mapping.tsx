@@ -1,6 +1,7 @@
 // 표 맞추기. 자동으로 맞춘 결과를 보고 고칠 곳만 고친다. 저장하기 전에는 아무것도 바뀌지 않는다.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ConnectorDetail, MapReview, SourceTable, TableMapping } from '../../../core/api/contract.ts';
+import { companyFilter } from '../../../core/connect/company.ts';
 import { joinSheets, sourcesOf } from '../../../core/connect/heads.ts';
 import { int, josa } from '../../../core/format.ts';
 import { api } from '../../lib/api.ts';
@@ -30,7 +31,7 @@ function spreadPrefix(list: TableMapping[], was: TableMapping | undefined, m: Ta
 }
 
 /** 저장하기 전에 확인할 것을 서버에 묻는다. 읽는 곳이 바뀔 때만 다시 묻는다. 파일은 함께 받을 수 있는지가 읽는 열에 달려 있어 열이 바뀔 때도 묻는다 */
-function useReview(id: string, list: TableMapping[] | null, on: boolean, file: boolean): MapReview | null {
+function useReview(id: string, list: TableMapping[] | null, on: boolean, file: boolean, /** 바뀌면 다시 묻는다 */ tick: number): MapReview | null {
   const [seen, setSeen] = useState<MapReview | null>(null);
   const now = useRef(0);
   const key = list && on ? JSON.stringify(list.map((m) => [m.target, m.enabled, m.source, m.more, m.lookups, m.filter, m.whole, targetOf(m).columns.filter((c) => file || c.enum || c.name === 'entity_code').map((c) => m.columns[c.name]?.from)])) : null;
@@ -39,14 +40,14 @@ function useReview(id: string, list: TableMapping[] | null, on: boolean, file: b
     const my = ++now.current;
     // 읽지 못해도 표는 맞출 수 있다. 그때는 모두 맞췄다고 말하지 않는다
     api.post<MapReview>(`/api/connectors/${id}/review`, { mappings: list }).then((r) => { if (my === now.current) setSeen(r); }).catch(() => { if (my === now.current) setSeen(null); });
-  }, [id, key]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [id, key, tick]); // eslint-disable-line react-hooks/exhaustive-deps
   return seen;
 }
 
 function AddDialog({ id, used, first, from, onClose, onAdd }: { id: string; used: string[]; first: string; from?: string; onClose: () => void; onAdd: (m: TableMapping) => void }) {
   const q = useApi<SourceTable[]>(`/api/connectors/${id}/tables`);
   const free = TARGETS.filter((t) => !used.includes(t.name));
-  const [target, setTarget] = useState(first || free[0]?.name);
+  const [target, setTarget] = useState(first);
   const [source, setSource] = useState(from ?? '');
   const [add, busy] = useAction(async () => {
     const found = await api.post<TableMapping[]>(`/api/connectors/${id}/automap`, { tables: [source], target });
@@ -55,7 +56,7 @@ function AddDialog({ id, used, first, from, onClose, onAdd }: { id: string; used
   return (
     <Dialog open onClose={onClose} busy={busy} title="받을 표 더하기" sub="원천 표를 고르면 이름이 비슷한 열을 먼저 이어 드립니다." foot={<><Btn onClick={onClose}>그만두기</Btn><Btn kind="primary" busy={busy} disabled={!source || !target} onClick={() => void add()}>열 맞추기</Btn></>}>
       <Load q={q}>{(tables) => (tables.length ? <div className="stack">
-        <Field label="어디에 넣을까요" hint={TARGETS.find((t) => t.name === target)?.desc}><Select value={target} onPick={setTarget} options={free.map((t) => ({ value: t.name, label: t.label }))} /></Field>
+        <Field label="어디에 넣을까요" hint={TARGETS.find((t) => t.name === target)?.desc}><Select value={target} onPick={setTarget} options={[...(first ? [] : [{ value: '', label: '넣을 곳을 골라 주세요' }]), ...free.map((t) => ({ value: t.name, label: t.label }))]} /></Field>
         <Field label="원천 표"><Select value={source} onPick={setSource} options={[{ value: '', label: '표를 골라 주세요' }, ...tables.map((t) => ({ value: t.name, label: `${t.name}${t.label ? ` (${t.label})` : ''}${t.rows != null ? `, ${int(t.rows)}행` : ''}` }))]} /></Field>
       </div> : <Empty title="원천에 읽을 수 있는 표가 없습니다">접속 정보와 조회 권한을 확인해 주세요.</Empty>)}</Load>
     </Dialog>
@@ -64,7 +65,7 @@ function AddDialog({ id, used, first, from, onClose, onAdd }: { id: string; used
 
 function Look({ m, r, known }: { m: TableMapping; r: Review; known: boolean }) {
   if (!m.enabled) return <span className="muted">받지 않음</span>;
-  const tag = r.missing.length ? <Tag tone="red">꼭 필요한 열 {r.missing.length}개 비어 있음</Tag> : r.mixed ? <Tag tone="amber">다른 회사의 자료가 섞일 수 있음</Tag> : r.undated.length ? <Tag tone="amber">{r.undated[0].label} 비어 있음</Tag> : r.weak.length ? <Tag tone="amber">{r.weak.slice(0, 2).map((x) => x.label).join(', ')}{r.weak.length > 2 && ` 외 ${r.weak.length - 2}개`} 확인</Tag> : null;
+  const tag = r.missing.length ? <Tag tone="red">꼭 필요한 열 {r.missing.length}개 비어 있음</Tag> : r.mixed ? <Tag tone="amber">{companyFilter(m)?.values.length ? '빠지는 줄이 있을 수 있음' : '다른 회사의 자료가 섞일 수 있음'}</Tag> : r.left.length ? <Tag tone="amber">{r.left.some((x) => x.n) ? `읽지 않는 줄 ${int(r.left.reduce((n, x) => n + x.n, 0))}개` : '읽을 것이 없는 파일'} 확인</Tag> : r.undated.length ? <Tag tone="amber">{r.undated[0].label} 비어 있음</Tag> : r.weak.length ? <Tag tone="amber">{r.weak.slice(0, 2).map((x) => x.label).join(', ')}{r.weak.length > 2 && ` 외 ${r.weak.length - 2}개`} 확인</Tag> : null;
   const blind = r.blind.length > 0 && <span className={tag ? 'cn-under muted' : undefined} title={`비어 있음: ${r.blind.map((x) => x.label).join(', ')}`}>지표가 쓰는 열 {r.blind.length}개 비어 있음</span>;
   return tag || blind ? <span>{tag}{blind}</span> : <span className="muted">{known ? '없음' : '이은 열은 모두 맞음'}</span>;
 }
@@ -79,7 +80,8 @@ export function MapPage({ d }: { d: ConnectorDetail }) {
   const [list, setList] = useState<TableMapping[] | null>(() => drafts.get(c.id) ?? (d.mappings.length ? d.mappings : null));
   const [error, setError] = useState<Error | null>(null);
   const [adding, setAdding] = useState<{ target: string; source?: string } | null>(null);
-  const seen = useReview(c.id, list, can('connector.sync'), c.kind === 'file');
+  const [tick, setTick] = useState(0);
+  const seen = useReview(c.id, list, can('connector.sync'), c.kind === 'file', tick);
   const [all, setAll] = useState(false);
   const saved = useMemo(() => JSON.stringify(d.mappings), [d.mappings]);
   const dirty = !!list && JSON.stringify(list) !== saved;
@@ -90,7 +92,11 @@ export function MapPage({ d }: { d: ConnectorDetail }) {
   });
   useEffect(() => { if (!list && edit) void auto(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const again = async () => { if (await ask({ title: '처음부터 다시 맞출까요?', text: '지금까지 고친 것을 버리고 원천의 표와 열 이름을 다시 읽어 맞춥니다. 저장하기 전에는 수집에 영향이 없습니다.', ok: '다시 맞추기' })) void auto(); };
+  const [skip, skipping] = useAction(async (sheet: string, off: boolean) => { await api.post(`/api/connectors/${c.id}/unused`, { sheets: [sheet], off }); setTick((n) => n + 1); });
   const [save, saving] = useAction(async () => {
+    // 뺀 표에 남은 자료는 잘못 이은 것일 수 있어 다음 수집 때 지운다. 자료를 남기려면 받기만 끄면 된다
+    const out = c.last_sync_at ? d.mappings.filter((m) => !list!.some((x) => x.target === m.target)).map((m) => targetOf(m).label) : [];
+    if (out.length && !(await ask({ title: `${josa(out.join(', '), '을', '를')} 받을 표에서 뺄까요?`, text: '다음 수집 때 이 연결로 받았던 그 자료를 지우고, 그 자료로 만든 알림은 닫습니다. 자료를 남기고 더 받지만 않으려면, 그만두고 목록에서 받기를 꺼 주세요.', ok: '빼고 저장', danger: true }))) return;
     await api.put(`/api/connectors/${c.id}/mappings`, { mappings: list });
     drafts.delete(c.id);
     refreshAll();
@@ -119,7 +125,7 @@ export function MapPage({ d }: { d: ConnectorDetail }) {
   const using = new Set(list.flatMap(sourcesOf));
   const left = (seen?.unused ?? []).filter((t) => t.rows !== 0 && !using.has(t.name));
   // 이미 받는 자료와 같아 보이는 파일. 모르고 두면 그 파일의 거래는 점검하지 않으므로 따로 앞에 보인다
-  const kin = left.filter((t) => t.like || t.same?.length);
+  const kin = left.filter((t) => !t.off && (t.like || t.same?.length));
   const join = (t: MapReview['unused'][number]) => change(list.map((m) => t.same!.filter((s) => s.target === m.target).reduce((to, s) => joinSheets(to, s.source, [t.name]), m)));
   const unused = left.filter((t) => !kin.includes(t)).sort((a, b) => Number(!a.guess) - Number(!b.guess) || (b.rows ?? 0) - (a.rows ?? 0));
   const open = list.find((m) => m.target === q.get('table'));
@@ -145,10 +151,10 @@ export function MapPage({ d }: { d: ConnectorDetail }) {
         {list.length ? <Sheet flush><Table label="맞춘 표" rows={sorted} rowKey={({ m }) => m.target} cols={cols} active={open?.target} onRow={({ m }) => patchQuery({ table: m.target })} /></Sheet>
           : <Sheet><Empty icon="table" title="이름이 비슷한 표를 찾지 못했습니다" action={edit && <Btn icon="plus" onClick={() => setAdding({ target: TARGETS[0].name })}>표 직접 고르기</Btn>}>원천 표와 넣을 곳을 직접 골라 주세요.</Empty></Sheet>}
         {kin.length > 0 && <Sheet title={`같은 자료로 보이는데 받지 않는 파일 ${int(kin.length)}개`} sub="그대로 두면 이 파일의 거래는 점검하지 않습니다.">
-          <ul className="cn-unused">{kin.map((t) => <li key={t.name}><span><strong className="cn-strong">{t.name}</strong>{t.rows != null && <small> {int(t.rows)}행</small>}<small className="cn-under">{kinText(t)}</small></span>{edit && (t.same?.length ? <Btn size="sm" kind="primary" aria-label={`${t.name} 함께 받기`} onClick={() => join(t)}>함께 받기</Btn> : rest.length > 0 && <Btn size="sm" aria-label={`${t.name} 다른 표에 넣기`} onClick={() => setAdding({ target: rest.find((x) => x.name === t.guess)?.name ?? rest[0].name, source: t.name })}>다른 표에 넣기</Btn>)}</li>)}</ul>
+          <ul className="cn-unused">{kin.map((t) => <li key={t.name}><span><strong className="cn-strong">{t.name}</strong>{t.rows != null && <small> {int(t.rows)}행</small>}<small className="cn-under">{kinText(t)}</small></span>{edit && <span className="cn-acts"><Btn size="sm" aria-label={`${t.name} 쓰지 않기`} disabled={skipping} onClick={() => void skip(t.name, true)}>쓰지 않기</Btn>{t.same?.length ? <Btn size="sm" kind="primary" aria-label={`${t.name} 함께 받기`} onClick={() => join(t)}>함께 받기</Btn> : rest.length > 0 && <Btn size="sm" aria-label={`${t.name} 다른 표에 넣기`} onClick={() => setAdding({ target: rest.find((x) => x.name === t.guess)?.name ?? '', source: t.name })}>다른 표에 넣기</Btn>}</span>}</li>)}</ul>
         </Sheet>}
         {unused.length > 0 && <Sheet title={`쓰지 않은 원천 표 ${int(unused.length)}개`} sub="이름이 달라 알아보지 못했을 수 있습니다. 점검에 쓸 자료가 있으면 골라 이어 주세요.">
-          <ul className="cn-unused">{unused.slice(0, all ? 200 : 6).map((t) => { const to = rest.find((x) => x.name === t.guess); return <li key={t.name}><span><strong className="cn-strong">{t.label ?? t.name}</strong>{t.label && t.label !== t.name && <small> {t.name}</small>}<small className="cn-under">{t.rows == null ? '행 수를 알 수 없음' : `${int(t.rows)}행`}{to && `, ${to.label} 자료로 보임`}</small></span>{edit && rest.length > 0 && <Btn size="sm" aria-label={`${t.label ?? t.name} 이어 주기`} onClick={() => setAdding({ target: to?.name ?? rest[0].name, source: t.name })}>이어 주기</Btn>}</li>; })}</ul>
+          <ul className="cn-unused">{unused.slice(0, all ? 200 : 6).map((t) => { const to = rest.find((x) => x.name === t.guess); return <li key={t.name}><span><strong className="cn-strong">{t.label ?? t.name}</strong>{t.label && t.label !== t.name && <small> {t.name}</small>}<small className="cn-under">{t.rows == null ? '행 수를 알 수 없음' : `${int(t.rows)}행`}{t.off ? ', 쓰지 않기로 함' : t.away ? ', 이름을 보면 다른 회사의 시트' : to && `, ${to.label} 자료로 보임`}</small></span>{edit && t.off && (t.same?.length || t.like) ? <Btn size="sm" aria-label={`${t.label ?? t.name} 다시 보기`} disabled={skipping} onClick={() => void skip(t.name, false)}>다시 보기</Btn> : edit && rest.length > 0 && <Btn size="sm" aria-label={`${t.label ?? t.name} 이어 주기`} onClick={() => setAdding({ target: to?.name ?? '', source: t.name })}>이어 주기</Btn>}</li>; })}</ul>
           {unused.length > 6 && <Btn size="sm" kind="quiet" className="cn-more" onClick={() => setAll(!all)}>{all ? '줄여 보기' : '모두 보기'}</Btn>}
         </Sheet>}
         {edit && list.length > 0 && rest.length > 0 && <Sheet className="cn-rest"><Fold title="받지 않는 표" count={rest.length}><p className="hint cn-gap">이 자료를 쓰는 지표는 자료가 들어올 때까지 쉬거나 다른 연결의 자료로 돕니다. 원천에 있으면 골라 이어 주세요.</p><div className="chips">{rest.map((t) => <button key={t.name} type="button" className="chip" onClick={() => setAdding({ target: t.name })}>{t.label}</button>)}</div></Fold></Sheet>}

@@ -119,8 +119,8 @@ export interface LinePair {
   /** 번호와 날짜가 전표의 첫 줄에만 있는 엑셀이면, 빈 칸을 윗줄과 같은 값으로 읽는다 */
   down?: boolean;
 }
-/** 이 값인 행만 읽는다. 예: 회사 코드, 전표 유형 */
-export interface RowFilter { column: string; values: string[] }
+/** 이 값인 행만 읽는다. 예: 회사 코드, 전표 유형. 빈 글자는 그 칸이 빈 행이다. skip은 읽지 않기로 사람이 확인한 값이라 수집할 때 다시 묻지 않는다 */
+export interface RowFilter { column: string; values: string[]; skip?: string[] }
 
 export interface TableMapping {
   /** 표준 표 이름 */

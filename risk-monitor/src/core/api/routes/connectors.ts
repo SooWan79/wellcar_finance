@@ -19,7 +19,7 @@ const secret = z.string().max(5000).nullish();
 const body = z.object({ entity_code: z.string(), name: z.string(), kind, config, secret, schedule: z.string().nullish() });
 
 const names = z.string().max(300);
-const filter = z.array(z.object({ column: names, values: z.array(z.string().max(300)).max(200) })).max(20).optional();
+const filter = z.array(z.object({ column: names, values: z.array(z.string().max(300)).max(200), skip: z.array(z.string().max(300)).max(500).optional() })).max(20).optional();
 const mapping: z.ZodType<TableMapping> = z.object({
   target: names, source: names, more: z.array(names).max(50).optional(), mode: z.enum(['replace', 'append']), watermarkColumn: names.optional(), enabled: z.boolean(), origin: z.string().max(50).optional(), filter, whole: z.boolean().optional(),
   lookups: z.array(z.object({ source: names, more: z.array(names).max(50).optional(), as: names.optional(), on: z.record(names, names), sum: z.array(names).optional(), filter, required: z.boolean().optional() })).max(10).optional(),
@@ -67,7 +67,7 @@ connectors.post('/upload', allow('connector.edit'), async (c) => {
   assertEntity(c, b.entity_code);
   const r = await S.uploadFiles(c.get('ctx'), b, c.get('user'));
   audit(c, '파일 올리기', r.row.name, { 연결: r.row.id, 법인: r.row.entity_code, 파일: b.files.map((f) => f.name.slice(0, 200)) });
-  return c.json({ ...S.viewOf(c.get('ctx'), r.row, c.get('tree')), fresh: r.fresh });
+  return c.json({ ...S.viewOf(c.get('ctx'), r.row, c.get('tree')), fresh: r.fresh, hidden: r.hidden });
 });
 
 /** 파일 이름은 주소와 같이 수집을 맡은 사람만 본다 */
@@ -116,6 +116,14 @@ connectors.put('/:id/mappings', allow('connector.edit'), async (c) => {
   S.saveMappings(c.get('ctx'), r, b.mappings);
   audit(c, '맞춘 표 저장', r.name, { 연결: r.id, 표: b.mappings.filter((m) => m.enabled).map((m) => m.target) });
   return detail(c, r);
+});
+
+connectors.post('/:id/unused', allow('connector.edit'), async (c) => {
+  const r = target(c);
+  const b = await readBody(c, z.object({ sheets: z.array(names).min(1).max(500), off: z.boolean() }));
+  S.setUnused(c.get('ctx'), r, b.sheets, b.off);
+  audit(c, b.off ? '시트 쓰지 않기' : '시트 다시 보기', r.name, { 연결: r.id, 시트: b.sheets.slice(0, 20) });
+  return c.json({ ok: true });
 });
 
 connectors.post('/:id/review', allow('connector.sync'), async (c) => {

@@ -4,6 +4,7 @@ import type {
   AlertRow, AlertSource, AlertStatus, ChartSpec, DetectorMeta, Entity, Evidence, IndicatorMeta, IndicatorParam, Level,
   LibraryRisk, ProcessCode, ResultSet, Role, Severity, Thresholds, User, ValueFormat, Verdict,
 } from '../types.ts';
+import type { Unread } from '../connect/unread.ts';
 import type { ConnectorConfig, ConnectorKind, ConnectorKindMeta, SourceColumn, SourceTable, TableMapping } from '../connect/types.ts';
 
 export interface ErrorBody { error: { code: string; message: string } }
@@ -442,6 +443,7 @@ export interface EntityRow extends EntityNode { score: number; level: Level; ope
 // GET /api/connectors/:id/tables → SourceTable[], GET /api/connectors/:id/columns?table= → SourceColumn[]
 // POST /api/connectors/:id/automap {tables?} → TableMapping[], PUT /api/connectors/:id/mappings {mappings} → ConnectorDetail
 //   받은 매핑의 filter와 origin은 화면이 손대지 않고 그대로 돌려보낸다. 빠지면 다른 회사 자료가 섞인다
+// POST /api/connectors/:id/unused {sheets, off} → {ok}. 받는 표와 같은 자료로 보이지만 쓰지 않을 시트를 정한다
 // POST /api/connectors/:id/review {mappings} → MapReview
 // POST /api/connectors/:id/preview {mapping} → {columns: ResultColumn[], rows, issues: string[]}
 // POST /api/connectors/:id/sync {allowDrop?, full?} → NDJSON SyncEvent
@@ -460,20 +462,24 @@ export interface MapReview {
   /** 표 → 열 → 그 열이 비면 제대로 점검하지 못하는 지표와 탐지기 */
   needs: Record<string, Record<string, Ref[]>>;
   /** 어느 표에도 잇지 않은 원천 표. guess는 이름이 비슷한 표준 표 */
-  unused: ({ name: string; label?: string; rows: number | null; guess: string | null } & Partial<Kin>)[];
+  unused: ({ name: string; label?: string; rows: number | null; guess: string | null; /** 이름을 보면 다른 회사의 시트다 */ away?: boolean; /** 쓰지 않기로 정한 시트 */ off?: boolean } & Partial<Kin>)[];
   /** 표 → 같은 표를 함께 채우는 이 법인의 다른 연결 이름 */
   shared: Record<string, string[]>;
   /** 표 → 다른 회사의 자료가 섞일 수 있다는 말 */
   company: Record<string, string>;
+  /** 표 → 고른 값이 회사가 아니라 공장일 수 있어 이 법인의 자료가 빠질 수 있다는 말 */
+  plants: Record<string, string>;
   /** 표 → 회사가 적힌 열에 있는 값. 많이 적힌 것부터 */
   companies: Record<string, string[]>;
+  /** 표 → 거르는 조건마다 읽지 않는 줄. 올린 파일에서만 센다 */
+  unread: Record<string, Unread[]>;
   /** 법인 통화 */
   currency: string;
 }
 /** 이미 맞춘 표와 견준 시트. same은 이어 받을 수 있는 표(extra는 그때 읽지 않을 열), like는 같은 자료로 보이지만 읽는 열(lack)이 없어 이어 받을 수 없는 표 */
 export interface Kin { same: { target: string; source: string; extra?: string[] }[]; like?: { target: string; source: string; lack: string[] } }
 /** 올렸지만 아직 어느 표에도 쓰이지 않는 시트. apart는 이름이 같은 앞 파일과 기간이 달라 지우지 않고 새 이름으로 함께 둔 것이고, was와 now는 두 파일의 기간이다 */
-export interface FreshSheet extends Kin { table: string; rows: number; apart?: { file: string; was: string; now: string } }
+export interface FreshSheet extends Kin { table: string; rows: number; /** 이름을 보면 다른 회사의 시트다 */ away?: boolean; apart?: { file: string; was: string; now: string } }
 /** 파일 연결에 올려 둔 파일. used는 이 파일에서 받는 표 */
 export interface SourceFile { name: string; size: number; uploaded_at: string; used: string[] }
 export interface ConnectorDetail { connector: ConnectorView; mappings: TableMapping[]; runs: SyncRun[]; /** 파일 연결이고 connector.sync 권한이 있을 때만 */ files?: SourceFile[] }

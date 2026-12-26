@@ -9,6 +9,9 @@ import { rateRange } from './fx.ts';
 import type { PairStats } from './lines.ts';
 import { canMake } from './made.ts';
 import { LINED, type Repeats } from './repeats.ts';
+import type { RowFilter } from './types.ts';
+import { undecided } from './unread.ts';
+import type { Unread } from './unread.ts';
 
 export interface LoadStats {
   table: TableDef;
@@ -45,7 +48,13 @@ export interface LoadStats {
   /** 원천에서 본 회사 코드 */
   companies: Set<string>;
   /** 이 법인의 행만 읽으려고 건 조건 */
-  filtered?: { column: string; values: string[] };
+  filtered?: RowFilter;
+  /** 거르는 조건마다 읽지 않은 줄. 올린 파일에서만 센다 */
+  unread?: Unread[];
+  /** 거르는 조건 모두. 어떤 값을 읽지 않기로 했는지 본다 */
+  filters?: RowFilter[];
+  /** 거래의 상대가 이 법인 자신으로 적힌 행과, 상대가 적힌 행 */
+  self?: { n: number; of: number; name: string };
   /** 회사 코드를 적었는데 그 회사로 거르지 못했다는 말 */
   loose?: string;
   /** 적은 회사 코드의 자료가 한 건도 없을 때, 원천에 적힌 회사 코드. wrong은 다른 표에도 없다는 뜻이다 */
@@ -97,7 +106,13 @@ export const CLOCK: Record<string, { column: string; then: string }> = {
 /** 이만큼은 있어야 하고, 이 비율이 0시 정각이면 원천에 시각이 없는 것으로 본다 */
 const CLOCK_FROM = 5;
 const CLOCK_SHARE = 0.9;
+/** 거래 상대가 우리 자신으로 적힌 행이 이만큼은 있어야 열이나 넣을 곳을 잘못 이은 것으로 본다 */
+const SELF_FROM = 5;
 const total = (m: Map<string, number>): number => [...m.values()].reduce((a, b) => a + b, 0);
+/** 값을 따옴표로 묶어 늘어놓는다. 많으면 뒤를 줄인다 */
+const quote = (list: string[]): string => `${list.slice(0, 4).map((v) => (v ? `'${v.slice(0, 30)}'` : '빈칸')).join(', ')}${list.length > 4 ? ` 등 ${int(list.length)}가지` : ''}`;
+/** 조건 때문에 읽지 않은 값과 줄 수 */
+const unreadText = (list: { value: string; n: number }[] | undefined, as: string): string => (list?.length ? ` ${josa(`${list.slice(0, 4).map((v) => `'${v.value.slice(0, 30)}' ${int(v.n)}줄`).join(', ')}${list.length > 4 ? ` 등 ${int(list.length)}가지 값의 ${int(list.reduce((n, v) => n + v.n, 0))}줄` : ''}`, '은', '는')} ${as ? `${as} ` : ''}읽지 않았습니다.` : '');
 
 export function checkLoad(mart: Db, entity: string, s: LoadStats, today: string): LoadCheck[] {
   const t = s.table;
@@ -170,7 +185,22 @@ export function checkLoad(mart: Db, entity: string, s: LoadStats, today: string)
     else add('회사 구분', '통과', `이 표에는 회사 코드 '${code}'의 자료가 없습니다.`);
   } else if (s.companies.size > 1) add('회사 구분', '실패', `한 표에 회사 코드 ${[...s.companies].slice(0, 4).map((c) => `'${c}'`).join(', ')} 자료가 섞여 있습니다. ${s.loose ?? "'맞춘 표 고치기'에서 이 표를 열고, '받는 방식과 함께 읽는 표'에서 이 법인의 값을 골라 주세요."}`);
   else if (s.loose) add('회사 구분', '주의', s.loose);
-  else if (s.filtered?.values.length && s.read) add('회사 구분', '통과', `${s.filtered.column} 열의 값이 ${s.filtered.values.map((v) => `'${v}'`).join(', ')}인 자료만 읽었습니다.`);
+  else if (s.filtered?.values.length && s.read) add('회사 구분', '통과', `${s.filtered.column} 열의 값이 ${quote(s.filtered.values)}인 자료만 읽었습니다.${unreadText(s.unread?.find((x) => x.column === s.filtered!.column)?.values.filter((v) => v.value), '다른 회사의 자료로 보고')}`);
+  // 조건 때문에 읽지 않은 줄. 다른 회사의 것은 위에서 적었다. 읽지 않기로 확인한 값은 다시 묻지 않는다
+  for (const x of s.unread ?? []) {
+    const f = s.filters!.find((y) => y.column === x.column)!;
+    const mine = x.column === s.filtered?.column;
+    const ask = undecided(f, x, mine);
+    const blank = ask.includes('') && x.values.find((v) => !v.value);
+    const rest = x.values.filter((v) => v.value);
+    const how = "'받는 방식과 함께 읽는 표'";
+    if (blank) add(mine ? '회사가 빈 줄' : '읽지 않은 줄', '주의', `${x.column} 열이 빈 줄 ${int(blank.n)}건은 읽지 않았습니다. 이 법인의 자료면 ${how}에서 '빈칸'에도 표시하고, 아니면 '고른 값만 읽기'를 눌러 주세요.`);
+    for (const { file, values } of x.none.filter((y) => y.values.some((v) => ask.includes(v)))) add('읽을 것이 없는 파일', '주의', `'${file}'에는 ${x.column} 열의 값이 ${quote(f.values)}인 줄이 한 건도 없습니다. 거기에는 ${josa(quote(values), '이', '가')} 적혀 있습니다. 이 법인의 자료면 ${how}에서 그 값에도 표시하고, 아니면 '고른 값만 읽기'를 눌러 주세요.`);
+    if (mine) continue;
+    const fresh = rest.filter((v) => ask.includes(v.value));
+    if (fresh.length) add('읽지 않은 줄', '주의', `${x.column} 열의 값이 ${quote(f.values)}인 줄만 읽었습니다.${unreadText(fresh, '')} 받아야 할 자료면 ${how}에서 그 값에도 표시하고, 아니면 '고른 값만 읽기'를 눌러 주세요.`);
+    else if (s.read) add('거르는 조건', '통과', `${x.column} 열의 값이 ${quote(f.values)}인 줄만 읽었습니다.${unreadText(rest, '')}`);
+  }
 
   const again = s.repeats;
   const key = keyLabel(t);
@@ -210,6 +240,10 @@ export function checkLoad(mart: Db, entity: string, s: LoadStats, today: string)
   // 겹친 날의 거래가 통째로 같으면 같은 자료를 다시 내려받은 것이다. 몇 건만 같으면 사람이 봐야 한다
   if (s.made && again?.overlap && ((again.close ?? 0) < CLOSE || again.overlap < CLOSE_FROM)) add('겹친 거래', '주의', `날짜와 금액, 상대가 모두 같은 거래가 여러 파일에 ${int(again.overlap)}건 있어 같은 거래로 보고 한 번만 넣었습니다. 서로 다른 거래라면 파일마다 연결을 따로 만들어 주세요.`);
   if (again?.apart) add('겹친 거래', '통과', `날짜와 금액, 상대가 같은 거래 ${int(again.apart)}건이 다른 파일에도 있지만, 그날의 나머지 거래가 달라 다른 계좌의 거래로 보고 모두 넣었습니다.`);
+  if (s.self && s.self.n >= SELF_FROM && s.self.n >= s.self.of * MAX_SKIP) {
+    if (t.name === 'payments') add('받는 곳', '실패', `받는 곳이 이 법인('${s.self.name}')으로 적힌 자료가 ${int(s.self.n)}건입니다. 거래처에서 받은 돈을 지급으로 이은 것 같습니다. 맞춘 표에서 넣을 곳을 확인해 주세요.`);
+    else add('거래 상대', '주의', `거래 상대가 이 법인('${s.self.name}')으로 적힌 자료가 ${int(s.self.n)}건입니다. 상대가 아니라 우리 계좌의 예금주를 이은 것 같습니다. 열 맞추기에서 상대의 이름이 적힌 열을 골라 주세요.`);
+  }
   // 카드도 가맹점도 사용자도 모르는 카드 사용은 은행 거래처럼 다른 자료를 잘못 이은 것이다
   if (t.name === 'card_transactions' && !count("(x.card_id <> '' OR x.merchant_name <> '' OR x.emp_id <> '')")) add('카드 자료', '실패', '카드번호, 가맹점, 사용자가 모두 비어 있어 카드 사용 내역으로 볼 수 없습니다. 은행 거래처럼 다른 자료라면 맞춘 표에서 넣을 곳을 바꿔 주세요.');
 

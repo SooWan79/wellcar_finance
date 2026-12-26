@@ -12,7 +12,7 @@ import type { LoadStats } from './checks.ts';
 import { pairRange, voucherNo } from '../dict/voucher.ts';
 import { pairStats } from './lines.ts';
 import { joinedRows, mainFilters } from './reader.ts';
-import { companiesIn, companyFilter, companyNote, sameCompany } from './company.ts';
+import { companiesIn, companyFilter, companyNote, respell, sameCompany } from './company.ts';
 import { settleClocks, settleDates, withOrders } from './dates.ts';
 import { likelyRate, saysWon, unitOf } from './fx.ts';
 import { ORDER_LABEL, compareMarks, endsTotal, markOf, parseDate, toText } from './parse.ts';
@@ -21,6 +21,7 @@ import { totalsIn } from './totals.ts';
 import { compileRow, rateFinder, styleOf } from './transform.ts';
 import type { ConvertEnv } from './transform.ts';
 import type { SourceConnection, SourceValue, TableMapping } from './types.ts';
+import { unreadRows } from './unread.ts';
 
 export type Watermark = string | number;
 /**
@@ -38,10 +39,12 @@ export interface SyncInput {
   src?: string | null;
   /** 표준 표마다, 지금도 그 표를 받고 있는 다른 연결 */
   others?: Map<string, OtherSource[]>;
+  /** 맞춘 표에서 뺀 표. 이 연결이 넣었던 행을 지운다 */
+  drop?: string[];
   /** 자료가 크게 줄어든 것을 사람이 확인했다 */
   allowDrop?: boolean;
   runId: string;
-  entity: ConvertEnv['entity'];
+  entity: ConvertEnv['entity'] & { /** 이 법인의 이름들 */ names?: string[]; /** 등록해 둔 다른 법인의 이름들 */ rivals?: string[] };
   /** 연결 설정에 적은 이 법인의 회사 코드 */
   company?: string;
   source: SourceConnection;
@@ -101,8 +104,9 @@ export async function syncAll(o: SyncInput): Promise<SyncOutput> {
         o.mart.tx(() => {
           for (const s of stages) s.stats.clashes = clashesOf(o, s);
           for (const s of stages) if (!s.stats.clashes?.length) swap(o, s);
+          const dropped = dropTables(o);
           if (stages.some((s) => s.t.name === 'card_transactions' || s.t.name === 'cards')) fillCardHolder(o.mart, o.entity.entity_code);
-          checks = stages.flatMap((s) => checkLoad(o.mart, o.entity.entity_code, s.stats, o.today));
+          checks = [...stages.flatMap((s) => checkLoad(o.mart, o.entity.entity_code, s.stats, o.today)), ...dropped];
           checks.push(...stages.filter((s) => hasEntity(s.t) && s.stats.staged).flatMap((s) => checkRefs(o.mart, o.entity.entity_code, s.t)));
           if (checks.some((c) => c.status === '실패')) throw new Rejected();
         });
@@ -138,8 +142,9 @@ export async function syncAll(o: SyncInput): Promise<SyncOutput> {
 const stageName = (runId: string, target: string): string => `stage_${runId.replace(/\W/g, '')}_${target}`;
 
 /** 원천을 끝까지 읽어 임시 표에 담는다 */
-async function stage(o: SyncInput, t: TableDef, given: TableMapping, envOf: (s: LoadStats) => ConvertEnv, tell: (text: string) => void): Promise<Stage> {
+async function stage(o: SyncInput, t: TableDef, saved: TableMapping, envOf: (s: LoadStats) => ConvertEnv, tell: (text: string) => void): Promise<Stage> {
   const from = Date.now();
+  const given = await respell(o.source, saved, o.company);
   // 날짜 순서를 적어 두지 않은 매핑은 여기서 열마다 하나로 정한다
   const orders = await settleDates(o.source, t, given, o.entity.country);
   const m = await settleClocks(o.source, t, withOrders(given, orders));
@@ -157,8 +162,8 @@ async function stage(o: SyncInput, t: TableDef, given: TableMapping, envOf: (s: 
   const stats: LoadStats = {
     table: t, mode: m.mode, expected: await countAll(o.source, m, since), read: 0, dropped: 0, skipped: new Map(), issues: new Map(), duplicates: 0, amountRead: 0, staged: 0, amountLoaded: 0,
     ...(m.pair ? { pairs: pairStats() } : {}), once: m.once, later: since != null,
-    companies: new Set(), loose: await companyNote(o.source, m, o.company) ?? undefined, before: existing(o, t), src: o.src ?? null, allowDrop: o.allowDrop,
-    ...(filter ? { filtered: filter } : {}), made: t.key.some((k) => m.columns[k]?.transform === 'made'), orders: orders.filter((x) => !x.sure).map((x) => ({ label: x.label, order: ORDER_LABEL[x.order], example: x.example })),
+    companies: new Set(), loose: await companyNote(o.source, m, { code: o.company, names: o.entity.names, rivals: o.entity.rivals }) ?? undefined, before: existing(o, t), src: o.src ?? null, allowDrop: o.allowDrop,
+    ...(filter ? { filtered: filter } : {}), filters: m.filter, made: t.key.some((k) => m.columns[k]?.transform === 'made'), orders: orders.filter((x) => !x.sure).map((x) => ({ label: x.label, order: ORDER_LABEL[x.order], example: x.example })),
     asIs: o.entity.currency === 'KRW' ? [] : t.columns.filter((c) => { const x = m.columns[c.name]; return c.type === 'krw' && x?.from?.length && x.transform !== 'fx_krw' && x.transform !== 'fx_either' && !saysWon(...x.from); }).map((c) => c.label),
   };
   stats.units = await unitsIn(o.source, m);
@@ -228,6 +233,8 @@ async function stage(o: SyncInput, t: TableDef, given: TableMapping, envOf: (s: 
     const seen = await companiesIn(o.source, m);
     if (seen.length || stats.read) stats.absent = { code, seen: seen.slice(0, 6), more: Math.max(0, seen.length - 6) };
   }
+  if (!stats.absent) stats.unread = await unreadRows(o.source, m, o.mappings);
+  stats.self = selfIn(o, t, name);
   if (t.name === 'fx_rates') stats.oddRates = o.mart.all<{ month: string; currency: string; rate_krw: number }>(`SELECT month, currency, rate_krw FROM ${name} ORDER BY month DESC`).filter((r) => !likelyRate(r.currency.toUpperCase(), r.rate_krw));
   if (!m.pair && !m.once && hasEntity(t)) {
     stats.repeats = settleRepeats({
@@ -253,6 +260,16 @@ async function stage(o: SyncInput, t: TableDef, given: TableMapping, envOf: (s: 
     if (tail != null && all != null) tally = { total: all, tail, missed: stats.missed ?? 0 };
   }
   return { t, m, name, stats, mark, tally, ms: Date.now() - from };
+}
+
+/** 거래의 상대를 적는 열에 우리 이름이 적힌 행이 얼마나 되는지. 받은 돈을 준 돈으로 이었거나, 상대가 아닌 우리 쪽 이름을 이은 것이다 */
+const WHOM: Record<string, string> = { payments: 'payee_name', bank_transactions: 'counterparty_name' };
+function selfIn(o: SyncInput, t: TableDef, from: string): LoadStats['self'] {
+  const column = WHOM[t.name];
+  if (!column || !o.entity.names?.length) return undefined;
+  const list = o.mart.all<{ v: string; n: number }>(`SELECT ${column} AS v, count(*) AS n FROM ${from} WHERE ${column} <> '' GROUP BY 1 ORDER BY n DESC, v`);
+  const ours = list.filter((x) => o.entity.names!.some((name) => sameCompany(name, x.v)));
+  return { n: ours.reduce((n, x) => n + x.n, 0), of: list.reduce((n, x) => n + x.n, 0), name: ours[0]?.v ?? '' };
 }
 
 /** 표 위에 금액 단위를 적은 파일이 있으면, 파일마다 적힌 단위와 매핑에서 곱하는 수 */
@@ -328,6 +345,14 @@ function fillCardHolder(mart: Db, entity: string): void {
 function dropVouchers(o: SyncInput, s: Stage): void {
   const numbers = new Set(o.mart.all<{ no: string }>(`SELECT je_no AS no FROM temp.${s.name}`).map((r) => voucherNo(r.no)));
   for (const no of numbers) o.mart.run(`DELETE FROM journal_entries AS x WHERE x.entity_code = :e AND (x.je_no = :no OR x.je_no BETWEEN :from AND :to) AND NOT ${THEIRS}`, { e: o.entity.entity_code, no, ...pairRange(no), others: othersOf(o, s.t) });
+}
+
+/** 맞춘 표에서 뺀 표에 이 연결이 넣었던 행을 지운다. 지급으로 잘못 넣었다가 은행 거래로 고치면 앞의 것이 지급에 남기 때문이다. 그룹이 함께 쓰는 표는 다른 법인도 보므로 두고 간다 */
+function dropTables(o: SyncInput): LoadCheck[] {
+  return (o.src ? o.drop ?? [] : []).map((name) => TABLE[name]).filter((t) => t && hasEntity(t)).flatMap((t): LoadCheck[] => {
+    const { changes: n } = o.mart.run(`DELETE FROM ${t.name} WHERE entity_code = :e AND ${OWNER_COLUMN} = :src`, { e: o.entity.entity_code, src: o.src! });
+    return n ? [{ table: t.name, label: t.label, name: '맞춘 표에서 뺀 자료', status: '통과', detail: `받을 표에서 뺐으므로 이 연결로 받았던 ${int(n)}건을 지웠습니다.` }] : [];
+  });
 }
 
 function swap(o: SyncInput, s: Stage): void {

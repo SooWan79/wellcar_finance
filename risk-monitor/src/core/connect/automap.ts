@@ -6,7 +6,7 @@ import type { ColumnMapping, LinePair, Lookup, RowFilter, SourceColumn, SourceCo
 import { FAMILIES, listOf } from './presets.ts';
 import type { Candidate, Preset, PresetFamily } from './presets.ts';
 import { TABLE_ALIASES, aliasesOf, valueOf } from './aliases.ts';
-import { ofCompany, seekCompany } from './company.ts';
+import { awaySheets, ofCompany, ourNumbers, seekCompany } from './company.ts';
 import { settleClocks, settleDates, withOrders } from './dates.ts';
 import { SAME_FROM, alike } from './heads.ts';
 import { markColumn } from './marks.ts';
@@ -21,7 +21,7 @@ import { clockDigits, isShortDate, parseClock, parseNumber, toText } from './par
 import { coerce } from './transform.ts';
 
 export interface AutomapOptions {
-  entity: { currency: string; country: string; /** 이 법인의 이름들. 회사 이름이 적힌 열을 알아볼 때 쓴다 */ names?: string[] };
+  entity: { currency: string; country: string; /** 이 법인의 이름들. 회사 이름이 적힌 열을 알아볼 때 쓴다 */ names?: string[]; /** 등록해 둔 다른 법인의 이름들 */ rivals?: string[] };
   /** 한 원천에 여러 회사가 있을 때 읽을 회사 코드 */
   company?: string;
   /** 이 원천 표만 본다 */
@@ -81,8 +81,10 @@ export async function automap(source: SourceConnection, o: AutomapOptions): Prom
       looked.push({ ...x, like });
     }
   }
+  // 계열사마다 시트를 나눈 파일에서는 이 법인의 시트만 읽는다
+  const away = awaySheets(looked.filter((x) => x.l.kind === 'sheet').map((x) => ({ name: x.l.name, head: headOf(x.l) })), { code: o.company, names: o.entity.names, rivals: o.entity.rivals });
   // 열이 같은 표는 한 묶음으로 보고 넣을 곳을 하나만 정한다. 따로 정하면 11월 파일이 엉뚱한 표로 간다
-  const groups = groupsOf(looked, headOf);
+  const groups = groupsOf(looked.filter((x) => !away.has(x.l.name)), headOf);
   for (const group of groups) await splitJournal(source, group, o);
   const pairs = groups.flatMap((group) => {
     const best = new Map<string, { score: number; list: { l: Loaded; m: TableMapping }[] }>();
@@ -125,13 +127,18 @@ export async function automap(source: SourceConnection, o: AutomapOptions): Prom
   for (const m of out.values()) {
     const main = loaded.get(m.source)!;
     if (m.origin !== BY_NAME || main.kind !== 'sheet' || main.columns.length < SAME_FROM) continue;
-    const more = [...loaded.values()].filter((t) => !used.has(t.name) && headOf(t) === headOf(main) && !splits.has(m) && !opposed(main, t, m.target) && canBe(t, m.target)).map((t) => t.name);
+    const more = [...loaded.values()].filter((t) => !used.has(t.name) && !away.has(t.name) && headOf(t) === headOf(main) && !splits.has(m) && !opposed(main, t, m.target) && canBe(t, m.target)).map((t) => t.name);
     if (more.length) { m.more = [...(m.more ?? []), ...more].sort(natural.compare); for (const n of more) used.add(n); }
   }
   if (o.to && !out.has(o.to) && tables.length === 1) out.set(o.to, byName(TABLE[o.to], await load(tables[0]), o, true)!);
   if (o.company) for (const [target, m] of out) out.set(target, await seekCompany(source, m, loaded.get(m.source)!.columns, o.company));
   await readLines(source, out, all, load, used, o);
   for (const m of out.values()) if (m.origin === BY_NAME) await tune(source, m, loaded);
+  // 카드사가 그룹에 주는 자료의 '사업자번호'는 가맹점이 아니라 카드를 쓴 회사의 번호다
+  if (source.local) for (const m of out.values()) {
+    const ours = m.columns.merchant_biz_no?.from?.[0];
+    if (ours && m.origin === BY_NAME && (await ourNumbers(source, m))?.column === ours) delete m.columns.merchant_biz_no;
+  }
   evenZeros(out, loaded);
   for (const [target, m] of out) out.set(target, await settleClocks(source, TABLE[target], withOrders(m, await settleDates(source, TABLE[target], m, o.entity.country))));
   if (source.local) for (const m of out.values()) if (m.origin === BY_NAME) await ownNumber(source, m, o.entity.country);

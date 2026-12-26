@@ -2,7 +2,8 @@
 import { useEffect, useRef, useState } from 'react';
 import type { MapReview, Ref, ResultColumn, SourceColumn, SourceTable, TableMapping } from '../../../core/api/contract.ts';
 import type { ColumnDef, TableDef } from '../../../core/dict/tables.ts';
-import type { ColumnMapping, DateOrder, Lookup, TransformName } from '../../../core/connect/types.ts';
+import type { ColumnMapping, DateOrder, Lookup, RowFilter, TransformName } from '../../../core/connect/types.ts';
+import type { Unread } from '../../../core/connect/unread.ts';
 import { companyFilter, companyRows, filterBy, sameCompany } from '../../../core/connect/company.ts';
 import { isPaired, offers, pairOff } from '../../../core/connect/lines.ts';
 import { canMake, contentOf } from '../../../core/connect/made.ts';
@@ -14,7 +15,8 @@ import { api } from '../../lib/api.ts';
 import { messageOf, useApi } from '../../lib/store.ts';
 import { Btn, Check, DataGrid, Dialog, Fail, Field, Fold, Input, Notice, Segment, Select, Skeleton, Tag } from '../../ui/index.ts';
 import type { Option } from '../../ui/index.ts';
-import { PAIR, SURE, TWO, UNITS, defaultTransform, editable, filled, halfway, mustHave, problems, refText, review, targetOf, transformLabel, unknownValues, ways } from './data.ts';
+import { PAIR, SURE, TWO, UNITS, defaultTransform, editable, filled, halfway, mustHave, problems, refText, review, targetOf, transformLabel, unknownValues, valueText, ways } from './data.ts';
+import type { Left } from './data.ts';
 import { PairForm, pairName, pairSay, withPairs } from './pair.tsx';
 
 const NONE = '';
@@ -198,13 +200,58 @@ function JoinForm({ id, company, m, main, onAdd, onClose }: { id: string; compan
   );
 }
 
+/** 읽을 값 고르기. 읽지 않는 값에는 몇 줄인지 적는다. 목록을 보고 고른 것이므로 남긴 값은 읽지 않기로 정한 것이다 */
+function Picks({ picked, list, unread, last, onPick }: { picked: string[]; list: string[]; unread?: Unread; /** 하나는 남겨야 하는지 */ last?: boolean; onPick: (values: string[], skip: string[]) => void }) {
+  const rows = (v: string) => unread?.values.find((x) => x.value === v)?.n;
+  const has = (v: string) => picked.some((x) => x === v || (!!v && sameCompany(x, v)));
+  const toggle = (v: string, on: boolean) => { const values = on ? [...picked, v] : picked.filter((x) => x !== v && !(v && sameCompany(x, v))); onPick(values, list.filter((x) => !values.includes(x))); };
+  return <div>{list.map((v) => <Check key={v} checked={has(v)} disabled={last && picked.length === 1 && has(v)} onToggle={(on) => toggle(v, on)}>{valueText(v)}{!has(v) && rows(v) ? <small> {int(rows(v)!)}줄</small> : null}</Check>)}</div>;
+}
+const settle = (f: RowFilter, values: string[]): RowFilter => ({ ...f, skip: [...new Set([...(f.skip ?? []), ...values])] });
+
+/** 회사와 상관없이 일부 줄만 읽는 조건. 매입과 매출이 섞인 장부를 나눌 때 저절로 생기기도 한다 */
+function OnlyForm({ m, main, left, unread, onChange }: { m: TableMapping; main: Source[]; left: Left[]; unread: Unread[]; onChange: (m: TableMapping) => void }) {
+  const [adding, setAdding] = useState(false);
+  const [draft, setDraft] = useState<[string, string]>(['', '']);
+  const own = companyFilter(m);
+  const list = (m.filter ?? []).filter((f) => f !== own);
+  const put = (f: RowFilter, next: RowFilter | null) => { const filter = m.filter!.flatMap((x) => (x !== f ? [x] : next ? [next] : [])); onChange({ ...m, filter: filter.length ? filter : undefined }); };
+  const values = draft[1].split(',').map((v) => v.trim()).filter(Boolean);
+  const free = main.filter((s) => !m.filter?.some((f) => f.column === s.name));
+  const add = () => { onChange({ ...m, filter: [...(m.filter ?? []), { column: draft[0], values: [...new Set(values)] }] }); setAdding(false); setDraft(['', '']); };
+  return (
+    <>
+      {list.map((f) => {
+        const x = unread.find((y) => y.column === f.column);
+        const open = left.find((y) => y.column === f.column);
+        return (
+          <fieldset key={f.column} className="cn-who"><legend>{nameOf(main, f.column)} 열에서 읽을 값</legend>
+            <Picks picked={f.values} list={[...new Set([...f.values, ...(x?.values ?? []).map((v) => v.value)])]} unread={x} last onPick={(picked, skip) => put(f, { ...f, values: picked, skip })} />
+            <p className="hint">{open ? `읽지 않는 줄이 ${int(open.n)}개 있습니다. 필요한 값이 있으면 표시하고, 없으면 고른 값만 읽는다고 정해 주세요.` : '표시한 값이 적힌 줄만 읽습니다. 모두 읽으려면 조건을 빼 주세요.'}</p>
+            <span className="row">{open && <Btn size="sm" kind="primary" onClick={() => put(f, settle(f, open.values))}>고른 값만 읽기</Btn>}<Btn size="sm" onClick={() => put(f, null)}>조건 빼기</Btn></span>
+          </fieldset>
+        );
+      })}
+      {adding ? <div className="cn-join">
+        <div className="cn-form">
+          <Field label="이 열의 값이"><Select value={draft[0]} onPick={(v) => setDraft([v, draft[1]])} options={[{ value: '', label: '열을 골라 주세요' }, ...free.map((s) => ({ value: s.name, label: colName(s) }))]} /></Field>
+          <Field label="이 값인 줄만" hint="여럿이면 쉼표로 나눠 적습니다."><Input value={draft[1]} disabled={!draft[0]} placeholder={main.find((s) => s.name === draft[0])?.sample?.[0] ? `예: ${main.find((s) => s.name === draft[0])!.sample![0]}` : '예: 정상'} onChange={(e) => setDraft([draft[0], e.target.value])} /></Field>
+        </div>
+        <div className="row"><Btn size="sm" onClick={() => setAdding(false)}>그만두기</Btn><Btn size="sm" kind="primary" disabled={!draft[0] || !values.length} onClick={add}>이 값만 읽기</Btn></div>
+      </div> : <div><Btn size="sm" icon="plus" disabled={!free.length} onClick={() => setAdding(true)}>일부 줄만 읽기</Btn><p className="hint cn-gap-t">구분이나 상태가 적힌 열의 값으로 필요한 줄만 골라 읽습니다.</p></div>}
+    </>
+  );
+}
+
 /** 한 표에 여러 회사의 자료가 함께 있을 때 이 법인의 행만 읽게 한다 */
-function CompanyForm({ m, main, company, found, onChange }: { m: TableMapping; main: Source[]; company?: string; /** 고른 열에 있는 값. 많이 적힌 것부터 */ found: string[]; onChange: (m: TableMapping) => void }) {
+function CompanyForm({ m, main, company, found, left, unread, onChange }: { m: TableMapping; main: Source[]; company?: string; /** 고른 열에 있는 값. 많이 적힌 것부터 */ found: string[]; left?: Left; unread?: Unread; onChange: (m: TableMapping) => void }) {
   const [other, setOther] = useState('');
   const column = m.columns.entity_code?.from?.[0] ?? '';
-  const picked = companyFilter(m)?.values ?? [];
-  const list = [...new Set([...found, ...picked, ...(company && !found.some((v) => sameCompany(v, company)) ? [company] : [])])];
-  const set = (values: string[]) => onChange(filterBy(m, column, values));
+  const own = companyFilter(m);
+  const picked = own?.values ?? [];
+  // 모양만 다른 이름은 하나로 보인다. 회사가 빈 줄이 있으면 그것도 고를 수 있다
+  const list = [...new Set([...found, ...picked.filter((v) => !v || !found.some((x) => sameCompany(x, v))), ...(company && ![...found, ...picked].some((v) => sameCompany(v, company)) ? [company] : []), ...(unread?.values.some((v) => !v.value) ? [''] : [])])];
+  const set = (values: string[], skip?: string[]) => onChange(filterBy(m, column, values, skip));
   // 표준 ERP는 회사 열이 함께 읽는 표에 있다
   const joined = m.lookups?.find((l) => l.required && company && l.filter?.some((f) => f.values.includes(company)));
   const pick = (v: string) => onChange(v === WHOLE ? { ...filterBy(m, null), whole: true } : v ? filterBy(m, v, main.find((s) => s.name === v)?.sample?.filter((x) => company && sameCompany(x, company))) : filterBy(m, null));
@@ -212,20 +259,22 @@ function CompanyForm({ m, main, company, found, onChange }: { m: TableMapping; m
     <>
       <Field label="회사가 적힌 열" hint={joined ? `함께 읽는 ${joined.source} 표에서 ${company}의 행만 붙입니다.` : column ? undefined : '한 표에 여러 회사의 자료가 함께 있을 때 고릅니다.'}><Select value={m.whole ? WHOLE : column} onPick={pick} options={[{ value: '', label: '고르지 않음' }, { value: WHOLE, label: '모두 이 법인의 자료' }, ...(!column || main.some((s) => s.name === column) ? [] : [{ value: column, label: column }]), ...main.map((s) => ({ value: s.name, label: colName(s) }))]} /></Field>
       {column && <fieldset className="cn-who"><legend>이 법인을 적은 값</legend>
-        {list.length > 0 && <div>{list.map((v) => <Check key={v} checked={picked.includes(v)} onToggle={(on) => set(on ? [...picked, v] : picked.filter((x) => x !== v))}>{v}</Check>)}</div>}
-        <span className="row"><Input aria-label="이 법인을 적은 다른 값" placeholder="목록에 없는 값" value={other} maxLength={100} onChange={(e) => setOther(e.target.value)} /><Btn size="sm" icon="plus" disabled={!other.trim() || picked.includes(other.trim())} onClick={() => { set([...picked, other.trim()]); setOther(''); }}>값 더하기</Btn></span>
-        <p className="hint">{picked.length ? '고른 값이 적힌 행만 읽습니다. 다른 회사의 행은 넣지 않습니다.' : '고르지 않으면 회사가 하나인지만 확인하고, 둘 이상이면 수집을 멈춥니다.'}</p>
+        {list.length > 0 && <Picks picked={picked} list={list} unread={unread} onPick={set} />}
+        <span className="row"><Input aria-label="이 법인을 적은 다른 값" placeholder="목록에 없는 값" value={other} maxLength={100} onChange={(e) => setOther(e.target.value)} /><Btn size="sm" icon="plus" disabled={!other.trim() || picked.includes(other.trim())} onClick={() => { set([...picked, other.trim()], own?.skip); setOther(''); }}>값 더하기</Btn></span>
+        <p className="hint">{left ? `${left.values.includes('') ? '회사가 빈 줄이 있습니다' : '이 법인의 줄이 한 건도 없는 파일이 있습니다'}. 이 법인의 자료면 그 값에도 표시하고, 아니면 고른 값만 읽는다고 정해 주세요.` : picked.length ? '고른 값이 적힌 행만 읽습니다. 다른 회사의 행은 넣지 않습니다.' : '고르지 않으면 회사가 하나인지만 확인하고, 둘 이상이면 수집을 멈춥니다.'}</p>
+        {left && own && <span className="row"><Btn size="sm" kind="primary" onClick={() => set(picked, settle(own, left.values).skip)}>고른 값만 읽기</Btn></span>}
       </fieldset>}
     </>
   );
 }
 
 /** 받는 방식. 대부분은 그대로 두면 되므로 접어 둔다 */
-function HowTo({ id, company, currency, m, sources, mixed, found, onChange }: { id: string; company?: string; currency: string; m: TableMapping; /** 묶기 전의 열 */ sources: Source[]; /** 다른 회사의 자료가 섞일 수 있는지 */ mixed: boolean; found: string[]; onChange: (m: TableMapping) => void }) {
+function HowTo({ id, company, currency, m, sources, mixed, found, left, unread, onChange }: { id: string; company?: string; currency: string; m: TableMapping; /** 묶기 전의 열 */ sources: Source[]; /** 다른 회사의 자료가 섞이거나 빠질 수 있는지 */ mixed: boolean; found: string[]; left: Left[]; unread: Unread[]; onChange: (m: TableMapping) => void }) {
   const [joining, setJoining] = useState(false);
   const [pairing, setPairing] = useState(false);
   const [open, setOpen] = useState(m.mode === 'append' || !!m.lookups?.length || !!m.more?.length || !!m.pair);
-  if (mixed && !open) setOpen(true);
+  const ask = mixed || left.length > 0;
+  if (ask && !open) setOpen(true);
   const t = targetOf(m);
   const main = sources.filter((s) => s.table === m.source);
   const marks = m.pair ? pairMarks(m) : null;
@@ -240,13 +289,14 @@ function HowTo({ id, company, currency, m, sources, mixed, found, onChange }: { 
       <div className="stack-s cn-how">
         <Field label="수집할 때마다" hint={m.pair?.down ? '번호가 첫 줄에만 있는 분개장은 새것만 가려 읽을 수 없어 전부 새로 받습니다.' : undefined}><Select value={m.mode} onPick={(v) => mode(v as 'replace' | 'append')} options={[{ value: 'replace', label: '전부 새로 받기 (권장)' }, { value: 'append', label: '지난번 뒤에 생긴 것만 더하기', disabled: m.pair?.down }]} /></Field>
         {m.mode === 'append' && <Field label="새것을 가려낼 열" error={m.watermarkColumn ? null : '열을 골라야 저장할 수 있습니다.'} hint="마지막으로 받은 값과 같거나 뒤인 행만 읽습니다. 수정 일시처럼 고칠 때마다 커지는 열이면 고친 자료도 다시 받습니다. 거래일로 고르면 마감 뒤에 앞 날짜로 넣은 자료는 읽지 못해 몇 건인지 알려 드립니다. 지운 자료는 알아채지 못합니다."><Select value={m.watermarkColumn ?? ''} onPick={(v) => onChange({ ...m, watermarkColumn: v || undefined })} options={[{ value: '', label: '열을 골라 주세요' }, ...main.filter((s) => !marks || marks.includes(s.name)).map((s) => ({ value: s.name, label: colName(s) }))]} /></Field>}
-        {hasEntity(t) && <CompanyForm m={m} main={main} company={company} found={found} onChange={onChange} />}
+        {hasEntity(t) && <CompanyForm m={m} main={main} company={company} found={found} left={left.find((x) => x.column === companyFilter(m)?.column)} unread={unread.find((x) => x.column === companyFilter(m)?.column)} onChange={onChange} />}
+        <OnlyForm m={m} main={main} left={left} unread={unread} onChange={onChange} />
         {m.target === 'journal_entries' && (pairing ? <PairForm m={m} sources={sources} currency={currency} name={(ref) => nameOf(sources, ref)} onClose={() => setPairing(false)} onDone={(next) => { onChange(next); setPairing(false); }} />
           : m.pair ? <ul className="cn-joins"><li><span><strong>차변 줄과 대변 줄 묶어 읽기</strong><small>{pairSay(m.pair, (ref) => nameOf(sources, ref))}</small></span><Btn size="sm" onClick={() => setPairing(true)}>고치기</Btn><Btn size="sm" kind="quiet" icon="close" aria-label="묶지 않고 줄마다 읽기" onClick={() => onChange(pairOff(m))} /></li></ul>
           : <div><Btn size="sm" icon="plus" onClick={() => setPairing(true)}>차변 줄과 대변 줄 묶기</Btn><p className="hint cn-gap-t">전표 한 건이 계정마다 한 줄씩 여러 줄로 적혀 있을 때 씁니다. 금액이 전표마다 하나로 모입니다.</p></div>)}
         {(!!m.more?.length || !!m.lookups?.length) && <ul className="cn-joins">
           {m.more?.map((n) => <li key={n}><span><strong>{n}</strong><small>열 이름이 같아 이어서 읽습니다.</small></span><Btn size="sm" kind="quiet" icon="close" aria-label={`${n} 빼기`} onClick={() => { const more = m.more!.filter((x) => x !== n); onChange({ ...m, more: more.length ? more : undefined }); }} /></li>)}
-          {m.lookups?.map((l) => <li key={l.as ?? l.source}><span><strong>{l.as ? `${l.as} (${l.source})` : l.source}</strong><small>{Object.entries(l.on).map(([a, b]) => (a === b ? a : `그 표의 ${a}, 이 표의 ${b}`)).join(', ')} 값이 같은 행을 붙입니다.{l.more?.length ? ` ${l.more.join(', ')}에서도 찾습니다.` : ''}{l.filter?.length ? ` ${l.filter.map((f) => `${f.column} 값이 ${f.values.join(', ')}`).join(', ')}인 행만 봅니다.` : ''}</small></span><Btn size="sm" kind="quiet" icon="close" aria-label={`${l.as ?? l.source} 빼기`} onClick={() => drop(l)} /></li>)}
+          {m.lookups?.map((l) => <li key={l.as ?? l.source}><span><strong>{l.as ? `${l.as} (${l.source})` : l.source}</strong><small>{Object.entries(l.on).map(([a, b]) => (a === b ? a : `그 표의 ${a}, 이 표의 ${b}`)).join(', ')} 값이 같은 행을 붙입니다.{l.more?.length ? ` ${l.more.join(', ')}에서도 찾습니다.` : ''}{l.filter?.length ? ` ${l.filter.map((f) => `${f.column} 값이 ${f.values.map(valueText).join(', ')}`).join(', ')}인 행만 봅니다.` : ''}</small></span><Btn size="sm" kind="quiet" icon="close" aria-label={`${l.as ?? l.source} 빼기`} onClick={() => drop(l)} /></li>)}
         </ul>}
         {joining ? <JoinForm id={id} company={company} m={m} main={main} onClose={() => setJoining(false)} onAdd={(l) => { onChange({ ...m, lookups: [...(m.lookups ?? []), l] }); setJoining(false); }} />
           : <div><Btn size="sm" icon="plus" onClick={() => setJoining(true)}>다른 표 함께 읽기</Btn><p className="hint cn-gap-t">전표의 머리와 줄처럼 한 건이 여러 표로 나뉘어 있을 때 씁니다. 더한 표의 열은 아래에서 고를 수 있습니다.</p></div>}
@@ -283,6 +333,7 @@ export function ColumnDialog({ id, company, m, seen, edit, onChange, onDrop, onC
   const sources = withPairs(src.list, m);
   const cols = t.columns.filter((c) => c.name !== 'entity_code');
   const r = review(m, seen);
+  const own = companyFilter(m);
   const needs = seen?.needs[t.name];
   // 고르는 동안 줄이 자리를 옮기지 않게, 어디에 둘지는 창을 열 때 정한다
   const pickWeak = (x = r) => new Set([...x.missing, ...x.undated, ...x.weak].map((c) => c.name));
@@ -315,7 +366,7 @@ export function ColumnDialog({ id, company, m, seen, edit, onChange, onDrop, onC
     m.pair ? '차변 줄과 대변 줄을 전표마다 묶어 읽습니다.' : '',
     m.more?.length ? `${m.more.join(', ')}도 이어서 읽습니다.` : '',
     m.lookups?.length ? `${[...new Set(m.lookups.map((l) => l.source))].join(', ')} 표를 함께 읽습니다.` : '',
-    m.filter?.length ? `${m.filter.map((f) => `${f.column} 값이 ${f.values.join(', ')}`).join(', ')}인 행만 읽습니다.` : '',
+    m.filter?.length ? `${m.filter.map((f) => `${f.column} 값이 ${f.values.map(valueText).join(', ')}`).join(', ')}인 행만 읽습니다.` : '',
     m.mode === 'append' ? '지난번 뒤에 생긴 행만 더합니다.' : '수집할 때마다 전부 새로 바꿔 넣습니다.',
   ].filter(Boolean).join(' ');
   return (
@@ -325,8 +376,8 @@ export function ColumnDialog({ id, company, m, seen, edit, onChange, onDrop, onC
       {view === 'look' ? <Preview id={id} m={m} /> : src.error ? <><Notice tone="bad">원천의 열을 읽지 못했습니다. {src.error.message}</Notice>{rows([...check, ...plain])}</> : !src.ready ? <Skeleton lines={8} /> : (
         <>
           {shared && <Notice>{shared.map((n) => `'${n}'`).join(', ')} 연결도 {t.label} 자료를 넣습니다. 서로가 넣은 자료는 건드리지 않습니다. 번호가 겹치면 수집을 멈추니, 그때는 번호 앞에 붙일 글자를 정해 주세요.</Notice>}
-          {r.mixed && <Notice tone="warn" action={edit && !m.columns.entity_code?.from?.length ? <Btn size="sm" onClick={() => onChange({ ...filterBy(m, null), whole: true })}>모두 이 법인의 자료입니다</Btn> : undefined}>{r.mixed}</Notice>}
-          {edit && <HowTo id={id} company={company} currency={seen?.currency ?? 'KRW'} m={m} sources={src.list} mixed={!!r.mixed} found={seen?.companies[t.name] ?? []} onChange={change} />}
+          {r.mixed && <Notice tone="warn" action={edit && (!m.columns.entity_code?.from?.length || own?.values.length) ? <span className="cn-acts">{own?.values.length ? <Btn size="sm" kind="primary" onClick={() => onChange(filterBy(m, own.column, own.values, settle(own, (seen?.companies[t.name] ?? []).filter((v) => !own.values.some((x) => sameCompany(x, v)))).skip))}>고른 값만 읽기</Btn> : null}<Btn size="sm" onClick={() => onChange({ ...filterBy(m, null), whole: true })}>모두 이 법인의 자료입니다</Btn></span> : undefined}>{r.mixed}</Notice>}
+          {edit && <HowTo id={id} company={company} currency={seen?.currency ?? 'KRW'} m={m} sources={src.list} mixed={!!r.mixed} found={seen?.companies[t.name] ?? []} left={r.left} unread={seen?.unread[t.name] ?? []} onChange={change} />}
           {check.length > 0 && <section><h3 className="cn-h">{r.missing.length + r.undated.length + r.weak.length ? '먼저 확인할 열' : '확인한 열'}</h3>{rows(check)}</section>}
           {blind.length > 0 && <section><h3 className="cn-h">비어 있는 열 가운데 지표가 쓰는 열</h3>{rows(blind)}</section>}
           {plain.length > 0 && <section>{check.length + blind.length > 0 && <h3 className="cn-h">나머지 열</h3>}{rows(plain)}</section>}
