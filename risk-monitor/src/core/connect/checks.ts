@@ -7,6 +7,8 @@ import type { TableDef } from '../dict/tables.ts';
 import { dec, int, josa, won } from '../format.ts';
 import { rateRange } from './fx.ts';
 import type { PairStats } from './lines.ts';
+import { canMake } from './made.ts';
+import { LINED, type Repeats } from './repeats.ts';
 
 export interface LoadStats {
   table: TableDef;
@@ -25,10 +27,11 @@ export interface LoadStats {
   totals?: number;
   amountTotals?: number;
   issues: Map<string, { n: number; example: string; noRate?: string }>;
+  /** 번호가 같아 마지막 것만 남기고 뺀 행 */
   duplicates: number;
-  /** duplicates 가운데 이어 읽은 다른 파일에도 있던 것. 기간이 겹치는 파일을 함께 올린 것이다 */
-  overlap?: number;
-  /** 읽으면서 더한 원화 금액(건너뛴 행 포함) */
+  /** 번호가 같은 행을 무엇으로 보았는지 */
+  repeats?: Repeats;
+  /** 읽으면서 더한 원화 금액. 건너뛴 행은 넣고, 되풀이해 적힌 금액은 한 번만 센다 */
   amountRead: number;
   staged: number;
   /** 원천에서 본 회사 코드 */
@@ -68,6 +71,11 @@ const MAX_SKIP = 0.5;
 /** 이만큼 있던 자료가 이 비율 아래로 줄면 원천을 잘못 고른 것일 수 있어 멈추고 묻는다 */
 const DROP_FROM = 100;
 const DROP_TO = 0.1;
+/** 여러 줄로 적은 건이 이 비율을 넘으면 원래 그런 자료다 */
+const LINES_USUAL = 0.05;
+/** 겹친 날의 거래가 이만큼 같고 건수도 이만큼은 되면 같은 자료를 다시 내려받은 것이 분명하다 */
+const CLOSE = 0.95;
+const CLOSE_FROM = 5;
 /** 맞지 않는 전표가 이만큼은 있어야 묶는 열을 잘못 고른 것으로 본다 */
 const OFF_FROM = 5;
 /** 시각까지 보는 지표가 있는 열과, 날짜만 받았을 때 그 지표가 어떻게 하는지 */
@@ -110,7 +118,7 @@ export function checkLoad(mart: Db, entity: string, s: LoadStats, today: string)
   else if (s.expected != null && s.expected !== s.read) add('건수', '주의', `원천은 ${int(s.expected)}건이라고 했는데 ${int(s.read)}건을 읽었습니다. 읽는 동안 원천이 바뀌었을 수 있습니다.`);
   else if (s.read && s.read === s.dropped && s.mode === 'replace' && s.before.n) add('건수', '실패', `읽은 ${int(s.read)}건이 모두 다른 회사의 자료입니다. 회사 코드를 확인해 주세요.`);
   else add('건수', '통과', `${s.pairs ? `분개장 ${int(s.read)}줄을 전표 ${int(s.pairs.entries)}건으로 묶었습니다.${s.pairs.split ? ` 차변이나 대변이 여러 줄인 ${int(s.pairs.split)}건은 계정의 짝마다 나눠 모두 ${int(s.staged)}행으로 넣었습니다.` : ''}`
-    : `원천 ${int(s.read)}건 가운데 ${int(s.staged)}건을 넣었습니다.`}${s.dropped ? ` ${others} ${int(s.dropped)}건은 뺐습니다.` : ''}${s.pairs?.empty ? ` 금액이 없는 전표 ${int(s.pairs.empty)}건은 뺐습니다.` : ''}${s.totals ? ` 합계 줄 ${int(s.totals)}건${s.amountTotals ? `(적힌 금액 ${won(s.amountTotals)})` : ''}은 뺐습니다.` : ''}${s.pairs?.overlap ? ` 여러 파일에 겹쳐 적힌 ${int(s.pairs.overlap)}줄은 한 번만 읽었습니다.` : s.overlap ? ` 여러 파일에 겹쳐 적힌 ${int(s.overlap)}건은 한 번만 넣었습니다.` : ''}`);
+    : `원천 ${int(s.read)}건 가운데 ${int(s.staged)}건을 넣었습니다.`}${s.dropped ? ` ${others} ${int(s.dropped)}건은 뺐습니다.` : ''}${s.pairs?.empty ? ` 금액이 없는 전표 ${int(s.pairs.empty)}건은 뺐습니다.` : ''}${s.totals ? ` 합계 줄 ${int(s.totals)}건${s.amountTotals ? `(적힌 금액 ${won(s.amountTotals)})` : ''}은 뺐습니다.` : ''}${s.pairs?.overlap ? ` 여러 파일에 겹쳐 적힌 ${int(s.pairs.overlap)}줄은 한 번만 읽었습니다.` : s.repeats?.overlap ? ` 여러 파일에 겹쳐 적힌 ${int(s.repeats.overlap)}건은 한 번만 넣었습니다.` : ''}`);
 
   // 필수 값
   if (skipped) add('필수 값', skipped > (s.read - s.dropped - (s.totals ?? 0)) * MAX_SKIP ? '실패' : '주의', `꼭 있어야 하는 값이 비어 ${int(skipped)}건을 건너뛰었습니다(${why}).`);
@@ -150,16 +158,38 @@ export function checkLoad(mart: Db, entity: string, s: LoadStats, today: string)
   else if (s.loose) add('회사 구분', '주의', s.loose);
   else if (s.filtered?.values.length && s.read) add('회사 구분', '통과', `${s.filtered.column} 열의 값이 ${s.filtered.values.map((v) => `'${v}'`).join(', ')}인 자료만 읽었습니다.`);
 
-  // 한 파일 안에서 절반 넘게 겹치면 번호가 아닌 열을 번호로 이은 것이다. 달마다 처음부터 다시 내려받은 파일끼리는 많이 겹쳐도 된다
-  const twice = s.duplicates - (s.overlap ?? 0);
+  const again = s.repeats;
+  const key = keyLabel(t);
+  if (again?.restart) {
+    const { n, example, where } = again.restart;
+    const how = where === '파일' ? '파일마다 번호를 따로 매긴 것 같아' : where === '한 파일' ? '한 파일 안에서 번호를 여러 번 다시 매긴 것 같아' : '앞에 받은 자료와 번호가 겹쳐';
+    add('다시 매긴 번호', '실패', `${josa(key, '은', '는')} 같은데 내용이 다른 자료가 ${int(n)}건 있습니다(예: ${example}). ${how} 덮어쓰지 않고 멈췄습니다. ${s.table.key.some((k) => canMake(t, k)) ? `열 맞추기에서 ${josa(key, '을', '를')} '내용으로 번호 지어 붙이기'로 바꿔 주세요.` : `원천에 겹치지 않는 번호가 있으면 그 열을 ${key}에 이어 주세요. 없으면 파일마다 연결을 따로 만들고 번호 앞에 붙일 글자를 다르게 정해 주세요.`}`);
+    return out;
+  }
+  if (again?.lines) {
+    const { how, rows, entries, mixed, divided, example } = again.lines;
+    const what = how === 'once' ? `줄마다 한 건의 합계가 되풀이되어 있어 한 번씩만 세고 ${int(entries)}건으로 넣었습니다.`
+      : how === 'voucher' ? `전표 ${int(entries)}건이 여러 줄로 적혀 있어 번호 뒤에 [1], [2]처럼 차례를 붙여 모두 넣었습니다.`
+      : `한 건을 여러 줄로 나눠 적은 것으로 보고 금액과 수량을 더해 ${int(entries)}건으로 넣었습니다.${divided ? ` 그 가운데 ${int(divided)}건은 ${josa(t.columns.find((c) => c.name === LINED[t.name])!.label, '이', '가')} 줄마다 달라 번호 뒤에 -2를 붙여 나눴습니다.` : ''}${mixed ? ` 품목이나 단가가 여러 가지인 ${int(mixed)}건은 품목과 단가를 비워 두어, 단가를 견주는 지표에서 빠집니다.` : ''}`;
+    // 몇 건만 그러면 잘못 적힌 번호일 수 있다
+    add('번호가 같은 줄', how === 'voucher' || entries >= s.staged * LINES_USUAL ? '통과' : '주의', `${josa(key, '이', '가')} 같은 줄이 ${int(rows)}줄 있습니다(예: ${example}). ${what}`);
+  }
+  if (again?.dated) add('날마다 매긴 번호', '통과', `같은 전표번호가 다른 날짜에도 ${int(again.dated)}개 있어 번호 앞에 날짜를 붙였습니다.`);
+  if (again?.cancels || again?.partial) add('카드 취소', '통과', [again.cancels ? `승인번호가 같은 취소 ${int(again.cancels)}건(${won(again.canceled)})을 앞의 승인과 짝지어 '취소'로 바꿨습니다.` : '', again.partial ? `일부만 취소한 ${int(again.partial)}건은 취소한 금액을 음수로 따로 넣었습니다.` : ''].filter(Boolean).join(' '));
+  if (again?.changed) add('바뀐 자료', '주의', `${josa(key, '은', '는')} 같은데 내용이 고쳐진 자료가 ${int(again.changed)}건 있어 ${s.mode === 'append' ? '새로 받은 것' : '뒤 파일의 것'}으로 바꿨습니다(예: ${again.changedExample}).`);
+  if (again?.renamed) add('겹친 번호', '주의', `${josa(key, '은', '는')} 같은데 다른 거래로 보이는 자료 ${int(again.renamed)}건은 번호 뒤에 -2를 붙여 모두 넣었습니다(예: ${again.renamedExample}). 원천의 번호가 맞는지 확인해 주세요.`);
+  // 절반 넘게 겹치면 번호가 아닌 열을 번호로 이은 것이다
+  const twice = s.duplicates;
   if (twice > s.staged) add('열쇠 중복', '실패', `${josa(keyLabel(t), '이', '가')} 같은 자료가 많아 ${int(s.staged + s.duplicates)}건 가운데 ${int(s.staged)}건만 남습니다. ${keyLabel(t)}에 이은 원천 열이 맞는지 확인해 주세요.`);
   else if (twice) add('열쇠 중복', '주의', `${josa(keyLabel(t), '이', '가')} 같은 자료가 ${int(twice)}건 더 있어 마지막 것만 남겼습니다.`);
   else if (s.staged) add('열쇠 중복', '통과', '같은 번호로 두 번 들어온 자료가 없습니다.');
 
   if (!s.staged) return out;
 
-  if (s.made) add('번호', '통과', `원천에 ${josa(keyLabel(t), '이', '가')} 없어 날짜와 금액, 상대로 번호를 지어 붙였습니다. 같은 자료를 다시 받아도 번호가 같습니다.`);
-  if (s.made && s.overlap) add('겹친 거래', '주의', `날짜와 금액, 상대가 모두 같은 거래가 여러 파일에 ${int(s.overlap)}건 있어 같은 거래로 보고 한 번만 넣었습니다. 서로 다른 거래라면 파일마다 연결을 따로 만들어 주세요.`);
+  if (s.made) add('번호', '통과', `날짜와 금액, 상대로 ${josa(key, '을', '를')} 지어 붙였습니다. 같은 자료를 다시 받아도 번호가 같습니다.`);
+  // 겹친 날의 거래가 통째로 같으면 같은 자료를 다시 내려받은 것이다. 몇 건만 같으면 사람이 봐야 한다
+  if (s.made && again?.overlap && ((again.close ?? 0) < CLOSE || again.overlap < CLOSE_FROM)) add('겹친 거래', '주의', `날짜와 금액, 상대가 모두 같은 거래가 여러 파일에 ${int(again.overlap)}건 있어 같은 거래로 보고 한 번만 넣었습니다. 서로 다른 거래라면 파일마다 연결을 따로 만들어 주세요.`);
+  if (again?.apart) add('겹친 거래', '통과', `날짜와 금액, 상대가 같은 거래 ${int(again.apart)}건이 다른 파일에도 있지만, 그날의 나머지 거래가 달라 다른 계좌의 거래로 보고 모두 넣었습니다.`);
   // 카드도 가맹점도 사용자도 모르는 카드 사용은 은행 거래처럼 다른 자료를 잘못 이은 것이다
   if (t.name === 'card_transactions' && !count("(x.card_id <> '' OR x.merchant_name <> '' OR x.emp_id <> '')")) add('카드 자료', '실패', '카드번호, 가맹점, 사용자가 모두 비어 있어 카드 사용 내역으로 볼 수 없습니다. 은행 거래처럼 다른 자료라면 맞춘 표에서 넣을 곳을 바꿔 주세요.');
 
@@ -167,7 +197,7 @@ export function checkLoad(mart: Db, entity: string, s: LoadStats, today: string)
   if (t.columns.some((c) => c.name === 'amount_krw')) {
     const gap = s.amountRead - s.amountLoaded;
     if (Math.abs(gap) > Math.max(1, Math.abs(s.amountRead) * 1e-6)) add('금액 합계', '주의', `원천 합계는 ${won(s.amountRead)}인데 넣은 자료는 ${won(s.amountLoaded)}입니다. 건너뛰거나 겹친 자료를 확인해 주세요.`);
-    else add('금액 합계', '통과', `원천과 넣은 자료의 합계가 ${won(s.amountLoaded)}으로 같습니다.`);
+    else add('금액 합계', '통과', `${again?.amount ? '되풀이해 적힌 금액을 한 번만 세면 ' : ''}원천과 넣은 자료의 합계가 ${won(s.amountLoaded)}으로 같습니다.`);
     const empty = count('x.amount_krw IS NULL');
     if (empty && !lost.length) add('원화 금액', '주의', `원화 금액이 비어 있는 자료가 ${int(empty)}건 있습니다. 금액을 견주는 지표에서 빠집니다.`);
   }

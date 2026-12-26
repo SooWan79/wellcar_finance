@@ -29,9 +29,13 @@ test('기간이 겹친 파일을 함께 올려도 같은 거래를 두 번 넣�
   const bare = await feed(fixture(), { 지급내역_10월: pays(OCT, false), 지급내역_11월: pays([...OCT, ...NOV, same], false) });
   assert.deepEqual([bare.out.status, bare.all(total)], ['주의', [{ n: 5, s: 23000 }]]);
   assert.match(bare.said('겹친 거래')[0][1], /여러 파일에 2건 있어 같은 거래로 보고 한 번만/);
-  // 한 파일 안에서 번호가 절반 넘게 겹치면 번호가 아닌 열을 이은 것이다
-  const wrong = await feed(fixture(), { 지급내역: pays([['P1', '2026-10-05', '한빛정밀', 1000], ['P1', '2026-10-06', '한빛정밀', 2000], ['P1', '2026-10-07', '한빛정밀', 3000]]) });
-  assert.deepEqual([wrong.out.status, wrong.said('열쇠 중복')[0][0]], ['실패', '실패']);
+  // 한 파일 안에서 번호가 되풀이되면 번호가 아닌 열이다. 저절로 맞출 때는 내용으로 번호를 짓고, 사람이 그 열을 고르면 멈춘다
+  const same4 = { 지급내역: pays([['P1', '2026-10-05', '한빛정밀', 1000], ['P1', '2026-10-06', '한빛정밀', 2000], ['P1', '2026-10-07', '한빛정밀', 3000], ['P1', '2026-10-08', '한빛정밀', 4000]]) };
+  const wrong = await feed(fixture(), same4);
+  assert.deepEqual([wrong.out.status, wrong.all(total)], ['완료', [{ n: 4, s: 10000 }]]);
+  const m = wrong.of('payments')!;
+  const picked = await feed(fixture(), same4, { mappings: [{ ...m, columns: { ...m.columns, payment_id: { from: ['지급번호'], transform: 'trim' } } }] });
+  assert.deepEqual([picked.out.status, picked.said('다시 매긴 번호')[0][0], picked.all(total)[0]], ['실패', '실패', { n: 0, s: null }]);
 });
 
 test('분개장이 겹쳐도 전표의 금액이 두 배가 되지 않고, 계정마다 시트를 나눈 원장은 합쳐 읽는다', async () => {

@@ -135,7 +135,7 @@ function Row({ t, m, col, x, first, sources, seen, needs, edit, onChange }: RowP
   };
   const usable = sources.filter((s) => offers(m, col.name, s.ref) || s.ref === first?.from?.[0]);
   const known = !single || usable.some((s) => s.ref === x!.from![0]);
-  const options: Option[] = [{ value: NONE, label: '넣지 않음' }, ...(rate ? [{ value: RATE, label: '환율로 원화 계산' }] : []), ...(isMade || content.length > 1 ? [{ value: MAKE, label: '번호가 없음. 내용으로 지어 붙이기' }] : []), ...(keep ? [{ value: KEEP, label: sayMap(keep, sources) }] : []), ...(isMade ? [] : [{ value: FIXED, label: '모든 행에 같은 값' }]), ...(known ? [] : [{ value: x!.from![0], label: nameOf(sources, x!.from![0]) }]), ...usable.map((s) => ({ value: s.ref, label: nameOf(sources, s.ref), group: s.table }))];
+  const options: Option[] = [{ value: NONE, label: '넣지 않음' }, ...(rate ? [{ value: RATE, label: '환율로 원화 계산' }] : []), ...(isMade || content.length > 1 ? [{ value: MAKE, label: '내용으로 번호 지어 붙이기' }] : []), ...(keep ? [{ value: KEEP, label: sayMap(keep, sources) }] : []), ...(isMade ? [] : [{ value: FIXED, label: '모든 행에 같은 값' }]), ...(known ? [] : [{ value: x!.from![0], label: nameOf(sources, x!.from![0]) }]), ...usable.map((s) => ({ value: s.ref, label: nameOf(sources, s.ref), group: s.table }))];
   const sample = x?.from?.map((f) => sources.find((s) => s.ref === f)?.sample?.slice(0, 2).join(', ')).filter(Boolean).join(' / ');
   const sure = x?.confidence;
   const unknown = unknownValues(t, col, x, seen);
@@ -148,11 +148,11 @@ function Row({ t, m, col, x, first, sources, seen, needs, edit, onChange }: RowP
         : single ? (edit ? <Select aria-label={`${col.label} 바꾸는 방법`} value={x!.transform ?? 'none'} onPick={(v) => way(v as TransformName)} options={ways(col).map((w) => ({ value: w, label: transformLabel(w) }))} /> : <span className="muted">{transformLabel(x!.transform)}</span>)
         : <span className="muted cn-way">{isRate(x) ? '거래 금액에 그달 환율을 곱함' : has && !fixed && !isMade ? transformLabel(x!.transform) : ''}</span>}
       <small className="cn-sample">{has && (sure != null ? <span className="num">확신 {sure}%</span> : !fixed && '직접 고름')}{sample && <span className="clip" title={sample}>예: {sample}</span>}</small>
-      {isMade && <p className="hint">{x!.from!.map((f) => nameOf(sources, f)).join(', ')} 값으로 번호를 지어 붙입니다. 같은 자료를 다시 받으면 번호도 같습니다. 이 값이 나중에 고쳐지면 새 거래로 봅니다.</p>}
+      {isMade && <p className="hint">{x!.from!.map((f) => nameOf(sources, f)).join(', ')} 값으로 번호를 지어 붙입니다. 원천에 번호가 없거나 달마다 1번부터 다시 매길 때 고릅니다. 같은 자료를 다시 받으면 번호도 같습니다. 이 값이 나중에 고쳐지면 새 거래로 봅니다.</p>}
       {undated && <p className="hint">날짜가 없으면 기간을 보는 지표가 이 자료를 보지 못합니다. 원천에 날짜가 있으면 골라 이어 주세요.</p>}
       {!has && needs && <p className="hint">비어 있으면 제대로 점검하지 못하는 지표: {refText(needs, 4)}</p>}
       {(x?.transform === 'code' || unknown.length > 0) && <Codes t={t} col={col} x={x!} seen={seen} edit={edit} onChange={onChange} />}
-      {edit && single && <Extra key={`${x!.transform} ${x!.from![0]}`} col={col} isKey={t.key.includes(col.name)} x={x!} sources={sources.filter((s) => !isPaired(s.ref))} onChange={onChange} />}
+      {edit && (single || isMade) && <Extra key={`${x!.transform} ${x!.from![0]}`} col={col} isKey={t.key.includes(col.name)} x={x!} sources={sources.filter((s) => !isPaired(s.ref))} onChange={onChange} />}
     </li>
   );
 }

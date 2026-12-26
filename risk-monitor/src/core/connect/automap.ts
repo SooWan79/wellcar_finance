@@ -9,7 +9,8 @@ import { TABLE_ALIASES, aliasesOf, valueOf } from './aliases.ts';
 import { ofCompany, seekCompany } from './company.ts';
 import { settleClocks, settleDates, withOrders } from './dates.ts';
 import { SAME_FROM, alike } from './heads.ts';
-import { WHO, canMake, contentOf } from './made.ts';
+import { WHO, canMake, contentOf, countsRows } from './made.ts';
+import { renumbered } from './repeats.ts';
 import { PER_HUNDRED, currencyOf, likelyRate, saysWon, unitOf } from './fx.ts';
 import { plainName, similarity } from './names.ts';
 import { DEBIT, lineColumn, pairUp, pairedAmount, sidesIn, sidesOf } from './lines.ts';
@@ -124,7 +125,32 @@ export async function automap(source: SourceConnection, o: AutomapOptions): Prom
   for (const m of out.values()) if (m.origin === BY_NAME) await tune(source, m, loaded);
   evenZeros(out, loaded);
   for (const [target, m] of out) out.set(target, await settleClocks(source, TABLE[target], withOrders(m, await settleDates(source, TABLE[target], m, o.entity.country))));
+  if (source.local) for (const m of [...out.values()]) {
+    if (m.origin !== BY_NAME) continue;
+    await ownNumber(source, m, o.entity.country);
+    if (!o.to && await repeatsKey(source, m)) out.delete(m.target);
+  }
   return SOURCE_TABLES.flatMap((t) => out.get(t.name) ?? []);
+}
+
+/** 이름은 번호인데 달마다 처음부터 다시 매긴 것이면, 그 번호 대신 내용으로 번호를 짓는다 */
+async function ownNumber(source: SourceConnection, m: TableMapping, country: string): Promise<void> {
+  const t = TABLE[m.target];
+  const key = t.key.find((k) => k !== 'entity_code' && m.columns[k]?.from?.length && m.columns[k].transform !== 'made');
+  const content = key && !m.pair && !m.once && canMake(t, key) ? contentOf(t, m.columns) : [];
+  if (key && content.length > 1 && await renumbered(source, t, m, country === 'US')) m.columns[key] = { from: content, transform: 'made', confidence: 60 };
+}
+
+/** 기준정보의 번호가 거의 줄마다 되풀이되면 임직원 명부가 아니라 근태 기록 같은 다른 자료다. 이으면 그 표 때문에 수집이 모두 멈춘다 */
+async function repeatsKey(source: SourceConnection, m: TableMapping): Promise<boolean> {
+  const t = TABLE[m.target];
+  const keys = t.key.filter((k) => k !== 'entity_code');
+  const from = keys.length === 1 && !t.dateColumn && !m.once && !m.lookups?.length ? m.columns[keys[0]]?.from : undefined;
+  if (from?.length !== 1) return false;
+  let rows = 0;
+  const met = new Set<string>();
+  for await (const part of source.read(m.source, { columns: from, where: (m.filter ?? []).map((f) => ({ column: f.column, op: 'in' as const, value: f.values })), batch: LOOK })) for (const r of part) { const k = toText(r[from[0]]); if (k != null) { rows += 1; met.add(k); } }
+  return met.size < rows / 2;
 }
 
 /** 계정마다 시트를 나눈 원장은 시트 하나만 보면 차변이나 대변뿐이다. 시트를 모두 합쳐 번호마다 맞으면 분개장이다 */
@@ -147,7 +173,19 @@ interface Fit { score: number; m: TableMapping }
 const TELLS: Record<string, string[]> = {
   card_transactions: ['card_id', 'merchant_name', 'merchant_category', 'merchant_biz_no'],
   bank_transactions: ['direction', 'counterparty_account', 'account_no'],
+  // 사번과 시작일은 교육 이력에도 있다
+  leaves: ['leave_type'],
+  business_trips: ['country', 'city'],
+  access_logs: ['action', 'record_count', 'ip_address'],
+  vendor_changes: ['field', 'old_value', 'new_value'],
+  inventory_adjustments: ['qty_diff'],
 };
+
+/** 누구와 한 거래인지 알 수 있는 자료인지. 출금액과 입금액이 따로 있으면 상대 없이 적요만 있어도 통장 거래다. 현금출납장은 아니다 */
+function tellsWho(def: TableDef, t: Loaded, columns: Record<string, ColumnMapping>): boolean {
+  const sure = (name: string): boolean => !!columns[name]?.from && (columns[name].confidence ?? 0) >= 80;
+  return def.columns.some((c) => WHO.test(c.name) && sure(c.name)) || (def.name === 'bank_transactions' && columns.direction?.transform === 'side' && sure('memo') && !/현금|시재|출납|소액|cash/i.test(`${t.name} ${t.label ?? ''}`));
+}
 
 /** 이 표가 어느 표준 표일 수 있는지와 그럴듯한 정도 */
 async function fitsOf(source: SourceConnection, l: Loaded, targets: TableDef[], o: AutomapOptions): Promise<Fit[]> {
@@ -165,7 +203,7 @@ async function fitsOf(source: SourceConnection, l: Loaded, targets: TableDef[], 
     const must = target.columns.filter((c) => c.name !== 'entity_code' && (c.required || target.key.includes(c.name) || (c.name === target.dateColumn && (made || !!tells))) && m.columns[c.name]?.transform !== 'made')
       .map((c) => (c.name === 'posting_date' && m.columns.posting_date?.from?.[0] === m.columns.invoice_date?.from?.[0] ? 'invoice_date' : c.name));
     // 표 이름이 낯설어도 꼭 있어야 할 열이 둘 이상이고 모두 분명하면 그 표로 본다. 번호를 지어 붙일 표는 금액과 상대도 분명해야 한다
-    const full = must.length + (made ? 2 : 0) > 1 && must.every(sure) && (!tells || tells.some(sure)) && (!made || (['amount', 'amount_krw'].some(sure) && target.columns.some((c) => WHO.test(c.name) && sure(c.name))));
+    const full = must.length + (made ? 2 : 0) > 1 && must.every(sure) && (!tells || tells.some(sure)) && (!made || ((!inTable(target, 'amount_krw') || ['amount', 'amount_krw'].some(sure)) && tellsWho(target, l, m.columns)));
     const score = Math.max(nameScore * 0.55 + cover * 0.45, full ? 0.45 + cover * 0.2 : 0) * (made ? 0.95 : 1);
     // 번호마다 차변과 대변의 합계가 같으면 이름이 무엇이든 분개장이다. 은행 거래도 입금과 출금을 대변과 차변으로 적지만 번호마다 한 줄이다
     const lines = target.name === 'journal_entries' ? linesIn(l.columns) : null;
@@ -616,14 +654,27 @@ function ourNumber(t: Loaded, columns: Record<string, ColumnMapping>): void {
   columns.invoice_id = { from: [own.name], transform: 'trim', confidence: 90 };
 }
 
+/** 전자세금계산서 목록에는 국세청 승인번호가 있다. 우리 번호가 따로 없으면 이것이 송장마다 하나뿐인 번호다 */
+const APPROVAL = /^(전자)?(세금계산서|국세청|계산서)?승인번호$/;
+function taxNumber(def: TableDef, t: Loaded, columns: Record<string, ColumnMapping>): void {
+  const key = def.name === 'ap_invoices' ? 'invoice_id' : def.name === 'ar_invoices' ? 'ar_id' : null;
+  const no = key && !columns[key] ? t.columns.find((c) => [c.name, c.label ?? ''].some((x) => APPROVAL.test(plainName(x)))) : undefined;
+  if (key && no) columns[key] = { from: [no.name], transform: 'trim', confidence: 85 };
+}
+
 const TRANSFORM: Record<ColumnDef['type'], ColumnMapping['transform']> = { text: 'trim', date: 'date', datetime: 'datetime', month: 'month', flag: 'flag', int: 'int', num: 'number', pct: 'number', krw: 'number' };
 
+/** 받는 쪽의 이름을 적는 열 */
+const SELLER = /^(거래처|업체|공급처|공급사|공급자|공급업체|매입처|구매처|지급처|협력사|협력업체|vendor|supplier|payee)(명|명칭|이름|name)?$|^상호(명)?$/;
 /** loose면 번호 열을 찾지 못해도 찾은 열만 이어 돌려준다 */
 function byName(def: TableDef, t: Loaded, o: AutomapOptions, loose = false): TableMapping | null {
   const pairs: { c: ColumnDef; s: SourceColumn; score: number }[] = [];
+  // 엑셀의 'No' 칸은 줄의 차례다. 번호를 지을 수 없는 표에서만, 다른 번호가 없을 때 번호로 쓴다
+  const counters = new Set(t.kind === 'sheet' ? t.columns.filter(countsRows).map((c) => c.name) : []);
   for (const c of def.columns) {
     if (c.name === 'entity_code') continue;
     for (const s of t.columns) {
+      if (counters.has(s.name) && (!def.key.includes(c.name) || canMake(def, c.name))) continue;
       const name = columnScore(def, c, s);
       const shape = shapeScore(c, s);
       // 이름이 전혀 달라도 사업자번호와 계좌는 모양으로 알아본다
@@ -639,9 +690,12 @@ function byName(def: TableDef, t: Loaded, o: AutomapOptions, loose = false): Tab
     columns[c.name] = { from: [s.name], transform: TRANSFORM[c.type], confidence: Math.round(score * 100) };
   }
   if (def.name === 'ap_invoices') ourNumber(t, columns);
-  // 작은 회사의 지급대장은 '거래처' 칸에 코드가 아니라 이름을 적는다. 그 이름을 받은 사람의 이름으로도 읽는다
-  const [who, payee] = [columns.vendor_id?.from?.[0], def.columns.find((c) => c.name === 'payee_name')];
-  if (who && payee && !columns.payee_name && isNames(t.columns.find((c) => c.name === who))) columns.payee_name = { from: [who], transform: 'trim', confidence: 85 };
+  taxNumber(def, t, columns);
+  // 작은 회사의 지급대장은 '거래처' 칸에 코드가 아니라 이름을 적거나 '거래처명'만 적는다. 그 이름을 받은 사람의 이름으로도 읽는다
+  if (inTable(def, 'payee_name') && !columns.payee_name) {
+    const who = t.columns.find((c) => (c.name === columns.vendor_id?.from?.[0] || (!taken.has(c.name) && [c.name, c.label ?? ''].some((x) => SELLER.test(plainName(x))))) && isNames(c));
+    if (who) columns.payee_name = { from: [who.name], transform: 'trim', confidence: 85 };
+  }
   money(def, t, columns, o.entity.currency);
   addKrw(def, columns);
   if (def.name === 'bank_transactions') outAndIn(t, columns, o.entity.currency);
@@ -651,7 +705,7 @@ function byName(def: TableDef, t: Loaded, o: AutomapOptions, loose = false): Tab
   if (lost.length === 1 && canMake(def, lost[0])) {
     const content = contentOf(def, columns);
     const known = (list: string[]): boolean => list.some((k) => (columns[k]?.confidence ?? 0) >= 80);
-    if (loose ? content.length > 1 : known([def.dateColumn!, 'invoice_date']) && known(['amount', 'amount_krw']) && known(def.columns.filter((c) => WHO.test(c.name)).map((c) => c.name))) {
+    if (loose ? content.length > 1 : known([def.dateColumn!, 'invoice_date']) && (!inTable(def, 'amount_krw') || known(['amount', 'amount_krw'])) && tellsWho(def, t, columns)) {
       columns[lost[0]] = { from: content, transform: 'made', confidence: 60 };
       lost.pop();
     }

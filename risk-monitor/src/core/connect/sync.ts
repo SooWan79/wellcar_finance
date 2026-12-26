@@ -16,6 +16,7 @@ import { companiesIn, companyFilter, companyNote, sameCompany } from './company.
 import { settleClocks, settleDates, withOrders } from './dates.ts';
 import { likelyRate, saysWon, unitOf } from './fx.ts';
 import { ORDER_LABEL, compareMarks, endsTotal, markOf, parseDate, toText } from './parse.ts';
+import { settleRepeats } from './repeats.ts';
 import { totalsIn } from './totals.ts';
 import { compileRow, rateFinder, styleOf } from './transform.ts';
 import type { ConvertEnv } from './transform.ts';
@@ -159,9 +160,9 @@ async function stage(o: SyncInput, t: TableDef, given: TableMapping, envOf: (s: 
   const daily = new Map<string, { day: string; row: SqlValue[] }>();
   const rateAt = names.indexOf('rate_krw');
   const met = new Set<string>();
-  // 이어 읽는 파일의 기간이 겹치면 같은 번호가 두 파일에 다 있다. 뒤의 것만 남기고, 합계도 한 번만 센다
-  const keyAt = t.key.map((k) => names.indexOf(k));
-  const filed = m.more?.length && !m.pair && !m.once ? new Map<string, { at: number; sum: number }>() : null;
+  // 임시 표의 주인 열에는 몇 번째 파일의 행인지 적어 둔다. 번호가 같은 행이 겹친 것인지 다른 거래인지 가릴 때 쓴다
+  const staged = [...names, OWNER_COLUMN];
+  const put = (row: SqlValue[]): void => { row.push(String(file)); };
   let mark: Watermark | null = since;
   let told = 0;
 
@@ -180,18 +181,13 @@ async function stage(o: SyncInput, t: TableDef, given: TableMapping, envOf: (s: 
       const empty = must.find(({ i }) => row[i] == null);
       if (m.once) {
         const key = t.key.map((k) => row[names.indexOf(k)]).join('|');
-        if (!empty && !met.has(key) && !ids.some((f) => endsTotal(get(f)))) { met.add(key); rows.push(row); }
+        if (!empty && !met.has(key) && !ids.some((f) => endsTotal(get(f)))) { met.add(key); put(row); rows.push(row); }
         continue;
       }
       for (const x of issues) env.issue(...x);
       if (amount >= 0) stats.amountRead += Number(row[amount] ?? 0);
       if (empty) { stats.skipped.set(empty.c.label, (stats.skipped.get(empty.c.label) ?? 0) + 1); continue; }
-      if (filed) {
-        const [key, sum] = [keyAt.map((i) => row[i]).join('\u0001'), amount >= 0 ? Number(row[amount] ?? 0) : 0];
-        const was = filed.get(key);
-        if (was && was.at !== file) { stats.overlap = (stats.overlap ?? 0) + 1; stats.amountRead -= was.sum; }
-        filed.set(key, { at: file, sum });
-      }
+      put(row);
       const at = day ? parseDate(get(day), { ...styleOf(o.entity), order: m.columns.month.order }) : null;
       if (at) {
         const key = `${row[0]}|${row[1]}`;
@@ -202,10 +198,10 @@ async function stage(o: SyncInput, t: TableDef, given: TableMapping, envOf: (s: 
       }
       rows.push(row);
     }
-    o.mart.insertMany(name, names, rows);
+    o.mart.insertMany(name, staged, rows);
     if (stats.read - told >= 20_000) { told = stats.read; tell(`${josa(t.label, '을', '를')} ${int(stats.read)}건 읽었습니다.`); }
   }
-  o.mart.insertMany(name, names, [...daily.values()].map((x) => x.row));
+  o.mart.insertMany(name, staged, [...daily.values()].map((x) => x.row));
   if (stats.pairs?.totals) stats.totals = (stats.totals ?? 0) + stats.pairs.totals;
   // 거르지 않으면 자료가 있는데 이 회사의 것만 없다
   const code = o.company ?? filter?.values[0];
@@ -214,6 +210,13 @@ async function stage(o: SyncInput, t: TableDef, given: TableMapping, envOf: (s: 
     if (seen.length || stats.read) stats.absent = { code, seen: seen.slice(0, 6), more: Math.max(0, seen.length - 6) };
   }
   if (t.name === 'fx_rates') stats.oddRates = o.mart.all<{ month: string; currency: string; rate_krw: number }>(`SELECT month, currency, rate_krw FROM ${name} ORDER BY month DESC`).filter((r) => !likelyRate(r.currency.toUpperCase(), r.rate_krw));
+  if (!m.pair && !m.once && hasEntity(t)) {
+    stats.repeats = settleRepeats({
+      db: o.mart, stage: name, t, m, files: [m.source, ...(m.more ?? [])],
+      ...(m.mode === 'append' ? { held: { where: `x.entity_code = :e AND NOT ${THEIRS}`, params: { e: o.entity.entity_code, others: othersOf(o, t) } } } : {}),
+    });
+    stats.amountRead -= stats.repeats.amount;
+  }
   const keys = t.key.join(', ');
   const n = o.mart.get<{ all_: number; one: number }>(`SELECT (SELECT count(*) FROM ${name}) AS all_, (SELECT count(*) FROM (SELECT 1 FROM ${name} GROUP BY ${keys})) AS one`)!;
   stats.staged = Number(n.one);

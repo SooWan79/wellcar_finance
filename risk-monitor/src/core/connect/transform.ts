@@ -59,7 +59,9 @@ export function compileRow(table: TableDef, columns: Record<string, ColumnMappin
   const isMade = (m: ColumnMapping) => m.transform === 'made';
   const plain = steps.filter((s) => !isFx(s.m) && !isMade(s.m));
   const fx = steps.filter((s) => isFx(s.m));
-  const made = steps.filter((s) => isMade(s.m)).map((s) => ({ ...s, next: numberMaker() }));
+  // 날짜는 읽은 값으로 견주므로 번호를 짓는 열에서 뺀다
+  const days = new Set(columns[table.dateColumn ?? '']?.from ?? []);
+  const made = steps.filter((s) => isMade(s.m)).map((s) => ({ ...s, own: (s.m.from ?? []).filter((f) => !days.has(f)), next: numberMaker() }));
   const [amountAt, currencyAt, dateAt] = [at('amount'), at('currency'), at(table.dateColumn ?? '')];
   const entityAt = at('entity_code');
 
@@ -165,7 +167,7 @@ export function compileRow(table: TableDef, columns: Record<string, ColumnMappin
     if (entityAt >= 0) out[entityAt] = env.entity.entity_code;
     for (const s of plain) out[s.i] = finish(s.c, s.m, convert(s.c, s.m, get, out));
     for (const s of fx) out[s.i] = toKrw(s.c, s.m, get, out);
-    for (const s of made) out[s.i] = finish(s.c, s.m, s.next((s.m.from ?? []).map(get), out[dateAt] as string | null, env.at?.()));
+    for (const s of made) out[s.i] = finish(s.c, s.m, s.next(s.own.map(get), out[dateAt] as string | null, env.at?.()));
     return out;
   };
 }
