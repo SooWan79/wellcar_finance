@@ -7,12 +7,12 @@ import { writeAudit } from '../../api/kit.ts';
 import { fromSample } from '../../docs/read.ts';
 import { pastSamples } from '../../docs/samples.ts';
 import { allowedCodes, entityTree } from '../../scope.ts';
-import { addDays, isWeekend } from '../../time.ts';
+import { workdays } from './env.ts';
 import type { SeedEnv } from './env.ts';
 
 interface Past { key: keyof ReturnType<typeof pastSamples>; by: string; ago: number; at: string; file: string; act?: 'confirm' | 'alert'; note?: string }
 
-/** 오래된 것부터. ago는 오늘에서 거꾸로 센 날이고, 쉬는 날이면 그 앞 평일로 당긴다 */
+/** 오래된 것부터. ago는 몇 근무일 앞인지 */
 const PAST: Past[] = [
   { key: 'used', by: 'kr40', ago: 7, at: '10:12:40', file: 'IMG_3187.jpg', act: 'confirm' },
   { key: 'tax', by: 'kr30', ago: 7, at: '14:35:08', file: '전자세금계산서.png' },
@@ -29,14 +29,13 @@ const IP = '10.20.4.31';
 export async function seedDocs(o: SeedEnv): Promise<void> {
   const papers = pastSamples(o.mart, o.today);
   const tree = entityTree(o.mart);
-  const off = new Set(o.mart.all<{ d: string }>("SELECT holiday_date AS d FROM holidays WHERE country = 'KR'").map((r) => r.d));
+  const { before } = workdays(o.mart);
   o.mart.tx(() => o.sys.tx(() => {
     for (const d of PAST) {
       const s = papers[d.key];
       const user = findUser(o.sys, d.by);
       if (!s || !user) continue;
-      let day = addDays(o.today, -d.ago);
-      while (isWeekend(day) || off.has(day)) day = addDays(day, -1);
+      const day = before(o.today, d.ago);
       const at = `${day} ${d.at}`;
       const v: Viewer = { user, tree, codes: allowedCodes(tree, user) };
       const id = o.newId('doc');

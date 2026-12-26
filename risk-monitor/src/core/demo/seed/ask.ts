@@ -5,10 +5,11 @@ import type { Plan } from '../../ask/plan.ts';
 import { BUILTIN } from '../../llm/use.ts';
 import { allowedCodes, entityTree } from '../../scope.ts';
 import { engineEnv, saveTurn } from '../../services/ask.ts';
-import { addDays } from '../../time.ts';
+import { workdays } from './env.ts';
 import type { SeedEnv } from './env.ts';
 import { DEMO_USERS } from './users.ts';
 
+/** ago는 몇 근무일 앞인지 */
 const TALKS = [
   { by: 'kr10', ago: 2, at: '14:10', ask: ['전자와 전자 베트남의 분기별 매입액 비교', '지난달 거래처별 매입 상위 10곳', '그중 베트남만'] },
   { by: 'admin', ago: 1, at: '09:05', ask: ['법인별 영업이익률', '인도네시아 월별 판매관리비'] },
@@ -18,10 +19,11 @@ const TALKS = [
 
 export async function seedAsk(o: SeedEnv): Promise<void> {
   const tree = entityTree(o.mart);
+  const { before } = workdays(o.mart);
   for (const t of TALKS) {
     const u = DEMO_USERS.find((x) => x.id === t.by)!;
     const user = { ...u, scope: [...u.scope] } as Parameters<typeof allowedCodes>[1];
-    const day = addDays(o.today, -t.ago);
+    const day = before(o.today, t.ago);
     const codes = allowedCodes(tree, user);
     const env = engineEnv({ mart: o.mart, sys: o.sys, today: day }, tree, user, codes, null, async (sql, maxRows) => runUserSql(o.mart, sql, { codes, maxRows }));
     let thread: string | null = null;

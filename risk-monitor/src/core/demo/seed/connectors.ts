@@ -12,6 +12,7 @@ import { setSetting } from '../../sys/schema.ts';
 import { addDays } from '../../time.ts';
 import { Rng } from '../gen/rng.ts';
 import { SYNC_FAILED, SYNC_TIME } from '../gen/world.ts';
+import { workdays } from './env.ts';
 import type { SeedEnv } from './env.ts';
 
 const CARD = ['cards', 'card_transactions'];
@@ -35,6 +36,8 @@ const DAYS = 3;
 
 export async function seedConnectors(o: SeedEnv): Promise<void> {
   const { mart, sys, today } = o;
+  /** 연결을 이은 날 */
+  const linked = workdays(mart).before(addDays(today, -96));
   // 매핑은 표와 열의 모양만 보면 되므로 원천을 조금만 만들어 본다
   const thin: Db = Object.assign(Object.create(mart) as Db, { all: <T,>(sql: string, p?: Parameters<Db['all']>[1]): T[] => mart.all<T>(`${sql} LIMIT 60`, p) });
   const counts = countByDay(mart, today);
@@ -51,7 +54,7 @@ export async function seedConnectors(o: SeedEnv): Promise<void> {
       const fail = p.entity === FAILED.entity;
       const last = at(fail ? addDays(today, -1) : today, 41);
       let checks: LoadCheck[] = [];
-      for (const m of mine) sys.run('INSERT INTO connector_mappings (connector_id, target, mapping, updated_at) VALUES (:id, :target, :mapping, :at)', { id, target: m.target, mapping: JSON.stringify(m), at: `${addDays(today, -96)} 14:20:00` });
+      for (const m of mine) sys.run('INSERT INTO connector_mappings (connector_id, target, mapping, updated_at) VALUES (:id, :target, :mapping, :at)', { id, target: m.target, mapping: JSON.stringify(m), at: `${linked} 14:20:00` });
       for (let d = DAYS - 1; d >= 0; d -= 1) {
         const day = addDays(today, -d);
         const base = { id: `SY-${id.slice(3)}-${d}`, c: id, from: at(day, 2), to: at(day, 41) };
@@ -67,7 +70,7 @@ export async function seedConnectors(o: SeedEnv): Promise<void> {
       const warn = checks.filter((x) => x.status === '주의').length;
       sys.run("INSERT INTO connectors (id, entity_code, name, kind, config, schedule, status, message, last_test_at, last_sync_at, created_by, created_at) VALUES (:id, :entity, :name, 'sample', '{}', :schedule, :status, :message, :test, :sync, 'admin', :at)", {
         id, entity: p.entity, name: p.name, schedule, status: fail ? '오류' : warn ? '주의' : '정상', message: fail ? FAILED.message : warn ? `수집했습니다. 확인할 점검 결과가 ${warn}건 있습니다.` : '수집했습니다. 점검을 모두 통과했습니다.',
-        test: `${addDays(today, -96)} 14:10:00`, sync: last, at: `${addDays(today, -96)} 14:02:00`,
+        test: `${linked} 14:10:00`, sync: last, at: `${linked} 14:02:00`,
       });
       if (fail) for (const u of ['admin', 'risk', 'kr10']) sys.run("INSERT INTO notifications (user_id, at, kind, title, body, link) VALUES (:u, :at, '데이터', :title, :body, :link)", { u, at: at(today, 41), title: `전자 쑤저우의 '${p.name}' 자료 수집에 실패했습니다`, body: FAILED.message, link: `#connect-${id}` });
     }

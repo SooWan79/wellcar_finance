@@ -65,8 +65,11 @@ export function Heat({ rows }: { rows: HeatRow[] }) {
   if (rows.length === 1) return <Sheet title={`${rows[0].entity.short_name}의 업무 프로세스별 위험도`} sub="아직 닫지 않은 알림의 심각도와 지난 날짜로 매긴 점수(100점 만점)입니다.">{live.length ? <One row={rows[0]} /> : <Waiting row={rows[0]} />}</Sheet>;
   const groups = [{ name: '지주회사와 국내 계열사', rows: rows.filter((r) => r.entity.entity_type !== 'OVERSEAS') }, { name: '해외법인', rows: rows.filter((r) => r.entity.entity_type === 'OVERSEAS') }].filter((g) => g.rows.length);
   const high = live.filter((r) => r.total.level === 3).length;
+  const title = high ? `법인 ${int(live.length)}곳 가운데 ${int(high)}곳이 위험 단계입니다`
+    : live.length ? `법인 ${int(live.length)}곳의 업무 프로세스별 위험도`
+    : rows.some((r) => r.entity.status === '준비') ? '아직 점검을 시작한 법인이 없습니다' : '점검할 법인이 없습니다';
   return (
-    <Sheet title={high ? `법인 ${int(live.length)}곳 가운데 ${int(high)}곳이 위험 단계입니다` : `법인 ${int(live.length)}곳의 업무 프로세스별 위험도`} sub="아직 닫지 않은 알림의 심각도와 지난 날짜로 매긴 점수(100점 만점)입니다. 전체 점수는 그 법인에서 가장 높은 업무의 점수입니다.">
+    <Sheet title={title} sub={live.length ? '아직 닫지 않은 알림의 심각도와 지난 날짜로 매긴 점수(100점 만점)입니다. 전체 점수는 그 법인에서 가장 높은 업무의 점수입니다.' : '법인의 운영을 시작해 첫 점검을 마치면 업무마다 위험도가 나옵니다.'}>
       <div className="bd-heat" ref={box} onPointerLeave={() => setTip(null)}>
         <div className="bd-scroll" ref={scroll}>
           <table aria-label="법인별, 업무 프로세스별 위험도">

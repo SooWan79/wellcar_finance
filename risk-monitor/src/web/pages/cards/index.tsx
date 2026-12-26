@@ -25,6 +25,9 @@ function compare(d: CardSummary, today: string): string | null {
   return Math.abs(gap) < 1 ? `${base}와 비슷합니다` : `${base}보다 ${pct(Math.abs(gap), 0)} ${gap > 0 ? '많습니다' : '적습니다'}`;
 }
 
+/** 고른 달은 이번 달이어도 주소에 적는다. 비워 두면 서버가 볼 것이 쌓인 달을 고른다 */
+const toMonth = (month: string): void => patchQuery({ month, page: null, weekday: null, hour: null, category: null, merchant: null, emp: null, flag: null });
+
 function Head({ d }: { d: CardSummary }) {
   const { session } = useSession();
   const m = monthName(d.month, session.today);
@@ -41,8 +44,15 @@ function Head({ d }: { d: CardSummary }) {
           <span>{`${int(d.people)}명이 ${josa(won(d.amount), '을', '를')} 썼${vs ? `고, ${vs}.` : '습니다.'}`}{d.unsettled.count > 0 && ` 정산이 끝나지 않은 사용이 ${int(d.unsettled.count)}건(${won(d.unsettled.amount)}) 있습니다.`}</span>
         </span>
       ) : '카드사 자료를 받았는지 확인하거나 다른 달을 골라 주세요.'}
-      actions={<><Select aria-label="볼 달" value={d.month} onPick={(v) => patchQuery({ month: v === d.months[0] ? null : v, page: null, weekday: null, hour: null, category: null, merchant: null, emp: null, flag: null })} options={d.months.map((x) => ({ value: x, label: monthKo(x) }))} />{!d.count && <LinkBtn href={href('connect')} icon="plug">데이터 연결</LinkBtn>}</>} />
+      actions={<><Select aria-label="볼 달" value={d.month} onPick={toMonth} options={d.months.map((x) => ({ value: x, label: monthKo(x) }))} />{!d.count && <LinkBtn href={href('connect')} icon="plug">데이터 연결</LinkBtn>}</>} />
   );
+}
+
+/** 달 초에는 이번 달에 볼 것이 거의 없어 앞 달을 먼저 연다. 어느 달을 보고 있는지와 이번 달로 가는 길을 적는다 */
+function Early({ now, month }: { now: NonNullable<CardSummary['insteadOf']>; month: string }) {
+  const { session } = useSession();
+  const [m, shown] = [now.month, month].map((x) => monthName(x, session.today));
+  return <Notice action={<Btn size="sm" onClick={() => toMonth(now.month)}>{m} 보기</Btn>}>{m} 사용은 아직 {now.count ? `${int(now.count)}건이라` : '없어'} {josa(shown, '을', '를')} 먼저 보여 드립니다.</Notice>;
 }
 
 /** 걸린 까닭과 업종. 누르면 목록의 조건이 되고, 다시 누르면 풀린다 */
@@ -97,10 +107,12 @@ function useShort<T>(rows: T[], n = 5): [T[], ReactNode] {
 
 function People({ d }: { d: CardSummary }) {
   const crowd = d.flaggedPeople;
-  const [by, setBy] = useState<'flag' | 'amount'>(crowd.length ? 'flag' : 'amount');
-  const [rows, more] = useShort(by === 'flag' && crowd.length ? crowd : d.topPeople);
+  const [by, setBy] = useState<'flag' | 'amount'>('flag');
+  // 알림이 있는 사람이 없는 달에는 금액으로 세운다
+  const flagged = by === 'flag' && crowd.length > 0;
+  const [rows, more] = useShort(flagged ? crowd : d.topPeople);
   return (
-    <Sheet title={by === 'flag' && crowd.length ? '알림이 많은 사람' : '많이 쓴 사람'} sub="누르면 같은 일을 하는 동료와 견준 내역이 열립니다." actions={crowd.length > 0 && <Segment label="줄 세우는 기준" value={by} onPick={setBy} options={[{ value: 'flag', label: '알림' }, { value: 'amount', label: '금액' }]} />}>
+    <Sheet title={flagged ? '알림이 많은 사람' : '많이 쓴 사람'} sub="누르면 같은 일을 하는 동료와 견준 내역이 열립니다." actions={crowd.length > 0 && <Segment label="줄 세우는 기준" value={by} onPick={setBy} options={[{ value: 'flag', label: '알림' }, { value: 'amount', label: '금액' }]} />}>
       <Table<Person> label="카드 사용자" rows={rows} rowKey={(r) => `${r.entity_code}|${r.emp_id}`} onRow={(r) => openPerson(r.entity_code, r.emp_id)} cols={[
         { key: 'name', label: '사용자', phone: 'title', render: (r) => <span className="cd-two"><strong>{who(r)}</strong><small>{team(r)}</small></span> },
         { key: 'flag', label: '알림', align: 'right', render: (r) => (r.flagged ? <span className="red">{int(r.flagged)}건</span> : <span className="muted">없음</span>) },
@@ -169,12 +181,13 @@ export default function Cards() {
       <Load q={s} lines={11}>{(d) => (
         <div className="stack cd">
           <Head d={d} />
+          {d.insteadOf && <Early now={d.insteadOf} month={d.month} />}
           {d.count > 0 && d.basis === 'kri' && d.alertsFrom && <Notice>건별 알림은 {dateKo(d.alertsFrom, session.today)} 뒤의 사용부터 있습니다. 이 달은 지표가 센 월 건수를 보여 드립니다. 한 건이 두 지표에 걸리면 두 번 셉니다.</Notice>}
           {d.count > 0 && (
             <>
               <div className="cd-main"><Facets d={d} /><List d={d} /></div>
               <div className="cols-2">
-                <div className="stack"><People d={d} /><Merchants d={d} /></div>
+                <div className="stack"><People key={d.month} d={d} /><Merchants d={d} /></div>
                 <div className="stack"><Hours d={d} /><Trend d={d} />{(d.entities?.length ?? 0) > 1 && <Entities d={d} />}</div>
               </div>
             </>

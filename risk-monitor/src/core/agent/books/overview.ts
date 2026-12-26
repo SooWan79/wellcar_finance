@@ -8,11 +8,10 @@ import { addDays, addMonths, diffDays, monthOf, weekStart } from '../../time.ts'
 import { LEAD, PRIORITY } from '../../services/alert-items.ts';
 import { finding, inList, lit } from '../inquiry.ts';
 import type { Draft, Inquiry, Look, Period } from '../inquiry.ts';
-import { METRIC_IDS, METRIC_SQL, PROCESS_NAME, PROCESS_SQL, SEVERITY_SQL, VALUE_SQL, firstAction, maxBy, names, quote, sum, valued } from '../say.ts';
+import { METRIC_IDS, METRIC_SQL, PROCESS_NAME, PROCESS_SQL, SEVERITY_SQL, VALUE_SQL, firstAction, maxBy, names, ofWhich, quote, sum, valued } from '../say.ts';
 import type { Book } from './book.ts';
 
 interface Hot extends Row { entity_code: string; process: ProcessCode; severity: Severity; indicator_id: string; ref_id: string; 알림번호: string; 법인: string; 지표: string; 제목: string; 설명: string; 상대: string | null; 관련금액: number | null; 발생일: string; 처리상태: string }
-const ofWhich = (all: number, heavy: number): string => (!heavy ? '경고 이상은 없습니다.' : heavy === all ? '모두 경고 이상입니다.' : `그 가운데 ${int(heavy)}건이 경고 이상입니다.`);
 const HOT = `SELECT a.entity_code, a.process, a.severity, a.indicator_id, a.ref_id, a.alert_id AS 알림번호, e.short_name AS 법인, ${SEVERITY_SQL('a.severity')} AS 심각도, a.indicator_name AS 지표, a.title AS 제목, a.summary AS 설명, a.party AS 상대, a.amount_krw AS 관련금액, a.event_date AS 발생일, a.status AS 처리상태
 FROM risk_alerts a JOIN entities e ON e.entity_code = a.entity_code`;
 const HOT_KEYS = ['entity_code', 'process', 'severity', 'indicator_id', 'ref_id'];
@@ -28,7 +27,7 @@ async function around(q: Inquiry, top: Hot): Promise<Look<Row & { 관계: string
     title: top.상대 ? `${josa(top.상대, '과', '와')} 얽힌 다른 알림이 있는지 봅니다` : `${top.법인}에서 같은 유형이 되풀이되는지 봅니다`,
     why: `${top.알림번호}번이 가장 무거워 이 건을 파고듭니다. 한 건만 튄 것인지, 같은 곳에서 여러 징후가 나온 것인지에 따라 대응이 달라집니다.`,
     sql: `SELECT a.alert_id AS 알림번호, CASE WHEN ${same} THEN '같은 상대' ELSE '같은 유형' END AS 관계, a.indicator_name AS 지표, a.title AS 제목, a.summary AS 설명, a.event_date AS 발생일, a.amount_krw AS 관련금액, a.status AS 처리상태
-FROM risk_alerts a WHERE a.entity_code = ${lit(top.entity_code)} AND (${same} OR a.indicator_id = ${lit(top.indicator_id)}) ORDER BY 관계, a.event_date DESC, a.alert_id LIMIT 30`,
+FROM risk_alerts a WHERE a.entity_code = ${lit(top.entity_code)} AND (${same} OR a.indicator_id = ${lit(top.indicator_id)}) ORDER BY 관계, a.event_date DESC, a.alert_id`,
     chart: { type: 'table' },
     tell: (r) => {
       const [a, b] = [r.filter((x) => x.관계 === '같은 상대').length, r.filter((x) => x.관계 === '같은 유형').length];
@@ -56,15 +55,15 @@ const LEVEL_SQL = (c: string): string => `CASE ${c} WHEN 3 THEN '위험' WHEN 2 
 async function metrics(q: Inquiry, month: string, fields: ProcessCode[]): Promise<Look<Moved>> {
   const ids = METRIC_IDS.filter((i) => !fields.length || fields.includes(i.slice(0, 3) as ProcessCode));
   return q.look<Moved>({
-    tool: 'get_kri', as: `${monthKo(month)}에 기준을 넘은 비율 지표`, title: `${monthKo(month)} 비율 지표 가운데 나빠진 것을 찾습니다`, why: '알림은 한 건씩 나오지만 비율 지표는 회사 전체의 흐름을 보여 줍니다.', keys: ['entity_code', 'indicator_id'],
+    tool: 'get_kri', as: `${monthKo(month)}에 기준을 벗어난 비율 지표`, title: `${monthKo(month)} 비율 지표 가운데 나빠진 것을 찾습니다`, why: '알림은 한 건씩 나오지만 비율 지표는 회사 전체의 흐름을 보여 줍니다.', keys: ['entity_code', 'indicator_id'],
     sql: `SELECT k.entity_code, k.indicator_id, e.short_name AS 법인, ${METRIC_SQL('k.indicator_id')} AS 지표, ${VALUE_SQL('p')} AS 앞달, ${VALUE_SQL('k')} AS 이번값, ${LEVEL_SQL('k.level')} AS 단계, ${LEVEL_SQL('coalesce(p.level, 0)')} AS 앞단계
 FROM kri_values k JOIN entities e ON e.entity_code = k.entity_code LEFT JOIN kri_values p ON p.entity_code = k.entity_code AND p.indicator_id = k.indicator_id AND p.month = ${lit(addMonths(month, -1))}
-WHERE k.month = ${lit(month)} AND k.level >= 1 AND k.indicator_id IN ${inList(ids)} ORDER BY k.level - coalesce(p.level, 0) DESC, k.level DESC, 법인, 지표 LIMIT 30`,
+WHERE k.month = ${lit(month)} AND k.level >= 1 AND k.indicator_id IN ${inList(ids)} ORDER BY k.level - coalesce(p.level, 0) DESC, k.level DESC, 법인, 지표`,
     hints: { 앞달: { label: '그 앞달 값', format: 'num' }, 이번값: { label: '이번 값', format: 'num' }, 앞단계: { label: '그 앞달 단계' } }, chart: { type: 'table' },
     tell: (r) => {
       const up = r.filter(rose);
-      if (!r.length) return '기준을 넘은 비율 지표는 없습니다.';
-      return up.length ? `단계가 오른 지표가 ${up.length}개입니다. ${up[0].법인}의 ${josa(plain(up[0].지표), '이', '가')} 눈에 띕니다.` : `기준을 넘은 지표가 ${r.length}개 있지만, 앞달보다 단계가 오른 것은 없습니다.`;
+      if (!r.length) return '기준을 벗어난 비율 지표는 없습니다.';
+      return up.length ? `단계가 오른 지표가 ${up.length}개입니다. ${up[0].법인}의 ${josa(plain(up[0].지표), '이', '가')} 눈에 띕니다.` : `기준을 벗어난 지표가 ${r.length}개 있지만, 앞달보다 단계가 오른 것은 없습니다.`;
     },
   });
 }
@@ -82,8 +81,8 @@ function metricFinding(q: Inquiry, k: Look<Moved>, month: string): ReturnType<ty
   const level = Math.max(...show.map((r) => STAGE.indexOf(r.단계)), 1);
   const ids = [...new Set(show.flatMap((r) => q.alertIds({ indicators: [r.indicator_id], entity: r.entity_code, limit: 2 })))];
   return up.length
-    ? finding(`${names(up.map((r) => r.법인))}의 비율 지표가 나빠졌습니다`, `${monthKo(month)}에 단계가 오른 지표가 ${up.length}개입니다. ${show.map(change).join(', ')} 바뀌었습니다. 한 건의 거래가 아니라 업무 전체의 흐름이 바뀐 것일 수 있어 원인을 따로 살펴야 합니다.`, level as Severity, null, k.ids, ids)
-    : finding(`기준을 넘은 채 머무는 비율 지표가 ${k.rows.length}개입니다`, `${show.map((r) => `${r.법인} ${plain(r.지표)} ${valued(r.이번값, r.지표)}`).join(', ')}입니다. 앞달보다 단계가 오르지는 않았지만 기준을 넘은 상태가 이어지고 있습니다.`, level as Severity, null, k.ids, ids);
+    ? finding(`${names(up.map((r) => r.법인))}의 비율 지표가 나빠졌습니다`, `${monthKo(month)}에 단계가 오른 지표가 ${up.length}개입니다. ${up.length > show.length ? '그 가운데 ' : ''}${show.map(change).join(', ')} 바뀌었습니다. 한 건의 거래가 아니라 업무 전체의 흐름이 바뀐 것일 수 있어 원인을 따로 살펴야 합니다.`, level as Severity, null, k.ids, ids)
+    : finding(`기준을 벗어난 채 머무는 비율 지표가 ${k.rows.length}개입니다`, `${show.map((r) => `${r.법인} ${plain(r.지표)} ${valued(r.이번값, r.지표)}`).join(', ')}${k.rows.length > show.length ? ' 등' : ''}입니다. 앞달보다 단계가 오르지는 않았지만 기준을 벗어난 상태가 이어지고 있습니다.`, level as Severity, null, k.ids, ids);
 }
 
 export const weekly: Book = {
@@ -97,13 +96,16 @@ export const weekly: Book = {
     const before: Period = { from: addDays(p.from, -span), to: addDays(p.from, -1), label: '바로 앞 기간' };
     const word = q.periodGiven ? p.label : '지난 7일';
 
-    interface Fresh extends Row { entity_code: string; 법인: string; 새알림: number; 무거운알림: number; 앞기간: number }
+    const earlier = (n: number): string => (n ? `${int(n)}건이었습니다` : '없었습니다');
+    const flow = (came: number, closed: number): string => (came && closed ? `${int(came)}건이 새로 나오고 ${int(closed)}건을 끝냈습니다` : came ? `${int(came)}건이 새로 나왔고 끝낸 것은 없습니다` : `새로 나온 것은 없고 ${int(closed)}건을 끝냈습니다`);
+    const kindNow = `CASE WHEN ${q.within('a.detected_at', p)} THEN a.indicator_name END`;
+    interface Fresh extends Row { entity_code: string; 법인: string; 새알림: number; 무거운알림: number; 앞기간: number; 유형수: number; kinds: string }
     const fresh = await q.look<Fresh>({
-      tool: 'get_alerts', as: `${word} 동안 새로 나온 알림`, title: `${word} 동안 새로 나온 알림을 ${q.single ? '셉니다' : '법인별로 셉니다'}`, keys: ['entity_code'], hints: LABELS,
-      sql: `SELECT e.entity_code, e.short_name AS 법인, sum(${q.within('a.detected_at', p)}) AS 새알림, sum(a.severity >= 3 AND ${q.within('a.detected_at', p)}) AS 무거운알림, sum(${q.within('a.detected_at', before)}) AS 앞기간
+      tool: 'get_alerts', as: `${word} 동안 새로 나온 알림`, title: `${word} 동안 새로 나온 알림을 ${q.single ? '셉니다' : '법인별로 셉니다'}`, keys: ['entity_code', 'kinds'], hints: { ...LABELS, 유형수: { label: '새 알림의 유형 수', format: 'int' } },
+      sql: `SELECT e.entity_code, e.short_name AS 법인, sum(${q.within('a.detected_at', p)}) AS 새알림, sum(a.severity >= 3 AND ${q.within('a.detected_at', p)}) AS 무거운알림, sum(${q.within('a.detected_at', before)}) AS 앞기간, count(DISTINCT ${kindNow}) AS 유형수, json_group_array(DISTINCT ${kindNow}) AS kinds
 FROM risk_alerts a JOIN entities e ON e.entity_code = a.entity_code WHERE a.detected_at >= ${lit(before.from)} AND a.detected_at < ${lit(addDays(p.to, 1))} GROUP BY e.entity_code ORDER BY 무거운알림 DESC, 새알림 DESC, 법인`,
       chart: { type: 'bar', x: '법인', y: ['새알림', '앞기간'], format: 'int' },
-      tell: (r) => (sum(r, (x) => x.새알림) ? `새 알림이 ${int(sum(r, (x) => x.새알림))}건 나왔고 ${ofWhich(sum(r, (x) => x.새알림), sum(r, (x) => x.무거운알림))} 바로 앞 같은 기간에는 ${int(sum(r, (x) => x.앞기간))}건이었습니다.` : '새로 나온 알림이 없습니다.'),
+      tell: (r) => (sum(r, (x) => x.새알림) ? `새 알림이 ${int(sum(r, (x) => x.새알림))}건 나왔고 ${ofWhich(sum(r, (x) => x.새알림), sum(r, (x) => x.무거운알림))} 바로 앞 같은 기간에는 ${earlier(sum(r, (x) => x.앞기간))}.` : '새로 나온 알림이 없습니다.'),
     });
     const total = sum(fresh.rows, (r) => r.새알림);
     const heavy = sum(fresh.rows, (r) => r.무거운알림);
@@ -150,7 +152,7 @@ WHERE n.process = 'ALL' AND n.score_date = (SELECT max(score_date) FROM risk_sco
   UNION ALL SELECT date(closed_at, 'weekday 0', '-6 days'), 0, 1 FROM risk_alerts WHERE status = '종결' AND closed_at >= ${lit(since)} AND closed_at < ${lit(addDays(p.to, 1))})
 SELECT 주, sum(n) AS 새알림, sum(c) AS 종결 FROM w GROUP BY 주 ORDER BY 주`,
       hints: { 주: { label: '주(월요일)', format: 'date' }, 새알림: { label: '새 알림', format: 'int' }, 종결: { label: '끝낸 알림', format: 'int' } }, chart: { type: 'line', x: '주', y: ['새알림', '종결'], format: 'int' },
-      tell: (r) => { const [a, b] = [sum(r, (x) => x.새알림), sum(r, (x) => x.종결)]; return a || b ? `최근 여덟 주 동안 ${int(a)}건이 나오고 ${int(b)}건을 끝냈습니다. ${b < a ? '밀린 건이 늘고 있습니다.' : '나온 만큼 끝내고 있습니다.'}` : '최근 여덟 주 동안 나오거나 끝낸 알림이 없습니다.'; },
+      tell: (r) => { const [a, b] = [sum(r, (x) => x.새알림), sum(r, (x) => x.종결)]; return a || b ? `최근 여덟 주 동안 ${flow(a, b)}. ${b < a ? '밀린 건이 늘고 있습니다.' : '나온 만큼 끝내고 있습니다.'}` : '최근 여덟 주 동안 나오거나 끝낸 알림이 없습니다.'; },
     });
 
     const findings = [];
@@ -169,12 +171,13 @@ SELECT 주, sum(n) AS 새알림, sum(c) AS 종결 FROM w GROUP BY 주 ORDER BY �
     if (riser && riser.변화 >= 5) {
       const f = fresh.rows.find((r) => r.entity_code === riser.entity_code);
       const mine = hot.rows.filter((r) => r.entity_code === riser.entity_code);
-      findings.push(finding(`${riser.법인}의 위험도가 ${int(riser.앞선위험도 ?? 0)}점에서 ${int(riser.위험도)}점으로 올랐습니다`, `${word} 동안 새 알림이 ${int(f?.새알림 ?? 0)}건 나왔고 ${ofWhich(f?.새알림 ?? 0, f?.무거운알림 ?? 0)} 끝나지 않은 알림은 모두 ${int(riser.미해결건수)}건입니다.${mine.length ? ` 새로 나온 것은 ${names(mine.map((r) => r.지표), '가지')}입니다.` : ''}`, riser.위험도 >= 70 ? 4 : riser.위험도 >= 45 ? 3 : 2, null, [...score.ids, ...fresh.ids, ...(mine.length ? hot.ids : [])], mine.slice(0, 6).map((r) => r.알림번호)));
+      const kinds = (JSON.parse(f?.kinds ?? '[]') as (string | null)[]).filter((k) => k != null);
+      findings.push(finding(`${riser.법인}의 위험도가 ${int(riser.앞선위험도 ?? 0)}점에서 ${int(riser.위험도)}점으로 올랐습니다`, `${word} 동안 새 알림이 ${int(f?.새알림 ?? 0)}건 나왔고 ${ofWhich(f?.새알림 ?? 0, f?.무거운알림 ?? 0)} 끝나지 않은 알림은 모두 ${int(riser.미해결건수)}건입니다.${kinds.length ? ` 새로 나온 것은 ${names(kinds, '가지')}입니다.` : ''}`, riser.위험도 >= 70 ? 4 : riser.위험도 >= 45 ? 3 : 2, null, [...score.ids, ...fresh.ids], mine.slice(0, 6).map((r) => r.알림번호)));
     }
     if (over.rows.length) {
       const n = sum(over.rows, (r) => r.기한넘김);
       const heavyLate = sum(over.rows, (r) => r.무거운건);
-      findings.push(finding(`처리 기한이 지난 알림이 ${int(n)}건 쌓였습니다`, `그 가운데 ${int(heavyLate)}건이 경고 이상입니다. ${over.rows.length > 1 ? `${josa(over.rows[0].법인, '이', '가')} ${over.rows[0].기한넘김}건으로 가장 많고, ` : ''}가장 오래된 것은 ${q.day(over.rows.map((r) => r.가장오래된기한).sort()[0])}이 기한이었습니다. 기한이 지난 건은 돈을 돌려받거나 증빙을 찾기가 점점 어려워집니다.`, heavyLate ? 3 : 2, null, [...over.ids, ...pace.ids]));
+      findings.push(finding(`처리 기한이 지난 알림이 ${int(n)}건 쌓였습니다`, `${ofWhich(n, heavyLate)} ${over.rows.length > 1 ? `${josa(over.rows[0].법인, '이', '가')} ${over.rows[0].기한넘김}건으로 가장 많고, ` : ''}가장 오래된 것은 ${q.day(over.rows.map((r) => r.가장오래된기한).sort()[0])}이 기한이었습니다. 기한이 지난 건은 돈을 돌려받거나 증빙을 찾기가 점점 어려워집니다.`, heavyLate ? 3 : 2, null, [...over.ids, ...pace.ids]));
       q.act(over.rows[0].entity_code, null, 5, `기한이 지난 ${over.rows[0].법인} 알림 ${over.rows[0].기한넘김}건을 다시 나누어 맡기고, 새 기한을 적습니다.`);
     }
     const m = metricFinding(q, kri, month);
@@ -185,10 +188,10 @@ SELECT 주, sum(n) AS 새알림, sum(c) AS 종결 FROM w GROUP BY 주 ORDER BY �
       title: q.single ? `${q.name(q.codes[0])} 리스크 주간 브리핑` : q.entities.some((e) => !e.parent_code) ? '그룹 리스크 주간 브리핑' : '담당 법인 리스크 주간 브리핑',
       headline: lead ? (top ? `${word} 동안 새 알림이 ${int(total)}건 나왔고, ${lead.법인}의 ${quote(lead.제목, '을', '를')} 가장 먼저 확인해야 합니다.` : `${word} 동안 새 알림은 없었고, 남은 건 가운데 ${lead.법인}의 ${quote(lead.제목, '이', '가')} 가장 무겁습니다.`) : `${word} 동안 새로 나온 알림이 없고 열려 있는 알림도 없습니다.`,
       summary: [
-        total ? `${word} 동안 새 알림이 ${int(total)}건 나왔고 ${ofWhich(total, heavy)} 바로 앞 같은 기간에는 ${int(prev)}건이었습니다.` : `${word} 동안 새로 나온 알림은 없습니다.`,
+        total ? `${word} 동안 새 알림이 ${int(total)}건 나왔고 ${ofWhich(total, heavy)} 바로 앞 같은 기간에는 ${earlier(prev)}.` : `${word} 동안 새로 나온 알림은 없습니다.`,
         ...(lead ? [`가장 급한 것은 ${lead.법인}의 ${lead.상대 ? `${lead.상대} 건` : `'${lead.제목}' 건`}${lead.관련금액 ? `으로, 관련 금액은 ${won(lead.관련금액)}입니다.` : '입니다.'}`] : []),
         ...(over.rows.length ? [`처리 기한이 지난 알림은 ${int(sum(over.rows, (r) => r.기한넘김))}건입니다.`] : ['처리 기한이 지난 알림은 없습니다.']),
-        ...(open || done ? [`최근 여덟 주 동안 ${int(open)}건이 새로 나오고 ${int(done)}건을 끝냈습니다.`] : []),
+        ...(open || done ? [`최근 여덟 주 동안 ${flow(open, done)}.`] : []),
       ],
       findings,
       limits: ['이 브리핑은 탐지에서 나온 알림을 정리한 것입니다. 알림이 됐다고 모두 문제인 것은 아니며, 담당자가 확인하기 전까지는 확인이 필요한 건입니다.'],
@@ -216,7 +219,7 @@ WHERE s.process <> 'ALL'${only.replace('process', 's.process')} AND s.score_date
     const hot = await q.look<Hot>({
       tool: 'get_alerts', as: cell ? `${cell.법인} ${cell.업무}의 열린 알림` : '최근 알림', keys: HOT_KEYS,
       title: cell ? `${cell.법인}의 ${cell.업무} 알림을 무거운 순서로 읽습니다` : '최근에 나온 알림이 있었는지 봅니다', why: cell ? '위험도가 가장 높은 곳이라 여기부터 파고듭니다.' : '열린 건이 없으므로 이미 끝난 건까지 넓혀 봅니다.',
-      sql: `${HOT} WHERE ${cell ? `a.entity_code = ${lit(cell.entity_code)} AND a.process = ${lit(cell.process)} AND a.status <> '종결'` : `${q.within('a.event_date')}${only.replace('process', 'a.process')}`} ORDER BY ${rank(q)} LIMIT 40`, chart: { type: 'table' },
+      sql: `${HOT} WHERE ${cell ? `a.entity_code = ${lit(cell.entity_code)} AND a.process = ${lit(cell.process)} AND a.status <> '종결'` : `${q.within('a.event_date')}${only.replace('process', 'a.process')}`} ORDER BY ${rank(q)}`, chart: { type: 'table' },
       tell: (r) => (r.length ? `${r.length > 1 ? `${r.length}건 가운데 ` : ''}${quote(r[0].제목, '이', '가')} 가장 무겁습니다.` : '이 기간에 나온 알림이 없습니다.'),
     });
     const top = hot.rows[0];
@@ -225,7 +228,7 @@ WHERE s.process <> 'ALL'${only.replace('process', 's.process')} AND s.score_date
     const spread = await q.look<Kind>({
       tool: 'get_alerts', as: `${area || '모든 업무'}의 열린 알림을 지표별로`, title: q.single ? '열린 알림을 지표별로 나눕니다' : '다른 법인에도 같은 문제가 있는지 지표별로 나눕니다', why: '여러 법인에서 함께 나오는 유형은 한 사람의 실수가 아니라 절차의 빈틈일 수 있습니다.', keys: ['process'],
       sql: `WITH one AS (SELECT indicator_name, process, entity_code, ref_type, ref_id, count(*) AS n, max(CASE WHEN ref_type = 'kri' THEN 0 ELSE abs(coalesce(amount_krw, 0)) END) AS amt FROM risk_alerts WHERE status <> '종결'${only} GROUP BY indicator_name, process, entity_code, ref_type, ref_id)
-SELECT process, indicator_name AS 지표, sum(n) AS 열린알림, count(DISTINCT entity_code) AS 법인수, sum(amt) AS 관련금액 FROM one GROUP BY process, indicator_name ORDER BY 법인수 DESC, 열린알림 DESC, 지표 LIMIT 25`,
+SELECT process, indicator_name AS 지표, sum(n) AS 열린알림, count(DISTINCT entity_code) AS 법인수, sum(amt) AS 관련금액 FROM one GROUP BY process, indicator_name ORDER BY 법인수 DESC, 열린알림 DESC, 지표`,
       hints: { 열린알림: { label: '열린 알림', format: 'int' }, 법인수: { label: '나온 법인 수', format: 'int' } }, chart: { type: 'hbar', x: '지표', y: ['열린알림'], format: 'int' },
       tell: (r) => (!r.length ? '열린 알림이 없습니다.' : r[0].법인수 > 1 ? `${quote(r[0].지표, '은', '는')} ${r[0].법인수}개 법인에서 함께 나왔습니다.` : `지표 ${r.length}개에서 알림이 열려 있고, 여러 법인에서 함께 나온 유형은 없습니다.`),
     });
@@ -246,7 +249,7 @@ SELECT process, indicator_name AS 지표, sum(n) AS 열린알림, count(DISTINCT
     const m = metricFinding(q, kri, month);
     if (m) findings.push(m);
     if (over.rows.length) {
-      findings.push(finding(`처리 기한이 지난 알림이 ${int(sum(over.rows, (r) => r.기한넘김))}건입니다`, `그 가운데 경고 이상이 ${int(sum(over.rows, (r) => r.무거운건))}건입니다. ${over.rows.length > 1 ? `${josa(over.rows[0].법인, '이', '가')} ${over.rows[0].기한넘김}건으로 가장 많습니다.` : `가장 오래된 기한은 ${q.day(over.rows[0].가장오래된기한)}입니다.`}`, 2, null, over.ids));
+      findings.push(finding(`처리 기한이 지난 알림이 ${int(sum(over.rows, (r) => r.기한넘김))}건입니다`, `${ofWhich(sum(over.rows, (r) => r.기한넘김), sum(over.rows, (r) => r.무거운건))} ${over.rows.length > 1 ? `${josa(over.rows[0].법인, '이', '가')} ${over.rows[0].기한넘김}건으로 가장 많습니다.` : `가장 오래된 기한은 ${q.day(over.rows[0].가장오래된기한)}입니다.`}`, 2, null, over.ids));
       q.act(over.rows[0].entity_code, fields[0] ?? null, 5, `기한이 지난 ${over.rows[0].법인} 알림 ${over.rows[0].기한넘김}건의 진행 상황을 확인하고 새 기한을 적습니다.`);
     }
     return {

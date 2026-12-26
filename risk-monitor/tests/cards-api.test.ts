@@ -223,6 +223,37 @@ describe('작은 자료로 보는 경계', () => {
     assert.deepEqual(Object.fromEntries(rows.map((r) => [r.txn_id, r.receipt_attached])), { T1: null, T2: null, V1: 1, V2: 0 });
   });
 
+  test('달을 고르지 않으면 볼 것이 쌓인 가장 가까운 달을 열고, 이번 달을 두고 골랐으면 그렇게 알린다', async () => {
+    const a = testApp();
+    const days = (n: number, month: string, entity_code = 'KR10') => Array.from({ length: n }, (_, i) => ({ ...pay(`${entity_code}${month}-${i}`, `${month}-${String(i + 1).padStart(2, '0')} 12:00:00`, 1_000), entity_code }));
+    const open = async (user = 'admin', q = '') => { const s = (await a.call<CardSummary>(user, 'GET', `/api/cards/summary${q}`)).json; return [s.month, s.count, s.insteadOf]; };
+    a.add('card_transactions', ...days(9, '2026-10'));
+    assert.deepEqual(await open(), ['2026-10', 9, { month: '2026-12', count: 0 }], '10월까지만 자료를 받은 회사');
+
+    a.add('card_transactions', ...days(9, '2026-11'), ...days(1, '2026-12'), ...days(1, '2026-12', 'VN11'));
+    assert.deepEqual(await open(), ['2026-11', 9, { month: '2026-12', count: 2 }]);
+    assert.deepEqual(await open('admin', '?month=2026-12'), ['2026-12', 2, undefined], '고른 달은 그대로 연다');
+    // 법인을 바꿔 보는 사이에 달이 바뀌면 다른 달끼리 견주게 된다
+    assert.deepEqual(await open('admin', '?scope=VN11'), ['2026-11', 0, { month: '2026-12', count: 1 }]);
+    assert.deepEqual(await open('vn11'), ['2026-12', 1, undefined], '볼 수 있는 법인만 센다');
+    // 목록과 사람 창도 같은 달을 연다
+    assert.equal((await a.call<Txns>('admin', 'GET', '/api/cards/transactions')).json.total, 9);
+    assert.equal((await a.call<CardPerson>('admin', 'GET', '/api/cards/people/KR10/E1')).json.month, '2026-11');
+
+    a.add('card_transactions', { ...pay('T', '2026-12-20 12:00:00', 1_000) });
+    assert.deepEqual(await open(), ['2026-12', 3, undefined], '앞 달의 4분의 1이 쌓이면 이번 달이다');
+  });
+
+  test('사람 창의 카드 알림은 찾은 날이 아니라 쓴 날의 최근 순서다', async () => {
+    const a = testApp();
+    const used = ['2026-10-20', '2026-12-10', '2026-12-18'];
+    a.add('card_transactions', ...used.map((d, i) => pay(`T${i}`, `${d} 12:00:00`, 1_000)));
+    // 10월에 쓴 건을 오늘 찾았다
+    a.add('risk_alerts', ...['2026-12-24', '2026-12-11', '2026-12-19'].map((d, i) => ({ alert_id: `A-${i}`, source: 'AI', indicator_id: 'AI-CRD', indicator_name: '법인카드 사용 패턴', severity: 2, ref_type: 'card_transactions', ref_id: `T${i}`, status: '신규', dedupe_key: `k${i}`, event_date: used[i], detected_at: `${d} 06:10:00` })));
+    const p = (await a.call<CardPerson>('admin', 'GET', '/api/cards/people/KR10/E1')).json;
+    assert.deepEqual(p.alerts.map((x) => x.event_date), [...used].reverse());
+  });
+
   test('자료가 없으면 빈 화면이 된다', async () => {
     const a = testApp();
     const s = (await a.call<CardSummary>('admin', 'GET', '/api/cards/summary')).json;

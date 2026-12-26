@@ -18,7 +18,7 @@ export interface FieldSpec {
 
 export interface KindSpec {
   label: string;
-  /** 이 종류라고 볼 수 있는 말과 무게 */
+  /** 이 종류라고 볼 수 있는 말과 무게. 4부터는 문서의 이름이거나 그 문서에만 있는 말이다 */
   signs: [string, number][];
   process: ProcessCode;
   fields: FieldSpec[];
@@ -61,7 +61,7 @@ export const KINDS: Record<DocKind, KindSpec> = {
   },
   invoice: {
     label: '해외 인보이스', process: 'P2P',
-    signs: [['commercial invoice', 8], ['proforma invoice', 6], ['invoice', 5], ['bill to', 3], ['remit', 2], ['swift', 2], ['beneficiary', 2], ['hoa don gia tri gia tang', 8], ['hoa don', 4], ['发票', 7], ['rechnung', 6]],
+    signs: [['commercial invoice', 8], ['proforma invoice', 6], ['invoice', 5], ['bill to', 3], ['remit', 2], ['swift', 2], ['beneficiary', 2], ['hoa don gia tri gia tang', 8], ['hoa don', 3], ['发票', 7], ['rechnung', 6]],
     fields: [
       f('supplier', '공급자', 'text', ['supplier', 'seller', 'vendor', 'beneficiary name', 'beneficiary', 'from', 'don vi ban hang', 'nguoi ban', 'ben ban', '销售方名称', '销售方', '卖方', '공급자', '판매자', 'shipper']),
       f('invoice_no', '인보이스 번호', 'code', ['invoice number', 'invoice no', 'invoice #', 'invoice#', 'inv no', 'so hoa don', 'hoa don so', '发票号码', '发票号', '인보이스 번호', '송장번호', 'rechnungsnummer', 'rechnung nr']),

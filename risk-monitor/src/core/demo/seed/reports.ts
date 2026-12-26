@@ -5,10 +5,11 @@ import { prepare, runBook } from '../../agent/run.ts';
 import { allowedCodes, entityTree, scopeLabel } from '../../scope.ts';
 import { saveReport } from '../../services/reports.ts';
 import { getSetting } from '../../sys/schema.ts';
-import { addDays } from '../../time.ts';
+import { workdays } from './env.ts';
 import type { SeedEnv } from './env.ts';
 import { DEMO_USERS } from './users.ts';
 
+/** ago는 몇 근무일 앞인지 */
 const MADE = [
   { book: 'card', by: 'kr40', scope: 'KR40', ago: 2, at: '16:35:00' },
   { book: 'bank', by: 'admin', scope: 'ALL', ago: 1, at: '09:20:00' },
@@ -17,11 +18,12 @@ const MADE = [
 
 export async function seedReports(o: SeedEnv): Promise<void> {
   const tree = entityTree(o.mart);
+  const { before } = workdays(o.mart);
   const group = getSetting(o.sys, 'groupName', '우리 그룹');
   for (const m of MADE) {
     const u = DEMO_USERS.find((x) => x.id === m.by)!;
     const user = { ...u, scope: [...u.scope] } as Parameters<typeof allowedCodes>[1];
-    const day = addDays(o.today, -m.ago);
+    const day = before(o.today, m.ago);
     const codes = allowedCodes(tree, user);
     const job = prepare({
       env: { mart: o.mart, sys: o.sys, newId: o.newId, now: () => `${day} ${m.at}`, today: () => day, query: async (sql, q) => runUserSql(o.mart, sql, q) },

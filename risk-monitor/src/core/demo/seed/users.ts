@@ -2,6 +2,8 @@
 import type { Role } from '../../types.ts';
 import { setSetting } from '../../sys/schema.ts';
 import { DEMO_GROUP } from '../entities.ts';
+import { addDays } from '../../time.ts';
+import { workdays } from './env.ts';
 import type { SeedEnv } from './env.ts';
 
 interface Person { id: string; name: string; title: string; role: Role; scope: string[] }
@@ -25,7 +27,7 @@ export const OWNERS: Record<string, string> = {
 };
 
 export function seedUsers(o: SeedEnv, passHash: string | null): void {
-  const at = `${Number(o.today.slice(0, 4)) - 1}${o.today.slice(4)} 09:00:00`;
+  const at = `${workdays(o.mart).before(addDays(o.today, -365))} 09:00:00`;
   o.sys.insertMany('users', ['id', 'login', 'name', 'title', 'role', 'scope', 'pass_hash', 'active', 'created_at'],
     DEMO_USERS.map((u) => [u.id, u.id, u.name, u.title, u.role, JSON.stringify(u.scope), passHash, 1, at]));
 }

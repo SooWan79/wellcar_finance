@@ -323,6 +323,20 @@ test('AI만 찾을 수 있게 심은 건은 어떤 규칙에도 걸리지 않는
   assert.deepEqual(only.filter((t) => hit.has(`${t.entity_code} ${t.ref_type} ${t.ref_id}`)).map((t) => t.label), [], today);
 }));
 
+/** 그 업종에서 쓴 까닭으로 읽히는 말. 적지 않은 업종은 물건을 산 것이다 */
+const PAID_FOR: Record<string, RegExp> = {
+  일반음식점: /식사|점심|저녁|오찬/, 카페: /다과|간식/, 편의점: /간식/, 유흥주점: /자리/, 노래연습장: /자리/, 골프장: /초청/, '택시와 대중교통': /이동/, 주유: /주유/, 주차: /주차/, 숙박: /숙박/, 항공: /항공권/, '택배와 물류': /발송/, 소프트웨어: /구독|이용료/, 통신: /요금/,
+};
+test('카드 정산 메모가 업종과 쓴 시각에 맞는다', () => each((m, today) => {
+  // 메모가 이상하다고 AI가 짚는 건(S34)은 일부러 어긋나게 심었다
+  const rows = m.db.all<{ id: string; kind: string; at: string; memo: string }>(`SELECT t.entity_code || ' ' || t.txn_id AS id, t.merchant_category AS kind, substr(t.used_at, 12, 5) AS at, t.memo FROM card_transactions t
+    WHERE t.memo IS NOT NULL AND NOT EXISTS (SELECT 1 FROM _truth x WHERE x.entity_code = t.entity_code AND x.ref_id = t.txn_id AND x.indicator_id = 'AI-TXT')`);
+  const fits = (r: (typeof rows)[number]): boolean => (PAID_FOR[r.kind] ?? /물품|비품|소모품|준비|간식|구매|선물/).test(r.memo)
+    && !(/점심|오찬/.test(r.memo) && (r.at < '11:00' || r.at >= '16:00')) && !(/저녁|야간/.test(r.memo) && r.at >= '06:00' && r.at < '16:00') && !(/부서 저녁/.test(r.memo) && r.at >= '22:00');
+  assert.ok(rows.length > 5_000, `${today} ${rows.length}건`);
+  assert.deepEqual(rows.filter((r) => !fits(r)).slice(0, 10), [], today);
+}));
+
 test('비율형 지표는 이야기에 나온 법인만 기준을 넘는다', () => each((m, today) => {
   for (const [id, sql] of Object.entries(METRIC)) {
     const meta = INDICATORS.find((i) => i.id === id) as (typeof INDICATORS)[number];

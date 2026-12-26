@@ -4,7 +4,7 @@ import type { DocLine, DocSample } from '../api/contract.ts';
 import type { Db, Params, Row } from '../db/types.ts';
 import { dateKo } from '../format.ts';
 import { addDays, isWeekend } from '../time.ts';
-import { digitsOf } from './values.ts';
+import { cardTail, digitsOf } from './values.ts';
 
 type Data = DocSample['data'];
 interface Picker { mart: Db; today: string; name: Map<string, { entity: string; short: string }> }
@@ -27,7 +27,7 @@ function receiptData(r: Row, total = n(r.amount)): Data {
   const vn = r.country === 'VN';
   const vat = r.country === 'KR' ? Math.round(total / 11) : vn ? Math.round((total * 8) / 108) : 0;
   const line: DocLine = { name: vn ? 'Suất ăn' : (GOODS[s(r.merchant_category)] ?? '물품'), qty: 1, unit_price: total, amount: total };
-  return { language: vn ? 'vi' : 'ko', currency: s(r.currency), merchant: s(r.merchant_name), biz_no: s(r.merchant_biz_no), used_at: s(r.used_at), lines: [line], supply: total - vat, vat, total, card_last4: digitsOf(r.card_id).slice(-4), approval_no: digitsOf(r.txn_id) };
+  return { language: vn ? 'vi' : 'ko', currency: s(r.currency), merchant: s(r.merchant_name), biz_no: s(r.merchant_biz_no), used_at: s(r.used_at), lines: [line], supply: total - vat, vat, total, card_last4: cardTail(r.card_id), approval_no: digitsOf(r.txn_id) };
 }
 
 /** 평일 낮에 식당에서 쓰고 정산까지 끝난 건. 같은 가맹점에서 같은 날 쓴 다른 건이 없어야 어느 거래인지 분명하다 */
@@ -153,7 +153,8 @@ const picker = (mart: Db, today: string): Picker => ({ mart, today, name: new Ma
 /** 데모를 처음 열 때 이미 처리해 둔 문서. 올려 보는 문서와 겹치지 않는 거래로 만든다(영수증을 두 번 쓴 이야기의 앞 장만 같다) */
 export function pastSamples(mart: Db, today: string): Record<'used' | 'over' | 'short' | 'late' | 'none' | 'tax' | 'invoice' | 'bankbook', DocSample | null> {
   const p = picker(mart, today);
-  return { used: receiptUsed(p), over: receiptOver(p), short: statementShort(p, 1), late: contractLate(p), none: receiptNone(p, 2), tax: taxOk(p, 1), invoice: invoiceOk(p, 'DE21'), bankbook: bankbookOk(p) };
+  // 올려 보는 문서(첫 번째)와 다른 가게를 쓴다. 맞는 영수증이 둘뿐인 날도 있다
+  return { used: receiptUsed(p), over: receiptOver(p), short: statementShort(p, 1), late: contractLate(p), none: receiptNone(p, 2) ?? receiptNone(p, 1), tax: taxOk(p, 1), invoice: invoiceOk(p, 'DE21'), bankbook: bankbookOk(p) };
 }
 
 const SAMPLES: ((p: Picker) => DocSample | null)[] = [receiptOk, receiptSwap, invoiceAccount, statementShort, contractPrice, bankbookHolder, receiptTwice, receiptNone, taxOk, invoiceOk, receiptVn, statementOk];

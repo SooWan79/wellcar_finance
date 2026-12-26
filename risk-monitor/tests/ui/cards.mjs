@@ -119,6 +119,19 @@ export default {
       ui.ok(await ui.$('.cd-bar .seg button[aria-checked="true"]').innerText() === '모든 사용', '알림이 없는 달은 모든 사용부터 보여야 합니다');
       await ui.shot('cards-old');
     }],
+    ['알림이 없는 달에서 있는 달로 옮기면 사람 표도 알림부터 세우고, 이번 달을 골라도 고른 대로 보인다', async (ui) => {
+      const who = 'section:has(button[role="radio"]:has-text("금액")) h2';
+      await ui.goto('#cards');
+      const months = await ui.$('.page-head select option').evaluateAll((l) => l.map((o) => o.value));
+      // 표가 알림이 없는 달에서 처음 그려지게 다른 화면에 들렀다 온다
+      await ui.goto('#board'); await ui.goto(`#cards?month=${months[8]}`);
+      await ui.$('.page-head select').selectOption(months[1]); await ui.settle();
+      ui.ok((await ui.text(who)).includes('알림이 많은 사람'), `지난달의 사람 표가 ${await ui.text(who)}입니다`);
+      await ui.$('.page-head select').selectOption(months[0]); await ui.settle();
+      ui.ok((await ui.hash).includes(`month=${months[0]}`), '고른 이번 달이 주소에 없습니다');
+      ui.ok(await ui.$('.page-head select').inputValue() === months[0], '고른 이번 달이 아니라 다른 달을 보여 줍니다');
+      ui.ok(await ui.count('.cd > .notice') === 0, '고른 달인데 다른 달을 먼저 보였다고 적습니다');
+    }],
     ['자료가 없는 법인과 한 법인만 볼 때', async (ui) => {
       await ui.scope('IN14'); await ui.goto('#cards');
       ui.ok((await ui.text('.page-head h1')).includes('기록이 없습니다'), '빈 상태 문장이 없습니다');

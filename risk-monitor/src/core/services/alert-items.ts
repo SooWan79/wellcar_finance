@@ -47,7 +47,10 @@ export const PRIORITY_THEN = "a.event_date DESC, a.source = 'AI', a.detected_at 
 const ORDER = {
   lead: LEAD,
   priority: `priority DESC, ${PRIORITY_THEN}`,
-  recent: 'a.detected_at DESC, a.alert_id DESC',
+  // 찾은 순서. 한 번의 점검이 여러 건을 찾았으면 최근 거래부터 놓는다
+  recent: 'a.detected_at DESC, a.event_date DESC, a.alert_id DESC',
+  // 거래한 순서. 며칠 전 거래인지만 적는 짧은 목록에 쓴다. 늦게 찾은 옛 거래가 맨 위로 오지 않는다
+  happened: 'a.event_date DESC, a.detected_at DESC, a.alert_id DESC',
   amount: 'abs(coalesce(a.amount_krw, 0)) DESC, a.alert_id DESC',
 } as const;
 export type AlertOrder = keyof typeof ORDER;

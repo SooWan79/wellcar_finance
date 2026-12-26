@@ -9,8 +9,9 @@ import { ANSWER_DAYS, STATUS_TEXT } from '../../services/flow.ts';
 import { pickHeadline } from '../../services/headline.ts';
 import { dealSql } from '../../detect/deal.ts';
 import { won } from '../../format.ts';
-import { addDays, diffDays, isWeekend } from '../../time.ts';
+import { addDays, diffDays } from '../../time.ts';
 import { Rng } from '../gen/rng.ts';
+import { workdays } from './env.ts';
 import type { SeedEnv } from './env.ts';
 import { DEMO_USERS } from './users.ts';
 import { talkOf } from './words.ts';
@@ -110,9 +111,8 @@ function bundles(rows: A[]): A[][] {
 
 /** gap일 뒤의 근무 시간을 고른다. 앞 일보다 늘 뒤이고, 주말과 공휴일은 건너뛴다 */
 type Later = (rng: Rng, from: string, gap: [number, number]) => string;
-function workHours(mart: Db): { off: (day: string) => boolean; later: Later } {
-  const days = new Set(mart.all<{ d: string }>("SELECT holiday_date AS d FROM holidays WHERE country = 'KR'").map((r) => r.d));
-  const off = (day: string): boolean => isWeekend(day) || days.has(day);
+function workHours(mart: Db): ReturnType<typeof workdays> & { later: Later } {
+  const { off, before } = workdays(mart);
   const p = (n: number): string => String(n).padStart(2, '0');
   const later: Later = (rng, from, gap) => {
     const raw = addDays(from, rng.int(...gap));
@@ -124,7 +124,7 @@ function workHours(mart: Db): { off: (day: string) => boolean; later: Later } {
     const minute = day === from.slice(0, 10) ? Math.max(since + rng.int(12, 110), 9 * 60 + rng.int(4, 95)) : rng.int(9 * 60 + 4, 17 * 60 + 40);
     return `${day} ${p(Math.floor(minute / 60) % 24)}:${p(minute % 60)}:${p(rng.int(0, 59))}`;
   };
-  return { off, later };
+  return { off, before, later };
 }
 
 /** 새로 적는 기한. 소명은 답할 날, 조치는 담당자가 끝내기로 한 날이다 */
@@ -307,7 +307,7 @@ export function followLate(o: SeedEnv, together: Map<string, Bundle>): boolean {
  * 문서와 보고서까지 다 만든 뒤에 부른다.
  */
 export function seedLogins({ mart, sys, today }: SeedEnv): void {
-  const { off } = workHours(mart);
+  const { off } = workdays(mart);
   const first = new Map<string, string>();
   for (const x of sys.all<{ u: string | null; at: string | null }>(`SELECT user_id AS u, at FROM audit_log UNION ALL SELECT uploaded_by, uploaded_at FROM docs UNION ALL SELECT user_id, created_at FROM agent_reports
     UNION ALL SELECT t.user_id, m.at FROM ask_messages m JOIN ask_threads t ON t.id = m.thread_id UNION ALL SELECT owner_id, updated_at FROM boards`)) {
@@ -338,10 +338,8 @@ export function seedLogins({ mart, sys, today }: SeedEnv): void {
  */
 function leadWithStory({ mart, sys, today }: SeedEnv, together: Map<string, Bundle>, write: (a: Pick<A, 'alert_id' | 'entity_code' | 'assignee_id'>, from: AlertStatus, d: Done) => void): void {
   const codes = mart.all<{ c: string }>('SELECT entity_code AS c FROM entities').map((x) => x.c);
-  const { off, later } = workHours(mart);
-  let worked = addDays(today, -1);
-  while (off(worked)) worked = addDays(worked, -1);
-  const evening = `${worked} 18:30:00`;
+  const { before, later } = workHours(mart);
+  const evening = `${before(addDays(today, -1))} 18:30:00`;
   for (let i = 0; i < 40; i += 1) {
     const top: AlertItem | null = pickHeadline({ mart, sys, today: () => today }, codes);
     if (!top || (top.entity_code === 'VN11' && top.indicator_id === 'P2P-07')) return;

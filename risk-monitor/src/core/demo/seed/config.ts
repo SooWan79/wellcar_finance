@@ -5,10 +5,11 @@ import { addDays } from '../../time.ts';
 import { saveSetting } from '../../services/indicators.ts';
 import type { SettingPatch } from '../../services/indicators.ts';
 import { targetOf } from '../../services/detectors.ts';
+import { workdays } from './env.ts';
 import type { SeedEnv } from './env.ts';
 import { DEMO_USERS } from './users.ts';
 
-interface Tuned extends SettingPatch { id: string; entity: string; by: string; /** 며칠 전에 바꿨는지 */ ago: number; reason: string }
+interface Tuned extends SettingPatch { id: string; entity: string; by: string; /** 며칠 전에 바꿨는지. 쉬는 날이면 그 앞 근무일로 당긴다 */ ago: number; reason: string }
 
 /** 느슨하게 바꾸면 심어 둔 이야기를 놓칠 수 있어, 이야기가 있는 법인에서는 더 촘촘하게만 바꿨다 */
 const TUNED: Tuned[] = [
@@ -47,19 +48,20 @@ WHERE r.amount_krw >= 300000000`,
 
 export function seedConfig(o: SeedEnv): void {
   const tree = entityTree(o.mart);
+  const { before } = workdays(o.mart);
   const names = new Map(DEMO_USERS.map((u) => [u.id, u.name]));
   const log = (at: string, by: string, action: string, on: string, detail: unknown): void => {
     o.sys.run("INSERT INTO audit_log (at, user_id, user_name, action, target, detail, ip) VALUES (:at, :by, :name, :action, :target, :detail, '10.20.4.17')", { at, by, name: names.get(by) ?? by, action, target: on, detail: JSON.stringify(detail) });
   };
   for (const [i, t] of TUNED.entries()) {
-    const at = `${addDays(o.today, -t.ago)} ${10 + (i % 6)}:${String((i * 17) % 60).padStart(2, '0')}:00`;
+    const at = `${before(addDays(o.today, -t.ago))} ${10 + (i % 6)}:${String((i * 17) % 60).padStart(2, '0')}:00`;
     const m = INDICATOR[t.id] ?? targetOf(DETECTOR[t.id]);
     const { id, entity, by, ago: _, reason, ...patch } = t;
     const changes = saveSetting({ sys: o.sys, now: () => at }, tree, m, entity, patch, by);
     log(at, by, DETECTOR[t.id] ? '탐지기 기준 변경' : '지표 기준 변경', `${id} ${(INDICATOR[id] ?? DETECTOR[id]).name}`, { 법인: entity === '*' ? '그룹 공통' : entity, 변경: changes, 까닭: reason });
   }
   for (const c of CUSTOM) {
-    const at = `${addDays(o.today, -c.ago)} 15:42:00`;
+    const at = `${before(addDays(o.today, -c.ago))} 15:42:00`;
     o.sys.run('INSERT INTO custom_indicators (id, name, process, logic, why, sql, severity, entities, question, created_by, created_at) VALUES (:id, :name, :process, :logic, :why, :sql, :severity, :entities, :question, :by, :at)', {
       id: c.id, name: c.name, process: c.process, logic: c.logic, why: `질문하기에서 "${c.question}"라고 물은 결과로 만든 지표입니다.`, sql: c.sql, severity: c.severity, entities: JSON.stringify(c.entities), question: c.question, by: c.by, at,
     });

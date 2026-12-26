@@ -108,7 +108,7 @@ export function compareRows(env: CompareEnv, d: DocValues, l: Ledger, confidence
     if ((doc == null && erp == null) || (f.optional && doc == null)) continue;
     let v: Verdict;
     if (doc == null) v = { verdict: '문서에 없음' };
-    else if (erp == null || erp === '') v = { verdict: '원장에 없음' };
+    else if (erp == null || erp === '') v = { verdict: '원장에 없음', ...(f.key === 'card_last4' && l.row.card_id ? { note: '원장의 카드번호로는 끝 네 자리를 알 수 없어 견주지 않았습니다.' } : {}) };
     else {
       if (f.type === 'date' || f.type === 'datetime') {
         const day = nearestDate(d, f.key, erp);
@@ -158,11 +158,10 @@ function verdictOf(env: CompareEnv, d: DocValues, l: Ledger, f: FieldSpec, doc: 
 
 // ───────────── 함께 보아 알 수 있는 것 ─────────────
 
-/** 다른 거래에 같은 번호로 올라 있는 곳이면 번호를 잘못 읽은 것이 아니다 */
+/** 다른 거래에 같은 번호로 올라 있는 곳이면 번호를 잘못 읽은 것이 아니다. 이름은 한 글자만 잘못 읽어도 달라지므로 보지 않는다. 가맹점 번호에는 색인이 없어 표를 한 번 훑는 편이 빠르다 */
 function knownBizNo(mart: Db, d: DocValues, codes: string[]): boolean {
-  const p = { codes: JSON.stringify(codes), biz: d.values.biz_no };
-  const at = 'entity_code IN (SELECT value FROM json_each(:codes))';
-  return !!(d.kind === 'receipt' ? d.values.merchant && mart.get(`SELECT 1 FROM card_transactions WHERE ${at} AND merchant_name = :name AND merchant_biz_no = :biz LIMIT 1`, { ...p, name: d.values.merchant }) : mart.get(`SELECT 1 FROM vendors WHERE ${at} AND biz_no = :biz LIMIT 1`, p));
+  const [table, column] = d.kind === 'receipt' ? ['card_transactions NOT INDEXED', 'merchant_biz_no'] : ['vendors', 'biz_no'];
+  return !!mart.get(`SELECT 1 FROM ${table} WHERE ${column} IN (:biz, :digits) AND entity_code IN (SELECT value FROM json_each(:codes)) LIMIT 1`, { codes: JSON.stringify(codes), biz: d.values.biz_no, digits: digitsOf(d.values.biz_no) });
 }
 
 /** 문서만으로 알 수 있는 것 */

@@ -158,7 +158,7 @@ export function indicatorDetail(ctx: AppContext, tree: EntityNode[], user: User,
   const rule = RULE.get(id);
   return {
     meta, sql: custom ? custom.sql : rule ? displaySql(rule.sql) : '', entities, canEdit,
-    recent: alertItems(ctx, { codes, where: 'a.indicator_id = :indicator', params: { indicator: id }, order: 'recent', limit: 10 }),
+    recent: alertItems(ctx, { codes, where: 'a.indicator_id = :indicator', params: { indicator: id }, order: 'happened', limit: 10 }),
     risks: (risksByIndicator(allRisks(ctx.sys)).get(id) ?? []).map((r) => ({ id: r.id, name: r.name })),
     card: toCard(meta, nodes, cfg, kri, open, fit, today),
     logic: fillLogic(meta.logic, meta.params, common.params), common: { ...common, canEdit: canEdit && seesAll(tree, user) },

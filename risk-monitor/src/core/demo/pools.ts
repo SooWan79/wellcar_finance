@@ -6,6 +6,7 @@ import { RECOMMEND_CUT, scoreRisk } from '../pool/recommend.ts';
 import type { Scored } from '../pool/recommend.ts';
 import { addDays } from '../time.ts';
 import { LIVE_EVENTS, SCENARIOS } from './scenarios.ts';
+import { workdays } from './seed/env.ts';
 
 /** 이어진 지표가 없어 사람이 평가하는 항목의 수. 업종이 복잡하고 현지 사정을 따로 살펴야 할수록 많다. 준비 중인 법인(IN14)은 비워 둔다 */
 const BY_HAND: Record<string, number> = { HQ01: 5, KR10: 11, KR20: 8, KR30: 11, KR40: 9, KR50: 9, KR60: 6, VN11: 13, CN12: 12, US13: 8, DE21: 6, ID61: 8 };
@@ -75,12 +76,13 @@ export function pickPool(e: Entity, risks: LibraryRisk[]): Scored[] {
 export function seedPools(sys: Db, mart: Db, o: { now: string; owners?: Record<string, string> }): void {
   const risks = allRisks(sys);
   const today = o.now.slice(0, 10);
+  const { before } = workdays(mart);
   const rows: (string | number | null)[][] = [];
   for (const [i, e] of mart.all<Entity>("SELECT * FROM entities WHERE status = '운영' ORDER BY entity_code").entries()) {
     const owner = o.owners?.[e.entity_code] ?? null;
     // 법인을 하나씩 차례로 셋팅한 모습. 점수를 고치거나 뺀 것은 며칠 뒤 검토하면서 한 일이다
-    const added = `${addDays(today, -210 + i * 9)} 14:${String(10 + i * 3)}:00`;
-    const reviewed = `${addDays(added.slice(0, 10), 6)} 10:20:00`;
+    const day = before(addDays(today, -210 + i * 9));
+    const [added, reviewed] = [`${day} 14:${10 + i * 3}:00`, `${before(addDays(day, 6))} 17:20:00`];
     const adjust = new Map((ADJUSTED[e.entity_code] ?? []).map((a) => [a.risk, a]));
     for (const s of pickPool(e, risks)) {
       const a = adjust.get(s.risk.id);

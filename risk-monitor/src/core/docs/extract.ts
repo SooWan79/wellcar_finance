@@ -53,13 +53,22 @@ const STOPS = ['대표자', '대표이사', '대표', '성명', '주소', '사�
 
 interface Line { raw: string; low: string }
 
-/** 큰 제목은 글자 인식이 위아래 두 줄로 갈라 읽는다. 위쪽 조각은 받침이 빠지고 ㅜ가 ㅡ로 보여 '영수증'이 '여스즈'가 된다. 한 글자만 틀린 것과 함께 제 이름으로 되돌린다 */
-const TORN = /여\s{0,3}[스ㅅ]\s{0,3}[즈츠=]|^\s*[스ㅅ]\s?즈\s*$|[경염명]\s?수\s?증(?![가-힣])|영\s?수\s?[중층즘](?![가-힣])|(?<![가-힣])영\s?수\s*$/;
+/** 큰 제목은 글자 인식이 위아래 두 줄로 갈라 읽는다. 위쪽 조각은 받침이 빠지고 ㅜ가 ㅡ로 보여 '영수증'이 '여스즈'가, '매출전표'가 '츠저고'가 된다. 한 글자만 틀린 것과 함께 제 이름으로 되돌린다 */
+const TORN = /[추츠즈]\s?[저져]\s?[표포고](?![가-힣])|여\s{0,3}[스ㅅ]\s{0,3}[즈츠=]|^\s*[스ㅅ]\s?즈\s*$|[경염명]\s?수\s?증(?![가-힣])|영\s?수\s?[중층즘](?![가-힣])|(?<![가-힣])영\s?수\s*$/;
 
 function toLines(text: string): Line[] {
   return text.slice(0, MAX_CHARS).normalize('NFC').split(/\r?\n/).map((l) => l.replace(/[\t\u00a0\u3000]/g, '   ').replace(/[ㆍ·]{2,}|[.]{4,}|_{3,}|[|│┃]/g, '   ').trimEnd().slice(0, 1000)).filter((l) => l.trim())
     .slice(0, MAX_LINES).map((l, i) => { const raw = i < 8 ? l.replace(TORN, '영수증') : l; return { raw, low: fold(raw) }; });
 }
+
+/** 문서의 이름이거나 그 문서에만 있는 말의 무게. 이보다 가벼운 말('공급가액', '납품일')은 다른 문서에도 적힌다 */
+const NAMED = 4;
+/** 여기서 읽지 않는 문서의 제목. 빈칸을 뺀 글에서 찾는다 */
+const OTHER_DOC = /(?:견적|발주|주문|청구|신청|결의|품의|보고|확인|증명|내역|이체|송금)[서증표]|^(?:quotation|quote|(?:purchase|sales)order|orderconfirmation)$/m;
+/** 영수증 아래에 적는 안내. '세금계산서 대용으로 쓸 수 없습니다'가 적힌 문서는 세금계산서가 아니다. 빈칸을 뺀 글에서 찾는다 */
+const NOT_TAX = /세금계산서(?:[^\n]{0,20}(?:않|못|없|안됩|불가)|[를로의]?\n?(?:대용|대신|대체|갈음))/g;
+/** 카드나 현금으로 낸 줄. 해외 가게는 영수증에도 'Rechnung'이나 'TAX INVOICE'라고 적는다 */
+const PAID = /(?<![a-z])(?:visa|master ?card|amex|girocard|kartenzahlung|karte|kartu|tunai|(?:credit|debit|by) card|cash|change)(?: (?:tend(?:er(?:ed)?)?|ending in|eur))?[^a-z\n]{0,24}\d|^bar(?: eur)?[^a-z\n]{1,20}\d/m;
 
 function detectKind(lines: Line[]): DocKind {
   const head = lines.slice(0, 8).map((l) => l.low.replace(/\s+/g, ' ')).join('\n');
@@ -67,23 +76,30 @@ function detectKind(lines: Line[]): DocKind {
   // 제목은 글자 한둘을 잘못 읽어도 알아본다
   const titles = lines.slice(0, 5).map((l) => l.low.replace(/\s+/g, ' ').trim()).filter((t) => t.length < 40);
   // 한글 이름은 '간이영수증', '전자세금계산서'처럼 앞에 다른 말이 붙는다
-  const [headTight, allTight] = [head, all].map((t) => t.replace(/ /g, ''));
+  const [headTight, allTight] = [head, all].map((t) => t.replace(/ /g, '').replace(NOT_TAX, ''));
   let best: DocKind = 'unknown';
   let top = 2.5;
+  /** 고른 종류의 이름이 문서에 있는지 */
+  let named = false;
   for (const k of DOC_KINDS) {
     let n = 0;
+    let name = false;
     // 제목 자리에 있는 말은 두 번 센다
     for (const [w, weight] of KINDS[k].signs) {
       const ko = w.length >= 3 && HANGUL.test(w) ? w.replace(/ /g, '') : null;
       // 중국어 문서 이름은 '收银小票'처럼 다른 말에 이어 붙인 끝에 온다. '账户名称' 가운데의 '户名'은 아니다
       const re = /^[\u4e00-\u9fff]+$/.test(w) ? new RegExp(`(?<![\u4e00-\u9fff])${w}|${w}(?![\u4e00-\u9fff])`) : wordRe(w);
-      const title = w.length >= 8 && titles.some((t) => distance(t, w) <= 2);
-      if (title || (ko ? allTight.includes(ko) : re.test(all))) n += weight;
-      if (title || (ko ? headTight.includes(ko) : re.test(head))) n += weight;
+      const title = w.length >= 8 && titles.some((t) => distance(t, w) <= Math.floor(w.length / 6));
+      const found = [ko ? allTight.includes(ko) : re.test(all), ko ? headTight.includes(ko) : re.test(head)].filter((x) => x || title).length;
+      n += weight * found;
+      if (found && weight >= NAMED) name = true;
     }
-    if (n > top) { top = n; best = k; }
+    if (n > top) { top = n; best = k; named = name; }
   }
-  return best === 'unknown' && looksReceipt(lines) ? 'receipt' : best;
+  const other = OTHER_DOC.test(lines.slice(0, 5).map((l) => l.low.replace(/\s/g, '')).join('\n'));
+  const slip = !other && looksReceipt(lines);
+  if (named || best === 'receipt') return best === 'invoice' && slip && PAID.test(all) ? 'receipt' : best;
+  return slip ? 'receipt' : other ? 'unknown' : best;
 }
 
 const CLOCK = /(?<!\d)([01]\d|2[0-3])\s?:\s?([0-5]\d)(?:\s?:\s?([0-5]\d))?(?!\d)/;
@@ -92,7 +108,6 @@ function looksReceipt(lines: Line[]): boolean {
   const some = lines.slice(0, 80);
   const low = some.map((l) => l.low).join('\n');
   const tight = low.replace(/[^\S\n]+/g, '');
-  if (/(?:견적|발주|주문|청구|신청|결의|품의|보고|확인|증명|내역|이체|송금)[서증표]/.test(some.slice(0, 5).map((l) => l.low.replace(/\s/g, '')).join('\n'))) return false;
   if (!/합계|총액|총금액|결제금액|승인금액|받을금액/.test(tight) && !(/금액/.test(tight) && /승인번호/.test(tight)) && !/(?<![a-z])(?:total|amount due|tong cong|tong tien|summe|gesamt|betrag|jumlah)(?![a-z])/.test(low)) return false;
   if (!/부가세|부가가치세|과세|면세|카드|현금|승인번호/.test(tight) && !/\b(?:tax|vat|card|cash|visa|master ?card|amex|auth|thue|mst|mwst|karte|ppn|kartu)\b/.test(low) && !/\d{3}-\d{2}-\d{5}(?!\d)/.test(fixDigits(low))) return false;
   const days = some.flatMap((l) => dateIn(l.raw, true)?.value ?? []);
@@ -111,17 +126,15 @@ const MARK = /(?<=[\d-])["'’‘](?=\d)/g;
 /** 가운데를 가린 카드번호의 뒤 네 자리. 장식으로 찍은 별표 아래의 연도는 아니다 */
 const MASKED = /[*xX#+]{2,}[ .-]*(\d{4})(?![-./년\d])/;
 
-/** 이름 뒤에 온 글에서 값만 남긴다 */
-function readValue(spec: FieldSpec, rest: string): { value: FieldValue; alt?: string[]; doubt?: number } | null {
+/** 이름 뒤에 온 글에서 값만 남긴다. currency는 문서의 통화다 */
+function readValue(spec: FieldSpec, rest: string, currency: string | null): { value: FieldValue; alt?: string[]; doubt?: number } | null {
   // 금액은 숫자에 바로 붙은 빼기표를 남긴다. '합계 - 45,200'이나 '합계-45,200'의 줄표는 빼기가 아니다
   let s = rest.replace(spec.type === 'money' ? /^(?:[\s:：.=)\]*#_]|-(?![₩￦$€£]?\d)|(?<![\s:：])-)+/ : /^[\s:：.\-=)\]*#_]+/, '').trim();
   if (['bizno', 'account', 'code'].includes(spec.type)) s = s.replace(MARK, '');
   if (!s) return null;
   switch (spec.type) {
     case 'money': case 'qty': {
-      // 쉼표 자리가 어긋난 금액(15,4041,320이나 6,72"원)은 글자를 잘못 읽은 것이다. 틀린 값보다 빈 값이 낫다
-      if (/\d{4,},\d{3}|,\d{4,}(?!\d)|,\d+\?|,\d{1,2}["'’”]/.test(fixDigits(s))) return null;
-      const n = spec.type === 'money' ? moneyIn(s) : numbersIn(s)[0]?.value ?? null; return n == null ? null : { value: n };
+      const n = spec.type === 'money' ? moneyIn(s, currencyIn(s) ?? currency) : numbersIn(s)[0]?.value ?? null; return n == null ? null : { value: n };
     }
     case 'date': case 'datetime': { const d = dateIn(s, spec.type === 'datetime'); return d && { value: d.value, alt: d.alt }; }
     case 'currency': { const c = currencyIn(s) ?? /^[A-Z]{3}\b/.exec(s)?.[0]; return c ? { value: c } : null; }
@@ -144,8 +157,8 @@ function readValue(spec: FieldSpec, rest: string): { value: FieldValue; alt?: st
         const tail = odd && `0${odd[1].replace(/[()O]/g, '0').replace(/\]/g, '1')}`;
         return tail ? { value: tail, doubt: 35 } : null;
       }
-      // 발주번호의 PO는 'P0'이나 'ㅁ0'으로 읽히기도 한다
-      if (spec.key === 'po_no') s = s.replace(/^ㅁ(?=0\d)/, 'P');
+      // 발주번호의 PO는 'P0'이나 'ㅁ0'으로 읽히기도 한다. 표의 세로줄이 그 앞에 'ㅇ'으로 붙기도 한다('_ㅇ ㅁ02610-0024')
+      if (spec.key === 'po_no') s = s.replace(/^[^\dA-Za-z]{0,6}ㅁ(?=0\d)/, 'P');
       // 하이픈 앞뒤가 벌어진 번호는 붙인다
       const m = /[A-Z0-9][A-Z0-9\-/_.]{2,39}/i.exec(s.replace(/(?<=[A-Z0-9]) ?[-–] ?(?=[A-Z0-9])/gi, '-'));
       return m && /\d/.test(m[0]) ? { value: m[0].replace(/[.\-/]+$/, '').replace(spec.key === 'po_no' ? /^P0(?=[-\d])/i : /^$/, 'PO') } : null;
@@ -153,7 +166,7 @@ function readValue(spec: FieldSpec, rest: string): { value: FieldValue; alt?: st
     default: {
       // '수급인(을) : (주)다솜부품', '새벽건재 (대표 노을빛)', '새벽건재(이하 "을"이라 함)은'
       const t = s.replace(/^\([^()]{1,8}\)\s*[:：]\s*/, '').replace(/^\(?(?:상호|법인명|명)(?:\)\s*[:：]?|\s*[:：]|\s)[\s_]*/, '').replace(/\s*\((?:이하|대표(?:자|이사)?|점주|담당)(?![가-힣]).*$/, '').split(/\s{3,}/)[0].replace(/\s+/g, ' ').replace(/[\s,:;(]+$/, '');
-      return /[A-Za-z가-힣\u00c0-\u1eff\u4e00-\u9fff]{2}/.test(t) ? { value: t.slice(0, 120) } : null;
+      return NAME_LIKE.test(t) ? { value: t.slice(0, 120) } : null;
     }
   }
 }
@@ -164,6 +177,8 @@ export function extractText(text: string, kindHint?: DocKind | null, base = 95):
   const specs = KINDS[kind].fields;
   const out: Extracted = { kind, values: {}, confidence: {}, alts: {}, lines: [] };
   if (kind === 'unknown') return out;
+  const korean = isKorean(lines);
+  const currency = currencyIn(lines.map((l) => l.raw).join('\n')) ?? (korean ? 'KRW' : null);
 
   const labels = [...new Set([...specs.flatMap((x) => x.words), ...STOPS])].filter((w) => w.length > 1).map((w) => ({ w, re: wordRe(w) }));
   /** 다음 항목 이름이 나오면 거기서 끊는다 */
@@ -203,7 +218,7 @@ export function extractText(text: string, kindHint?: DocKind | null, base = 95):
         if (OTHER[spec.type]?.test(l.low.slice(from))) continue;
         const penalty = Math.min(rank, 6);
         const rest = cut(l.raw.slice(from), l.low.slice(from), w, spec.words);
-        const right = readValue(spec, spec.type === 'money' ? afterPieces(rest) : rest);
+        const right = readValue(spec, spec.type === 'money' ? afterPieces(rest) : rest, currency);
         if (right) { tries.push({ ...right, score: base - penalty - (right.doubt ?? 0) }); break; }
         const next = lines[i + 1];
         // 'STORE #0042'의 아래 줄은 상호가 아니다
@@ -216,12 +231,12 @@ export function extractText(text: string, kindHint?: DocKind | null, base = 95):
         const at = heads.findIndex((h) => wordRe(w).test(fold(h)));
         let below: ReturnType<typeof readValue> = null;
         const isLabel = (x: string): boolean => labels.some((n) => n.re.exec(fold(x))?.index === 0);
-        if (heads.length > 1 && heads.length === cells.length && at >= 0 && heads.filter(isLabel).length >= heads.length * 0.6 && !isLabel(cells[at])) below = readValue(spec, cells[at]);
-        else if (countLabels(l.low) > 1 && spec.type === 'money') { const order = moneyOrder(l.low, specs, spec); const xs = numbersIn(next.raw); if (order.of === xs.length && xs[order.at]) below = { value: xs[order.at].value }; } else if (countLabels(l.low) <= 1 && countLabels(next.low) === 0) below = readValue(spec, next.raw);
+        if (heads.length > 1 && heads.length === cells.length && at >= 0 && heads.filter(isLabel).length >= heads.length * 0.6 && !isLabel(cells[at])) below = readValue(spec, cells[at], currency);
+        else if (countLabels(l.low) > 1 && spec.type === 'money') { const order = moneyOrder(l.low, specs, spec); const xs = numbersIn(next.raw); if (order.of === xs.length && xs[order.at]) below = { value: xs[order.at].value }; } else if (countLabels(l.low) <= 1 && countLabels(next.low) === 0) below = readValue(spec, next.raw, currency);
         if (below) { tries.push({ ...below, score: base - penalty - 8 }); break; }
       }
     });
-    if (!tries.length) { const v = readMisspelt(spec, lines, labels, cut); if (v) tries.push({ ...v, score: base - 12 }); }
+    if (!tries.length) { const v = readMisspelt(spec, lines, labels, cut, currency); if (v) tries.push({ ...v, score: base - 12 }); }
     const best = tries.sort((a, b) => b.score - a.score)[0];
     if (!best) continue;
     out.values[spec.key] = best.value;
@@ -230,8 +245,8 @@ export function extractText(text: string, kindHint?: DocKind | null, base = 95):
   }
   const party = TOP_PARTY[kind];
   if (party && out.values[party] == null) {
-    const name = topName(kind, lines, table.from, labels);
-    if (name) { out.values[party] = name; out.confidence[party] = Math.max(5, Math.round(base - 30)); }
+    const top = topName(kind, lines, table.from, labels, korean);
+    if (top) { out.values[party] = top.name; out.confidence[party] = Math.max(5, Math.round(base - (top.short ? 40 : 30))); }
   }
   fallback(kind, lines, out, base);
   // 취소하거나 되돌린 문서의 금액은 모두 음수로 둔다. 영수증의 한 금액에만 붙은 빼기표는 이름표와 값 사이에 그은 줄로 본다
@@ -245,14 +260,14 @@ export function extractText(text: string, kindHint?: DocKind | null, base = 95):
 const CANCELLED = /^(?:신용|체크|현금|카드|매출|전표|영수증|승인|거래|결제|구매|판매|주문|구분|유형|종류|고객용|가맹점용)*(?:취소|환불|반품)(?:전표|영수증|거래|승인|매출|결제|완료)*$|^(?:취소|환불|반품)(?:승인)?(?:일시|일자|시각|금액)[1-9]|^원(?:승인|거래)(?:일시|일자|번호)\d|^(?:sales?|transaction|type|receipt)*(?:refund(?:ed)?|void(?:ed)?|cancell?ed)(?:sales?|receipt|transaction)*$/;
 
 /** 이름표의 한 글자를 잘못 읽은 줄('승민번호 26110018')을 찾는다. 짧은 이름은 다른 항목과 헷갈려 넷 이상일 때만 */
-function readMisspelt(spec: FieldSpec, lines: Line[], labels: { w: string; re: RegExp }[], cut: (raw: string, low: string, own: string, same: string[]) => string): ReturnType<typeof readValue> {
+function readMisspelt(spec: FieldSpec, lines: Line[], labels: { w: string; re: RegExp }[], cut: (raw: string, low: string, own: string, same: string[]) => string, currency: string | null): ReturnType<typeof readValue> {
   const words = spec.words.map((w) => w.replace(/\s/g, '')).filter((w) => w.length >= (HANGUL.test(w) ? 4 : 7));
   for (const l of lines) {
     const head = /^\s*(\S+(?: \S+){0,3}?)(?=\s{2,}|\s*[:：])/.exec(l.low);
     if (!head) continue;
     const mine = head[1].replace(/\s/g, '');
     if (labels.some((x) => x.w.replace(/\s/g, '') === mine) || !words.some((w) => w.length === mine.length && distance(w, mine) === 1)) continue;
-    const v = readValue(spec, cut(l.raw.slice(head[0].length), l.low.slice(head[0].length), mine, spec.words));
+    const v = readValue(spec, cut(l.raw.slice(head[0].length), l.low.slice(head[0].length), mine, spec.words), currency);
     if (v) return v;
   }
   return null;
@@ -264,7 +279,9 @@ function moneyOrder(low: string, specs: FieldSpec[], me: FieldSpec): { at: numbe
   return { at: found.findIndex((x) => x.s === me), of: found.length };
 }
 
-const NAME_LIKE = /[A-Za-z가-힣\u00c0-\u1eff\u4e00-\u9fff]{2}/;
+const NAME_LIKE = /[A-Za-z가-힣\u00c0-\u1eff\u4e00-\u9fff]{2}|[A-Z] ?& ?[A-Z]/;
+/** 한글로 적은 문서인지 */
+const isKorean = (lines: Line[]): boolean => lines.filter((l) => /[가-힣]{2}/.test(l.raw)).length * 4 >= lines.length;
 
 // ───────────── 이름표 없는 상호 ─────────────
 
@@ -284,12 +301,13 @@ const PRICED = /\d{1,3}(?:[.,]\d{3})+\s?(?:원|d|vnd)?\s*$|[$€£₩]\s?\d/;
 /** 받침을 뗀 글. 큰 글자의 위쪽만 읽히면 '매출전표'가 '매추저표'가 된다 */
 const noFinal = (s: string): string => s.replace(/[가-힣]/g, (c) => String.fromCharCode(c.charCodeAt(0) - ((c.charCodeAt(0) - 0xac00) % 28)));
 
-/** 문서 이름 바로 아래나 맨 위에 이름표 없이 적힌 상호 */
-function topName(kind: DocKind, lines: Line[], table: number, labels: { w: string; re: RegExp }[]): string | null {
+/** 'DKO', 'QV', 'W&K'처럼 짧은 영문. 갈라진 제목의 위쪽 조각('HAE', 'IN AB')과 모양이 같아 한글 문서에서는 자리를 보고 받는다. 결제 대행사와 카드의 이름은 상호가 아니다 */
+const SHORT = /^(?!(?:nice|kicc|kis|ksnet|kovan|jtnet|smartro|koces|fdik|visa|master|amex|jcb|bc|van|pos|tel|fax|ic|no|vat|krw|ok)\b)(?!(?:.*\d){3})(?=(?:.*[a-z]){2})(?=.*[a-np-z])[a-z\d&.'’+ -]{2,12}$/;
+
+/** 문서 이름 바로 아래나 맨 위에 이름표 없이 적힌 상호. short는 짧은 영문이라 덜 미더운 것 */
+function topName(kind: DocKind, lines: Line[], table: number, labels: { w: string; re: RegExp }[], korean: boolean): { name: string; short: boolean } | null {
   const top = lines.slice(0, Math.min(10, ...[table, lines.findIndex((l) => PRICED.test(l.low))].filter((i) => i >= 0)));
-  const korean = lines.filter((l) => /[가-힣]{2}/.test(l.raw)).length * 4 >= lines.length;
-  // 한글 문서에 홀로 있는 영문 두세 글자('ANA', 'IN AB')는 갈라진 제목의 위쪽 조각이다
-  const word = korean ? /[가-힣]{2}|[A-Z][a-z]{2}|[A-Z]{5}|[a-z]{4}/ : /[A-Za-z\u00c0-\u1eff]{3}|[가-힣\u4e00-\u9fff]{2}/;
+  const word = korean ? /[가-힣]{2}|[A-Z][a-z]{2}|[A-Z]{5}|[a-z]{4}/ : /[A-Za-z\u00c0-\u1eff]{3}|[가-힣\u4e00-\u9fff]{2}|^[A-Z]{2}$|[A-Z] ?& ?[A-Z]/;
   const shop = KINDS[kind].fields.find((f) => f.key === TOP_PARTY[kind])!.words;
 
   const isTitle = (text: string): boolean => {
@@ -302,22 +320,40 @@ function topName(kind: DocKind, lines: Line[], table: number, labels: { w: strin
   };
   /** 이름표로 시작하는 줄. 영문은 'Card House Cafe'처럼 상호의 첫 낱말일 수도 있어 값이 따라올 때만 */
   const isLabelled = (low: string): boolean => labels.some((n) => { const m = n.re.exec(low); return m?.index === 0 && (HANGUL.test(n.w) ? /^(?![가-힣])/ : /^\s*$|^\s{2,}|^\s*[:：#*\d]/).test(low.slice(m[0].length)); });
-  const nameOf = (l: Line): { name: string; sure: boolean } | null => {
+  /** 상호로 읽히는 줄. 상호가 있을 자리인데 알아볼 수 없게 읽힌 줄은 이름이 빈칸이고, 주소나 번호처럼 상호가 올 자리가 아니면 null */
+  const nameOf = (l: Line): { name: string; sure: boolean; short: boolean } | null => {
     const bare = l.raw.replace(/^[^\p{L}\p{N}(]+/u, '').replace(TAIL, '');
     const low = fold(bare);
     if (/[:：]/.test(bare) || isLabelled(low) || dateIn(bare)) return null;
     // 상호와 문서 이름을 좌우에 적기도 한다
-    const cells = bare.trim().split(/\s{4,}/).filter((c) => !isTitle(c));
+    const all = bare.trim().split(/\s{4,}/);
+    const cells = all.filter((c) => !isTitle(c));
     if (!cells.length || (cells.length === 1 && (NOT_NAME.test(low) || ADDRESS.test(low)))) return null;
     // 두 칸이면 앞 칸은 잘못 읽은 '가맹점'이다. 제대로 읽힌 다른 이름표라면 그 값은 상호가 아니다
     const first = cells[0].replace(/\s/g, '');
     if (cells.length > 1 && /[가-힣]{2}/.test(first) && !shop.some((w) => w.length === first.length && distance(w, first) === 1)) return null;
     const name = cells.at(-1)!.replace(/\s+/g, ' ').replace(/[^\p{L}\p{N}).]+$/u, '');
-    return !word.test(name) || /[=|\\{}<>^_~]/.test(name) || NOT_NAME.test(fold(name)) ? null : { name: name.slice(0, 120), sure: cells.length === 1 };
+    const sure = cells.length === 1;
+    if (NOT_NAME.test(fold(name)) || !/\p{L}|^\d{1,2}$/u.test(name)) return null;
+    const clean = !/[=|\\{}<>^_~ㄱ-ㅎㅏ-ㅣ]/.test(name);
+    if (clean && word.test(name)) return { name: name.slice(0, 120), sure, short: false };
+    // 'COV'는 'cov'로도 읽힌다. 대문자와 소문자가 섞인 것('iL', 'Jp')은 잘못 읽은 글이다
+    if (clean && SHORT.test(name.toLowerCase()) && (name === name.toUpperCase() || name === name.toLowerCase())) return { name: name.toUpperCase(), sure, short: true };
+    return all.length === 1 ? { name: '', sure, short: true } : null;
   };
   const title = top.findIndex((l) => l.raw.trim().split(/\s{4,}/).some(isTitle));
-  const names = [...top.slice(title + 1), ...top.slice(0, title + 1)].flatMap((l) => nameOf(l) ?? []);
-  return (names.find((x) => x.sure) ?? names[0])?.name ?? null;
+  const [above, below] = [top.slice(0, title + 1), top.slice(title + 1)].map((ls) => ls.flatMap((l) => nameOf(l) ?? []));
+  const long = [...below, ...above].filter((x) => x.name && !x.short);
+  const whole = below.filter((x) => x.sure);
+  const got = title < 0
+    // 제목을 못 찾았으면 짧은 영문은 다른 이름이 없을 때만 받는다. 제목의 조각이 먼저 오므로 맨 뒤의 것을 고른다
+    ? long.find((x) => x.sure) ?? long[0] ?? below.filter((x) => x.name && !/^[aehnrs ]*$/i.test(x.name)).at(-1)
+    // 상호는 제목 아래에 있다. 거기에 알아볼 수 없게 읽힌 줄뿐이면 그것이 상호이므로 제목 위의 조각을 대신 적지 않는다
+    : whole.find((x) => x.name) ?? (whole.length ? undefined : long.find((x) => x.sure) ?? long[0]);
+  if (!got) return null;
+  // 'QV' 아래에 '광교중앙점'을 따로 적은 것
+  const next = got.short ? below[below.indexOf(got) + 1] : undefined;
+  return { name: next?.sure && /^[가-힣\d ]{2,14}점$/.test(next.name) ? `${got.name} ${next.name}` : got.name, short: got.short };
 }
 
 /** 이름표 없이 적힌 것을 자리로 짐작한다 */
@@ -383,7 +419,8 @@ function fallback(kind: DocKind, lines: Line[], out: Extracted, base: number): v
       const [sum, slack] = [Math.round((t + v) * 100) / 100, Number.isInteger(t) ? 1 : 0.011];
       if (Math.abs(v - (t * Math.round((v / t) * 100)) / 100) <= slack && lines.some((l) => numbersIn(l.raw).some((x) => x.value === sum))) { out.values.total = sum; out.confidence.total = Math.max(5, Math.round(base - 20)); }
     }
-    if (typeof t === 'number' && typeof v === 'number' && v > 0 && v < t * 0.01 && lines.some((l) => /부\s?가\s?세|세\s?액|vat|tax/.test(l.low) && numbersIn(l.raw).length > 1)) { delete out.values.vat; delete out.confidence.vat; delete out.alts.vat; }
+    // 쉼표를 숫자로 읽으면(11,273원이 118073) 부가세가 합계만큼 커지기도 한다. 부가세가 합계의 절반을 넘는 나라는 없다
+    if (typeof t === 'number' && typeof v === 'number' && t > 0 && v > 0 && (v > t / 2 || (v < t * 0.01 && lines.some((l) => /부\s?가\s?세|세\s?액|vat|tax/.test(l.low) && numbersIn(l.raw).length > 1)))) { delete out.values.vat; delete out.confidence.vat; delete out.alts.vat; }
   }
 }
 

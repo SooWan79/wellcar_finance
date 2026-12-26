@@ -395,9 +395,9 @@ function s03(c: Ctx, cast: Cast): void {
   const lead = cast.leave;
   const leave = w.list('leaves', c.code).filter((l) => l.emp_id === lead.id).sort((a, b) => (String(a.start_date) < String(b.start_date) ? 1 : -1))[0];
   const off = bizDays(c, String(leave.start_date), String(leave.end_date));
-  ([['숙박', '머무름비즈니스호텔', 412_000, 15], ['일반음식점', '노을횟집', 238_000, 18], ['마트', '큰장터할인점', 186_400, 11], ['주유', '새길주유소', 94_000, 10], ['백화점', '별빛백화점', 743_600, 14], ['일반음식점', '참나무숯불', 466_000, 19]] as const).forEach(([category, merchant, amount, hour], i) => {
+  ([['숙박', '머무름비즈니스호텔', 412_000, 15, '거래처 방문 숙박'], ['일반음식점', '노을횟집', 238_000, 18, '거래처 상담 식사'], ['마트', '큰장터할인점', 186_400, 11, '거래처 행사 물품'], ['주유', '새길주유소', 94_000, 10, '업무 차량 주유'], ['백화점', '별빛백화점', 743_600, 14, '거래처 선물'], ['일반음식점', '참나무숯불', 466_000, 19, '거래처 상담 식사']] as const).forEach(([category, merchant, amount, hour, memo], i) => {
     const d = off[Math.min(off.length - 1, Math.floor((i * off.length) / 6))];
-    const t = swipe(c, lead, { category, merchant, at: at(rng, d, hour, hour + 1), amount, purpose: category === '주유' ? '차량유지비' : '회의비', attendees: category === '일반음식점' ? 6 : null, memo: '거래처 상담', city: '강릉' });
+    const t = swipe(c, lead, { category, merchant, at: at(rng, d, hour, hour + 1), amount, purpose: category === '주유' ? '차량유지비' : '회의비', attendees: category === '일반음식점' ? 6 : null, memo, city: '강릉' });
     w.plant('S03', 'CRD-06', 'card_transactions', t, `${lead.name}의 휴가 중(${d}) ${merchant} 사용`);
   });
   const lateDay = (n: number, m?: string) => {
@@ -406,11 +406,11 @@ function s03(c: Ctx, cast: Cast): void {
     return fail(`S03 날짜 ${n}`);
   };
   ([['블루문라운지', '23:22:41', 384_000], ['샹들리에클럽', '00:47:18', 452_000], ['블루문라운지', '23:51:09', 297_000], ['밤그늘바', '00:19:55', 338_000], ['샹들리에클럽', '23:38:30', 415_000]] as const).forEach(([merchant, time, amount], i) => {
-    const t = swipe(c, lead, { category: '유흥주점', merchant, at: `${lateDay(i)} ${time}`, amount, purpose: '회의비', attendees: 5, memo: '거래처 저녁 회의' });
+    const t = swipe(c, lead, { category: '유흥주점', merchant, at: `${lateDay(i)} ${time}`, amount, purpose: '회의비', attendees: 5, memo: '거래처 회의 뒤 자리' });
     w.plant('S03', 'CRD-03', 'card_transactions', t, `${lead.name}의 ${merchant}(유흥주점) 사용`);
     w.plant('S03', 'CRD-02', 'card_transactions', t, `${lead.name}의 ${String(t.used_at).slice(0, 16)} 심야 사용`);
   });
-  const late = swipe(c, lead, { category: '일반음식점', merchant: '달빛초밥', at: `${lateDay(6)} 23:14:26`, amount: 176_000, purpose: '회의비', attendees: 4, memo: '거래처 저녁 회의' });
+  const late = swipe(c, lead, { category: '일반음식점', merchant: '달빛초밥', at: `${lateDay(6)} 23:14:26`, amount: 176_000, purpose: '회의비', attendees: 4, memo: '거래처 회의 뒤 식사' });
   w.plant('S03', 'CRD-02', 'card_transactions', late, `${lead.name}의 심야 음식점 사용`);
   // 한 달에 여섯 번, 그달 사용액의 40% 넘게 같은 식당에서 나눠 결제한다
   const merchant = '마당깊은집';
@@ -445,7 +445,7 @@ function s26(st: Stage): void {
   (gone.card as Rec).status = '사용';
   for (let i = 0; i < 3; i += 1) {
     const d = quietDay(k10, gone, addDays(gone.resign as string, 2 + i * 13), addDays(gone.resign as string, 14 + i * 13)) ?? fail('S26 퇴직자 카드');
-    const t = swipe(k10, gone, { category: i === 1 ? '주유' : '일반음식점', at: at(k10.rng, d, 12, 19), amount: [42_300, 71_000, 38_900][i], purpose: i === 1 ? '차량유지비' : '복리후생비', memo: '업무 식사' });
+    const t = swipe(k10, gone, { category: i === 1 ? '주유' : '일반음식점', at: at(k10.rng, d, 12, 19), amount: [42_300, 71_000, 38_900][i], purpose: i === 1 ? '차량유지비' : '복리후생비', memo: i === 1 ? '업무 차량 주유' : '업무 식사' });
     w.plant('S26', 'CRD-11', 'card_transactions', t, `${gone.resign}에 퇴사한 ${gone.name}의 카드 사용`);
   }
   const lg = st.ctx('KR60');
@@ -457,8 +457,8 @@ function s26(st: Stage): void {
       const d = quietDay(lg, s, addDays(w.today, -80), addDays(w.today, -6), { alone: true });
       const e = d && addDays(d, 1);
       if (!d || !e || !isWorkday(lg, e) || w.cal.isOff('VN', d) || w.cal.isOff('VN', e) || lg.spent.has(`${s.id}|${addDays(e, 1)}`) || s.busy.has(addDays(e, 1))) continue;
-      for (const [x, category, krw] of [[d, '일반음식점', 47_000], [e, '택시와 대중교통', 23_000]] as const) {
-        w.plant('S26', 'CRD-07', 'card_transactions', swipe(lg, s, { category, at: at(lg.rng, x, 11, 19), amount: krw, purpose: '여비교통비', memo: '현지 업무 이동', country: 'VN', city: '다낭' }), `${s.name}의 출장 기록 없는 다낭 사용`);
+      for (const [x, category, krw, memo] of [[d, '일반음식점', 47_000, '현지 식사'], [e, '택시와 대중교통', 23_000, '현지 이동']] as const) {
+        w.plant('S26', 'CRD-07', 'card_transactions', swipe(lg, s, { category, at: at(lg.rng, x, 11, 19), amount: krw, purpose: '여비교통비', memo, country: 'VN', city: '다낭' }), `${s.name}의 출장 기록 없는 다낭 사용`);
         n += 1;
       }
       break;

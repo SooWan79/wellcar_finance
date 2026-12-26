@@ -105,6 +105,27 @@ for (const today of ['2026-12-25', '2027-01-05', '2027-02-08', '2027-03-05', '20
     }
   });
 
+  test('질문, 보고서, 대시보드, 증빙, 설정과 로그인도 근무일에 한 일로 적히고, 먼저 한 일이 뒤로 가지 않는다', () => {
+    const off = new Set(a.mart.all<{ d: string }>("SELECT holiday_date AS d FROM holidays WHERE country = 'KR'").map((h) => h.d));
+    const BY_HAND = ['audit_log.at', 'docs.uploaded_at', 'docs.updated_at', 'agent_reports.created_at', 'ask_threads.created_at', 'ask_messages.at', 'boards.created_at', 'boards.updated_at', 'indicator_config.updated_at', 'custom_indicators.created_at',
+      'pool_items.added_at', 'pool_items.updated_at', 'connectors.created_at', 'connectors.last_test_at', 'connector_mappings.updated_at', 'users.created_at', 'users.last_login_at'];
+    // 쉬는 날에 찾은 급한 알림을 오늘 아침에 들어와 본 기록만은 쉬는 날에도 남는다(leadWithStory)
+    const urgent = [...steps.values()].flat().some((s) => s.at >= today && s.actor !== '시스템');
+    for (const x of BY_HAND) {
+      const [table, col] = x.split('.');
+      const days = a.sys.all<{ d: string }>(`SELECT DISTINCT substr(${col}, 1, 10) AS d FROM ${table} WHERE ${col} IS NOT NULL`).map((r) => r.d);
+      assert.ok(days.length, x);
+      assert.deepEqual(days.filter((d) => (isWeekend(d) || off.has(d)) && !(urgent && d === today && /^(audit_log|users)/.test(x))), [], x);
+    }
+    // 이 표들에는 오래된 것부터 담는다
+    for (const x of ['docs.uploaded_at', 'agent_reports.created_at', 'ask_threads.created_at']) {
+      const [table, col] = x.split('.');
+      const at = a.sys.all<{ at: string }>(`SELECT ${col} AS at FROM ${table} ORDER BY rowid`).map((r) => r.at);
+      assert.deepEqual(at, [...at].sort(), x);
+    }
+    assert.deepEqual(a.sys.all('SELECT entity_code, risk_id FROM pool_items WHERE updated_at < added_at'), []);
+  });
+
   test('아직 일어나지 않은 일을 말하지 않는다: 싣기 전에 찾거나, 지급하기 전에 지연이자를 계산한 이력이 없다', () => {
     const wrong: string[] = [];
     for (const [id, { needs, sql }] of Object.entries(LEDGER)) {

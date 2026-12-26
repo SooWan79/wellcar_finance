@@ -251,8 +251,11 @@ export type RunEvent =
 // GET /api/cards/summary?scope&month=YYYY-MM → CardSummary
 // GET /api/cards/transactions?scope&month&q&category&flag=any|<지표id>&emp&merchant&weekday&hour&sort=recent|amount|risk&page&size → Page<CardTxn> & {amount}
 // GET /api/cards/people/:entity/:emp?month → CardPerson
+//   month를 비우면 셋 다 볼 것이 쌓인 가장 가까운 달을 고른다. 달 초에는 지난달이다
 export interface CardSummary {
   month: string; months: string[];
+  /** 달을 비워 물었는데 이번 달에 쓴 건이 아직 적어 앞 달을 골랐으면, 그 이번 달과 지금까지의 건수 */
+  insteadOf?: { month: string; count: number };
   amount: number; prevAmount: number | null; count: number; people: number;
   /** open은 아직 닫지 않은 알림이 남은 사용 건수 */
   flagged: { count: number; amount: number; people: number; open: number };

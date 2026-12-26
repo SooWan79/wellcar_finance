@@ -1,7 +1,7 @@
 // 보고서 문장에 함께 쓰는 말과 SQL 조각
 import type { ProcessCode } from '../types.ts';
 import { INDICATORS } from '../detect/catalog.ts';
-import { dec, josa, won } from '../format.ts';
+import { dec, int, josa, won } from '../format.ts';
 import { lit } from './inquiry.ts';
 
 /** '전자, 건설 등 5곳'. 셋까지는 모두 적는다 */
@@ -11,6 +11,8 @@ export function names(list: string[], unit = '곳', max = 3): string {
 }
 export const sum = <T>(rows: T[], f: (r: T) => number | null | undefined): number => rows.reduce((a, r) => a + Number(f(r) ?? 0), 0);
 export const maxBy = <T>(rows: T[], f: (r: T) => number): T | undefined => rows.reduce<T | undefined>((a, r) => (a === undefined || f(r) > f(a) ? r : a), undefined);
+/** 알림 가운데 무거운 것. '그 가운데 0건'이나 '1건 가운데 1건'이라고 하지 않는다 */
+export const ofWhich = (all: number, heavy: number): string => (!heavy ? '경고 이상은 없습니다.' : heavy >= all ? '모두 경고 이상입니다.' : `그 가운데 ${int(heavy)}건이 경고 이상입니다.`);
 /** 제목을 따옴표로 묶고 조사를 붙인다 */
 export const quote = (t: string, withFinal: string, without: string): string => josa(`'${t}'`, withFinal, without);
 

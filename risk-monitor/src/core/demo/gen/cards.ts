@@ -1,6 +1,6 @@
 // 법인카드. 사람마다 자주 가는 가맹점과 금액대가 있다.
 import { addDays, diffDays, monthEnd, monthOf } from '../../time.ts';
-import { CARD_MEMO, PLACE, PLACE_MEMO, merchantsOf } from './names.ts';
+import { CARD_MEMO, MEAL_MEMO, PLACE, PLACE_MEMO, merchantsOf } from './names.ts';
 import type { MerchantCategory } from './names.ts';
 import { journal } from './purchase.ts';
 import { Rng } from './rng.ts';
@@ -25,7 +25,11 @@ const HABIT: Record<string, [MerchantCategory, number][]> = {
 const habitOf = (s: Staff): string => (/영업|브랜드/.test(s.job) ? '영업' : /총무|경영지원/.test(s.job) ? '총무' : /전산/.test(s.job) ? '전산' : /생산|시공|현장|운송|매장|창고/.test(s.job) ? '현장' : '사무');
 
 export interface Swipe {
-  category: MerchantCategory; merchant?: string; at: string; amount: number; purpose: string; memo?: string; attendees?: number | null; country?: string; city?: string;
+  category: MerchantCategory; merchant?: string; at: string; amount: number; purpose: string; attendees?: number | null; country?: string; city?: string;
+  /** 정산 메모. 업종과 쓴 시각에 맞는 말로 적는다. 비우면 memosFor가 고른다 */
+  memo?: string;
+  /** 출장 중에 쓴 건 */
+  trip?: boolean;
   /** true면 정산하지 않은 채로 둔다 */
   open?: boolean;
   /** 이날 정산했다. 적지 않으면 쓴 뒤 2~16일 */
@@ -37,6 +41,12 @@ const visitKey = (s: Staff, d: string, merchant: string): string => `${s.id}|${m
 export function pickMerchant(c: Ctx, s: Staff, d: string, list: string[]): string {
   const fresh = list.filter((m) => (c.visits.get(visitKey(s, d, m)) ?? 0) < 3);
   return c.rng.pick(fresh.length ? fresh : list);
+}
+/** 업종과 용도에 맞는 메모. 식당에서 쓴 건은 쓴 시각도 본다 */
+function memosFor(o: Swipe): string[] {
+  if (o.category !== '일반음식점') return PLACE_MEMO[o.category] ?? CARD_MEMO[o.purpose];
+  const h = +o.at.slice(11, 13);
+  return MEAL_MEMO[o.trip ? '출장' : h >= 22 ? '밤' : h >= 16 ? '저녁' : '낮'][o.purpose];
 }
 export function swipe(c: Ctx, s: Staff, o: Swipe): Rec {
   const { w, rng } = c;
@@ -53,7 +63,7 @@ export function swipe(c: Ctx, s: Staff, o: Swipe): Rec {
   const done = settled != null && settled <= c.until;
   return w.add('card_transactions', {
     entity_code: c.code, card_id: s.card?.card_id ?? null, emp_id: s.id, used_at: o.at, merchant_name: merchant, merchant_biz_no: merchantNo(country, merchant), merchant_category: o.category, country, city: online ? '온라인' : o.city ?? PLACE[c.code].city,
-    amount, currency: cur, amount_krw: Math.round(amount * rate), approval_status: o.canceled ? '취소' : '승인', purpose: done || o.purpose === '접대비' ? o.purpose : null, memo: done ? o.memo ?? rng.pick(PLACE_MEMO[o.category] ?? CARD_MEMO[o.purpose]) : null,
+    amount, currency: cur, amount_krw: Math.round(amount * rate), approval_status: o.canceled ? '취소' : '승인', purpose: done || o.purpose === '접대비' ? o.purpose : null, memo: done ? o.memo ?? rng.pick(memosFor(o)) : null,
     attendees: o.attendees ?? null, receipt_attached: o.receipt === false ? 0 : 1, settlement_status: done ? '정산완료' : '미정산', settled_date: done ? settled : null,
   });
 }
@@ -71,7 +81,7 @@ function usual(c: Ctx, s: Staff, category: MerchantCategory, day: string, mercha
   const country = place.country ?? c.country;
   const krw = clamp(roundTo(k.center * PRICE[country] * c.rng.factor(k.spread), 100), 1_500, Math.min(k.max * PRICE[country], cap));
   const purpose = c.rng.pick(k.purpose);
-  return swipe(c, s, { category, merchant, at: at(c.rng, day, k.hours[0], k.hours[1]), amount: krw, purpose, attendees: purpose === '회의비' ? c.rng.int(2, 6) : null, receipt: krw < 45_000 && c.rng.chance(0.06) ? false : undefined, canceled: c.rng.chance(0.006), ...place });
+  return swipe(c, s, { category, merchant, at: at(c.rng, day, k.hours[0], k.hours[1]), amount: krw, purpose, attendees: purpose === '회의비' ? c.rng.int(2, 6) : null, receipt: krw < 45_000 && c.rng.chance(0.06) ? false : undefined, canceled: c.rng.chance(0.006), ...place, trip: !!place.city });
 }
 
 export function makeCards(c: Ctx, must: Staff[]): void {

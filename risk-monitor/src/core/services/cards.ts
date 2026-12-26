@@ -7,11 +7,14 @@ import type { Params } from '../db/types.ts';
 import { DETECTOR, INDICATOR, INDICATORS } from '../detect/catalog.ts';
 import { sourcesIn } from '../detect/ready.ts';
 import { OWNER_COLUMN } from '../dict/ddl.ts';
+import { cardTail, digitsOf } from '../docs/values.ts';
 import { getSetting } from '../sys/schema.ts';
 import { addDays, addMonths, hasTime, monthEnd, monthOf, monthStart, monthsBetween, weekday } from '../time.ts';
 import { alertItems } from './alert-items.ts';
 
 const MONTHS = 13;
+/** 처음 볼 달에는 사용 건수가 그 앞 달의 이만큼은 쌓여 있어야 한다 */
+const ENOUGH = 0.25;
 const TOP = 10;
 /** 이름을 그대로 보이는 업종 수. 나머지는 하나로 묶는다 */
 const NAMED = 8;
@@ -45,11 +48,20 @@ function blindTo(ctx: AppContext, codes: string[], column: string): string {
 
 /** 고를 수 있는 달. 최근 것부터 */
 const monthList = (ctx: AppContext): string[] => { const now = monthOf(ctx.today()); return monthsBetween(addMonths(now, 1 - MONTHS), now).reverse(); };
-export function pickMonth(ctx: AppContext, month: string | undefined): string {
+/**
+ * 볼 달. 고르지 않았으면 볼 것이 쌓인 가장 가까운 달이다. 달 초의 이번 달은 거의 비어 있고 카드 자료를 달마다 모아 받는 회사도 있어,
+ * 사용 건수가 그 앞 달의 4분의 1이 안 되는 달은 건너뛴다. 법인을 바꿔 보는 사이에 달이 바뀌지 않도록 볼 수 있는 법인을 모두 센다.
+ */
+export function pickMonth(ctx: AppContext, visible: string[], asked: string | undefined): string {
   const list = monthList(ctx);
-  if (!month) return list[0];
-  if (!list.includes(month)) throw badRequest('최근 13개월 안의 달을 골라 주세요.');
-  return month;
+  if (asked) {
+    if (!list.includes(asked)) throw badRequest('최근 13개월 안의 달을 골라 주세요.');
+    return asked;
+  }
+  const used = new Map(ctx.mart.all<{ m: string; n: number }>('SELECT substr(used_at, 1, 7) AS m, count(*) AS n FROM card_transactions WHERE entity_code IN (SELECT value FROM json_each(:codes)) AND used_at >= :from GROUP BY 1',
+    { codes: JSON.stringify(visible), from: monthStart(list[MONTHS - 1]) }).map((r) => [r.m, r.n]));
+  const count = (m: string): number => used.get(m) ?? 0;
+  return list.find((m, i) => count(m) > 0 && count(m) >= count(list[i + 1]) * ENOUGH) ?? list[0];
 }
 const alertsFrom = (ctx: AppContext): string => addDays(ctx.today(), -getSetting(ctx.sys, 'alertWindowDays', 90));
 
@@ -115,13 +127,14 @@ function monthlyCounts(ctx: AppContext, codes: string[], months: string[]): Map<
   return out;
 }
 
-export function cardSummary(ctx: AppContext, nodes: EntityNode[], month: string): CardSummary {
+/** chosen은 사용자가 고른 달이라는 뜻이다. 아니면 이번 달을 두고 앞 달을 골랐는지 함께 알린다 */
+export function cardSummary(ctx: AppContext, nodes: EntityNode[], month: string, chosen: boolean): CardSummary {
   const { mart } = ctx;
   const today = ctx.today();
   const codes = nodes.map((e) => e.entity_code);
   const months = monthList(ctx);
   const year = usedCards(ctx, codes, monthStart(months[MONTHS - 1]), addDays(today, 1));
-  const spent = new Map(mart.all<{ m: string; amount: number }>(`SELECT substr(t.used_at, 1, 7) AS m, sum(t.amount_krw) AS amount FROM card_transactions t WHERE ${year.sql} GROUP BY 1`, year.params).map((r) => [r.m, r.amount]));
+  const spent = new Map(mart.all<{ m: string; amount: number; count: number }>(`SELECT substr(t.used_at, 1, 7) AS m, sum(t.amount_krw) AS amount, count(*) AS count FROM card_transactions t WHERE ${year.sql} GROUP BY 1`, year.params).map((r) => [r.m, r]));
 
   // 취소 전표를 찾은 결과는 그대로 쓰고 기간만 좁힌다
   const at = span(ctx, month);
@@ -189,12 +202,12 @@ export function cardSummary(ctx: AppContext, nodes: EntityNode[], month: string)
     .map((r) => ({ ...r, flagged: flaggedAt.get(r.merchant_name) ?? 0 }));
 
   return {
-    month, months, amount: total.amount ?? 0, prevAmount, count: total.n, people: total.people,
+    month, months, ...(chosen || month === months[0] ? {} : { insteadOf: { month: months[0], count: spent.get(months[0])?.count ?? 0 } }), amount: total.amount ?? 0, prevAmount, count: total.n, people: total.people,
     flagged: now.basis === 'kri' ? { count: now.flagged, amount: sum(now.rules.map((r) => r.amount)), people: 0, open: 0 } : { count: hit.length, amount: sum(hit.map((f) => f.amount)), people: new Set(hit.filter((f) => f.emp).map(who)).size, open: waiting.length },
     unsettled, entities,
     rules: (now.basis === 'kri' ? now.rules : [...rules.values()]).sort((a, b) => b.count - a.count || b.amount - a.amount || (a.id < b.id ? -1 : 1)),
     categories: folded(categories), hours, untimed: total.n - (total.timed ?? 0), topPeople, flaggedPeople, topMerchants,
-    trend: [...months].reverse().map((m) => { const c = counted(m); return { month: m, amount: spent.get(m) ?? 0, flagged: c.flagged, basis: c.basis }; }),
+    trend: [...months].reverse().map((m) => { const c = counted(m); return { month: m, amount: spent.get(m)?.amount ?? 0, flagged: c.flagged, basis: c.basis }; }),
     basis: now.basis, alertsFrom: start,
   };
 }
@@ -212,10 +225,10 @@ const COLUMNS = `t.entity_code, e.short_name, t.txn_id, coalesce(t.card_id, '') 
   t.used_at, ${MERCHANT} AS merchant_name, ${CATEGORY} AS merchant_category, coalesce(t.country, '') AS country, coalesce(t.city, '') AS city, coalesce(t.amount, t.amount_krw) AS amount, coalesce(t.currency, 'KRW') AS currency, t.amount_krw,
   coalesce(t.approval_status, '') AS approval_status, t.purpose, t.memo, t.attendees, coalesce(t.receipt_attached, iif(${KNOWN}, 0, NULL)) AS receipt_attached, coalesce(t.settlement_status, '') AS settlement_status`;
 
-/** 원천이 카드번호를 가리지 않고 보냈으면 앞 여섯 자리와 뒤 네 자리만 남긴다 */
+/** 원천이 카드번호를 가리지 않고 보냈으면 앞 여섯 자리와 뒤 네 자리만 남긴다. 뒤 네 자리를 가린 번호는 그대로 가려 둔다 */
 export function maskCard(id: string): string {
-  const digits = id.replace(/\D/g, '');
-  return digits.length < 12 ? id : `${digits.slice(0, 4)}-${digits.slice(4, 6)}**-****-${digits.slice(-4)}`;
+  const digits = digitsOf(id);
+  return digits.length < 12 ? id : `${digits.slice(0, 4)}-${digits.slice(4, 6)}**-****-${cardTail(id) ?? '****'}`;
 }
 
 function withFlags(ctx: AppContext, rows: Omit<CardTxn, 'flags'>[], pii: boolean): CardTxn[] {
@@ -318,7 +331,7 @@ export function cardPerson(ctx: AppContext, visible: string[], entity: string, e
     peer: { amount: median([...each.values()].map((x) => x.amount)), count: median([...each.values()].map((x) => x.count)), people: peers.people.length, basis: peers.basis },
     // 동료 쪽은 한 사람 평균이다. 업종마다 중간값을 내면 드물게 쓰는 업종이 모두 0원이 된다
     categories: folded([...shares.values()].map((s) => ({ ...s, peers: peers.people.length ? Math.round(s.peers / peers.people.length) : 0 })).sort((a, b) => b.mine - a.mine || b.peers - a.peers)),
-    alerts: alertItems(ctx, { codes: [entity], where: `${LIVE_ALERT} AND EXISTS (SELECT 1 FROM card_transactions t WHERE t.entity_code = a.entity_code AND t.txn_id = a.ref_id AND t.emp_id = :emp)`, params: { emp }, order: 'recent' }),
+    alerts: alertItems(ctx, { codes: [entity], where: `${LIVE_ALERT} AND EXISTS (SELECT 1 FROM card_transactions t WHERE t.entity_code = a.entity_code AND t.txn_id = a.ref_id AND t.emp_id = :emp)`, params: { emp }, order: 'happened' }),
     transactions: cardTransactions(ctx, [entity], { month, emp: `${entity}|${emp}`, sort: 'recent', page: 1, size: PERSON_ROWS, pii }).rows,
     month, alertsFrom: alertsFrom(ctx),
   };

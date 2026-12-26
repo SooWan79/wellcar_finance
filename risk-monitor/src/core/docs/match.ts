@@ -5,7 +5,7 @@ import { dateKo, dateTimeKo, int } from '../format.ts';
 import { addDays, diffDays, hasTime } from '../time.ts';
 import type { FieldValue } from './extract.ts';
 import { PARTY_KEY, TOTAL_KEY } from './kinds.ts';
-import { around, digitSlip, digitsOf, distance, lookalike, nameKey, nameLike, plain, wholeMoney } from './values.ts';
+import { around, cardTail, digitSlip, digitsOf, distance, lookalike, nameKey, nameLike, plain, wholeMoney } from './values.ts';
 
 /** 대사에 쓰는 문서 값. 통화를 모르면 null */
 export interface DocValues { kind: DocKind; values: Record<string, FieldValue>; alts: Record<string, string[]>; currency: string | null }
@@ -45,7 +45,7 @@ function toLedger(table: string, r: Row, today: string): Ledger {
   const currency = s('currency') || 'KRW';
   const base = { ref_type: table, ref_id: s(REF_KEY[table]), entity_code: s('entity_code'), currency, amount_krw: n('amount_krw'), row: r };
   switch (table) {
-    case 'card_transactions': return { ...base, title: `${dateTimeKo(s('used_at'), today)} ${s('merchant_name') || '가맹점 이름 없음'}, ${moneyText(n('amount') ?? 0, currency)}`, values: { merchant: r.merchant_name, biz_no: r.merchant_biz_no, used_at: r.used_at, total: r.amount, card_last4: digitsOf(r.card_id).slice(-4) || null, approval_no: r.txn_id, currency } };
+    case 'card_transactions': return { ...base, title: `${dateTimeKo(s('used_at'), today)} ${s('merchant_name') || '가맹점 이름 없음'}, ${moneyText(n('amount') ?? 0, currency)}`, values: { merchant: r.merchant_name, biz_no: r.merchant_biz_no, used_at: r.used_at, total: r.amount, card_last4: cardTail(r.card_id), approval_no: r.txn_id, currency } };
     case 'ap_invoices': return { ...base, title: `${s('vendor_name') || '이름 없는 거래처'} 송장 ${s('vendor_invoice_no') || s('invoice_id')}, ${moneyText(n('amount') ?? 0, currency)}`, values: { supplier: r.vendor_name, biz_no: r.biz_no, issue_date: r.invoice_date, supply: r.supply_amount, vat: r.vat_amount, total: r.amount, approval_no: r.vendor_invoice_no, invoice_no: r.vendor_invoice_no, currency, bank: r.bank_name, account: r.bank_account, po_no: r.po_no } };
     case 'goods_receipts': case 'purchase_orders': {
       const received = table === 'goods_receipts';
@@ -223,8 +223,8 @@ function vendorsLike(mart: Db, codes: string[], name: FieldValue, bizNo: FieldVa
   const p: Params = { codes: JSON.stringify(codes), biz: bizNo ? String(bizNo) : null, digits: digitsOf(bizNo) || null };
   g.forEach((x, i) => { p[`g${i}`] = x; });
   const hits = g.map((_, i) => `(instr(lower(vendor_name), :g${i}) > 0)`).join(' + ') || '0';
-  const rows = mart.all<{ entity_code: string; vendor_id: string; vendor_name: string; same: number }>(`SELECT entity_code, vendor_id, vendor_name, (biz_no = :biz) AS same, ${hits} AS hits FROM vendors
-    WHERE entity_code IN (SELECT value FROM json_each(:codes)) AND (biz_no = :biz${g.length ? ` OR (${hits}) > 0` : ''}) ORDER BY same DESC, hits DESC LIMIT 300`, p);
+  const rows = mart.all<{ entity_code: string; vendor_id: string; vendor_name: string; same: number }>(`SELECT entity_code, vendor_id, vendor_name, (biz_no IN (:biz, :digits)) AS same, ${hits} AS hits FROM vendors
+    WHERE entity_code IN (SELECT value FROM json_each(:codes)) AND (biz_no IN (:biz, :digits)${g.length ? ` OR (${hits}) > 0` : ''}) ORDER BY same DESC, hits DESC LIMIT 300`, p);
   const key = nameKey(name);
   return rows.map((r) => ({ ...r, like: r.same ? 2 : key ? nameLike(name, r.vendor_name) : 0 })).filter((r) => r.like >= 0.7).sort((a, b) => b.like - a.like).slice(0, 12);
 }

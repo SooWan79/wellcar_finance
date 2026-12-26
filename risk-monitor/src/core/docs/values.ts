@@ -12,15 +12,15 @@ export function fixDigits(s: string): string {
     .replace(/["'’‘](?=\d)/g, (q, at: number, all: string) => (/\d$/.test(all.slice(0, at)) && /^\d{3}(?!\d)/.test(all.slice(at + 1)) && !/,\d{1,3}$/.test(all.slice(0, at)) ? q : ''))
     .replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0)).replace(/，/g, ',').replace(/．/g, '.')
     .replace(/(?<=\d[.,]?)[OoQ](?=[\d.,OoQ]|\b)/g, '0').replace(/(?<=\d[.,]?)[lI|](?=[\d.,]|\b)/g, '1').replace(/\b[lI|](?=[\d,.]*\d)/g, '1')
-    // 맨 뒤의 '원'을 숫자 하나로 읽은 것(22,7279). 쉼표 뒤에 네 자리가 오는 금액은 없다
-    .replace(/(?<![\d.,])(\d{1,3}(?:,\d{3})*,\d{3})\d(?![\d,.])/g, '$1');
+    // 맨 뒤의 '원'을 숫자 하나로 읽은 것(22,7279). 쉼표 뒤에 네 자리가 오는 금액은 없다. 점은 소수점일 수 있어 세 자리 묶음이 둘 넘게 이어질 때만 뗀다(6.612.411.4711)
+    .replace(/(?<![\d.,])(\d{1,3}(?:(?:,\d{3})+|(?:\.\d{3}){2,}))\d(?![\d.,/'"’”?|])/g, '$1');
 }
 
-const NUMBER = /\d{1,3}(?:[ ]?[.,'][ ]?\d{3})+(?:[.,]\d{1,2})?(?!\d)|\d+(?:[.,]\d{1,2}(?!\d))?/;
-/** 구분 기호의 뜻은 자리로 정한다. 뒤에 세 자리가 오면 천 단위, 한두 자리면 소수점이다. 문서에는 1.250을 1.25라는 뜻으로 적는 일이 없다 */
+const NUMBER = /\d{1,3}(?:[ ]?[.,'][ ]?\d{3})+(?:[.,]\d{1,2}|\.\d{4,6})?(?!\d)|\d+(?:(?:[.,]\d{1,2}|\.\d{4,6})(?!\d))?/;
+/** 구분 기호의 뜻은 자리로 정한다. 뒤에 세 자리가 오면 천 단위, 한두 자리나 네 자리 넘게 오면 소수점이다. 문서에는 1.250을 1.25라는 뜻으로 적는 일이 없다 */
 function readNumber(t: string): number {
   const s = t.replace(/[ ']/g, '');
-  const cut = /[.,](\d{1,2})$/.exec(s);
+  const cut = /(?:[.,](?=\d{1,2}$)|\.(?=\d{4,6}$))(\d+)$/.exec(s);
   const whole = (cut ? s.slice(0, cut.index) : s).replace(/[.,]/g, '');
   return Number(cut ? `${whole}.${cut[1]}` : whole);
 }
@@ -37,11 +37,19 @@ export function numbersIn(text: string): { value: number; at: number; raw: strin
   }
   return out;
 }
-/** 금액 하나. 통화 기호나 '원'이 붙은 것, 천 단위 구분이 있는 것을 먼저 고른다 */
-export function moneyIn(text: string): number | null {
-  const s = fixDigits(text);
+/** 세 자리 묶음이 어긋난 금액(15,4041,320이나 6.612.4113.471, 6,72"원). 글자를 잘못 읽은 것이라 어느 조각도 금액이 아니다 */
+const BROKEN = /\d{4,},\d{3}|,\d\d,\d|\d{4,}\.(?!000(?!\d))\d{3}(?!\d)|,\d{4,}(?!\d)|\.\d{3}\.\d{4,}(?!\d)|,\d+\?|,\d{1,2}["'’”]/;
+
+/** 금액 하나. 통화 기호나 '원'이 붙은 것, 천 단위 구분이 있는 것을 먼저 고른다. 자리가 어긋난 금액은 틀린 값보다 빈 값이 낫다 */
+export function moneyIn(text: string, currency: string | null = currencyIn(text)): number | null {
+  let s = fixDigits(text);
+  // 소수점 아래를 쓰지 않는 통화에서는 한 묶음 뒤에 네 자리가 와도 맨 뒤가 잘못 읽은 글자다(383.0000 VND)
+  if (currency && wholeMoney(currency)) s = s.replace(/(?<![\d.,])(\d{1,3}(?:[.,]\d{3})+)\d(?![\d.,/'"’”?|]|\s?%)/g, '$1');
+  // 인도는 천 위를 두 자리씩 끊는다(1,23,456.00)
+  if (currency === 'INR') s = s.replace(/\d{1,2}(?:,\d{2})+,\d{3}(?!\d)/g, (x) => x.replace(/,/g, ''));
+  if (BROKEN.test(s)) return null;
   // '부가세(10%) 909'의 10, 'Tax 6.250 %'의 6.250, 가린 카드번호는 금액이 아니다. '11,364%'는 '원'을 잘못 읽은 것이다
-  const xs = numbersIn(text).filter((x) => ((Math.abs(x.value) > 100 && !/^\d{1,2}\.\d{3}$/.test(x.raw)) || !/^\s?%/.test(s.slice(x.at + x.raw.length))) && !/[*xX]{2}[ -]?$/.test(s.slice(0, x.at)));
+  const xs = numbersIn(s).filter((x) => ((Math.abs(x.value) > 100 && !/^\d{1,2}\.\d{3}$/.test(x.raw)) || !/^\s?%/.test(s.slice(x.at + x.raw.length))) && !/[*xX]{2}[ -]?$/.test(s.slice(0, x.at)));
   if (!xs.length) return null;
   // 칸 나눔과 헷갈리지 않게, 글 전체가 숫자 하나일 때만 빈칸을 천 단위로 본다(1 250 000, 사진에서 쉼표를 놓친 23 727원)
   if (/^\s*\d{1,3}(?: \d{3}){2,}(?:\s*[₫đA-Z]{0,3})\s*$|^\s*[1-9]\d{0,2} \d{3}\s?원\s*$/.test(s)) return Number(s.replace(/\D/g, ''));
@@ -49,12 +57,19 @@ export function moneyIn(text: string): number | null {
   return (marked ?? xs.find((x) => /[.,]/.test(x.raw)) ?? xs[0]).value;
 }
 
-const SYMBOLS: [RegExp, string][] = [
+/** 통화마다 그것만 보고 아는 말과, 금액 옆에 있을 때만 받는 기호 */
+const CURRENCIES: [code: string, word: RegExp | null, sign?: string][] = [
   // 영수증에는 원 표시를 W로 적기도 한다(W45,000)
-  [/\bKRW\b|₩|￦|\d\s*원|금\s*액?\s*\(\s*원|\bW ?\d{1,3}(?:,\d{3})+(?!\d)/, 'KRW'], [/\bVND\b|VNĐ|₫|\d\s?đ(?![a-zà-ỹ])|\d[.,]\d{3} ?d(?![a-z\d])/i, 'VND'], [/\bUSD\b|US\$/i, 'USD'], [/\bEUR\b|€/i, 'EUR'], [/\bCNY\b|\bRMB\b|人民币|\d\s*元/i, 'CNY'],
-  [/\bIDR\b|\bRp\b\.?/i, 'IDR'], [/\bJPY\b|\d\s*円/i, 'JPY'], [/\bINR\b|₹|\bRs\.? ?\d/, 'INR'], [/\bGBP\b|£/i, 'GBP'], [/\bSGD\b|S\$/, 'SGD'], [/\bHKD\b|HK\$/, 'HKD'], [/\bTHB\b|฿/, 'THB'], [/\$/, 'USD'],
+  ['KRW', /\bKRW\b|\d\s*원|금\s*액?\s*\(\s*원|\bW ?\d{1,3}(?:,\d{3})+(?!\d)/, '[₩￦]'], ['VND', /\bVND\b|VNĐ|\d\s?đ(?![a-zà-ỹ])|\d[.,]\d{3} ?d(?![a-z\d])/i, '₫'], ['USD', /\bUSD\b/i, 'us\\$'], ['EUR', /\bEUR\b/i, '€'], ['CNY', /\bCNY\b|\bRMB\b|人民币|\d\s*元/i],
+  ['IDR', /\bIDR\b/i, '\\brp\\.?'], ['JPY', /\bJPY\b|\d\s*円/i], ['INR', /\bINR\b/, '₹|\\brs\\.?'], ['GBP', /\bGBP\b/i, '£'], ['SGD', /\bSGD\b/, '\\bs\\$'], ['HKD', /\bHKD\b/, 'hk\\$'], ['THB', /\bTHB\b/, '฿'], ['USD', null, '\\$'],
 ];
-export const currencyIn = (text: string): string | null => SYMBOLS.find(([re]) => re.test(text))?.[1] ?? null;
+/** 기호만 있는 칸, 숫자에 붙은 것, '(€)'나 'Price $'처럼 단위로 적은 것. 큰 제목을 잘못 읽은 조각이 'Rp'나 '$'로 보이곤 해서 홀로 떨어진 기호는 믿지 않는다 */
+const beside = (sign: string): RegExp => new RegExp(`^\\s*(?:${sign})\\s*$|(?:${sign})[^\\S\\n]*-?\\d|\\d[^\\S\\n]*(?:${sign})|[(:：][^\\S\\n]*(?:${sign})[^\\S\\n]*\\)|(?:\\bin|amount|price|total|금\\s?액|단\\s?가|합\\s?계)[^\\S\\n]{1,3}(?:${sign})`);
+const SYMBOLS = CURRENCIES.map(([code, word, sign]) => ({ code, word, sign: sign ? beside(sign) : null }));
+export function currencyIn(text: string): string | null {
+  const low = text.toLowerCase();
+  return SYMBOLS.find((c) => c.word?.test(text) || c.sign?.test(low))?.code ?? null;
+}
 /** 소수점 아래를 쓰지 않는 통화 */
 export const wholeMoney = (currency: string): boolean => ['KRW', 'VND', 'JPY', 'IDR'].includes(currency);
 
@@ -117,6 +132,12 @@ export const plain = (v: unknown): string => String(v ?? '').toUpperCase().repla
 export const lookalike = (v: unknown): string => plain(v).replace(/[OQ]/g, '0').replace(/[IL]/g, '1').replace(/S/g, '5').replace(/B/g, '8').replace(/Z/g, '2');
 export const digitsOf = (v: unknown): string => String(v ?? '').replace(/\D/g, '');
 
+/** 카드번호 끝 네 자리. 원장은 끝자리를 가리거나 사내 카드번호를 적어 두기도 한다. 카드번호 모양(가린 표시가 있거나 숫자 열두 자리 이상)이고 끝 네 글자가 다 보일 때만 안다 */
+export function cardTail(v: unknown): string | null {
+  const s = String(v ?? '').replace(/[\s.-]/g, '');
+  return /\d{4}$/.test(s) && (/[*＊•●○#]|x{2}/i.test(s) || digitsOf(s).length >= 12) ? s.slice(-4) : null;
+}
+
 /** 국내 사업자등록번호의 검증 숫자가 맞는지. 열 자리가 아니면 null */
 export function bizNoValid(v: unknown): boolean | null {
   const s = String(v ?? '').trim();
@@ -149,8 +170,9 @@ export function nameLike(a: unknown, b: unknown): number {
   const [x, y] = [nameKey(a), nameKey(b)];
   if (!x || !y) return 0;
   if (x === y) return 1;
-  // '누온금속'과 '누온금속 화성공장'은 같은 상대로 본다. 두 글자 이름은 우연히 들어 있을 수 있다
-  if (Math.min(x.length, y.length) >= 3 && (x.includes(y) || y.includes(x))) return 0.92;
+  // '누온금속'과 '누온금속 화성공장'은 같은 상대로 본다. 두 글자 이름은 우연히 들어 있을 수 있어 'QV 광교점'처럼 영문 뒤에 한글이 이어질 때만 본다
+  const [short, long] = x.length < y.length ? [x, y] : [y, x];
+  if (short.length >= 3 ? long.includes(short) : /^[a-z]{2}[가-힣]/.test(long) && long.startsWith(short)) return 0.92;
   return 1 - distance(x, y) / Math.max(x.length, y.length);
 }
 

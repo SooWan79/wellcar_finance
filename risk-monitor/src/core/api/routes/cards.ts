@@ -26,7 +26,8 @@ function numberIn(c: Ctx, key: string, max: number, label: string): number | und
 cards.get('/summary', (c) => {
   const codes = new Set(scopeCodes(c));
   const ctx = c.get('ctx');
-  return c.json(cardSummary(ctx, c.get('tree').filter((e) => codes.has(e.entity_code)), pickMonth(ctx, c.req.query('month'))));
+  const asked = c.req.query('month');
+  return c.json(cardSummary(ctx, c.get('tree').filter((e) => codes.has(e.entity_code)), pickMonth(ctx, myCodes(c), asked), !!asked));
 });
 
 cards.get('/transactions', (c) => {
@@ -34,12 +35,12 @@ cards.get('/transactions', (c) => {
   const sort = SORTS.find((s) => s === (c.req.query('sort') || 'recent'));
   if (!sort) throw badRequest('정렬 기준이 올바르지 않습니다.');
   return c.json(cardTransactions(ctx, scopeCodes(c), {
-    month: pickMonth(ctx, c.req.query('month')), q: text(c, 'q'), category: text(c, 'category'), flag: text(c, 'flag'), emp: text(c, 'emp'), merchant: text(c, 'merchant'),
+    month: pickMonth(ctx, myCodes(c), c.req.query('month')), q: text(c, 'q'), category: text(c, 'category'), flag: text(c, 'flag'), emp: text(c, 'emp'), merchant: text(c, 'merchant'),
     weekday: numberIn(c, 'weekday', 6, '요일'), hour: numberIn(c, 'hour', 23, '시각'), sort, page: intQuery(c, 'page', 1, 1, 100_000), size: intQuery(c, 'size', 30, 1, 100), pii: seesPii(ctx, c.get('user')),
   }));
 });
 
 cards.get('/people/:entity/:emp', (c) => {
-  const ctx = c.get('ctx');
-  return c.json(cardPerson(ctx, myCodes(c), c.req.param('entity'), c.req.param('emp'), pickMonth(ctx, c.req.query('month')), seesPii(ctx, c.get('user'))));
+  const [ctx, mine] = [c.get('ctx'), myCodes(c)];
+  return c.json(cardPerson(ctx, mine, c.req.param('entity'), c.req.param('emp'), pickMonth(ctx, mine, c.req.query('month')), seesPii(ctx, c.get('user'))));
 });

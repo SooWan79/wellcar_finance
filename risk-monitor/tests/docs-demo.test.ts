@@ -32,6 +32,15 @@ test('미리 올려 둔 문서가 상태마다 있다', async () => {
   assert.equal((await a.call('risk', 'GET', `/api/alerts/${raised[0].alert_id}`)).status, 200);
 });
 
+// 제약에서 고를 영수증이 둘뿐이던 날이다. 원장에 없는 영수증 한 건이 빠져 일곱 건만 올라와 있었다
+test('고를 영수증이 적은 날에 만들어도 미리 올려 둔 문서가 빠지지 않는다', async () => {
+  const b = await demoApp({ today: '2026-12-29' });
+  const { rows } = (await b.call('risk', 'GET', '/api/docs')).json as { rows: DocItem[] };
+  assert.equal(rows.length, 8);
+  assert.equal(rows.filter((r) => r.status === '원장 없음').length, 1);
+  b.close();
+});
+
 test('감사 담당에게는 계좌번호를 가린다', async () => {
   for (const r of (await a.call('audit', 'GET', '/api/docs')).json.rows) assert.doesNotMatch(JSON.stringify((await a.call('audit', 'GET', `/api/docs/${r.id}`)).json), PII, r.name);
 });

@@ -7,7 +7,7 @@ import { AC } from './accounts.ts';
 import { pickMerchant, swipe } from './cards.ts';
 import type { Swipe } from './cards.ts';
 import { uneven } from './ledger.ts';
-import { CARD_MEMO, HOSPITAL_RESTAURANTS, TRIP_CITIES, merchantsOf } from './names.ts';
+import { HOSPITAL_RESTAURANTS, MEAL_MEMO, TRIP_CITIES, merchantsOf } from './names.ts';
 import { apart, bankOut, direct, journal, pay, settle } from './purchase.ts';
 import { setOvertime } from './people.ts';
 import { sell } from './sales.ts';
@@ -318,10 +318,10 @@ const krw100 = (c: Ctx, a: number, b: number): number => roundTo(c.rng.range(a, 
 
 export const holidaySwipe: Planter = (c, s) => eachSwipe(c, s, 'CRD-01', (d) => {
   const category = c.rng.pick(['일반음식점', '마트', '백화점'] as const);
-  return { swipe: { category, at: at(c.rng, d, 11, 20), amount: krw100(c, 64_000, 210_000), purpose: '복리후생비', memo: '주말 업무 물품' }, label: `의 휴일(${d}) ${category} 사용` };
+  return { swipe: { category, at: at(c.rng, d, 11, 20), amount: krw100(c, 64_000, 210_000), purpose: '복리후생비', memo: category === '일반음식점' ? '휴일 근무 식사' : '휴일 행사 준비물' }, label: `의 휴일(${d}) ${category} 사용` };
 }, { off: true });
 export const nightSwipe: Planter = (c, s) => eachSwipe(c, s, 'CRD-02', (d) => ({ swipe: { category: '일반음식점', at: `${d} 23:${c.rng.int(10, 52)}:${c.rng.int(10, 59)}`, amount: krw100(c, 72_000, 190_000), purpose: '복리후생비' }, label: '의 심야 음식점 사용' }));
-export const barSwipe: Planter = (c, s) => eachSwipe(c, s, 'CRD-03', (d) => { const category = c.rng.pick(['유흥주점', '노래연습장'] as const); return { swipe: { category, at: at(c.rng, d, 20, 22), amount: krw100(c, 130_000, 420_000), purpose: '회의비', attendees: c.rng.int(3, 6), memo: '부서 저녁 회의' }, label: `의 ${category} 사용` }; });
+export const barSwipe: Planter = (c, s) => eachSwipe(c, s, 'CRD-03', (d) => { const category = c.rng.pick(['유흥주점', '노래연습장'] as const); return { swipe: { category, at: at(c.rng, d, 20, 22), amount: krw100(c, 130_000, 420_000), purpose: '회의비', attendees: c.rng.int(3, 6), memo: '부서 회의 뒤 자리' }, label: `의 ${category} 사용` }; });
 export const golfSwipe: Planter = (c, s) => eachSwipe(c, s, 'CRD-03', (d) => ({ swipe: { category: '골프장', at: at(c.rng, d, 9, 14), amount: krw100(c, 210_000, 480_000), purpose: '회의비', attendees: 4, memo: '고객 초청 행사' }, label: '의 골프장 사용' }));
 export const splitSwipe: Planter = (c, s) => {
   let n = 0;
@@ -342,13 +342,13 @@ export function splitBill(c: Ctx, id: string, who: Staff, d: string, merchant: s
 }
 export const abroadSwipe: Planter = (c, s) => eachSwipe(c, s, 'CRD-07', (d) => {
   const country = 'JP';
-  const category = c.rng.pick(['일반음식점', '택시와 대중교통', '카페'] as const);
-  return { swipe: { category, at: at(c.rng, d, 11, 19), amount: krw100(c, 21_000, 88_000), purpose: '여비교통비', country, city: c.rng.pick(TRIP_CITIES[country]), memo: '해외 이동' }, label: '의 출장 기록 없는 해외 사용' };
+  const [category, memo] = c.rng.pick([['일반음식점', '현지 식사'], ['택시와 대중교통', '현지 이동'], ['카페', '현지 다과']] as const);
+  return { swipe: { category, at: at(c.rng, d, 11, 19), amount: krw100(c, 21_000, 88_000), purpose: '여비교통비', country, city: c.rng.pick(TRIP_CITIES[country]), memo }, label: '의 출장 기록 없는 해외 사용' };
 }, { alone: true });
 export const costlyMeal: Planter = (c, s) => eachSwipe(c, s, 'CRD-09', (d, who) => {
   const people = c.rng.int(3, 5);
   const per = c.rng.int(58, 96) * 1000;
-  return { swipe: { category: '일반음식점', merchant: c.code === 'KR50' ? pickMerchant(c, who, d, HOSPITAL_RESTAURANTS) : undefined, at: at(c.rng, d, 18, 21), amount: people * per, purpose: '접대비', attendees: people, memo: c.code === 'KR50' ? '제품 설명회 뒤 식사' : c.rng.pick(CARD_MEMO.접대비) }, label: `의 1인당 ${won(per)} 접대` };
+  return { swipe: { category: '일반음식점', merchant: c.code === 'KR50' ? pickMerchant(c, who, d, HOSPITAL_RESTAURANTS) : undefined, at: at(c.rng, d, 18, 21), amount: people * per, purpose: '접대비', attendees: people, memo: c.code === 'KR50' ? '제품 설명회 뒤 식사' : c.rng.pick(MEAL_MEMO.저녁.접대비) }, label: `의 1인당 ${won(per)} 접대` };
 }, { staff: activeHolders(c).filter((x) => /영업/.test(x.job)) });
 export const giftCard: Planter = (c, s) => eachSwipe(c, s, 'CRD-10', (d) => ({ swipe: { category: '상품권', at: at(c.rng, d, 10, 17), amount: c.rng.int(3, 10) * 100_000, purpose: '복리후생비', memo: '명절과 행사 준비' }, label: '의 상품권 구매' }), { staff: activeHolders(c).filter((x) => /영업|총무/.test(x.job)) });
 /** 정산하지 않은 채 두거나 영수증이 없는 건. 날짜 범위는 사용일 기준이 아니라 기준 일수가 지난 날이다 */

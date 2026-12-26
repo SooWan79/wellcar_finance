@@ -37,6 +37,25 @@ export default {
       await ui.shot('board-one');
       await ui.scope('ALL');
     }],
+    ['점검을 시작한 법인이 없으면 0곳이라고 세지 않는다', async (ui) => {
+      if (!ui.live) return; // 데모 파일은 응답을 바꿔치기할 서버가 없다
+      for (const [status, want] of [['준비', '아직 점검을 시작한 법인이 없습니다'], ['중단', '점검할 법인이 없습니다']]) {
+        await ui.page.route('**/api/dashboard*', async (r) => {
+          const d = await (await r.fetch()).json();
+          for (const h of d.heat) h.entity.status = status;
+          await r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(d) });
+        });
+        await ui.page.reload();
+        await ui.page.waitForSelector('.bd-heat');
+        const title = await ui.text('.sheet:has(.bd-heat) h2');
+        ui.ok(title === want, `표 제목이 다릅니다: ${title}`);
+        await ui.shot(`board-${status === '준비' ? 'ready' : 'stopped'}`);
+        await ui.page.unrouteAll();
+      }
+      await ui.page.reload();
+      await ui.page.waitForSelector('.bd-heat');
+      await ui.settle();
+    }],
     ['담당 법인만 보는 사람에게는 그 법인만 보인다', async (ui) => {
       await ui.as('백승아');
       ui.ok(!(await ui.text('main')).includes('전자 베트남'), '다른 법인이 보입니다');
