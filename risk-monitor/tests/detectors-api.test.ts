@@ -6,6 +6,7 @@ import { demoApp } from './helpers/demo.ts';
 import type { DemoApp } from './helpers/demo.ts';
 import type { DetectorCard, IndicatorPreview, RunSummary } from '../src/core/api/contract.ts';
 import { DETECTORS } from '../src/core/detect/catalog.ts';
+import { BASE_RISKS } from '../src/core/library/index.ts';
 import { stopwatch } from './helpers/clock.ts';
 
 describe('탐지기 목록과 설정', () => {
@@ -129,6 +130,19 @@ describe('탐지 실행', () => {
     assert.deepEqual([runs.length, runs[0].status, runs[0].trigger, runs[0].by_name], [1, '완료', '직접 실행', '리스크팀']);
     assert.match(String(a.sys.get<{ scope: string }>('SELECT scope FROM detect_runs')?.scope), /KR10/);
     assert.equal(a.sys.all("SELECT 1 FROM audit_log WHERE action = '탐지 실행'").length, 1);
+  });
+
+  it('가리키던 자료가 없어져 닫은 알림을 점검 결과와 기록에 따로 센다', async () => {
+    const a = testApp();
+    a.sys.run("INSERT INTO pool_items (entity_code, risk_id, status) SELECT 'KR10', value, '적용' FROM json_each(:ids)", { ids: JSON.stringify(BASE_RISKS.filter((r) => r.indicators.includes('P2P-06')).map((r) => r.id)) });
+    a.add('payments', ...['P1', 'P2'].map((payment_id) => ({ payment_id, vendor_id: 'V1', paid_at: '2026-12-10 10:00:00', amount_krw: 5_000_000, created_by: 'E1', approved_by: 'E1' })));
+    const run = async () => (await a.lines<{ t: string; summary?: RunSummary }>('risk', 'POST', '/api/runs', { only: ['P2P-06'] })).events.at(-1)!.summary!;
+    assert.equal((await run()).created, 2);
+    a.mart.run("DELETE FROM payments WHERE payment_id = 'P1'");
+    a.mart.run("UPDATE payments SET approved_by = 'E2' WHERE payment_id = 'P2'");
+    const s = await run();
+    assert.deepEqual([s.resolved, s.lost], [2, 1]);
+    assert.deepEqual((await a.call<RunSummary[]>('risk', 'GET', '/api/runs')).json.map((r) => [r.resolved, r.lost]).sort(), [[0, 0], [2, 1]]);
   });
 
   it('일부 법인만 점검한 기록은 어디였는지 적고, 탐지기에는 그룹 전체를 점검한 때와 그때의 건수를 함께 적는다', async () => {

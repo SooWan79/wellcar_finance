@@ -261,13 +261,13 @@ WHERE t.country <> '' AND t.country <> n.country
   },
   {
     // 정산 상태나 영수증 표시가 비어 있으면 정산하지 않았고 영수증도 없는 것으로 본다. 반려된 건도 아직 정산되지 않은 건이다.
-    // 다만 그 법인이 한 번도 받지 않은 열은 비었다고 보지 않고, 받은 열만으로 점검한다.
+    // 다만 그 법인의 그 연결이 한 번도 주지 않은 열은 비었다고 보지 않고, 준 열만으로 점검한다.
     // 변환표에 없어 뜻을 모르는 상태값은 미정산으로 단정하지 않는다. 자료 점검이 그 값을 따로 알린다.
     id: 'CRD-08', kind: 'exception',
     sql: `${USED},
-got AS (  -- 그 법인이 정산 상태와 영수증 표시를 받고 있는지
-  SELECT c.entity_code, max(coalesce(c.settlement_status, '') <> '') AS settles, max(c.receipt_attached IS NOT NULL) AS receipts
-  FROM card_transactions c WHERE {scope:c} GROUP BY c.entity_code
+got AS (  -- 연결마다 정산 상태와 영수증 표시를 주고 있는지
+  SELECT c.entity_code, c._src AS src, max(coalesce(c.settlement_status, '') <> '') AS settles, max(c.receipt_attached IS NOT NULL) AS receipts
+  FROM card_transactions c WHERE {scope:c} GROUP BY c.entity_code, c._src
 )
 SELECT t.entity_code, 'card_transactions' AS ref_type, t.txn_id AS ref_id, date(t.used_at, '+' || (:days + 1) || ' days') AS event_date,
        days_between(t.used_at, :today) AS elapsed, t.used_at, t.merchant_name, t.merchant_category, t.amount_krw, t.purpose, t.memo,
@@ -275,7 +275,7 @@ SELECT t.entity_code, 'card_transactions' AS ref_type, t.txn_id AS ref_id, date(
        CASE WHEN g.receipts THEN coalesce(t.receipt_attached, 0) END AS receipt_attached,
        t.emp_id, e.emp_name, e.position, d.dept_name
 FROM used t
-JOIN got g ON g.entity_code = t.entity_code${WHO}
+JOIN got g ON g.entity_code = t.entity_code AND g.src IS t._src${WHO}
 WHERE t.amount_krw >= :min_krw
   AND days_between(t.used_at, :today) > :days
   AND ((g.settles AND coalesce(t.settlement_status, '') IN ('', '미정산', '반려'))

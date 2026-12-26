@@ -29,7 +29,7 @@ export function Runs({ list }: { list: RunSummary[] }) {
         { key: 'at', label: '시작한 때', phone: 'title', render: (r) => <span className="num">{dateTimeKo(r.started_at, session.today)}</span> },
         { key: 'why', label: '시작 방법', wrap: true, render: (r) => <span>{whyText(r)}{r.where && <small className="eg-where">{r.where}만 점검했습니다.</small>}{r.error && <small className="eg-error">{r.error}</small>}</span> },
         { key: 'created', label: group ? '그룹 새 알림' : '새 알림', align: 'right', render: (r) => count(r.created + r.reopened) },
-        { key: 'resolved', label: '저절로 풀림', align: 'right', render: (r) => count(r.resolved) },
+        { key: 'resolved', label: '저절로 닫힘', align: 'right', render: (r) => <span>{count(r.resolved)}{r.lost > 0 && <small className="eg-where">자료가 없어진 것 {int(r.lost)}건</small>}</span> },
         { key: 'open', label: group ? '그룹 남은 알림' : '남은 알림', align: 'right', phone: 'hide', render: (r) => (r.status === '완료' ? `${int(r.open)}건` : '-') },
         { key: 'ms', label: '걸린 시간', align: 'right', phone: 'hide', render: (r) => (r.finished_at ? `${dec(r.ms / 1000)}초` : '-') },
         { key: 'status', label: '결과', phone: 'side', render: (r) => <Health value={r.status} /> },

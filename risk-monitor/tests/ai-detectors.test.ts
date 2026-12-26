@@ -12,9 +12,10 @@ import { matchNumbers } from '../src/core/detect/ai/dup.ts';
 import { rng } from '../src/core/detect/ai/ml.ts';
 import type { AiContext, AiFinding, AiResult } from '../src/core/detect/ai/types.ts';
 import type { Entity } from '../src/core/types.ts';
-import { josa } from '../src/core/format.ts';
+import { josa, won } from '../src/core/format.ts';
 import { addDays, addMonths, diffDays, isWeekend, monthsBetween } from '../src/core/time.ts';
 import { stopwatch } from './helpers/clock.ts';
+import { demoApp } from './helpers/demo.ts';
 
 const TODAY = '2026-12-24';
 const START = '2025-10-01';
@@ -161,7 +162,9 @@ function checkShape(id: string, f: AiFinding): void {
   const where = `${id} ${f.ref_id}`;
   assert.ok(Number.isFinite(f.score) && f.score >= 40 && f.score <= 100, `${where} 점수 ${f.score}`);
   assert.match(f.event_date, /^\d{4}-\d{2}-\d{2}$/, where);
-  assert.ok(f.factors.length >= 2 && f.factors.length <= 5, `${where} 이유 ${f.factors.length}개`);
+  // 전에는 이유가 하나뿐이면 평소와 같은 값을 1% 몫으로 채워 넣어 늘 둘이 넘었다. 이제는 이유인 것만 적는다
+  assert.ok(f.factors.length >= 1 && f.factors.length <= 5, `${where} 이유 ${f.factors.length}개`);
+  for (const x of f.factors) assert.ok(x.weight >= 0.04 && x.value !== x.normal.replace(/^.*(주로|보통) /, '') && x.value !== '-', `${where} 이유가 아닌 이유: ${JSON.stringify(x)}`);
   assert.ok(Math.abs(f.factors.reduce((s, x) => s + x.weight, 0) - 1) < 1e-9, `${where} 비중 합`);
   f.factors.forEach((x, i) => assert.ok(x.weight > 0 && (i === 0 || x.weight <= f.factors[i - 1].weight), `${where} 비중 순서`));
   assert.ok(f.facts.length >= 4 && f.facts.length <= 8, `${where} 근거 ${f.facts.length}개`);
@@ -187,7 +190,7 @@ function plant(b: Book): Record<string, string[]> {
     mark('AI-PAY', entity, `X-${vendor}`);
   }
 
-  // 연구원이 한 달 동안 평일 낮에 생활 업종에서 자잘하게 결제
+  // 연구원이 한 달 동안 평일 낮에 업무와 먼 업종에서 자잘하게 결제
   ['2026-11-25 12:20', '2026-11-27 18:05', '2026-12-01 12:40', '2026-12-04 17:50', '2026-12-08 12:15', '2026-12-11 18:10', '2026-12-16 12:30', '2026-12-21 17:40'].forEach((at, i) => {
     b.add('card_transactions', { entity_code: 'KR10', txn_id: `X-CRD${i}`, emp_id: 'E2', used_at: `${at}:00`, merchant_name: ['새롬백화점', '바로몰', '이웃마트'][i % 3], merchant_category: ['백화점', '온라인쇼핑', '마트'][i % 3], city: '서울', amount_krw: 70000 + i * 28000, approval_status: '승인', purpose: '소모품비', memo: '비품 구입', receipt_attached: 1 });
     mark('AI-CRD', 'KR10', `X-CRD${i}`);
@@ -342,6 +345,59 @@ test('요약의 조사는 괄호 앞말을 따르고, 없던 일은 없었다고
   assert.ok(pay.some((x) => x.includes('모두 평소와 달라')));
   for (const x of pay) assert.match(x, /지급했습니다\. (([^.,]+, )+[^.,]+[이가] 모두|[^.,]+[이가]) 평소와 달라 확인이 필요합니다\.$/);
   for (const f of detect('AI-TXT', db).findings) { const [, note, particle] = /"([^"]+)"(이라고|라고) 적혀/.exec(f.summary)!; assert.equal(josa(note, '이라고', '라고'), note + particle, f.summary); }
+});
+
+/** '1억 2,000만 원', '93만 원', '17,820원'을 숫자로 읽는다 */
+const wonOf = (text: string): number => { const [, eok = '0', man = '0', one = '0'] = /(?:([\d,]+)억 ?)?(?:([\d,]+)만 ?)?([\d,]+)?\s?원/.exec(text)!; const n = (s: string) => Number(s.replaceAll(',', '')); return n(eok) * 1e8 + n(man) * 1e4 + n(one); };
+
+test('이유로 든 금액은 옆에 적은 보통 금액보다 크고, 보통 금액은 점수를 매길 때 견준 값이다', async () => {
+  const d = await demoApp();
+  for (const db of [dirty, d.mart]) for (const [id, label] of [['AI-CRD', '금액'], ['AI-PAY', '지급 금액'], ['AI-JNL', '전표 금액']]) {
+    const said = detect(id, db).findings.flatMap((f) => f.factors.filter((x) => x.label === label).map((x) => ({ f, x })));
+    assert.ok(said.length > 0, id);
+    for (const { f, x } of said) {
+      const usual = x.normal.slice(x.normal.lastIndexOf('보통 '));
+      assert.doesNotMatch(usual, /~/, `${id} ${f.ref_id} ${x.normal}`);
+      assert.ok(f.amount! > wonOf(usual), `${id} ${f.ref_id} ${x.value}, ${x.normal}`);
+      const fact = f.facts.find((k) => /보통 금액$/.test(k.label));
+      if (fact) assert.equal(wonOf(usual), wonOf(won(Number(fact.value))), `${id} ${f.ref_id}`);
+    }
+  }
+  d.close();
+});
+
+test('AI-CRD 본인의 앞선 사용하고만 견주고, 유흥주점이 섞인 묶음을 생활 업종이라고 하지 않는다', () => {
+  const { findings } = detect('AI-CRD', dirty);
+  for (const f of findings) {
+    const past = dirty.get<{ n: number }>(`SELECT count(*) AS n FROM card_transactions t JOIN card_transactions x ON x.entity_code = t.entity_code AND x.emp_id = t.emp_id AND (x.used_at, x.txn_id) < (t.used_at, t.txn_id)
+      WHERE t.entity_code = :e AND t.txn_id = :id AND x.approval_status <> '취소'`, { e: f.entity_code, id: f.ref_id })!.n;
+    assert.equal(f.facts.find((x) => x.label === '이 건보다 앞선 사용')?.value, `${past}건`, f.ref_id);
+  }
+  const burst = findings.flatMap((f) => f.factors).filter((x) => /반복 사용/.test(x.label));
+  assert.ok(burst.length > 0);
+  assert.deepEqual([...new Set(burst.map((x) => x.label))], ['업무와 먼 업종의 반복 사용']);
+  assert.doesNotMatch(JSON.stringify(findings), /생활 업종/);
+});
+
+test('AI-PAY 기일에 맞춘 지급을 0일 일찍이라고 적지 않는다', () => {
+  const b = normalBook(23, 0.5);
+  const bill = new Map(b.rows.get('ap_invoices')!.map((x) => [`${x.entity_code}|${x.invoice_id}`, x]));
+  /** 기일을 지급한 날에서 며칠 뒤로 둔다. 0이면 기일에 맞춰, 음수면 늦게 준 것이다 */
+  const due = (p: Rec, days: number) => { bill.get(`${p.entity_code}|${p.invoice_id}`)!.due_date = addDays(String(p.paid_at).slice(0, 10), days); };
+  for (const p of b.rows.get('payments')!) due(p, 0);
+  // 늘 기일에 맞추던 거래처에 30일 일찍, 늘 30일 늦던 거래처에 기일에 맞춰 평소의 다섯 배를 보냈다
+  const odd = ([['CN12', 'V1003', 0, 30], ['KR20', 'V1011', -30, 0]] as const).map(([entity, vendor, usual, now]) => {
+    const mine = b.rows.get('payments')!.filter((p) => p.entity_code === entity && p.vendor_id === vendor);
+    for (const p of mine) due(p, usual);
+    const last = mine.at(-1)!;
+    due(last, now);
+    last.amount_krw = Number(last.amount_krw) * 5;
+    return `${entity}|${last.payment_id}`;
+  });
+  const { findings } = detect('AI-PAY', b.save().db);
+  const said = odd.map((k) => { const x = findings.find((f) => `${f.entity_code}|${f.ref_id}` === k)!.factors.find((r) => r.label === '지급 기일')!; return [x.value, x.normal]; });
+  assert.deepEqual(said, [['30일 일찍', '보통 기일에 맞춰'], ['기일에 맞춰', '보통 30일 늦게']]);
+  assert.doesNotMatch(JSON.stringify(findings), /(^|\D)0일/);
 });
 
 test('같은 자료면 늘 같은 결과이고, 한 법인만 돌려도 점수가 그대로다', () => {

@@ -126,6 +126,12 @@ test('R2R-07 싸게 팔았거나 산 지 얼마 안 돼 판 자산', () => {
   assert.equal(got[0].hit.title, '장부가의 50%에 판 차량 CHEAP');
   assert.match(got[0].hit.summary, /대림모터스에 1,500만 원에 팔았습니다/);
   assert.equal(got[2].hit.title, '산 지 11일 만에 판 차량 NOBOOK');
+  // 산 날 판 자산을 '0일 만에'라고 적지 않는다
+  f.add('fixed_assets', a('AGAIN', '2026-12-01', '2026-12-01', 1_000_000, 900_000));
+  const again = run(f, 'R2R-07')[0].hit;
+  assert.equal(again.title, '산 날 바로 판 차량 AGAIN');
+  assert.match(again.summary, /산 날 바로 판 것입니다\.$/);
+  f.mart.run("DELETE FROM fixed_assets WHERE asset_id = 'AGAIN'");
   assert.deepEqual(refs(f, 'R2R-07', { pct: 51, months: 0 }), ['CHEAP', 'FREE', 'HALF', 'NONAME']);
 });
 
@@ -174,6 +180,11 @@ test('SUB-01 한 거래에 하나씩, 하위 법인 쪽 행으로 잡는다', ()
   assert.deepEqual(refs(alone, 'SUB-01'), []);
   alone.add('intercompany_balances', b('KR30', 'HQ01', '채무', 1_000));
   assert.deepEqual(refs(alone, 'SUB-01'), ['2026-11|KR30|채권']);
+  // 상대 장부의 줄이 금액을 준 적이 없는 연결에서 왔으면 0원과 견주지 않는다
+  alone.add('intercompany_balances', { ...b('KR30', 'KR10', '채무', 0), amount_krw: null });
+  assert.deepEqual(refs(alone, 'SUB-01'), ['2026-11|KR30|채권']);
+  alone.mart.run("UPDATE intercompany_balances SET _src = 'c2' WHERE amount_krw IS NULL");
+  assert.deepEqual(refs(alone, 'SUB-01'), []);
 });
 
 test('SUB-01 금액은 기준 이상, 비율은 기준 초과', () => {

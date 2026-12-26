@@ -13,8 +13,8 @@ import type { CustomIndicator } from '../detect/config.ts';
 import { CUSTOM_MAX, displaySql, endedMonth, metricValues, prepareTemp, refreshScores, runRule } from '../detect/engine.ts';
 import { RULE } from '../detect/rules/index.ts';
 import type { ParamValues, RuleRow } from '../detect/rules/types.ts';
-import { inputsOf, lacking, readyIn, sqlTables } from '../detect/ready.ts';
-import type { Ready } from '../detect/ready.ts';
+import { namesOf, sourcesIn, sqlTables } from '../detect/ready.ts';
+import type { Gap, Sources } from '../detect/ready.ts';
 import { isState } from '../detect/refs.ts';
 import { kriText } from '../detect/kri.ts';
 import { allRisks, risksByIndicator } from '../library/index.ts';
@@ -92,7 +92,7 @@ function readOpen(ctx: AppContext, codes: string[], id?: string): Open {
   return new Map(rows.map((r) => [r.k, r]));
 }
 
-function toCard(meta: IndicatorMeta, nodes: EntityNode[], cfg: DetectConfig, kri: Kri, open: Open, ready: Ready, today: string): IndicatorCard {
+function toCard(meta: IndicatorMeta, nodes: EntityNode[], cfg: DetectConfig, kri: Kri, open: Open, fit: Sources['fit'], today: string): IndicatorCard {
   const months = monthsOf(meta.kind, today);
   const live = nodes.filter((e) => e.status === '운영');
   const on = live.filter((e) => cfg.active(meta.id, e.entity_code));
@@ -113,7 +113,7 @@ function toCard(meta: IndicatorMeta, nodes: EntityNode[], cfg: DetectConfig, kri
   const now = meta.kind === 'metric' && top ? { month: top.month, value: top.value, level: top.level } : spark[MONTHS - 1];
   return {
     id: meta.id, name: meta.name, process: meta.process, kind: meta.kind, unit: meta.unit, format: meta.format, direction: meta.direction, custom: meta.custom ?? false,
-    enabled: on.length, total: live.length, ready: on.filter((e) => inputsOf(meta).every((x) => ready(x, e.entity_code)) || recent.some((m) => at(e, m))).length,
+    enabled: on.length, total: live.length, ready: on.filter((e) => fit(meta, e.entity_code).ready || recent.some((m) => at(e, m))).length,
     value: now.value, prev: spark[months.indexOf(now.month) - 1].value, month: now.value == null ? null : now.month, level: now.level,
     open: sum.n, amount: sum.amount, spark, worst,
   };
@@ -124,8 +124,8 @@ export function listIndicators(ctx: AppContext, tree: EntityNode[], user: User, 
   const cfg = new DetectConfig(ctx.sys, tree);
   const [kri, open] = [readKri(ctx, codes), readOpen(ctx, codes)];
   const metas = [...INDICATORS, ...visibleCustoms(ctx, tree, user).map(customMeta)];
-  const ready = readyIn(ctx, metas.flatMap(inputsOf));
-  return metas.map((m) => toCard(m, nodes, cfg, kri, open, ready, ctx.today()));
+  const { fit } = sourcesIn(ctx);
+  return metas.map((m) => toCard(m, nodes, cfg, kri, open, fit, ctx.today()));
 }
 
 export function indicatorDetail(ctx: AppContext, tree: EntityNode[], user: User, id: string, codes: string[]): IndicatorDetail {
@@ -137,7 +137,7 @@ export function indicatorDetail(ctx: AppContext, tree: EntityNode[], user: User,
   const names = userNames(ctx.sys);
   const saved = new Map(ctx.sys.all<{ entity_code: string; updated_by: string | null; updated_at: string | null }>('SELECT entity_code, updated_by, updated_at FROM indicator_config WHERE indicator_id = :id', { id }).map((r) => [r.entity_code, r]));
   const months = monthsOf(meta.kind, today);
-  const ready = readyIn(ctx, inputsOf(meta));
+  const { fit, ready, leftOut } = sourcesIn(ctx);
 
   const entities = nodes.map((e): IndicatorEntityRow => {
     const c = cfg.get(id, e.entity_code);
@@ -145,10 +145,11 @@ export function indicatorDetail(ctx: AppContext, tree: EntityNode[], user: User,
     const values = months.map((month): SparkPoint => { const v = on ? kri.get(`${id}|${e.entity_code}|${month}`) : undefined; return { month, value: v?.value ?? null, level: v?.level ?? 0 }; });
     const by = saved.get(e.entity_code);
     const now = recentOf(meta.kind, months).map((m) => values[months.indexOf(m)]).find((v) => v.value != null);
-    const none = lacking(inputsOf(meta), ready, e.entity_code);
+    const { runs, missing } = fit(meta, e.entity_code);
+    const none = namesOf(missing, ready, e.entity_code);
     return {
       entity_code: e.entity_code, short_name: e.short_name, enabled: c.enabled, inPool: cfg.inPool(id, e.entity_code), overridden: c.overridden, params: c.params, thresholds: c.thresholds, severity: c.severity,
-      values, level: now?.level ?? 0, month: now?.month ?? null, missing: none.tables, blank: none.columns, open: open.get(`${id}|${e.entity_code}`)?.n ?? 0,
+      values, level: now?.level ?? 0, month: now?.month ?? null, missing: [...none.tables, ...(runs ? none.columns : [])], blank: runs ? [] : none.columns, leftOut: on ? leftOut(meta, e.entity_code) : [], open: open.get(`${id}|${e.entity_code}`)?.n ?? 0,
       inherited: inheritedSetting(cfg, tree, targetOf(meta), e.entity_code), status: e.status, changed_by: by?.updated_by ? names.get(by.updated_by) ?? null : null, changed_at: by?.updated_at ?? null,
     };
   });
@@ -159,7 +160,7 @@ export function indicatorDetail(ctx: AppContext, tree: EntityNode[], user: User,
     meta, sql: custom ? custom.sql : rule ? displaySql(rule.sql) : '', entities, canEdit,
     recent: alertItems(ctx, { codes, where: 'a.indicator_id = :indicator', params: { indicator: id }, order: 'recent', limit: 10 }),
     risks: (risksByIndicator(allRisks(ctx.sys)).get(id) ?? []).map((r) => ({ id: r.id, name: r.name })),
-    card: toCard(meta, nodes, cfg, kri, open, ready, today),
+    card: toCard(meta, nodes, cfg, kri, open, fit, today),
     logic: fillLogic(meta.logic, meta.params, common.params), common: { ...common, canEdit: canEdit && seesAll(tree, user) },
     ...(custom ? { custom: { question: custom.question, created_by: custom.created_by ? names.get(custom.created_by) ?? null : null, created_at: custom.created_at, entities: seesAll(tree, user) ? custom.entities : custom.entities.filter((e) => e === '*' || allowedCodes(tree, user).includes(e)), canDelete: canEdit && (user.role === 'admin' || custom.created_by === user.id) } } : {}),
   };
@@ -292,20 +293,19 @@ function isolated<T>(db: Db, today: string, fn: () => T): T {
 }
 
 /** 이 설정으로 탐지하면 알림이 될 건. 거르는 순서와 기간은 엔진과 같다 */
-function hitsOf(ctx: AppContext, meta: IndicatorMeta, cfg: DetectConfig, codes: string[], rowsOf: (codes: string[], p: ParamValues) => RuleRow[]): Map<string, Hit> {
+function hitsOf(ctx: AppContext, meta: IndicatorMeta, cfg: DetectConfig, codes: string[], rowsOf: (codes: string[], p: ParamValues, gaps: Gap[]) => RuleRow[]): Map<string, Hit> {
   const today = ctx.today();
   const from = addDays(today, -getSetting(ctx.sys, 'alertWindowDays', 90));
   const oldest = monthStart(addMonths(monthOf(today), 1 - MONTHS));
   const state = isState(meta.id);
   const rule = RULE.get(meta.id);
-  const needs = meta.needs ?? [];
-  const ready = readyIn(ctx, needs);
+  const { fit } = sourcesIn(ctx);
   const groups = new Map<string, string[]>();
-  for (const c of codes) if (cfg.active(meta.id, c) && needs.every((x) => ready(x, c))) { const k = json(cfg.get(meta.id, c).params); groups.set(k, [...(groups.get(k) ?? []), c]); }
+  for (const c of codes) if (cfg.active(meta.id, c) && fit(meta, c).runs) { const k = json(cfg.get(meta.id, c).params); groups.set(k, [...(groups.get(k) ?? []), c]); }
   const out = new Map<string, Hit>();
   for (const [k, list] of groups) {
     const params = JSON.parse(k) as ParamValues;
-    const found = rowsOf(list, params).filter((row) => list.includes(row.entity_code));
+    const found = rowsOf(list, params, list.flatMap((c) => fit(meta, c).gaps)).filter((row) => list.includes(row.entity_code));
     if (rule?.kind === 'metric') {
       for (const { row, value, level, latest } of metricValues(rule, found.map((row) => ({ row })), (e, v) => levelOf(v, cfg.get(meta.id, e).thresholds, meta.direction), endedMonth(today))) {
         if (latest) out.set(row.entity_code, { entity_code: row.entity_code, event_date: monthEnd(row.month), title: '', amount: null, value, level });
@@ -340,9 +340,9 @@ export async function previewIndicator(ctx: AppContext, tree: EntityNode[], user
     const rule = RULE.get(id);
     if (!rule) throw notFound('찾는 지표가 없습니다.');
     const memo = new Map<string, RuleRow[]>();
-    const rowsOf = (list: string[], params: ParamValues): RuleRow[] => {
+    const rowsOf = (list: string[], params: ParamValues, gaps: Gap[]): RuleRow[] => {
       const k = json([list, params]);
-      const hit = memo.get(k) ?? runRule(ctx.mart, rule, list, params, ctx.today());
+      const hit = memo.get(k) ?? runRule(ctx.mart, rule, list, params, ctx.today(), gaps);
       memo.set(k, hit);
       return hit;
     };

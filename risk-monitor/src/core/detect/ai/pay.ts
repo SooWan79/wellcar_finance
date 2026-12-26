@@ -4,7 +4,7 @@ import type { Fact } from '../../types.ts';
 import { dateKo, dateTimeKo, dec, josa, won } from '../../format.ts';
 import { diffDays, hasTime, weekday } from '../../time.ts';
 import { ascending, isolationForest, mad, median, rareMass, tailFit } from './ml.ts';
-import { add, codesOf, employeeNames, evidenceScores, groupBy, toFactors, topReason, wonRange } from './util.ts';
+import { add, codesOf, employeeNames, evidenceScores, groupBy, mainReasons, toFactors } from './util.ts';
 import type { Reason } from './util.ts';
 
 interface Pay {
@@ -76,7 +76,7 @@ function scoreEntity(list: Pay[], nameOf: ReturnType<typeof employeeNames>): AiF
     const g = byCategory.get(c);
     if (g) g.push(logs[i]); else byCategory.set(c, [logs[i]]);
   });
-  const category = new Map([...byCategory].map(([c, xs]) => [c, { center: median(xs), spread: Math.max(mad(xs), 0.7), xs }]));
+  const category = new Map([...byCategory].map(([c, xs]) => [c, { center: median(xs), spread: Math.max(mad(xs), 0.7) }]));
 
   /** 거래처 안의 구성에 법인 전체의 구성을 조금 섞는다. 이 건 자신은 뺀다 */
   const blend = (own: Map<string, number>, whole: Map<string, number>, self: string): Map<string, number> => {
@@ -153,33 +153,32 @@ function scoreEntity(list: Pay[], nameOf: ReturnType<typeof employeeNames>): AiF
     const r = list[i];
     const v = vendors.get(r.vendor_id) as Vendor;
     const vendor = r.vendor_name ?? r.vendor_id;
-    const others = v.idx.filter((j) => j !== i);
-    const usual = compare[i] ? others.map((j) => list[j].amount_krw) : (category.get(r.category ?? '')?.xs ?? []).map(Math.exp);
-    const ratio = r.amount_krw / Math.exp(center[i]);
+    const usual = Math.exp(center[i]);
     const most = (m: Map<string, number>) => [...m].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))[0][0];
     const seen = (m: Map<string, number>, k: string) => (m.get(k) ?? 1) - 1;
     const lead = r.due_date ? diffDays(day(r), r.due_date) : null;
     const value: Record<Key, [string, string, string]> = {
-      amount: ['지급 금액', won(r.amount_krw), compare[i] ? `평소 ${wonRange(usual)}` : `같은 분류 거래처 ${wonRange(usual)}`],
+      amount: ['지급 금액', won(r.amount_krw), `${compare[i] ? '' : '같은 분류의 거래처는 '}보통 ${won(usual)}`],
       gap: ['직전 지급과의 간격', gapDays[i] == null ? '첫 지급' : `${gapDays[i]}일`, v.gap ? `보통 ${dec(v.gap, 0)}일` : '간격을 볼 이력이 적음'],
       approver: ['승인자', nameOf(r.entity_code, r.approved_by), `이 거래처는 주로 ${nameOf(r.entity_code, most(v.approvers))}, 이 승인자는 다른 지급 ${seen(v.approvers, r.approved_by ?? '')}건`],
       creator: ['작성자', nameOf(r.entity_code, r.created_by), `이 거래처는 주로 ${nameOf(r.entity_code, most(v.creators))}, 이 작성자는 다른 지급 ${seen(v.creators, r.created_by ?? '')}건`],
       method: ['통화와 지급 방법', methodOf(r), `주로 ${most(v.methods)}`],
       time: ['요일과 시각', `${DAY[weekday(day(r))]}${hasTime(r.paid_at) ? ` ${r.paid_at.slice(11, 16)}` : ''}`, `이 법인은 주로 ${most(weekdays)}${hours.size ? `, ${+most(hours)}시대` : ''}`],
-      due: ['지급 기일', lead == null ? '기일 없음' : lead >= 0 ? `${lead}일 일찍` : `${-lead}일 늦게`, v.lead == null ? '-' : v.lead >= 0 ? `보통 ${dec(v.lead, 0)}일 일찍` : `보통 ${dec(-v.lead, 0)}일 늦게`],
+      due: ['지급 기일', lead == null ? '기일 없음' : dueText(lead), v.lead == null ? '-' : `보통 ${dueText(v.lead)}`],
     };
     const reasons: Reason[] = KEYS.map((key, k) => ({ key, label: value[key][0], value: value[key][1], normal: value[key][2], size: parts[i][k] }));
-    const top = topReason(reasons).key as Key;
+    const main = mainReasons(reasons);
+    const top = main[0].key as Key;
     const short: Record<Key, string> = {
-      amount: `평소의 ${dec(ratio)}배를 지급`, gap: '평소보다 이른 간격으로 지급', approver: '평소와 다른 승인자가 지급', creator: '평소와 다른 작성자가 지급',
-      method: '평소와 다른 방법으로 지급', time: '드문 요일이나 시각에 지급', due: '기일보다 훨씬 일찍 지급',
+      amount: `평소의 ${dec(r.amount_krw / usual)}배를 지급`, gap: '평소보다 이른 간격으로 지급', approver: '평소와 다른 승인자가 지급', creator: '평소와 다른 작성자가 지급',
+      method: '평소와 다른 방법으로 지급', time: '드문 요일이나 시각에 지급', due: '평소보다 훨씬 일찍 지급',
     };
-    const odd = [value[top][0], ...reasons.filter((x) => x.key !== top && x.size >= 0.7).sort((a, b) => b.size - a.size).map((x) => x.label)].slice(0, 3);
+    const odd = main.filter((x) => x.size >= 0.7 || x.key === top).slice(0, 3).map((x) => x.label);
     const facts: Fact[] = [
       { label: '거래처', value: vendor },
       { label: '지급 일시', value: r.paid_at, format: 'datetime', flag: parts[i][5] >= 1 },
       { label: '지급 금액', value: r.amount_krw, format: 'krw', flag: parts[i][0] >= 1 },
-      { label: compare[i] ? '이 거래처의 보통 금액' : '같은 분류의 보통 금액', value: Math.round(Math.exp(center[i])), format: 'krw' },
+      { label: compare[i] ? '이 거래처의 보통 금액' : '같은 분류의 보통 금액', value: Math.round(usual), format: 'krw' },
       { label: '직전 지급과의 간격', value: gapDays[i], format: 'days', flag: parts[i][1] >= 1 },
       { label: '승인자', value: nameOf(r.entity_code, r.approved_by), flag: parts[i][2] >= 1 },
       { label: '작성자', value: nameOf(r.entity_code, r.created_by), flag: parts[i][3] >= 1 },
@@ -193,6 +192,12 @@ function scoreEntity(list: Pay[], nameOf: ReturnType<typeof employeeNames>): AiF
     });
   });
   return out;
+}
+
+/** 기일보다 며칠 앞서 지급했는지 */
+function dueText(lead: number): string {
+  const days = Math.round(Math.abs(lead));
+  return days ? `${days}일 ${lead > 0 ? '일찍' : '늦게'}` : '기일에 맞춰';
 }
 
 /** 정렬된 값에서 x 하나를 뺀 중앙값 */

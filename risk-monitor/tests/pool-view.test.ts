@@ -157,10 +157,10 @@ test('지표 상태가 바뀌면 현재 점수가 오르내린다', async () => 
   assert.deepEqual(await now(), ['data', 16, 3, 0], '자료가 없으면 고유위험 그대로');
   assert.match(await why(), /자료가 아직 없어/);
   // 승인자와 입력 일시가 한 건도 없는 전표로는 '승인 없는 수기 전표'를 볼 수 없다. 표가 아니라 열이 비었다고 말한다
-  a.add('journal_entries', { je_no: 'J1', posting_date: '2026-12-01', source: '수기', created_by: 'E1' });
+  a.add('journal_entries', { je_no: 'J1', posting_date: '2026-12-01', source: '수기', created_by: 'E1', amount_krw: 5_000_000 });
   assert.deepEqual(await now(), ['data', 16, 3, 0]);
   assert.deepEqual((await view(a, 'KR10', 'kr10')).readiness.filter((r) => !r.ready).map((r) => [r.table, r.label, r.needed]), [['journal_entries.approved_by', '전표의 승인자', 1], ['journal_entries.entry_at', '전표의 입력 일시', 1]]);
-  a.add('journal_entries', { je_no: 'J2', posting_date: '2026-12-01', entry_at: '2026-12-01 10:00:00', source: '수기', created_by: 'E1', approved_by: 'E2' });
+  a.add('journal_entries', { je_no: 'J2', posting_date: '2026-12-01', entry_at: '2026-12-01 10:00:00', source: '수기', created_by: 'E1', approved_by: 'E2', amount_krw: 5_000_000 });
   assert.deepEqual(await now(), ['auto', 16, 3, 0]);
   assert.match(await why(), /아직 이 항목의 지표를 점검하지 않아/);
   put(a, 'R2R-04', '2026-12', 0, 0);
@@ -209,7 +209,7 @@ test('추천에서 저절로 점검한다고 한 수는 담은 뒤에도 이어�
   assert.equal([...sheetWays(await view(d, 'US13')).values()].filter((x) => x === '담당자가 직접 평가').length, (await view(d, 'US13')).summary.manual, '제외한 항목은 점검 방식을 비워 화면과 같은 수가 나온다');
 
   // 전표가 들어오면 전표 지표는 운영 시작만 기다린다
-  a.add('journal_entries', { entity_code: 'US77', je_no: 'J1', posting_date: '2026-12-01', entry_at: '2026-12-01 10:00:00', source: '수기', created_by: 'E1', approved_by: 'E2' });
+  a.add('journal_entries', { entity_code: 'US77', je_no: 'J1', posting_date: '2026-12-01', entry_at: '2026-12-01 10:00:00', source: '수기', created_by: 'E1', approved_by: 'E2', amount_krw: 5_000_000 });
   const id = 'R-R2R-02';
   const ready = await view(a, 'US77');
   assert.deepEqual([item(ready, id).coverage, sheetWays(ready).get(id)], ['start', '운영을 시작하면 상시 점검']);

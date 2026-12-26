@@ -31,7 +31,7 @@ export interface RuleHit {
  * - :today('YYYY-MM-DD')와 지표 params의 key를 매개변수로 쓴다. 목록형 매개변수는 JSON 배열 글자이므로 json_each(:words)로 푼다.
  * - 날짜 범위는 엔진이 뒤에서 자른다(최근 13개월, 상태형은 자르지 않는다). event_date가 :today보다 뒤인 행은 버려진다.
  * - 쓸 수 있는 함수: SQLite 내장, json_each, days_between(a, b), norm_name(상호), digits(글자), ln_(x), sqrt_(x).
- * - 표준 데이터 사전(dict/tables.ts)에 있는 표와 열만 쓴다.
+ * - 표준 데이터 사전(dict/tables.ts)에 있는 표와 열만 쓴다. 그 행을 넣은 연결은 '별칭._src'로 볼 수 있는데, 질문하기에서는 NULL로 바뀌어 법인마다 본다(ask/rules.ts).
  */
 export interface ExceptionRule {
   id: string;

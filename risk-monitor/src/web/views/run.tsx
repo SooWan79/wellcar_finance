@@ -11,7 +11,7 @@ import { Btn, Dialog, LinkBtn, Notice, Progress } from '../ui/index.ts';
 import type { BtnProps } from '../ui/index.ts';
 
 const resultText = (s: RunSummary): string => {
-  const parts = [s.created && `새 알림 ${int(s.created)}건`, s.reopened && `다시 열린 알림 ${int(s.reopened)}건`, s.resolved && `조건이 풀려 닫힌 알림 ${int(s.resolved)}건`].filter(Boolean);
+  const parts = [s.created && `새 알림 ${int(s.created)}건`, s.reopened && `다시 열린 알림 ${int(s.reopened)}건`, s.resolved > s.lost && `저절로 닫힌 알림 ${int(s.resolved - s.lost)}건`, s.lost && `가리키던 자료가 없어져 닫힌 알림 ${int(s.lost)}건`].filter(Boolean);
   return parts.length ? `${parts.join(', ')}이 있습니다.` : '새로 생기거나 사라진 알림이 없습니다.';
 };
 

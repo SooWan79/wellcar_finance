@@ -35,9 +35,14 @@ export function employeeNames(db: Db, codes: string): (entity: string, id: SqlVa
 /** 이상하다고 본 이유 하나. size가 클수록 큰 이유다 */
 export interface Reason { key: string; label: string; value: string; normal: string; size: number }
 
-/** 큰 이유부터 2~5개를 골라 비중의 합이 1이 되게 맞춘다 */
+/** 이유로 적을 것만 큰 것부터 5개까지 고른다. 몫이 5%가 안 되는 것은 평소와 다를 바 없어 이유로 적지 않는다 */
+export function mainReasons(reasons: Reason[]): Reason[] {
+  const all = reasons.reduce((s, x) => s + Math.max(0, x.size), 0);
+  return [...reasons].sort((a, b) => b.size - a.size).filter((r, i) => i === 0 || (i < 5 && r.size > 0.05 * all));
+}
+/** 이유마다 비중의 합이 1이 되게 맞춘다 */
 export function toFactors(reasons: Reason[]): Factor[] {
-  const top = [...reasons].sort((a, b) => b.size - a.size).filter((r, i) => i < 2 || (i < 5 && r.size > 0.05 * reasons.reduce((s, x) => s + Math.max(0, x.size), 0)));
+  const top = mainReasons(reasons);
   const sizes = top.map((r) => Math.max(r.size, 0.01));
   const total = sizes.reduce((s, x) => s + x, 0);
   const cents = sizes.map((s) => Math.max(1, Math.round((100 * s) / total)));
@@ -45,7 +50,6 @@ export function toFactors(reasons: Reason[]): Factor[] {
   cents.sort((a, b) => b - a); // 반올림을 맞추느라 뺀 1이 순서를 뒤집지 않게 한다
   return top.map((r, i) => ({ label: r.label, value: r.value, normal: r.normal, weight: cents[i] / 100 }));
 }
-export const topReason = (reasons: Reason[]): Reason => reasons.reduce((a, b) => (b.size > a.size ? b : a));
 
 /** 금액들의 흔한 범위: '2,000만 원~3,500만 원'. 폭이 거의 없으면 한 금액만 적는다 */
 export function wonRange(values: number[]): string {

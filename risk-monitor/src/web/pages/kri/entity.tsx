@@ -91,7 +91,9 @@ export function One({ d, row: r, onEdit }: { d: IndicatorDetail; row: IndicatorE
   const has = r.values.some((v) => v.value != null);
   const lack = [
     r.missing.length > 0 && `${josa(`${quoted(r.missing)} 자료`, '이', '가')} 아직 들어오지 않았습니다. ${has ? '이 자료가 있어야 찾을 수 있는 건은 빠져 있습니다.' : '자료를 받고 점검하면 값이 나옵니다.'}`,
-    r.blank.length > 0 && `${josa(r.blank.join(', '), '이', '가')} 한 건도 없어 점검하지 않습니다. 원천에 있는 값이면 데이터 연결에서 그 열을 이어 주세요.`,
+    r.blank.length > 0 && `${josa(r.blank.join(', '), '이', '가')} ${r.leftOut.length ? '빠진 자료가 있어' : '한 건도 없어'} 점검하지 않습니다.`,
+    ...r.leftOut.map((x) => `${x.source ? `${quoted([x.source])}에서 받은` : '연결 없이 들어온'} ${x.table} ${int(x.rows)}건에 ${josa(x.columns.join(', '), '이', '가')} 한 건도 ${r.blank.length ? '없습니다.' : '없어 이 지표에서는 빼고 점검합니다.'}`),
+    (r.blank.length > 0 || r.leftOut.length > 0) && '원천에 있는 값이면 데이터 연결에서 그 열을 이어 주세요.',
   ].filter(Boolean).join(' ');
   // 차트가 그리지 않는 기준선을 있다고 하지 않는다
   const top = Math.max(0, ...chart.series[0].values.map((v) => v ?? 0));

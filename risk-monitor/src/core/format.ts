@@ -48,6 +48,8 @@ export function dateTimeKo(s: string | null | undefined, today?: string): string
   if (!s) return '-';
   return hasTime(s) ? whenKo(s, today) : dateKo(s, today);
 }
+/** 앞선 일에서 며칠 뒤인지. '3일 뒤인', 그날이면 '같은 날인' */
+export const laterKo = (days: number): string => (days === 0 ? '같은 날인' : `${days}일 뒤인`);
 export const monthKo = (s: string): string => `${s.slice(0, 4)}년 ${+s.slice(5, 7)}월`;
 
 /** 값 하나를 형식에 맞춰 글자로 바꾼다(표 칸, 사실 목록) */

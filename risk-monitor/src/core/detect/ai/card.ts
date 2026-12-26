@@ -3,8 +3,8 @@ import type { AiContext, AiFinding, AiResult, DetectorImpl } from './types.ts';
 import type { Fact } from '../../types.ts';
 import { dateTimeKo, dec, josa, pct, won } from '../../format.ts';
 import { addDays, diffDays, hasTime, isWeekend } from '../../time.ts';
-import { ascending, mad, median, poissonTail, quantile, rareMass, tailFit } from './ml.ts';
-import { add, codesOf, evidenceScores, groupBy, toFactors, topReason, wonRange } from './util.ts';
+import { mad, median, poissonTail, rareMass, tailFit } from './ml.ts';
+import { add, codesOf, evidenceScores, groupBy, mainReasons, toFactors } from './util.ts';
 import type { Reason } from './util.ts';
 
 interface Txn {
@@ -17,8 +17,8 @@ const MIN_ENTITY = 60;
 const PEER_WEIGHT = 15;
 /** 반복 흐름을 보는 기간 */
 const BURST_DAYS = 42;
-/** 업무에 꼭 필요한 업종이 아니어서 갑자기 늘면 개인 사용일 수 있는 업종 */
-const LIVING = new Set(['백화점', '온라인쇼핑', '마트', '상품권', '귀금속', '병원과 약국', '골프장', '사우나와 마사지', '유흥주점', '노래연습장']);
+/** 업무와 먼 업종. 갑자기 늘면 개인 사용일 수 있다 */
+const PERSONAL = new Set(['백화점', '온라인쇼핑', '마트', '상품권', '귀금속', '병원과 약국', '골프장', '사우나와 마사지', '유흥주점', '노래연습장']);
 const KEYS = ['burst', 'category', 'amount', 'time', 'city'] as const;
 type Key = (typeof KEYS)[number];
 const WEIGHT: Record<Key, number> = { burst: 1.2, category: 1, amount: 1, time: 0.7, city: 0.7 };
@@ -53,7 +53,7 @@ function slot(r: Txn): string {
 }
 
 interface Mix { n: number; category: Map<string, number>; slot: Map<string, number>; city: Map<string, number> }
-/** 생활 업종을 몰아 쓴 때. usual은 본인이 같은 업종을 다른 때에 같은 기간 동안 쓴 평균 건수 */
+/** 업무와 먼 업종을 몰아 쓴 때. usual은 본인이 같은 업종을 다른 때에 같은 기간 동안 쓴 평균 건수 */
 interface Burst { count: number; usual: number; categories: string }
 const emptyMix = (): Mix => ({ n: 0, category: new Map(), slot: new Map(), city: new Map() });
 const count = (m: Mix, r: Txn, s: string): void => { m.n += 1; add(m.category, r.category); if (s) add(m.slot, s); add(m.city, r.city); };
@@ -94,17 +94,17 @@ function scoreEntity(list: Txn[]): AiFinding[] {
   }
   const byCategory = new Map([...groupBy(list, (r) => r.category)].map(([c, rs]) => {
     const logs = rs.map((r) => Math.log(r.amount_krw));
-    return [c, { center: median(logs), spread: Math.max(mad(logs), 0.35), amounts: rs.map((r) => r.amount_krw) }];
+    return [c, { center: median(logs), spread: Math.max(mad(logs), 0.35) }];
   }));
 
   const n = list.length;
+  const usual = new Array<number>(n).fill(0);
   const zAmount = new Array<number>(n).fill(0);
   const pCategory = new Array<number>(n).fill(1);
   const pTime = new Array<number>(n).fill(1);
   const pCity = new Array<number>(n).fill(1);
   const pBurst = new Array<number>(n).fill(1);
   const burst = new Array<Burst | null>(n).fill(null);
-  const past = new Array<number>(n).fill(0);
   for (const [emp, keys] of people) {
     const idx = keys.map(Number);
     const other = others.get(emp) as Mix;
@@ -112,15 +112,14 @@ function scoreEntity(list: Txn[]): AiFinding[] {
     const amounts = new Map<string, number[]>();
     for (const i of idx) {
       const r = list[i];
-      past[i] = own.n;
       pCategory[i] = expected(own.category, other.category, other.n, r.category);
       if (slots[i]) pTime[i] = expected(own.slot, other.slot, other.n, slots[i]);
       if (!r.trip) pCity[i] = expected(own.city, other.city, other.n, r.city);
       const c = byCategory.get(r.category) as { center: number; spread: number };
       const before = amounts.get(r.category) ?? [];
       // 본인이 그 업종에서 쓴 이력이 쌓일수록 본인 금액을 따른다
-      const center = before.length ? (before.length * median(before) + 5 * c.center) / (before.length + 5) : c.center;
-      zAmount[i] = (Math.log(r.amount_krw) - center) / c.spread;
+      usual[i] = before.length ? (before.length * median(before) + 5 * c.center) / (before.length + 5) : c.center;
+      zAmount[i] = (Math.log(r.amount_krw) - usual[i]) / c.spread;
       count(own, r, slots[i]);
       before.push(Math.log(r.amount_krw));
       amounts.set(r.category, before);
@@ -142,21 +141,28 @@ function scoreEntity(list: Txn[]): AiFinding[] {
     const r = list[i];
     const who = r.emp_name ?? r.emp_id;
     const place = r.merchant_name ?? r.category;
-    const me = mine.get(r.emp_id) as Mix;
     const other = others.get(r.emp_id) as Mix;
-    const cat = byCategory.get(r.category) as { amounts: number[] };
-    const share = (m: Map<string, number>, total: number, k: string) => pct((100 * (m.get(k) ?? 0)) / Math.max(total, 1));
-    const most = (m: Map<string, number>) => [...m].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))[0][0];
+    // 점수처럼 이 건보다 앞선 사용하고만 견준다
+    const past = emptyMix();
+    for (const j of (people.get(r.emp_id) as string[]).map(Number)) if (j < i) count(past, list[j], slots[j]);
+    const habit = (m: Map<string, number>, now: string): string => {
+      if (!m.size) return '본인은 견줄 앞선 사용이 없음';
+      const most = [...m].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))[0][0];
+      return most === now ? `본인은 앞선 사용 ${past.n}건 가운데 ${m.get(now)}건` : `본인은 주로 ${most}`;
+    };
+    const same = past.category.get(r.category);
+    const center = Math.round(Math.exp(usual[i]));
     const b = burst[i];
     const text: Record<Key, [string, string, string]> = {
-      burst: ['생활 업종의 반복 사용', b ? `${b.categories} ${b.count}건(${BURST_DAYS}일 안)` : '-', b ? (!b.usual ? '다른 때에는 없음' : b.usual < 1 ? '다른 때에는 평균 1건 미만' : `다른 때에는 평균 ${dec(b.usual)}건`) : '-'],
-      category: ['업종', r.category, `동료 사용의 ${share(other.category, other.n, r.category)}, 본인은 주로 ${most(me.category)}`],
-      amount: ['금액', won(r.amount_krw), `이 업종은 보통 ${wonRange(cat.amounts)}`],
-      time: ['사용 시간대', slots[i] || '-', me.slot.size ? `본인은 주로 ${most(me.slot)}` : '-'],
-      city: ['사용 도시', r.city, `본인은 주로 ${most(me.city)}`],
+      burst: ['업무와 먼 업종의 반복 사용', b ? `${b.categories} ${b.count}건(${BURST_DAYS}일 안)` : '-', b ? (!b.usual ? '다른 때에는 없음' : b.usual < 1 ? '다른 때에는 평균 1건 미만' : `다른 때에는 평균 ${dec(b.usual)}건`) : '-'],
+      category: ['업종', r.category, `동료 사용의 ${pct((100 * (other.category.get(r.category) ?? 0)) / other.n)}, ${habit(past.category, r.category)}`],
+      amount: ['금액', won(r.amount_krw), `이 업종은 보통 ${won(center)}${same ? `(본인의 앞선 사용 ${same}건 반영)` : ''}`],
+      time: ['사용 시간대', slots[i] || '-', habit(past.slot, slots[i])],
+      city: ['사용 도시', r.city, habit(past.city, r.city)],
     };
     const reasons: Reason[] = KEYS.map((key, k) => ({ key, label: text[key][0], value: text[key][1], normal: text[key][2], size: parts[i][k] }));
-    const top = topReason(reasons).key as Key;
+    const main = mainReasons(reasons);
+    const top = main[0].key as Key;
     const title: Record<Key, string> = {
       burst: `${who} 님의 ${b?.categories.split(', ')[0] ?? r.category} 등 반복 사용`, category: `${who} 님의 낯선 업종 ${r.category} 사용`, amount: `${who} 님의 평소보다 큰 ${r.category} 결제`,
       time: `${who} 님의 평소와 다른 시간 사용`, city: `${who} 님의 낯선 도시 ${r.city} 사용`,
@@ -167,11 +173,11 @@ function scoreEntity(list: Txn[]): AiFinding[] {
       { label: '업종', value: r.category, flag: parts[i][0] >= 1 || parts[i][1] >= 1 },
       { label: '사용 일시', value: r.used_at, format: 'datetime', flag: parts[i][3] >= 1 },
       { label: '금액', value: r.amount_krw, format: 'krw', flag: parts[i][2] >= 1 },
-      { label: '이 업종의 보통 금액', value: Math.round(quantile(ascending(cat.amounts), 0.5)), format: 'krw' },
+      { label: '이 업종의 보통 금액', value: center, format: 'krw' },
       { label: '정산 목적', value: r.purpose ?? '-' },
-      { label: '이 건보다 앞선 사용', value: `${past[i]}건` },
+      { label: '이 건보다 앞선 사용', value: `${past.n}건` },
     ];
-    const odd = reasons.filter((x) => x.size >= 0.7 || x.key === top).sort((x, y) => y.size - x.size).slice(0, 3).map((x) => (x.key === 'burst' ? '생활 업종을 쓴 횟수' : x.label));
+    const odd = main.filter((x) => x.size >= 0.7 || x.key === top).slice(0, 3).map((x) => (x.key === 'burst' ? '업무와 먼 업종을 쓴 횟수' : x.label));
     const why = top === 'burst' && b
       ? `${BURST_DAYS}일 안에 ${b.categories} 업종에서 ${b.count}번 결제했는데, 다른 때에는 같은 기간에 ${!b.usual ? '1건도 없었습니다' : b.usual < 1 ? '평균 1건이 되지 않았습니다' : `평균 ${dec(b.usual)}건쯤이었습니다`}.`
       : `본인의 앞선 사용과 같은 직무 동료의 사용에 견주면 ${josa(odd.join(', '), '이', '가')} ${odd.length > 1 ? '모두 ' : ''}다릅니다.`;
@@ -186,28 +192,28 @@ function scoreEntity(list: Txn[]): AiFinding[] {
 }
 
 /**
- * 생활 업종 사용이 짧은 기간에 갑자기 되풀이되는 흐름을 찾는다. 한 건씩 보면 평범해도 모아 보면 드러난다.
+ * 업무와 먼 업종의 사용이 짧은 기간에 갑자기 되풀이되는 흐름을 찾는다. 한 건씩 보면 평범해도 모아 보면 드러난다.
  * 그 기간을 뺀 본인의 비중에 동료의 비중을 섞어 보통 몇 건일지 구한다. 견줄 이력이 10건도 없는 신입은 보지 않는다.
  */
 function markBurst(list: Txn[], idx: number[], other: Mix, pBurst: number[], burst: (Burst | null)[]): void {
-  const living = idx.filter((i) => LIVING.has(list[i].category));
-  if (living.length < 3) return;
-  const peerShare = [...LIVING].reduce((s, c) => s + (other.category.get(c) ?? 0), 0) / other.n;
+  const personal = idx.filter((i) => PERSONAL.has(list[i].category));
+  if (personal.length < 3) return;
+  const peerShare = [...PERSONAL].reduce((s, c) => s + (other.category.get(c) ?? 0), 0) / other.n;
   const history = diffDays(day(list[idx[0]]), day(list[idx[idx.length - 1]])) - BURST_DAYS;
-  for (let a = 0; a < living.length; a += 1) {
-    const from = day(list[living[a]]);
+  for (let a = 0; a < personal.length; a += 1) {
+    const from = day(list[personal[a]]);
     const end = addDays(from, BURST_DAYS);
     let b = a;
-    while (b + 1 < living.length && list[living[b + 1]].used_at < end) b += 1;
+    while (b + 1 < personal.length && list[personal[b + 1]].used_at < end) b += 1;
     const size = b - a + 1;
     if (size < 3) continue;
     const inWindow = idx.filter((j) => list[j].used_at >= from && list[j].used_at < end).length;
     const outside = idx.length - inWindow;
     if (outside < 10 || history < BURST_DAYS) continue;
-    const share = (living.length - size + 10 * peerShare) / (outside + 10);
+    const share = (personal.length - size + 10 * peerShare) / (outside + 10);
     const p = poissonTail(size, Math.max(0.4, (share * outside * BURST_DAYS) / history));
-    const kinds = new Set(living.slice(a, b + 1).map((i) => list[i].category));
-    const rest = living.filter((i, k) => (k < a || k > b) && kinds.has(list[i].category)).length;
-    for (const i of living.slice(a, b + 1)) if (p < pBurst[i]) { pBurst[i] = p; burst[i] = { count: size, usual: (rest * BURST_DAYS) / history, categories: [...kinds].join(', ') }; }
+    const kinds = new Set(personal.slice(a, b + 1).map((i) => list[i].category));
+    const rest = personal.filter((i, k) => (k < a || k > b) && kinds.has(list[i].category)).length;
+    for (const i of personal.slice(a, b + 1)) if (p < pBurst[i]) { pBurst[i] = p; burst[i] = { count: size, usual: (rest * BURST_DAYS) / history, categories: [...kinds].join(', ') }; }
   }
 }

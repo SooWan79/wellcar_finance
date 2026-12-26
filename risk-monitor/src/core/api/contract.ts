@@ -153,6 +153,8 @@ export interface IndicatorCard {
   spark: SparkPoint[];
   worst: { entity_code: string; short_name: string; value: number; level: Level } | null;
 }
+/** 어느 연결이 어느 표의 어느 열을 준 적이 없어 몇 건을 뺐는지. 연결 없이 들어온 자료면 source가 비어 있다 */
+export interface LeftOut { source: string; table: string; columns: string[]; rows: number }
 export interface IndicatorEntityRow {
   entity_code: string; short_name: string; enabled: boolean;
   /** 리스크 Pool에 연결된 리스크가 있는지. 없으면 탐지하지 않는다 */
@@ -161,10 +163,12 @@ export interface IndicatorEntityRow {
   params: Record<string, number | string[]>; thresholds: Thresholds; severity: Severity;
   /** level과 month는 값이 있는 마지막 달의 것. 비율형은 지난달 자료가 아직 없으면 그 앞 달을 본다 */
   values: SparkPoint[]; level: Level; month: string | null; open: number;
-  /** 아직 받지 않은 바탕 자료의 이름 */
+  /** 아직 받지 않은 바탕 자료의 이름. 표와, 없어도 나머지로 점검하는 열(partly) */
   missing: string[];
   /** 자료는 받았지만 한 건도 채워지지 않은 열. '매입 송장의 발주번호'처럼 적는다. 하나라도 있으면 점검하지 않는다 */
   blank: string[];
+  /** 같은 법인의 다른 연결은 주는 열을 준 적이 없는 연결의 행. 이 지표에서만 빼고 점검한다 */
+  leftOut: LeftOut[];
   /** 직접 바꾸지 않았을 때 물려받는 값(그룹 공통이나 상위 법인) */
   inherited?: IndicatorSetting;
   /** 법인 상태. '운영'이 아니면 탐지하지 않는다 */
@@ -234,7 +238,8 @@ export interface RunSummary {
   indicators: number; detectors: number; idle: { indicators: number; detectors: number };
   /** 점검 기록에만 있다. 일부 법인만 점검한 것이면 그 법인의 이름이고, 운영 중인 법인을 모두 점검한 것이면 없다 */
   where?: string;
-  created: number; reopened: number; resolved: number; open: number; ms: number;
+  /** resolved는 다시 점검해 저절로 닫은 알림이고, lost는 그 가운데 가리키던 자료가 원장에서 없어져 닫은 것이다 */
+  created: number; reopened: number; resolved: number; lost: number; open: number; ms: number;
 }
 export type RunEvent =
   | { t: 'progress'; done: number; total: number; label: string }
@@ -275,7 +280,7 @@ export type CardBasis = 'alert' | 'kri';
 export interface CardTxn {
   entity_code: string; short_name: string; txn_id: string; card_id: string; emp_id: string; emp_name: string; dept_name: string; position: string;
   used_at: string; merchant_name: string; merchant_category: string; country: string; city: string; amount: number; currency: string; amount_krw: number;
-  approval_status: string; purpose: string | null; memo: string | null; attendees: number | null; /** 영수증 칸을 받지 않는 법인이면 null */ receipt_attached: number | null; settlement_status: string;
+  approval_status: string; purpose: string | null; memo: string | null; attendees: number | null; /** 영수증 칸을 준 적이 없는 연결의 건이면 null */ receipt_attached: number | null; settlement_status: string;
   flags: { alert_id: string; indicator_id: string; name: string; severity: Severity; status: AlertStatus; source: AlertSource }[];
 }
 export interface CardPerson {

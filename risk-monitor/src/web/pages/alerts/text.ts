@@ -30,7 +30,7 @@ export function stateText(a: Pick<AlertItem, 'status' | 'verdict' | 'assignee_na
     case '소명요청': return '소명을 기다리고 있습니다';
     case '소명완료': return '소명이 도착했습니다';
     case '조치중': return '조치하고 있습니다';
-    case '종결': return a.verdict === '조건해소' ? '조건이 풀려 저절로 닫혔습니다' : a.verdict ? `${josa(a.verdict, '으로', '로')} 종결했습니다` : '종결했습니다';
+    case '종결': return a.verdict === '조건해소' ? '저절로 닫혔습니다' : a.verdict ? `${josa(a.verdict, '으로', '로')} 종결했습니다` : '종결했습니다';
   }
 }
 /** 다음에 할 수 있는 일의 버튼 이름 */

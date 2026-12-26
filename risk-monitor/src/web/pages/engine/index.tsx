@@ -12,12 +12,6 @@ import { PerformanceTab } from './performance.tsx';
 import { Runs } from './runs.tsx';
 import './engine.css';
 
-/** 점검 하나가 무엇을 바꿨는지 */
-export function runResult(r: RunSummary): string {
-  const parts = [r.created && `새 알림 ${int(r.created)}건`, r.reopened && `다시 열린 알림 ${int(r.reopened)}건`, r.resolved && `저절로 풀린 알림 ${int(r.resolved)}건`].filter(Boolean);
-  return parts.length ? parts.join(', ') : '새로 생긴 알림 없음';
-}
-
 function Head({ runs }: { runs: RunSummary[] }) {
   const { session, scope, entity, can, whole } = useSession();
   const mine = session.entities.filter((e) => scope === 'ALL' || e.path.includes(scope));
@@ -43,7 +37,7 @@ function Head({ runs }: { runs: RunSummary[] }) {
     : r.created + r.reopened ? `${at(r.finished_at ?? r.started_at)} 점검에서 ${place}알림 ${int(r.created + r.reopened)}건이 새로 나왔습니다`
     : `${at(r.finished_at ?? r.started_at)} 점검에서 ${place}새로 나온 알림은 없습니다`;
   const sub = !r ? `지금 점검을 누르면 운영 중인 법인 ${int(live)}곳에서 리스크 Pool에 담긴 지표와 AI 탐지기를 돌립니다.${wait}`
-    : r.status === '완료' ? `${ranText(r)}${r.resolved ? ` 조건이 풀린 알림 ${int(r.resolved)}건은 저절로 닫았습니다.` : ''}${whole || !(r.created + r.reopened) ? '' : ' 담당 법인의 알림은 알림 목록에서 볼 수 있습니다.'}${wait}`
+    : r.status === '완료' ? `${ranText(r)}${r.resolved ? ` 알림 ${int(r.resolved)}건은 저절로 닫았습니다.${r.lost ? ` 그 가운데 ${int(r.lost)}건은 가리키던 자료가 원장에서 없어진 것입니다.` : ''}` : ''}${whole || !(r.created + r.reopened) ? '' : ' 담당 법인의 알림은 알림 목록에서 볼 수 있습니다.'}${wait}`
     : `${r.error ?? ''} ${before ? `마지막으로 끝난 점검은 ${at(before.finished_at ?? before.started_at)}입니다.` : ''}`.trim();
   return <PageHead title={title} sub={sub} actions={<RunButton kind="primary" />} />;
 }

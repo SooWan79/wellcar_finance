@@ -5,7 +5,8 @@ import type { RunSummary } from '../api/contract.ts';
 import type { AlertSource, AlertStatus, Entity, Evidence, Level, ProcessCode, Severity, ValueFormat } from '../types.ts';
 import { SCORE_FROM, SEVERITY_LABEL } from '../types.ts';
 import { DETECTOR, DETECTORS, INDICATOR } from './catalog.ts';
-import { inputsOf, readyIn, sqlTables } from './ready.ts';
+import { keepScans, sourcesIn, sqlTables, without } from './ready.ts';
+import type { Gap, Inputs } from './ready.ts';
 import { DetectConfig, levelOf } from './config.ts';
 import { ALL_RULES } from './rules/index.ts';
 import { DETECTOR_IMPLS } from './ai/index.ts';
@@ -15,7 +16,7 @@ import { entityTree } from '../scope.ts';
 import { addDays, addMonths, monthEnd, monthOf, monthStart, monthsBetween } from '../time.ts';
 import { getSetting } from '../sys/schema.ts';
 import { guardSql } from '../ask/sqlguard.ts';
-import { TABLES, column, describeColumn } from '../dict/tables.ts';
+import { TABLE, TABLES, column, describeColumn, hasEntity } from '../dict/tables.ts';
 import { bindVoucher, pairRange, sameRef, voucherNo } from '../dict/voucher.ts';
 import { isState, parseRef } from './refs.ts';
 import { int, josa, show, won } from '../format.ts';
@@ -42,7 +43,8 @@ interface Caught {
  * AI 알림에는 담당자의 판단을 배우기 전 점수(raw), 그때의 다른 기준값(basis), 판단의 바탕이 된 자료의 지문(mark)과 함께 본 다른 자료(also)를 남긴다.
  * 다시 점검해 잡히지 않을 때 점수가 흔들린 것인지, 기준이 바뀐 것인지, 자료가 바뀐 것인지 가리는 데 쓴다.
  */
-type Judged = Evidence & { raw?: number; basis?: ParamValues; mark?: string; also?: AiFinding['also'] };
+type Judged = Evidence & { raw?: number; basis?: ParamValues; mark?: string; also?: AiFinding['also']; /** 알림을 잡을 때 빼고 본 행('연결|표') */ blind?: string[] };
+const gapKey = (g: Gap): string => `${g.src}|${g.table}`;
 
 const WEIGHT: Record<number, number> = { 1: 1, 2: 3, 3: 7, 4: 15 };
 /** 심각도별 처리 기한(일) */
@@ -101,10 +103,10 @@ function setScope(db: Db, codes: string[]): void {
   for (const c of codes) db.run('INSERT OR IGNORE INTO run_scope VALUES (:c)', { c });
 }
 
-/** 규칙 하나를 한 묶음의 법인에 돌린다(미리 보기에서도 쓴다) */
-export function runRule(db: Db, rule: Rule, codes: string[], params: ParamValues, today: string): RuleRow[] {
+/** 규칙 하나를 한 묶음의 법인에 돌린다(미리 보기에서도 쓴다). gaps는 빼고 볼 행이다 */
+export function runRule(db: Db, rule: Rule, codes: string[], params: ParamValues, today: string, gaps: Gap[] = []): RuleRow[] {
   setScope(db, codes);
-  return oneVoucher(db.all<RuleRow>(bindScope(rule.sql), { today, ...sqlParams(params) }));
+  return oneVoucher(without(db, gaps, () => db.all<RuleRow>(bindScope(rule.sql), { today, ...sqlParams(params) })));
 }
 
 /** 계정의 짝마다 나뉜 전표는 금액이 가장 큰 짝 하나로 알린다. 규칙은 짝의 금액(pair_krw)과 함께 전표의 합계를 낸다 */
@@ -208,43 +210,45 @@ async function detect(env: EngineEnv, opts: DetectOptions, runId: string): Promi
 
   prepareTemp(mart, today);
 
+  const inputs = new Map<string, Inputs>(customs.map((c) => [c.id, { tables: sqlTables(c.sql) }]));
+  const sources = sourcesIn({ mart, sys });
+  const fit = (id: string, entity: string) => sources.fit(INDICATOR[id] ?? DETECTOR[id] ?? inputs.get(id), entity);
   // 바탕 자료가 들어오지 않은 법인의 0건은 '정상'이 아니다. 찾은 것이 없으면 값을 남기지 않아 화면이 '자료 없음'으로 보이게 한다
-  const needs = new Map([...rules.map((r) => [r.id, inputsOf(INDICATOR[r.id])] as const), ...ais.map((d) => [d.id, DETECTOR[d.id]?.tables ?? []] as const), ...customs.map((c) => [c.id, sqlTables(c.sql)] as const)]);
-  const ready = readyIn({ mart, sys }, [...needs.values()].flat());
   const keepMonths = (id: string, entity: string, monthly: Map<string, { n: number; amount: number }>): void => {
-    if (needs.get(id)!.some((t) => !ready(t, entity)) && !histMonths.some((m) => monthly.has(`${entity}|${m}`))) return;
+    if (!fit(id, entity).ready && !histMonths.some((m) => monthly.has(`${entity}|${m}`))) return;
     const { thresholds } = cfg.get(id, entity);
     for (const month of histMonths) {
       const m = monthly.get(`${entity}|${month}`) ?? { n: 0, amount: 0 };
       kri.push([entity, id, month, m.n, m.amount, levelOf(m.n, thresholds, 'high')]);
     }
   };
+  /** 알림을 만들 때 빼고 본 행을 함께 적는다 */
+  const blind = (id: string, entity: string): Pick<Judged, 'blind'> => { const gaps = fit(id, entity).gaps.map(gapKey); return gaps.length ? { blind: gaps } : {}; };
 
   // ── Rule 지표 ──
   const runOne = (id: string, name: string, process: ProcessCode, rule: Rule | null, customSql: string | null) => {
-    const used = codes.filter((c) => cfg.active(id, c));
-    for (const c of codes) if (!used.includes(c)) evaluated.add(`${id}|${c}`); // 꺼 둔 지표의 신규 알림은 정리한다
     // 꼭 있어야 하는 열을 한 건도 받지 않은 법인은 계산하지 않는다. 받지 않은 발주번호를 '없다'고 알리지 않기 위해서다. 앞의 알림은 그대로 둔다
-    const on = used.filter((c) => (INDICATOR[id]?.needs ?? []).every((x) => ready(x, c)));
+    const on = codes.filter((c) => cfg.active(id, c) && fit(id, c).runs);
     // 기준값이 같은 법인끼리 묶어 한 번에 돌린다
     const groups = new Map<string, string[]>();
     for (const c of on) { const k = JSON.stringify(cfg.get(id, c).params); groups.set(k, [...(groups.get(k) ?? []), c]); }
     const rows: { row: RuleRow; params: ParamValues }[] = [];
     for (const [k, list] of groups) {
       const params = JSON.parse(k) as ParamValues;
-      const got = customSql ? customRows(mart, customSql, list, id, today) : runRule(mart, rule as Rule, list, params, today);
+      const got = customSql ? customRows(mart, customSql, list, id, today) : runRule(mart, rule as Rule, list, params, today, list.flatMap((c) => fit(id, c).gaps));
       for (const row of got) if (list.includes(row.entity_code)) rows.push({ row, params });
     }
     for (const c of on) evaluated.add(`${id}|${c}`);
     const meta = INDICATOR[id];
     if (rule?.kind === 'metric') {
+      for (const { row } of rows) if (row.value != null) values.set(`${id}|${row.entity_code}|${id}:${row.month}`, Number(row.value));
       for (const { row, params, value, level, latest } of metricValues(rule, rows, (e, v) => levelOf(v, cfg.get(id, e).thresholds, meta.direction), endedMonth(today))) {
         kri.push([row.entity_code, id, row.month, value, row.amount_krw ?? null, level]);
         if (level === 0 || !latest) continue;
         const e = byCode.get(row.entity_code) as Entity;
         const hit = rule.hit(row, params, level);
         const severity = Math.min(4, level + 1) as Severity;
-        caught.push({ entity: e.entity_code, indicator: id, name, process, source: 'RULE', ref_type: 'kri', ref_id: `${id}:${row.month}`, event_date: monthEnd(row.month), severity: hit.severity ?? severity, score: 100, hit, evidence: { facts: hit.facts } });
+        caught.push({ entity: e.entity_code, indicator: id, name, process, source: 'RULE', ref_type: 'kri', ref_id: `${id}:${row.month}`, event_date: monthEnd(row.month), severity: hit.severity ?? severity, score: 100, hit, evidence: { facts: hit.facts, ...blind(id, e.entity_code) } });
       }
       return;
     }
@@ -267,7 +271,7 @@ async function detect(env: EngineEnv, opts: DetectOptions, runId: string): Promi
       monthly.set(mk, m);
       if (date < makeFrom && !state) continue;
       const severity = bump(hit.severity ?? c.severity, e, amount);
-      caught.push({ entity: e.entity_code, indicator: id, name, process, source: 'RULE', ref_type: String(row.ref_type), ref_id: String(row.ref_id), event_date: date, severity, score: 100, hit, evidence: { facts: hit.facts } });
+      caught.push({ entity: e.entity_code, indicator: id, name, process, source: 'RULE', ref_type: String(row.ref_type), ref_id: String(row.ref_id), event_date: date, severity, score: 100, hit, evidence: { facts: hit.facts, ...blind(id, e.entity_code) } });
     }
     for (const c of on) keepMonths(id, c, monthly);
   };
@@ -287,11 +291,10 @@ async function detect(env: EngineEnv, opts: DetectOptions, runId: string): Promi
     const meta = DETECTORS.find((x) => x.id === d.id);
     if (!meta) continue;
     await step(meta.name);
-    const on = entities.filter((e) => cfg.active(d.id, e.entity_code));
-    for (const c of codes) if (!on.some((e) => e.entity_code === c)) evaluated.add(`${d.id}|${c}`);
+    const on = entities.filter((e) => cfg.active(d.id, e.entity_code) && fit(d.id, e.entity_code).runs);
     if (!on.length) continue;
     try {
-      const res = d.run({ db: mart, today, entities: on, params: (c) => cfg.get(d.id, c).params, alertFrom: makeFrom });
+      const res = without(mart, on.flatMap((e) => fit(d.id, e.entity_code).gaps), () => d.run({ db: mart, today, entities: on, params: (c) => cfg.get(d.id, c).params, alertFrom: makeFrom }));
       scored[d.id] = res.scored;
       for (const [k, v] of res.values ?? []) values.set(`${d.id}|${k}`, v);
       const monthly = new Map<string, { n: number; amount: number }>();
@@ -314,7 +317,7 @@ async function detect(env: EngineEnv, opts: DetectOptions, runId: string): Promi
         if (date < makeFrom) continue;
         flagged[d.id] = (flagged[d.id] ?? 0) + 1;
         const severity = bump(f.severity ?? (score >= 92 ? 3 : 2), e, f.amount);
-        caught.push({ entity: f.entity_code, indicator: d.id, name: meta.name, process: meta.process, source: 'AI', ref_type: f.ref_type, ref_id: String(f.ref_id), event_date: date, severity, score, hit: { title: f.title, summary: f.summary, facts: f.facts, party: f.party, amount: f.amount }, evidence: { facts: f.facts, factors: f.factors, pattern: f.pattern, raw: Math.round(f.score), basis: Object.keys(basis).length ? basis : undefined, mark: markOf(mart, values, { ...f, indicator_id: d.id, event_date: date }, f.also), also: f.also } });
+        caught.push({ entity: f.entity_code, indicator: d.id, name: meta.name, process: meta.process, source: 'AI', ref_type: f.ref_type, ref_id: String(f.ref_id), event_date: date, severity, score, hit: { title: f.title, summary: f.summary, facts: f.facts, party: f.party, amount: f.amount }, evidence: { facts: f.facts, factors: f.factors, pattern: f.pattern, raw: Math.round(f.score), basis: Object.keys(basis).length ? basis : undefined, mark: markOf(mart, values, { ...f, indicator_id: d.id, event_date: date }, f.also), also: f.also, ...blind(d.id, f.entity_code) } });
       }
       for (const e of on) {
         evaluated.add(`${d.id}|${e.entity_code}`);
@@ -330,9 +333,9 @@ async function detect(env: EngineEnv, opts: DetectOptions, runId: string): Promi
     const ids = [...rules.map((r) => r.id), ...customs.map((c) => c.id), ...ais.map((d) => d.id)].filter((id) => !errors.some((x) => x.id === id));
     for (const id of ids) for (const c of codes) mart.run('DELETE FROM kri_values WHERE indicator_id = :id AND entity_code = :c', { id, c });
     mart.insertMany('kri_values', ['entity_code', 'indicator_id', 'month', 'value', 'amount_krw', 'level'], kri, 'replace');
-    return saveAlerts(env, cfg, caught, { today, now, alertFrom, codes, ids, evaluated, values, backdate: opts.backdate ?? false });
+    return saveAlerts(env, cfg, caught, { now, alertFrom, codes, ids, evaluated, gapsOf: (id, c) => fit(id, c).gaps, values, backdate: opts.backdate ?? false });
   });
-  mart.tx(() => refreshScores(mart, today, codes));
+  mart.tx(() => { refreshScores(mart, today, codes); keepScans(mart); });
   notify(env, out.fresh, tree, opts.backdate ?? false);
 
   const open = Number(mart.get<{ n: number }>("SELECT count(*) AS n FROM risk_alerts WHERE status <> '종결'")?.n ?? 0);
@@ -341,13 +344,13 @@ async function detect(env: EngineEnv, opts: DetectOptions, runId: string): Promi
   // 켜 두었어도 고른 법인 어디에도 바탕 자료가 없는 것은 돌았다고 말하지 않는다. 상황판이 세는 기준과 같다
   const tally = (list: { id: string }[]) => {
     const on = list.map(({ id }) => ({ id, at: codes.filter((c) => cfg.active(id, c)) })).filter((x) => x.at.length > 0);
-    const ran = on.filter((x) => x.at.some((c) => needs.get(x.id)!.every((t) => ready(t, c))));
+    const ran = on.filter((x) => x.at.some((c) => fit(x.id, c).ready));
     return { ran: ran.filter((x) => !errors.some((e) => e.id === x.id)).length, idle: on.length - ran.length };
   };
   const [byRule, byAi] = [tally([...rules, ...customs]), tally(ais)];
   const summary: RunSummary = {
     id: runId, started_at: started, finished_at: env.now(), trigger: opts.trigger, by_name, status: '완료', error,
-    indicators: byRule.ran, detectors: byAi.ran, idle: { indicators: byRule.idle, detectors: byAi.idle }, created: out.created, reopened: out.reopened, resolved: out.resolved, open, ms: Date.now() - t0,
+    indicators: byRule.ran, detectors: byAi.ran, idle: { indicators: byRule.idle, detectors: byAi.idle }, created: out.created, reopened: out.reopened, resolved: out.resolved, lost: out.lost, open, ms: Date.now() - t0,
   };
   sys.run("UPDATE detect_runs SET finished_at = :at, status = '완료', stats = :stats, error = :error WHERE id = :id", { id: runId, at: summary.finished_at, stats: JSON.stringify({ ...summary, scored, flagged, muted, errors }), error });
   opts.onEvent?.({ t: 'done', summary });
@@ -400,17 +403,17 @@ export function ownerFinder(ctx: Pick<EngineEnv, 'mart' | 'sys'>): (indicator: s
   };
 }
 
-interface SaveOpts { today: string; now: string; alertFrom: string; codes: string[]; ids: string[]; evaluated: Set<string>; values: Values; backdate: boolean }
+interface SaveOpts { now: string; alertFrom: string; codes: string[]; ids: string[]; evaluated: Set<string>; gapsOf(indicator: string, entity: string): Gap[]; values: Values; backdate: boolean }
 
 /** 같은 문제인지 가리는 열쇠 */
 const keyOf = (c: Caught): string => `${c.indicator}|${c.entity}|${c.ref_type}|${sameRef(c.ref_type, c.ref_id)}`;
 
-function saveAlerts(env: EngineEnv, cfg: DetectConfig, caught: Caught[], o: SaveOpts): { created: number; reopened: number; resolved: number; fresh: Caught[] } {
+function saveAlerts(env: EngineEnv, cfg: DetectConfig, caught: Caught[], o: SaveOpts): { created: number; reopened: number; resolved: number; lost: number; fresh: Caught[] } {
   const { mart, sys } = env;
   const existing = new Map(mart.all<Row>("SELECT alert_id, dedupe_key, status, verdict, severity, detected_at, assignee_id, json_extract(evidence, '$.gone') AS gone FROM risk_alerts").map((r) => [String(r.dedupe_key), r]));
   const ownerOf = ownerFinder(env);
 
-  let created = 0; let reopened = 0; let resolved = 0;
+  let created = 0; let reopened = 0; let resolved = 0; let lost = 0;
   const fresh: Caught[] = [];
   const keys = new Set<string>();
   const event = (alert: string, ent: string, at: string, kind: string, note: string) => mart.run("INSERT INTO alert_events (alert_id, entity_code, at, actor, kind, note) VALUES (:alert, :ent, :at, '시스템', :kind, :note)", { alert, ent, at, kind, note });
@@ -450,28 +453,31 @@ function saveAlerts(env: EngineEnv, cfg: DetectConfig, caught: Caught[], o: Save
   const list = JSON.stringify(o.ids);
   const stale = mart.all<Stale>(`SELECT alert_id, entity_code, status, source, indicator_id, dedupe_key, ref_type, ref_id, event_date, score, evidence FROM risk_alerts
     WHERE status <> '종결' AND source IN ('RULE', 'AI') AND (event_date >= :from OR indicator_id IN (SELECT value FROM json_each(:states))) AND indicator_id IN (SELECT value FROM json_each(:list)) AND entity_code IN (SELECT value FROM json_each(:codes))`, { from: o.alertFrom, states: JSON.stringify(o.ids.filter(isState)), list, codes: JSON.stringify(o.codes) });
-  const scoreOf = learnedScore(sys);
+  const scene: Scene = { ...o, mart, cfg, keys, scoreOf: learnedScore(sys) };
   for (const a of stale) {
-    if (keys.has(a.dedupe_key) || !o.evaluated.has(`${a.indicator_id}|${a.entity_code}`)) continue;
+    if (keys.has(a.dedupe_key)) continue;
+    const gone = isLost(scene, a);
     if (a.status !== '신규') {
-      if ((JSON.parse(a.evidence) as Judged).gone || !isGone(mart, cfg, o.values, a)) continue;
+      if ((JSON.parse(a.evidence) as Judged).gone || !(gone || isOver(scene, a))) continue;
       mart.run("UPDATE risk_alerts SET evidence = json_set(evidence, '$.gone', :now) WHERE alert_id = :id", { now: o.now, id: a.alert_id });
-      event(a.alert_id, a.entity_code, o.now, '탐지', '다시 점검해 보니 지금 자료로는 이 조건에 걸리지 않습니다.');
+      event(a.alert_id, a.entity_code, o.now, '탐지', gone ? '다시 점검해 보니 이 알림이 가리키는 자료가 원장에서 없어졌습니다.' : '다시 점검해 보니 지금 자료로는 이 조건에 걸리지 않습니다.');
       continue;
     }
-    const why = a.source === 'AI' ? whyClose(mart, cfg, scoreOf, keys, o.values, a)
-      : cfg.active(a.indicator_id, a.entity_code) ? '다시 계산해 보니 조건에 맞지 않아 닫았습니다.' : '이 법인에서 지표를 꺼 알림을 닫았습니다.';
+    const why = gone ? '이 알림이 가리키는 자료가 원장에서 없어져 닫았습니다.' : whyClose(scene, a);
     if (!why) continue;
     mart.run("UPDATE risk_alerts SET status = '종결', verdict = '조건해소', closed_at = :now, updated_at = :now WHERE alert_id = :id", { now: o.now, id: a.alert_id });
     event(a.alert_id, a.entity_code, o.now, '상태변경', why);
     resolved += 1;
+    if (gone) lost += 1;
   }
-  return { created, reopened, resolved, fresh };
+  return { created, reopened, resolved, lost, fresh };
 }
 
+/** 이번 점검에서 잡히지 않은 알림을 살필 때 견주는 것. keys는 이번에 잡힌 알림의 열쇠다 */
+interface Scene extends SaveOpts { mart: Db; cfg: DetectConfig; keys: Set<string>; scoreOf: ReturnType<typeof learnedScore> }
 interface Stale { alert_id: string; entity_code: string; status: AlertStatus; source: AlertSource; indicator_id: string; dedupe_key: string; ref_type: string; ref_id: string; event_date: string; score: number; evidence: string }
 
-/** 이번에 잰 월 지표의 값. 열쇠는 '탐지기|법인|ref_id' */
+/** 이번에 잰 월 지표의 값. 열쇠는 '지표|법인|ref_id' */
 type Values = Map<string, number>;
 
 /** 거래한 통화의 금액. 원화로 바꾼 금액은 그달 환율이 새로 고시될 때마다 달라진다 */
@@ -520,41 +526,63 @@ function hasVoucher(mart: Db, entity: string, id: string): boolean {
   return !!mart.get('SELECT 1 AS x FROM journal_entries WHERE entity_code = :entity AND (je_no = :no OR je_no BETWEEN :from AND :to) LIMIT 1', { entity, no, ...pairRange(no) });
 }
 
-/** AI 알림의 바탕이 된 자료가 없어졌거나 바뀌었으면 닫을 때 적을 까닭. 그대로면 null */
-function whyMoved(mart: Db, values: Values, a: Stale): string | null {
-  const changed = '원장의 자료가 바뀌어 다시 계산해 보니 조건에 맞지 않아 닫았습니다.';
-  if (a.ref_type !== 'kri' && !rowOf(mart, a.ref_type, a.entity_code, a.ref_id, ['1'])) return a.ref_type === 'journal_entries' && hasVoucher(mart, a.entity_code, a.ref_id) ? changed : '이 알림이 가리키는 자료가 원장에서 없어져 닫았습니다.';
+/** 알림이 가리키는 자료가 원장에서 없어졌는지. 달마다 재는 지표는 다시 재었는데 그달의 값이 나오지 않으면 없어진 것이다. 번호로 행을 찾을 수 없는 직접 만든 지표는 알 수 없다 */
+function isLost(s: Scene, a: Stale): boolean {
+  const { mart } = s;
+  const { ref_type, entity_code, ref_id } = a;
+  if (ref_type === 'kri') return a.source === 'RULE' && isChecked(s, a) && !s.values.has(`${a.indicator_id}|${entity_code}|${ref_id}`);
+  if (ref_type === 'journal_entries') return !hasVoucher(mart, entity_code, ref_id);
+  return !!TABLE[ref_type] && hasEntity(TABLE[ref_type]) && !!parseRef(ref_type, ref_id) && !rowOf(mart, ref_type, entity_code, ref_id, ['1']);
+}
+
+/** 이번에 제대로 점검한 알림인지. 꼭 필요한 열을 주지 않게 된 연결이 그사이 생겼으면, 그 행을 빼고 보아 잡히지 않은 것일 수 있어 닫지 않는다 */
+function isChecked(s: Scene, a: Stale): boolean {
+  const { blind = [] } = JSON.parse(a.evidence) as Judged;
+  return s.cfg.active(a.indicator_id, a.entity_code) && s.evaluated.has(`${a.indicator_id}|${a.entity_code}`) && s.gapsOf(a.indicator_id, a.entity_code).every((g) => blind.includes(gapKey(g)));
+}
+
+/** AI 알림의 바탕이 된 자료가 바뀌었는지 */
+function isMoved(s: Scene, a: Stale): boolean {
+  if (a.ref_type !== 'kri' && !rowOf(s.mart, a.ref_type, a.entity_code, a.ref_id, ['1'])) return true;
   const { mark, also } = JSON.parse(a.evidence) as Judged;
-  const now = markOf(mart, values, a, also);
-  return mark && now && mark !== now ? changed : null;
+  const now = markOf(s.mart, s.values, a, also);
+  return !!mark && !!now && mark !== now;
 }
 
 /** 사람이 처리하고 있어 저절로 닫지 않는 알림이 지금 자료로는 조건에 걸리지 않게 되었는지 */
-function isGone(mart: Db, cfg: DetectConfig, values: Values, a: Stale): boolean {
-  if (!cfg.active(a.indicator_id, a.entity_code)) return false;
-  if (a.source === 'AI') return whyMoved(mart, values, a) !== null;
+function isOver(s: Scene, a: Stale): boolean {
+  if (!isChecked(s, a)) return false;
+  if (a.source === 'AI') return isMoved(s, a);
   // 비율 지표는 새 달이 되면 앞 달을 더 알리지 않는다. 그 달을 다시 계산한 값이 정상일 때만 사라진 것이다
-  return a.ref_type !== 'kri' || mart.get<{ level: number }>('SELECT level FROM kri_values WHERE entity_code = :e AND indicator_id = :i AND month = :m', { e: a.entity_code, i: a.indicator_id, m: a.ref_id.split(':')[1] })?.level === 0;
+  return a.ref_type !== 'kri' || s.mart.get<{ level: number }>('SELECT level FROM kri_values WHERE entity_code = :e AND indicator_id = :i AND month = :m', { e: a.entity_code, i: a.indicator_id, m: a.ref_id.split(':')[1] })?.level === 0;
 }
 
-/**
- * 이번에 잡히지 않은 AI 알림을 닫을 까닭. 없으면 null이고, 알림은 앞의 점수 그대로 남는다.
- * AI 점수는 다른 거래와 견준 값이라 상관없는 거래가 들어와도 흔들린다. 그것만으로 닫으면 담당자가 보기 전에 알림이 사라진다.
- */
-function whyClose(mart: Db, cfg: DetectConfig, scoreOf: ReturnType<typeof learnedScore>, keys: Set<string>, values: Values, a: Stale): string | null {
-  if (!cfg.active(a.indicator_id, a.entity_code)) return '이 법인에서 탐지기를 꺼 알림을 닫았습니다.';
+/** 이번에 잡히지 않은 알림을 닫을 까닭. 나중에 누가 무엇을 했는지 알 수 있게 사실대로 나누어 적는다. 없으면 null이고 알림은 그대로 남는다 */
+function whyClose(s: Scene, a: Stale): string | null {
+  const { mart, cfg, keys } = s;
+  if (!cfg.inPool(a.indicator_id, a.entity_code)) return '이 법인의 리스크 Pool에서 빠져 닫았습니다.';
+  if (!cfg.active(a.indicator_id, a.entity_code)) return `이 법인에서 ${a.source === 'AI' ? '탐지기를' : '지표를'} 꺼 알림을 닫았습니다.`;
+  if (!isChecked(s, a)) return null;
   if (a.ref_type === 'kri') {
     // 달마다 보는 비율은 새 달의 알림이 앞 달의 것을 잇는다
     const [metric, month] = a.ref_id.split(':');
     const head = `${a.indicator_id}|${a.entity_code}|kri|${metric}:`;
     for (const k of keys) if (k.startsWith(head) && k.slice(head.length) > month) return '새 달의 값으로 알림을 다시 만들어 앞 달의 알림을 닫았습니다.';
+    if (a.source === 'RULE' && mart.get('SELECT 1 AS x FROM kri_values WHERE entity_code = :e AND indicator_id = :i AND month > :m', { e: a.entity_code, i: a.indicator_id, m: month })) return '새 달의 값이 정상 범위여서 앞 달의 알림을 닫았습니다.';
   }
-  const moved = whyMoved(mart, values, a);
-  if (moved) return moved;
+  return a.source === 'AI' ? whyLower(s, a) : '다시 계산해 보니 조건에 맞지 않아 닫았습니다.';
+}
+
+/**
+ * AI 알림이 기준보다 낮아진 까닭. 없으면 null이고, 알림은 앞의 점수 그대로 남는다.
+ * AI 점수는 다른 거래와 견준 값이라 상관없는 거래가 들어와도 흔들린다. 그것만으로 닫으면 담당자가 보기 전에 알림이 사라진다.
+ */
+function whyLower(s: Scene, a: Stale): string | null {
+  if (isMoved(s, a)) return '원장의 자료가 바뀌어 다시 계산해 보니 조건에 맞지 않아 닫았습니다.';
   const { raw = a.score, pattern = '', basis } = JSON.parse(a.evidence) as Judged;
-  const { cut: limit, ...now } = cfg.get(a.indicator_id, a.entity_code).params;
+  const { cut: limit, ...now } = s.cfg.get(a.indicator_id, a.entity_code).params;
   const cut = Number(limit ?? 80);
-  const score = scoreOf(a.indicator_id, { entity_code: a.entity_code, pattern, score: raw });
+  const score = s.scoreOf(a.indicator_id, { entity_code: a.entity_code, pattern, score: raw });
   if (score >= cut) return basis && JSON.stringify(basis) !== JSON.stringify(now) ? '탐지기의 기준을 바꾼 뒤 다시 계산해 보니 조건에 맞지 않아 닫았습니다.' : null;
   if (a.score < cut) return `알림 기준 점수를 ${int(cut)}점으로 올려, 점수가 ${int(a.score)}점인 이 알림을 닫았습니다.`;
   return `같은 유형의 알림에 담당자가 내린 판단을 배워 점수가 ${int(a.score)}점에서 ${int(score)}점으로 내려갔습니다. 알림 기준인 ${int(cut)}점보다 낮아 닫았습니다.`;

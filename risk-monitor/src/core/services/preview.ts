@@ -5,6 +5,7 @@ import type { EntityNode, IndicatorPreview } from '../api/contract.ts';
 import type { User } from '../types.ts';
 import { DetectConfig } from '../detect/config.ts';
 import { learnedScore } from '../detect/engine.ts';
+import { sourcesIn, without } from '../detect/ready.ts';
 import { DETECTOR_IMPLS } from '../detect/ai/index.ts';
 import type { AiFinding } from '../detect/ai/types.ts';
 import { sameRef } from '../dict/voucher.ts';
@@ -25,7 +26,8 @@ export async function runPreview(ctx: AppContext, { kind, tree, user, id, entity
 
 /** 새 민감도로 다시 찾아본다. 거르는 순서와 기간은 엔진과 같다 */
 function previewDetector(ctx: AppContext, tree: EntityNode[], user: User, id: string, entity: string, patch: SettingPatch): IndicatorPreview {
-  const target = targetOf(findDetector(id));
+  const meta = findDetector(id);
+  const target = targetOf(meta);
   const impl = DETECTOR_IMPLS.find((d) => d.id === id);
   if (!impl) throw notFound('찾는 탐지기가 없습니다.');
   const codes = operating(tree, entity === '*' ? tree.map((e) => e.entity_code) : descendants(tree, entity));
@@ -34,12 +36,14 @@ function previewDetector(ctx: AppContext, tree: EntityNode[], user: User, id: st
   const today = ctx.today();
   const from = addDays(today, -getSetting(ctx.sys, 'alertWindowDays', 90));
   const scoreOf = learnedScore(ctx.sys);
+  const { fit } = sourcesIn(ctx);
 
   const find = (cfg: DetectConfig): Map<string, AiFinding> => {
-    const on = tree.filter((e) => codes.includes(e.entity_code) && cfg.active(id, e.entity_code));
+    const on = tree.filter((e) => codes.includes(e.entity_code) && cfg.active(id, e.entity_code) && fit(meta, e.entity_code).runs);
     const out = new Map<string, AiFinding>();
     if (!on.length) return out;
-    for (const f of impl.run({ db: ctx.mart, today, entities: on, params: (c) => cfg.get(id, c).params, alertFrom: from }).findings) {
+    const gaps = on.flatMap((e) => fit(meta, e.entity_code).gaps);
+    for (const f of without(ctx.mart, gaps, () => impl.run({ db: ctx.mart, today, entities: on, params: (c) => cfg.get(id, c).params, alertFrom: from })).findings) {
       const key = `${f.entity_code}|${f.ref_type}|${sameRef(f.ref_type, String(f.ref_id))}`;
       if (f.event_date.slice(0, 10) < from || f.event_date.slice(0, 10) > today || scoreOf(id, f) < Number(cfg.get(id, f.entity_code).params.cut ?? 80)) continue;
       const old = out.get(key);

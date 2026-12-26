@@ -129,5 +129,6 @@ export function ruleSql(id: string, params: ParamValues, today: string, codes: s
   return (paired ? bindVoucher(rule.sql) : rule.sql.replace(/\{voucher:(\w+)\}/g, '$1.amount_krw')).trim()
     .replace(/\{scope:(\w+)\}( AND )?/g, (_, a: string, and?: string) => (list ? `${a}.entity_code IN (${list})${and ?? ''}` : and ? '' : '1 = 1'))
     .replace(/\n\s*WHERE 1 = 1(?=\n|$)/g, '')
+    .replace(/\b\w+\._src\b/g, 'NULL') // 질문은 사전에 있는 열만 읽는다. 어느 연결이 넣은 행인지는 점검할 때만 가린다
     .replace(/:([a-z_]+)\b/g, (m, k: string) => (k === 'today' ? lit(today) : k in p ? lit(Array.isArray(p[k]) ? JSON.stringify(p[k]) : (p[k] as number)) : m));
 }

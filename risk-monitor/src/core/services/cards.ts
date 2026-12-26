@@ -5,7 +5,8 @@ import type { CardBasis, CardPerson, CardSummary, CardTxn, EntityNode, Page } fr
 import type { AlertSource, AlertStatus, Severity } from '../types.ts';
 import type { Params } from '../db/types.ts';
 import { DETECTOR, INDICATOR, INDICATORS } from '../detect/catalog.ts';
-import { readyIn } from '../detect/ready.ts';
+import { sourcesIn } from '../detect/ready.ts';
+import { OWNER_COLUMN } from '../dict/ddl.ts';
 import { getSetting } from '../sys/schema.ts';
 import { addDays, addMonths, hasTime, monthEnd, monthOf, monthStart, monthsBetween, weekday } from '../time.ts';
 import { alertItems } from './alert-items.ts';
@@ -30,12 +31,17 @@ const WHO = `LEFT JOIN employees p ON p.entity_code = t.entity_code AND p.emp_id
 /** 오탐으로 닫았거나 조건이 사라져 저절로 닫힌 알림은 '알림 있는 건'으로 보지 않는다 */
 const LIVE_ALERT = "a.ref_type = 'card_transactions' AND coalesce(a.verdict, '') NOT IN ('오탐', '조건해소')";
 
-/** 정산이 끝나지 않은 건(반려 포함). 정산 상태를 한 건도 받지 않은 법인은 알 수 없어 세지 않는다 */
-const UNSETTLED = "t.settlement_status IS NOT '정산완료'";
+/** 묻는 열을 준 적이 있는 연결의 건. 준 적이 없는 연결(:blind)의 건은 그 값을 알 수 없다 */
+const KNOWN = `t.entity_code || '|' || coalesce(t.${OWNER_COLUMN}, '') NOT IN (SELECT value FROM json_each(:blind))`;
+/** 정산이 끝나지 않은 건(반려 포함) */
+const UNSETTLED = `(t.settlement_status IS NOT '정산완료' AND ${KNOWN})`;
 /** 쓴 시각까지 아는 건 */
 const TIMED = "substr(t.used_at, 12) > '00:00:00'";
-/** 이 법인이 카드 자료의 그 열을 한 건이라도 받았는지 */
-const received = (ctx: AppContext, column: string): ((entity: string) => boolean) => { const ready = readyIn(ctx, [`card_transactions.${column}`]); return (e) => ready(`card_transactions.${column}`, e); };
+/** 카드 자료의 그 열을 한 번도 준 적이 없는 '법인|연결'. 한 법인의 카드를 두 곳에서 받으면 서로 다를 수 있다 */
+function blindTo(ctx: AppContext, codes: string[], column: string): string {
+  const { fit } = sourcesIn(ctx);
+  return JSON.stringify(codes.flatMap((c) => fit({ tables: ['card_transactions'], needs: [`card_transactions.${column}`] }, c).gaps.map((g) => `${g.entity}|${g.src}`)));
+}
 
 /** 고를 수 있는 달. 최근 것부터 */
 const monthList = (ctx: AppContext): string[] => { const now = monthOf(ctx.today()); return monthsBetween(addMonths(now, 1 - MONTHS), now).reverse(); };
@@ -119,7 +125,7 @@ export function cardSummary(ctx: AppContext, nodes: EntityNode[], month: string)
 
   // 취소 전표를 찾은 결과는 그대로 쓰고 기간만 좁힌다
   const at = span(ctx, month);
-  const one: Used = { sql: year.sql, params: { ...year.params, ...at } };
+  const one: Used = { sql: year.sql, params: { ...year.params, ...at, blind: blindTo(ctx, codes, 'settlement_status') } };
   const all = <T>(select: string, tail = ''): T[] => mart.all<T & Record<string, never>>(`SELECT ${select} FROM card_transactions t WHERE ${one.sql} ${tail}`, one.params);
   const total = all<{ n: number; amount: number | null; people: number; timed: number | null }>(`count(*) AS n, sum(t.amount_krw) AS amount, count(DISTINCT t.entity_code || '|' || t.emp_id) AS people, sum(${TIMED}) AS timed`)[0];
 
@@ -173,12 +179,10 @@ export function cardSummary(ctx: AppContext, nodes: EntityNode[], month: string)
   const waiting = distinctTxns(mine.filter((f) => f.status !== '종결'));
   const [flaggedIn, openIn] = [tally(hit, (f) => f.ent), tally(waiting, (f) => f.ent)];
   const nameOf = new Map(nodes.map((e) => [e.entity_code, e.short_name]));
-  const settles = received(ctx, 'settlement_status');
   const unsettled = { count: 0, amount: 0 };
-  const entities = all<{ entity_code: string; amount: number; count: number; people: number; un: number; un_amount: number }>(`t.entity_code, sum(t.amount_krw) AS amount, count(*) AS count, count(DISTINCT t.emp_id) AS people, sum(${UNSETTLED}) AS un, total(CASE WHEN ${UNSETTLED} THEN t.amount_krw END) AS un_amount`, 'GROUP BY 1 ORDER BY 2 DESC, 1')
-    .map(({ un, un_amount, ...r }) => {
-      const known = settles(r.entity_code);
-      if (known) { unsettled.count += un; unsettled.amount += un_amount; }
+  const entities = all<{ entity_code: string; amount: number; count: number; people: number; known: number; un: number; un_amount: number }>(`t.entity_code, sum(t.amount_krw) AS amount, count(*) AS count, count(DISTINCT t.emp_id) AS people, sum(${KNOWN}) AS known, sum(${UNSETTLED}) AS un, total(CASE WHEN ${UNSETTLED} THEN t.amount_krw END) AS un_amount`, 'GROUP BY 1 ORDER BY 2 DESC, 1')
+    .map(({ known, un, un_amount, ...r }) => {
+      unsettled.count += un; unsettled.amount += un_amount;
       return { ...r, short_name: nameOf.get(r.entity_code) ?? r.entity_code, flagged: flaggedIn.get(r.entity_code) ?? 0, open: openIn.get(r.entity_code) ?? 0, unsettled: known ? un : null };
     });
   const topMerchants = all<Omit<CardSummary['topMerchants'][number], 'flagged'>>(`${MERCHANT} AS merchant_name, max(${CATEGORY}) AS category, sum(t.amount_krw) AS amount, count(*) AS count, count(DISTINCT t.entity_code || '|' || t.emp_id) AS people`, `GROUP BY 1 ORDER BY 3 DESC, 1 LIMIT ${TOP}`)
@@ -203,9 +207,10 @@ function folded<T extends { category: string }>(rows: T[]): T[] {
   return [...rows.slice(0, NAMED), rest as T];
 }
 
+// 영수증 칸이 비었을 때, 그 열을 주는 연결의 건이면 없는 것이고 준 적이 없는 연결의 건이면 알 수 없는 것이다
 const COLUMNS = `t.entity_code, e.short_name, t.txn_id, coalesce(t.card_id, '') AS card_id, coalesce(t.emp_id, '') AS emp_id, ${NAME} AS emp_name, coalesce(d.dept_name, '') AS dept_name, coalesce(p.position, '') AS position,
   t.used_at, ${MERCHANT} AS merchant_name, ${CATEGORY} AS merchant_category, coalesce(t.country, '') AS country, coalesce(t.city, '') AS city, coalesce(t.amount, t.amount_krw) AS amount, coalesce(t.currency, 'KRW') AS currency, t.amount_krw,
-  coalesce(t.approval_status, '') AS approval_status, t.purpose, t.memo, t.attendees, t.receipt_attached, coalesce(t.settlement_status, '') AS settlement_status`;
+  coalesce(t.approval_status, '') AS approval_status, t.purpose, t.memo, t.attendees, coalesce(t.receipt_attached, iif(${KNOWN}, 0, NULL)) AS receipt_attached, coalesce(t.settlement_status, '') AS settlement_status`;
 
 /** 원천이 카드번호를 가리지 않고 보냈으면 앞 여섯 자리와 뒤 네 자리만 남긴다 */
 export function maskCard(id: string): string {
@@ -220,9 +225,7 @@ function withFlags(ctx: AppContext, rows: Omit<CardTxn, 'flags'>[], pii: boolean
     const k = `${ent}|${txn}`;
     flags.set(k, [...(flags.get(k) ?? []), f]);
   }
-  // 영수증 칸이 비었을 때, 그 열을 받는 법인이면 없는 것이고 받지 않는 법인이면 알 수 없는 것이다
-  const receipts = received(ctx, 'receipt_attached');
-  return rows.map((r) => ({ ...r, card_id: pii ? r.card_id : maskCard(r.card_id), receipt_attached: r.receipt_attached ?? (receipts(r.entity_code) ? 0 : null), flags: flags.get(`${r.entity_code}|${r.txn_id}`) ?? [] }));
+  return rows.map((r) => ({ ...r, card_id: pii ? r.card_id : maskCard(r.card_id), flags: flags.get(`${r.entity_code}|${r.txn_id}`) ?? [] }));
 }
 
 export interface TxnQuery { month: string; q?: string; category?: string; flag?: string; emp?: string; merchant?: string; weekday?: number; hour?: number; sort: 'recent' | 'amount' | 'risk'; page: number; size: number; pii: boolean }
@@ -254,7 +257,7 @@ export function cardTransactions(ctx: AppContext, codes: string[], o: TxnQuery):
   const risk = `(SELECT max(a.severity) FROM risk_alerts a WHERE ${LIVE_ALERT} AND a.status <> '종결' AND a.ref_id = t.txn_id AND a.entity_code = t.entity_code)`;
   const order = { recent: 't.used_at DESC', amount: 't.amount_krw DESC, t.used_at DESC', risk: `coalesce(${risk}, 0) DESC, t.amount_krw DESC, t.used_at DESC` }[o.sort];
   const rows = ctx.mart.all<Omit<CardTxn, 'flags'>>(`SELECT ${COLUMNS} FROM (SELECT t.*, row_number() OVER (ORDER BY ${order}, t.entity_code, t.txn_id) AS seq ${from} ORDER BY seq LIMIT :limit OFFSET :offset) t
-    JOIN entities e ON e.entity_code = t.entity_code ${WHO} ORDER BY t.seq`, { ...params, limit: o.size, offset: (o.page - 1) * o.size });
+    JOIN entities e ON e.entity_code = t.entity_code ${WHO} ORDER BY t.seq`, { ...params, blind: blindTo(ctx, codes, 'receipt_attached'), limit: o.size, offset: (o.page - 1) * o.size });
   return { rows: withFlags(ctx, rows, o.pii), total: sum?.n ?? 0, page: o.page, size: o.size, amount: sum?.s ?? 0 };
 }
 

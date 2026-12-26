@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { fixture } from './helpers/fixture.ts';
+import { TODAY, fixture } from './helpers/fixture.ts';
 import { riskScore, runDetection } from '../src/core/detect/engine.ts';
 import { recommendFor } from '../src/core/pool/recommend.ts';
 import { INDICATORS } from '../src/core/detect/catalog.ts';
@@ -109,6 +109,54 @@ test('처리하고 있는 비율 알림은 새 달이 되었다고 사라졌다�
   f.mart.run("UPDATE purchase_orders SET contract_method = '경쟁입찰'");
   await go();
   assert.deepEqual(told(f, 'P2P-15:2026-11'), { notes: [GONE], gone: '2027-01-05 09:00:00' });
+});
+
+/** 저절로 닫힌 알림마다 이력에 적힌 까닭 */
+const closed = (f: ReturnType<typeof setup>) => Object.fromEntries(f.mart.all<{ ref_id: string; note: string }>("SELECT a.ref_id, e.note FROM risk_alerts a JOIN alert_events e USING (alert_id) WHERE a.status = '종결' AND a.verdict = '조건해소' AND e.kind = '상태변경' ORDER BY e.event_id").map((r) => [r.ref_id, r.note]));
+
+test('저절로 닫은 까닭을 사실대로 나누어 적고, 자료가 없어져 닫은 수를 따로 센다', async () => {
+  const again = async (change: (f: ReturnType<typeof setup>) => void) => {
+    const f = setup();
+    await runDetection(f.env, { trigger: '직접 실행' });
+    change(f);
+    const s = await runDetection(f.env, { trigger: '직접 실행' });
+    assert.equal((JSON.parse(f.sys.get<{ stats: string }>('SELECT stats FROM detect_runs WHERE id = :id', { id: s.id })!.stats) as { lost: number }).lost, s.lost);
+    return { resolved: s.resolved, lost: s.lost, closed: closed(f) };
+  };
+  // 한 건은 승인자를 바로잡았고, 한 건은 지급이 원장에서 없어졌다
+  assert.deepEqual(await again((f) => { f.mart.run("UPDATE payments SET approved_by = 'E2' WHERE payment_id = 'P1'"); f.mart.run("DELETE FROM payments WHERE payment_id = 'P2'"); }),
+    { resolved: 2, lost: 1, closed: { P1: '다시 계산해 보니 조건에 맞지 않아 닫았습니다.', P2: '이 알림이 가리키는 자료가 원장에서 없어져 닫았습니다.' } });
+  const both = (note: string) => ({ resolved: 2, lost: 0, closed: { P1: note, P2: note } });
+  assert.deepEqual(await again((f) => f.sys.run("UPDATE pool_items SET status = '제외'")), both('이 법인의 리스크 Pool에서 빠져 닫았습니다.'));
+  assert.deepEqual(await again((f) => f.sys.run("INSERT INTO indicator_config (indicator_id, entity_code, enabled) VALUES ('P2P-06', '*', 0)")), both('이 법인에서 지표를 꺼 알림을 닫았습니다.'));
+});
+
+test('확인 중인 건이 가리키던 자료가 없어지면 닫지 않고, 없어졌다고 이력에 한 번만 적는다', async () => {
+  const f = setup();
+  const go = () => runDetection(f.env, { trigger: '직접 실행' });
+  await go();
+  f.mart.run("UPDATE risk_alerts SET status = '확인중' WHERE ref_id = 'P1'");
+  f.mart.run("DELETE FROM payments WHERE payment_id = 'P1'");
+  const s = await go(); await go();
+  assert.deepEqual([s.resolved, s.lost, alerts(f)[0].status], [0, 0, '확인중']);
+  assert.deepEqual(told(f, 'P1'), { notes: ['다시 점검해 보니 이 알림이 가리키는 자료가 원장에서 없어졌습니다.'], gone: '2026-12-24 09:00:00' });
+});
+
+test('달마다 재는 지표의 알림은 그달의 자료가 없어진 것, 새 달이 정상인 것, 새 달의 알림이 이은 것을 나누어 적는다', async () => {
+  const order = (po_no: string, po_date: string, contract_method: string, amount_krw: number) => ({ po_no, po_date, contract_method, amount_krw, status: '발주' });
+  const after = async (change: (f: ReturnType<typeof setup>) => void, today = '2027-01-05') => {
+    const f = setup();
+    const go = () => runDetection(f.env, { trigger: '직접 실행', only: ['P2P-15'] });
+    f.add('purchase_orders', order('A', '2026-11-03', '수의계약', 50), order('B', '2026-11-03', '경쟁입찰', 50));
+    await go();
+    f.env.today = () => today; f.env.now = () => `${today} 09:00:00`;
+    change(f);
+    const s = await go();
+    return [closed(f)['P2P-15:2026-11'], s.lost];
+  };
+  assert.deepEqual(await after((f) => { f.mart.run('DELETE FROM purchase_orders'); f.add('purchase_orders', order('C', '2026-12-03', '경쟁입찰', 50)); }, TODAY), ['이 알림이 가리키는 자료가 원장에서 없어져 닫았습니다.', 1]);
+  assert.deepEqual(await after((f) => f.add('purchase_orders', order('C', '2026-12-03', '경쟁입찰', 9_000))), ['새 달의 값이 정상 범위여서 앞 달의 알림을 닫았습니다.', 0]);
+  assert.deepEqual(await after((f) => f.add('purchase_orders', order('C', '2026-12-03', '수의계약', 90))), ['새 달의 값으로 알림을 다시 만들어 앞 달의 알림을 닫았습니다.', 0]);
 });
 
 test('점검 결과의 지표 수는 고른 법인에서 실제로 돈 것만 세고, 자료가 없어 돌지 않은 것은 따로 말한다', async () => {

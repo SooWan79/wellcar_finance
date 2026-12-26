@@ -1,5 +1,5 @@
 // 구매와 지급(P2P) 지표
-import { dateKo, dateTimeKo, dec, josa, maskAccount, won } from '../../format.ts';
+import { dateKo, dateTimeKo, dec, josa, laterKo, maskAccount, won } from '../../format.ts';
 import type { Rule, RuleRow } from './types.ts';
 
 /** '김지후가 ' 또는 이름을 모르면 빈 글자. 이름이 없어도 뒤 문장이 이어진다 */
@@ -7,7 +7,6 @@ const who = (name: string | null): string => (name ? `${josa(name, '이', '가')
 const vendorOf = (r: RuleRow): string => r.vendor_name ?? '이름 없는 거래처';
 /** 단가는 거래 통화 기준이라 통화를 함께 적는다 */
 const price = (v: number, currency: string | null): string => (currency === 'KRW' ? `${dec(v, 2)}원` : `${dec(v, 2)}${currency ? ` ${currency}` : ''}`);
-const after = (days: number): string => (days === 0 ? '같은 날인' : `${days}일 뒤인`);
 
 /** 묶음에 든 발주를 '12월 1일 4,800만 원'처럼 적는다. 많으면 앞의 여섯 건만 */
 function listOrders(json: string): string {
@@ -53,7 +52,7 @@ LEFT JOIN employees a ON a.entity_code = p.entity_code AND a.emp_id = p.approved
 WHERE p.prev_paid_at IS NOT NULL AND days_between(p.prev_paid_at, p.paid_at) <= :days`,
     hit: (r, p) => ({
       title: `${vendorOf(r)}에 다시 나간 ${won(r.amount_krw)}`,
-      summary: `${dateKo(r.prev_paid_at)}에 ${vendorOf(r)}의 ${r.vendor_invoice_no ? `송장 ${r.vendor_invoice_no}` : '송장'} 대금을 보냈는데, ${after(r.gap_days)} ${dateKo(r.paid_at, r.prev_paid_at)}에 같은 송장으로 ${won(r.amount_krw)}이 다시 나갔습니다.`,
+      summary: `${dateKo(r.prev_paid_at)}에 ${vendorOf(r)}의 ${r.vendor_invoice_no ? `송장 ${r.vendor_invoice_no}` : '송장'} 대금을 보냈는데, ${laterKo(r.gap_days)} ${dateKo(r.paid_at, r.prev_paid_at)}에 같은 송장으로 ${won(r.amount_krw)}이 다시 나갔습니다.`,
       party: r.vendor_name, amount: r.amount_krw,
       facts: [
         { label: '거래처', value: r.vendor_name }, { label: '송장번호', value: r.vendor_invoice_no ?? '번호 없음(같은 송장 전표)', flag: true }, { label: '송장금액', value: r.invoice_krw, format: 'krw' },
@@ -264,7 +263,7 @@ GROUP BY p.entity_code, p.payment_id`,
       const same = r.changed_by != null && r.changed_by === r.created_by;
       return {
         title: `${vendorOf(r)}의 바뀐 계좌로 ${won(r.amount_krw)} 지급`,
-        summary: `${r.changer_name ? `${who(r.changer_name)}${dateTimeKo(r.changed_at)}에 ${vendorOf(r)}의 계좌를 바꿨고` : `${vendorOf(r)}의 계좌가 ${dateTimeKo(r.changed_at)}에 바뀌었고`}, ${after(r.gap_days)} ${dateTimeKo(r.paid_at, r.changed_at)}에 그 계좌로 ${won(r.amount_krw)}이 나갔습니다.${same ? ' 계좌를 바꾼 사람과 지급을 작성한 사람이 같습니다.' : ''}`,
+        summary: `${r.changer_name ? `${who(r.changer_name)}${dateTimeKo(r.changed_at)}에 ${vendorOf(r)}의 계좌를 바꿨고` : `${vendorOf(r)}의 계좌가 ${dateTimeKo(r.changed_at)}에 바뀌었고`}, ${laterKo(r.gap_days)} ${dateTimeKo(r.paid_at, r.changed_at)}에 그 계좌로 ${won(r.amount_krw)}이 나갔습니다.${same ? ' 계좌를 바꾼 사람과 지급을 작성한 사람이 같습니다.' : ''}`,
         party: r.vendor_name, amount: r.amount_krw,
         facts: [
           { label: '계좌 변경', value: r.changed_at, format: 'datetime' }, { label: '바꾸기 전 계좌', value: maskAccount(r.old_value) }, { label: '바꾼 뒤 계좌', value: maskAccount(r.new_value), flag: true },

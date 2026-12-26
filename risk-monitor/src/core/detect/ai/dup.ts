@@ -111,7 +111,7 @@ function invoiceFinding(r: Invoice, first: Invoice, match: Match, score: number)
   const reasons: Reason[] = [
     { key: match.kind, label: '송장번호', value: `${r.no}, 앞선 송장 ${first.no}`, normal: '송장마다 뚜렷이 다른 번호', size: match.strength },
     { key: 'amount', label: '금액', value: same ? `${josa(won(r.krw), '으로', '로')} 똑같음` : `${won(r.krw)}, 앞선 송장 ${won(first.krw)}`, normal: '송장마다 다른 금액', size: same ? 0.6 : 0.3 },
-    { key: 'gap', label: '두 송장의 간격', value: `${gap}일`, normal: '이중 청구는 대개 석 달 안에 나타남', size: gap <= 45 ? 0.25 : 0.05 },
+    { key: 'gap', label: '두 송장의 간격', value: gap ? `${gap}일` : '같은 날', normal: '이중 청구는 대개 석 달 안에 나타남', size: gap <= 45 ? 0.25 : 0.05 },
   ];
   const facts: Fact[] = [
     { label: '거래처', value: vendor },
@@ -206,7 +206,7 @@ function compareVendors(a: Vendor, b: Vendor, na: string, nb: string): { score: 
     { key: 'phone', label: '전화번호', value: phone ? '같음' : '다름', normal: '거래처마다 다름', size: phone ? 0.6 : 0 },
     { key: 'address', label: '주소', value: address ? '같음' : '다름', normal: '거래처마다 다름', size: address ? 0.3 : 0 },
   ];
-  return { score, reasons: reasons.filter((r) => r.size > 0 || r.key === 'name' || r.key === 'biz') };
+  return { score, reasons };
 }
 
 function vendorFinding(v: Vendor, first: Vendor, score: number, reasons: Reason[]): AiFinding {

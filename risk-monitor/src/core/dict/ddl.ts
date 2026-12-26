@@ -36,5 +36,16 @@ export function createMartSchema(db: Db): void {
       for (const sql of createIndexSql(t)) db.exec(sql);
     }
     db.exec('CREATE TABLE IF NOT EXISTS mart_meta (key TEXT PRIMARY KEY, value TEXT)');
+    for (const name of [...owned, 'entities']) for (const sql of versionSql(name)) db.exec(sql);
   });
 }
+
+/**
+ * 원장 표에 쓸 때마다 mart_meta의 'rev:표'를 새 값으로 바꾼다. 알림과 의견만 썼을 때는 그대로라, 원장을 다시 읽어야 하는지 이것으로 안다(detect/ready.ts).
+ * 세어 올리지 않고 우연한 값을 적는 까닭: 되돌린 쓰기 뒤에 다른 것을 써도 앞서 본 값과 같아지지 않는다.
+ */
+export const VERSION = 'rev:';
+const versionSql = (table: string): string[] => [
+  `INSERT OR IGNORE INTO mart_meta (key, value) VALUES ('${VERSION}${table}', hex(randomblob(8)))`,
+  ...['INSERT', 'UPDATE', 'DELETE'].map((op) => `CREATE TRIGGER IF NOT EXISTS rev_${table}_${op.toLowerCase()} AFTER ${op} ON ${table} BEGIN UPDATE mart_meta SET value = hex(randomblob(8)) WHERE key = '${VERSION}${table}'; END`),
+];

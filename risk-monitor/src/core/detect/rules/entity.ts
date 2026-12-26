@@ -15,9 +15,11 @@ WITH RECURSIVE above(entity_code, upper_code) AS (
   FROM above b
   JOIN entities e ON e.entity_code = b.upper_code
   WHERE e.parent_code IS NOT NULL
+), given AS (  -- 금액을 준 적이 있는 연결
+  SELECT DISTINCT i.entity_code, i._src AS src FROM intercompany_balances i WHERE i.amount_krw IS NOT NULL
 ), pair AS (
   SELECT a.entity_code, a.month, a.counterparty_code, a.side, coalesce(a.amount_krw, 0) AS own_krw, coalesce(o.amount_krw, 0) AS other_krw,
-         o.entity_code IS NULL AS is_missing, abs(coalesce(a.amount_krw, 0) - coalesce(o.amount_krw, 0)) AS diff_krw
+         o.entity_code IS NULL AS is_missing, o._src AS other_src, abs(coalesce(a.amount_krw, 0) - coalesce(o.amount_krw, 0)) AS diff_krw
   FROM intercompany_balances a
   LEFT JOIN intercompany_balances o ON o.entity_code = a.counterparty_code AND o.month = a.month AND o.counterparty_code = a.entity_code AND o.side <> a.side
   WHERE {scope:a}
@@ -31,7 +33,7 @@ LEFT JOIN entities n ON n.entity_code = p.entity_code
 LEFT JOIN entities c ON c.entity_code = p.counterparty_code
 WHERE p.diff_krw >= :min_krw
   AND 100.0 * p.diff_krw > :pct * max(abs(p.own_krw), abs(p.other_krw))
-  AND p.counterparty_code IN (SELECT entity_code FROM intercompany_balances)  -- 잔액을 아직 하나도 받지 않은 법인과는 견줄 수 없다
+  AND EXISTS (SELECT 1 FROM given g WHERE g.entity_code = p.counterparty_code AND (p.is_missing OR g.src IS p.other_src))  -- 상대 법인의 금액을 받은 적이 없으면 견줄 수 없다
   AND (p.is_missing
     OR EXISTS (SELECT 1 FROM above b WHERE b.entity_code = p.entity_code AND b.upper_code = p.counterparty_code)
     OR (p.side = '채권' AND NOT EXISTS (SELECT 1 FROM above b WHERE b.entity_code = p.counterparty_code AND b.upper_code = p.entity_code)))`,

@@ -8,7 +8,8 @@ import { can } from '../auth/permissions.ts';
 import { DETECTORS, INDICATORS } from '../detect/catalog.ts';
 import { DetectConfig } from '../detect/config.ts';
 import type { CustomIndicator } from '../detect/config.ts';
-import { inputsOf, lacking, ownRows, readyIn, sqlTables } from '../detect/ready.ts';
+import { namesOf, ownRows, sourcesIn, sqlTables } from '../detect/ready.ts';
+import type { Inputs, Sources } from '../detect/ready.ts';
 import { TABLE } from '../dict/tables.ts';
 import { josa } from '../format.ts';
 import { INDUSTRY_NAME, LIB_PROCESSES, PROCESS_NAME } from '../library/axes.ts';
@@ -29,10 +30,10 @@ interface PoolRow {
 
 // ───────────── 지금 상태 모으기 ─────────────
 
-interface Meta { id: string; name: string; kind: 'RULE' | 'AI'; unit: string; format: ValueFormat; /** 쓰는 자료. 표와, 한 건이라도 채워져 있어야 하는 '표.열' */ tables: string[] }
+interface Meta extends Inputs { id: string; name: string; kind: 'RULE' | 'AI'; unit: string; format: ValueFormat }
 const BASE_META: Meta[] = [
-  ...INDICATORS.map((x): Meta => ({ id: x.id, name: x.name, kind: 'RULE', unit: x.unit, format: x.format, tables: inputsOf(x) })),
-  ...DETECTORS.map((x): Meta => ({ id: x.id, name: x.name, kind: 'AI', unit: '건', format: 'int', tables: x.tables })),
+  ...INDICATORS.map((x): Meta => ({ ...x, kind: 'RULE' })),
+  ...DETECTORS.map((x): Meta => ({ ...x, kind: 'AI', unit: '건', format: 'int' })),
 ];
 function customMeta(c: CustomIndicator): Meta {
   return { id: c.id, name: c.name, kind: 'RULE', unit: '건', format: 'int', tables: sqlTables(c.sql) };
@@ -50,7 +51,7 @@ interface Snapshot {
   /** 법인마다 닫지 않은 알림 모두. 증빙 대사와 직접 등록처럼 리스크와 이어지지 않은 것도 센다 */
   open: Map<string, number>;
   signal(id: string, entity: string): Signal;
-  ready(table: string, entity: string): boolean;
+  sources: Sources;
 }
 
 function snapshot(ctx: AppContext, tree: EntityNode[], codes: string[]): Snapshot {
@@ -60,12 +61,8 @@ function snapshot(ctx: AppContext, tree: EntityNode[], codes: string[]): Snapsho
   const risks = riskMap(sys);
   const metas = new Map([...BASE_META, ...cfg.customs.map(customMeta)].map((m) => [m.id, m]));
   const rows = new Map<string, PoolRow[]>();
-  const tables = new Set<string>();
   for (const r of sys.all<PoolRow>('SELECT entity_code, risk_id, status, likelihood, impact, owner_id, note, source, reason, added_at, updated_at FROM pool_items WHERE entity_code IN (SELECT value FROM json_each(:codes))', p)) {
-    const risk = risks.get(r.risk_id);
-    if (!risk) continue;
-    rows.set(r.entity_code, [...(rows.get(r.entity_code) ?? []), r]);
-    for (const id of linksOf(risk)) for (const t of metas.get(id)?.tables ?? []) tables.add(t);
+    if (risks.has(r.risk_id)) rows.set(r.entity_code, [...(rows.get(r.entity_code) ?? []), r]);
   }
 
   const signals = new Map<string, Signal>();
@@ -82,10 +79,9 @@ function snapshot(ctx: AppContext, tree: EntityNode[], codes: string[]): Snapsho
     open.set(a.entity_code, (open.get(a.entity_code) ?? 0) + a.n);
   }
 
-  const ready = readyIn(ctx, tables);
   return {
     cfg, risks, metas, rows, open,
-    signal: (id, entity) => signals.get(`${entity}|${id}`) ?? QUIET, ready,
+    signal: (id, entity) => signals.get(`${entity}|${id}`) ?? QUIET, sources: sourcesIn(ctx),
   };
 }
 
@@ -140,7 +136,7 @@ function itemsOf(s: Snapshot, e: EntityNode, names: Map<string, string>): PoolIt
       if (!m) return []; // 나중에 지운 직접 만든 지표
       const signal = s.signal(id, e.entity_code);
       const enabled = s.cfg.active(id, e.entity_code);
-      const ready = m.tables.every((t) => s.ready(t, e.entity_code));
+      const { ready } = s.sources.fit(m, e.entity_code);
       return [{ id, name: m.name, kind: m.kind, level: signal.level, open: signal.open, worst: signal.worst, value: signal.value, unit: m.unit, format: m.format, enabled, ready, signal, works: enabled && ready && e.status === '운영' }];
     });
     const { current, reason } = r.status === '제외' ? { current: likelihood * impact, reason: '이 법인에서는 보지 않기로 한 항목이라 고유위험을 그대로 보여 줍니다.' } : assess(likelihood, impact, linked);
@@ -175,17 +171,21 @@ export function summaries(ctx: AppContext, tree: EntityNode[], codes: string[]):
 }
 
 function readinessOf(ctx: AppContext, s: Snapshot, e: EntityNode, items: PoolItem[]): PoolView['readiness'] {
+  const { ready, fit } = s.sources;
   const need = new Map<string, Set<string>>();
-  for (const x of items) if (x.status === '적용') for (const i of x.indicators) for (const t of s.metas.get(i.id)?.tables ?? []) if (t !== 'entities') need.set(t, (need.get(t) ?? new Set()).add(i.id));
-  // 채워진 열까지 적으면 목록이 길어져, 표는 있는데 통째로 빈 열만 더한다
-  const blank = [...need].flatMap(([input, ids]) => (input.includes('.') ? lacking([input], s.ready, e.entity_code).columns.map((label) => ({ table: input, label, rows: 0, last: null, needed: ids.size, ready: false })) : []));
+  for (const x of items) if (x.status === '적용') for (const i of x.indicators) {
+    const m = s.metas.get(i.id)!;
+    // 채워진 열까지 적으면 목록이 길어져, 표는 있는데 받지 않은 열만 더한다
+    for (const t of [...m.tables, ...fit(m, e.entity_code).missing.filter((c) => c.includes('.'))]) if (t !== 'entities') need.set(t, (need.get(t) ?? new Set()).add(i.id));
+  }
+  const blank = [...need].flatMap(([input, ids]) => (input.includes('.') ? namesOf([input], ready, e.entity_code).columns.map((label) => ({ table: input, label: ready(input, e.entity_code) ? `${label}(일부 연결에 없음)` : label, rows: 0, last: null, needed: ids.size, ready: false })) : []));
   return [...need].filter(([table]) => !table.includes('.')).map(([table, ids]) => {
     const t = TABLE[table];
     const from = `FROM ${table} t JOIN entities e ON e.entity_code = :code WHERE ${ownRows(table)}`;
     const rows = Number(ctx.mart.get<{ n: number }>(`SELECT count(*) AS n ${from}`, { code: e.entity_code })?.n ?? 0);
     // 예정된 점검이나 다음 달 휴일처럼 앞날의 자료는 '마지막 날짜'로 보지 않는다
     const last = rows && t.dateColumn ? ctx.mart.get<{ d: string | null }>(`SELECT max(t.${t.dateColumn}) AS d ${from} AND t.${t.dateColumn} <= :until`, { code: e.entity_code, until: `${ctx.today()} 23:59:59` })?.d ?? null : null;
-    return { table, label: t.label, rows, last: last?.slice(0, 10) ?? null, needed: ids.size, ready: s.ready(table, e.entity_code) };
+    return { table, label: t.label, rows, last: last?.slice(0, 10) ?? null, needed: ids.size, ready: ready(table, e.entity_code) };
   }).concat(blank).sort((a, b) => Number(a.rows > 0) - Number(b.rows > 0) || b.needed - a.needed || a.label.localeCompare(b.label));
 }
 
@@ -207,13 +207,12 @@ export function recommend(ctx: AppContext, tree: EntityNode[], e: EntityNode): R
   const risks = riskMap(ctx.sys);
   const cfg = new DetectConfig(ctx.sys, tree);
   const metas = new Map([...BASE_META, ...cfg.customs.map(customMeta)].map((m) => [m.id, m]));
-  const needs = (r: LibraryRisk): string[] => [...new Set(linksOf(r).flatMap((id) => metas.get(id)?.tables ?? []))];
-  const ready = readyIn(ctx, new Set([...risks.values()].flatMap(needs)));
+  const { ready, fit } = sourcesIn(ctx);
   return recommendFor(e, [...risks.values()]).map(({ risk, score: points, reasons, mandatory }) => {
-    const need = needs(risk);
-    const none = lacking(need, ready, e.entity_code);
+    const linked = linksOf(risk).flatMap((id) => metas.get(id) ?? []);
+    const none = namesOf([...new Set(linked.flatMap((m) => fit(m, e.entity_code).missing))], ready, e.entity_code);
     const missing = [...none.tables, ...none.columns];
-    const data = !need.length ? [] : [missing.length ? `${missing.slice(0, 2).join(', ')}${missing.length > 2 ? ` 외 ${missing.length - 2}개` : ''} 자료를 연결해야 모든 지표를 점검할 수 있음` : '점검에 필요한 자료가 이 법인에 이미 들어와 있음'];
+    const data = !linked.some((m) => m.tables.length) ? [] : [missing.length ? `${missing.slice(0, 2).join(', ')}${missing.length > 2 ? ` 외 ${missing.length - 2}개` : ''} 자료를 연결해야 모든 지표를 점검할 수 있음` : '점검에 필요한 자료가 이 법인에 이미 들어와 있음'];
     const status = have.get(risk.id);
     // 까닭을 적고 제외한 것을 다시 꼭 필요하다고 권하지 않는다
     return { risk, score: points, reasons: [...reasons, ...data], inPool: status === '적용', auto: linksOf(risk).some((id) => metas.has(id) && cfg.get(id, e.entity_code).enabled), mandatory: mandatory && status !== '제외', ...(status === '제외' ? { excluded: true } : {}) };

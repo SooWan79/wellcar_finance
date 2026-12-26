@@ -3,7 +3,7 @@ import type { AiContext, AiFinding, AiResult, DetectorImpl } from './types.ts';
 import type { Fact } from '../../types.ts';
 import { int, josa, maskAccount, won } from '../../format.ts';
 import { normalizeName } from '../../db/functions.ts';
-import { codesOf, groupBy, toFactors, topReason } from './util.ts';
+import { codesOf, groupBy, mainReasons, toFactors } from './util.ts';
 import type { Reason } from './util.ts';
 
 interface Vendor { entity_code: string; id: string; name: string; category: string | null; phone: string | null; account: string | null; holder: string | null; ceo: string | null; address: string | null; created_date: string | null; created_by: string | null; last_at: string | null; total: number | null; people: string | null }
@@ -146,7 +146,7 @@ function finding(vendors: Vendor[], ties: Tie[], countInside: (t: Tie) => number
     entity_code: first.entity_code, ref_type: 'vendors', ref_id: first.id, event_date: last, score,
     title: who.length ? `임직원과 이어진 거래처 ${vendors.length > 1 ? `${vendors.length}곳` : first.name}` : `서로 이어진 거래처 ${vendors.length}곳`,
     summary: `${vendors.length > 1 ? `거래처 ${int(vendors.length)}곳(${names.slice(0, 3).join(', ')}${names.length > 3 ? ' 등' : ''})이 ${josa(shared, '을', '를')} 함께 씁니다.` : `${first.name}의 등록 정보를 살폈습니다.`} ${who.length ? `${josa(staffTies.join(', '), '이', '가')} ${who[0]}${who.length > 1 ? ` 등 임직원 ${who.length}명` : ''}의 것과 같습니다. ` : ''}${total ? `지금까지 발주한 금액은 ${won(total)}입니다. ` : ''}서로 아는 사이인지, 신고된 관계인지 확인이 필요합니다.`,
-    party: names[0], amount: total || null, facts, factors: toFactors(reasons), pattern: `vendor:${first.id}|${topReason(reasons).key}`,
+    party: names[0], amount: total || null, facts, factors: toFactors(reasons), pattern: `vendor:${first.id}|${mainReasons(reasons)[0].key}`,
     severity: staff.size ? 3 : undefined, also: { vendors: vendors.slice(1).map((v) => v.id), employees: [...staff.keys()] },
   };
 }

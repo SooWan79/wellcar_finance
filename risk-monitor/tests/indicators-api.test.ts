@@ -5,7 +5,9 @@ import { testApp } from './helpers/app.ts';
 import { demoApp } from './helpers/demo.ts';
 import type { DemoApp } from './helpers/demo.ts';
 import { seedPools } from '../src/core/demo/pools.ts';
+import { usedColumns } from '../src/core/connect/needs.ts';
 import { INDICATORS } from '../src/core/detect/catalog.ts';
+import { RULE } from '../src/core/detect/rules/index.ts';
 import { TABLE } from '../src/core/dict/tables.ts';
 import type { IndicatorCard, IndicatorDetail, IndicatorEntityRow, IndicatorPreview } from '../src/core/api/contract.ts';
 import { stopwatch } from './helpers/clock.ts';
@@ -74,14 +76,16 @@ describe('지표 목록과 상세', () => {
     assert.ok(mine.recent.every((x) => x.entity_code === 'VN11'));
   });
 
-  it('꼭 있어야 한다고 적은 열은 그 지표가 읽는 표에 있고, 가상 자료에서 도는 지표에는 그런 열이 모두 차 있다', async () => {
+  it('있어야 한다고 적은 열은 그 지표가 실제로 읽는 열이고, 가상 자료에서 도는 지표에는 그런 열이 모두 차 있다', async () => {
     for (const m of INDICATORS) {
-      for (const one of (m.needs ?? []).flatMap((x) => x.split('|'))) {
+      const used = usedColumns(RULE.get(m.id)?.sql ?? '', true);
+      for (const one of [...(m.needs ?? []), ...(m.partly ?? [])].flatMap((x) => x.split('|'))) {
         const [t, c, time] = one.split(/[.@]/);
-        assert.ok(m.tables.includes(t) && TABLE[t].columns.some((k) => k.name === c && (!time || k.type === 'datetime')), `${m.id} ${one}`);
+        assert.ok(m.tables.includes(t) && used.has(`${t}.${c}`) && TABLE[t].columns.some((k) => k.name === c && (!time || k.type === 'datetime')), `${m.id} ${one}`);
       }
       const { entities } = (await a.call<IndicatorDetail>('admin', 'GET', `/api/indicators/${m.id}`)).json;
-      assert.deepEqual(entities.filter((e) => e.enabled && e.inPool && e.status === '운영' && e.blank.length).map((e) => [e.entity_code, e.blank]), [], m.id);
+      const lacking = (e: IndicatorEntityRow) => [...e.blank, ...e.missing.filter((x) => x.includes('의 '))];
+      assert.deepEqual(entities.filter((e) => e.enabled && e.inPool && e.status === '운영' && lacking(e).length).map((e) => [e.entity_code, lacking(e)]), [], m.id);
     }
   });
 

@@ -186,8 +186,8 @@ WHERE {scope:f} AND f.disposed_date IS NOT NULL AND f.disposal_price_krw IS NOT 
       const months = r.held_days == null ? null : Math.floor(r.held_days / 30.4375);
       const held = months == null ? null : months < 1 ? `${r.held_days}일` : `${months}개월`;
       return {
-        title: r.is_cheap ? `장부가의 ${pct(ratio, 0)}에 판 ${name}` : `산 지 ${held} 만에 판 ${name}`,
-        summary: `${dateKo(r.event_date)}에 ${josa(name, '을', '를')} ${r.disposed_to ? `${r.disposed_to}에 ` : ''}${won(r.disposal_price_krw)}에 팔았습니다. ${r.book_value_krw == null ? '장부가액은 기록되지 않았습니다' : `장부가액은 ${won(r.book_value_krw)}입니다`}.${held ? ` 산 지 ${held}이 지난 때입니다.` : ''}`,
+        title: r.is_cheap ? `장부가의 ${pct(ratio, 0)}에 판 ${name}` : r.held_days === 0 ? `산 날 바로 판 ${name}` : `산 지 ${held} 만에 판 ${name}`,
+        summary: `${dateKo(r.event_date)}에 ${josa(name, '을', '를')} ${r.disposed_to ? `${r.disposed_to}에 ` : ''}${won(r.disposal_price_krw)}에 팔았습니다. ${r.book_value_krw == null ? '장부가액은 기록되지 않았습니다' : `장부가액은 ${won(r.book_value_krw)}입니다`}.${held == null ? '' : r.held_days === 0 ? ' 산 날 바로 판 것입니다.' : ` 산 지 ${held}이 지난 때입니다.`}`,
         party: r.disposed_to, amount: r.disposal_price_krw,
         facts: [
           { label: '자산', value: name }, { label: '처분금액', value: r.disposal_price_krw, format: 'krw' }, { label: '장부가액', value: r.book_value_krw, format: 'krw' },

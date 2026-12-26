@@ -5,7 +5,7 @@ import { voucherNo } from '../../dict/voucher.ts';
 import { dateKo, int, josa, won } from '../../format.ts';
 import { diffDays, hasTime, isWeekend } from '../../time.ts';
 import { mad, median, rareMass, tailFit } from './ml.ts';
-import { add, employeeNames, evidenceScores, groupBy, groupCodes, toFactors, topReason, wonRange } from './util.ts';
+import { add, employeeNames, evidenceScores, groupBy, groupCodes, mainReasons, toFactors } from './util.ts';
 import type { Reason } from './util.ts';
 
 interface Entry {
@@ -95,7 +95,7 @@ function scoreEntity(list: Entry[], books: Map<string, Book>, accountOf: (c: str
     });
   }
   const debitOf = new Map([...groupBy(list, (r) => r.created_by ?? '')].map(([who, rs]) => { const m = new Map<string, number>(); for (const r of rs) add(m, r.debit); return [who, { n: rs.length, m }]; }));
-  const debitLogs = new Map([...groupBy(list, (r) => r.debit)].map(([d, rs]) => { const logs = rs.map((r) => Math.log(Math.max(Math.abs(r.amount_krw), 1))); return [d, { center: median(logs), spread: Math.max(mad(logs), 0.4), amounts: rs.map((r) => Math.abs(r.amount_krw)) }]; }));
+  const debitLogs = new Map([...groupBy(list, (r) => r.debit)].map(([d, rs]) => { const logs = rs.map((r) => Math.log(Math.max(Math.abs(r.amount_krw), 1))); return [d, { center: median(logs), spread: Math.max(mad(logs), 0.4) }]; }));
   const hours = new Map<string, number>();
   const hourOf = (r: Entry) => `${isWeekend(r.entry_at.slice(0, 10)) ? '주말' : '평일'} ${+r.entry_at.slice(11, 13)}시대`;
   for (const r of list) if (hasTime(r.entry_at)) add(hours, hourOf(r));
@@ -129,14 +129,14 @@ function scoreEntity(list: Entry[], books: Map<string, Book>, accountOf: (c: str
     const [d, c] = [accountOf(r.debit), accountOf(r.credit)];
     const who = nameOf(entity, r.created_by);
     const own = debitOf.get(r.created_by ?? '') as { n: number; m: Map<string, number> };
-    const usual = (debitLogs.get(r.debit) as { amounts: number[] }).amounts;
+    const usual = Math.exp((debitLogs.get(r.debit) as { center: number }).center);
     const partner = [...book.pairs].filter(([k]) => k.startsWith(`${r.debit}|`) && k !== pairKey(r)).sort((a, b) => b[1].n - a[1].n)[0];
     const most = [...hours].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))[0]?.[0];
     const reasons: Reason[] = [
       { key: 'pair', label: '계정 조합', value: `${d} / ${c}, 이 법인에서 ${p.n}건`, normal: partner ? `${josa(d, '은', '는')} 주로 ${accountOf(partner[0].split('|')[1])} 계정과 함께 쓰임` : `전표 ${int(book.vouchers)}건 가운데 드문 조합`, size: parts[i][0] },
       { key: 'group', label: '다른 법인의 사용', value: g.elsewhere ? `${g.elsewhereEntities}곳에서 ${int(g.elsewhere)}건` : '쓴 적 없음', normal: `다른 법인 전표 ${int(others.reduce((s, b) => s + b.vouchers, 0))}건과 비교`, size: parts[i][1] },
       { key: 'creator', label: '작성자와 계정', value: `${who}, ${d} 전표 ${own.m.get(r.debit) ?? 1}건`, normal: `이 작성자의 전표 ${int(own.n)}건`, size: parts[i][2] },
-      { key: 'amount', label: '전표 금액', value: won(r.amount_krw), normal: `${josa(d, '은', '는')} 보통 ${wonRange(usual)}`, size: parts[i][3] },
+      { key: 'amount', label: '전표 금액', value: won(r.amount_krw), normal: `${josa(d, '은', '는')} 보통 ${won(usual)}`, size: parts[i][3] },
       { key: 'time', label: '입력 시각', value: hasTime(r.entry_at) ? hourOf(r) : '-', normal: most ? `주로 ${most}` : '-', size: parts[i][4] },
     ];
     const facts: Fact[] = [
@@ -153,7 +153,7 @@ function scoreEntity(list: Entry[], books: Map<string, Book>, accountOf: (c: str
       entity_code: entity, ref_type: 'journal_entries', ref_id: r.je_no, event_date: r.entry_at.slice(0, 10), score,
       title: `${josa(d, '과', '와')} ${c}, 드문 계정 조합`,
       summary: `${dateKo(r.posting_date)} 전표에서 차변 ${josa(d, '과', '와')} 대변 ${josa(c, '으로', '로')} ${josa(won(r.amount_krw), '을', '를')} 처리했습니다. 이 조합은 전체 전표 ${int(book.vouchers)}건 가운데 ${p.n}건뿐이라 거래 내용을 확인할 필요가 있습니다.`,
-      party: who, amount: r.amount_krw, facts, factors: toFactors(reasons), pattern: `pair:${r.debit}/${r.credit}|${topReason(reasons).key}`,
+      party: who, amount: r.amount_krw, facts, factors: toFactors(reasons), pattern: `pair:${r.debit}/${r.credit}|${mainReasons(reasons)[0].key}`,
     });
   });
   return out;

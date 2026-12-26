@@ -211,12 +211,17 @@ test('담당자의 판단을 배워 문턱 아래로 내려간 알림은 까닭�
   a.close();
 });
 
-test('탐지기를 끄면 그 법인의 새 알림을 닫는다', async () => {
+test('탐지기를 끄거나 Pool에서 빼면 그 법인의 새 알림을 닫고, 어느 쪽인지 적는다', async () => {
   const { a, one } = await withNew();
   assert.equal((await a.call('risk', 'PUT', `/api/detectors/${one.indicator_id}/config`, { entity_code: one.entity_code, enabled: false })).status, 200);
   await runDetection(env(a), { trigger: '직접 실행', codes: [one.entity_code] });
   assert.equal(alerts(a, `alert_id = '${one.alert_id}'`)[0].status, '종결');
   assert.match(lastNote(a, one.alert_id), /탐지기를 꺼/);
+  a.sys.run("DELETE FROM indicator_config WHERE indicator_id = :id AND entity_code = :e", { id: one.indicator_id, e: one.entity_code });
+  a.mart.run("UPDATE risk_alerts SET status = '신규', verdict = NULL, closed_at = NULL WHERE alert_id = :id", { id: one.alert_id });
+  a.sys.run("UPDATE pool_items SET status = '제외' WHERE entity_code = :e", { e: one.entity_code });
+  await runDetection(env(a), { trigger: '직접 실행', codes: [one.entity_code] });
+  assert.equal(lastNote(a, one.alert_id), '이 법인의 리스크 Pool에서 빠져 닫았습니다.');
   a.close();
 });
 

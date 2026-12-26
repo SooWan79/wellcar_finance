@@ -94,6 +94,18 @@ test('O2C-03 분기 마지막 닷새의 매출이 45일 안에 돌아온 반품'
   assert.deepEqual(refs(f, 'O2C-03', { return_days: 46 }), ['R1', 'R2', 'R3', 'R7']);
 });
 
+test('매출한 날 돌아온 반품과 등록한 날 넘은 외상을 0일 뒤라고 적지 않는다', () => {
+  const f = setup();
+  f.add('customers', { customer_id: 'C1', customer_name: '퍼시픽 총판', created_date: '2026-09-30' });
+  f.add('ar_invoices', ar('Q30', 'C1', '2026-09-30', 300_000_000));
+  f.add('sales_returns', { return_id: 'R0', ar_id: 'Q30', return_date: '2026-09-30', amount_krw: 9_000_000 });
+  const [returned, credit] = ['O2C-03', 'O2C-08'].map((id) => run(f, id)[0].hit);
+  assert.equal(returned.title, '분기 말 매출 당일 반품, 퍼시픽 총판');
+  assert.match(returned.summary, /900만 원이 같은 날인 2026년 9월 30일에 반품됐습니다/);
+  assert.equal(credit.title, '등록 당일 외상 3억 원, 퍼시픽 총판');
+  assert.match(credit.summary, /미수금이 같은 날인 2026년 9월 30일에 기준/);
+});
+
 test('O2C-04 승인자가 없거나 본인인 과다 할인', () => {
   const f = setup();
   f.add('customers', { customer_id: 'C1', customer_name: '모던홈' });

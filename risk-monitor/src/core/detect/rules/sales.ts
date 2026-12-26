@@ -1,5 +1,5 @@
 // 매출과 채권(O2C) 지표
-import { dateKo, josa, monthKo, pct, won } from '../../format.ts';
+import { dateKo, josa, laterKo, monthKo, pct, won } from '../../format.ts';
 import type { Rule, RuleRow } from './types.ts';
 
 /** 아직 다 받지 못한 채권. 변환표에 없어 뜻을 모르는 상태값은 미수로 단정하지 않는다 */
@@ -80,8 +80,8 @@ WHERE {scope:t} AND t.return_date IS NOT NULL
   AND days_between(a.revenue_date, date(a.revenue_date, 'start of month', '+1 month', '-1 day')) < :end_days
   AND days_between(a.revenue_date, t.return_date) BETWEEN 0 AND :return_days`,
     hit: (r, p) => ({
-      title: `분기 말 매출 ${r.days_to_return}일 뒤 반품, ${customer(r)}`,
-      summary: `${customer(r)}에 ${dateKo(r.revenue_date)} 매출로 잡은 ${won(r.sales_krw)} 가운데 ${won(r.return_krw)}이 ${r.days_to_return}일 뒤인 ${dateKo(r.event_date)}에 반품됐습니다. 매출일은 분기 마지막 ${p.end_days}일 안에 들어 있습니다.`,
+      title: `분기 말 매출 ${r.days_to_return ? `${r.days_to_return}일 뒤` : '당일'} 반품, ${customer(r)}`,
+      summary: `${customer(r)}에 ${dateKo(r.revenue_date)} 매출로 잡은 ${won(r.sales_krw)} 가운데 ${won(r.return_krw)}이 ${laterKo(r.days_to_return)} ${dateKo(r.event_date)}에 반품됐습니다. 매출일은 분기 마지막 ${p.end_days}일 안에 들어 있습니다.`,
       party: r.customer_name, amount: r.return_krw,
       facts: [
         { label: '고객', value: customer(r) }, { label: '매출 전표번호', value: r.ar_id }, { label: '매출일', value: r.revenue_date, format: 'date', flag: true }, { label: '분기 말일', value: r.quarter_end, format: 'date' },
@@ -210,8 +210,8 @@ FROM unpaid
 GROUP BY entity_code, customer_id
 HAVING sum(open_krw) > :min_krw`,
     hit: (r, p) => ({
-      title: `등록 ${r.days_after}일 만에 외상 ${won(r.open_krw)}, ${customer(r)}`,
-      summary: `${dateKo(r.created_date)}에 등록한 ${customer(r)}의 미수금이 ${r.days_after}일 뒤인 ${dateKo(r.event_date)}에 기준 ${won(Number(p.min_krw))}을 넘었습니다. 등록한 지 ${p.days}일 안의 매출 ${r.n}건에서 ${won(r.open_krw)}을 아직 받지 못했습니다.`,
+      title: `등록 ${r.days_after ? `${r.days_after}일 만에` : '당일'} 외상 ${won(r.open_krw)}, ${customer(r)}`,
+      summary: `${dateKo(r.created_date)}에 등록한 ${customer(r)}의 미수금이 ${laterKo(r.days_after)} ${dateKo(r.event_date)}에 기준 ${won(Number(p.min_krw))}을 넘었습니다. 등록한 지 ${p.days}일 안의 매출 ${r.n}건에서 ${won(r.open_krw)}을 아직 받지 못했습니다.`,
       party: r.customer_name, amount: r.open_krw,
       facts: [
         { label: '고객', value: customer(r) }, { label: '등록일', value: r.created_date, format: 'date' }, { label: '기준을 넘은 매출일', value: r.event_date, format: 'date' }, { label: '등록 뒤 지난 날', value: r.days_after, format: 'days', flag: true },

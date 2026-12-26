@@ -67,10 +67,11 @@ test('드문 값의 비중과 편집거리', () => {
   assert.equal(editDistance('kitten', 'sitting', 5), 3);
 });
 
-test('이유는 큰 것부터 2~5개이고 비중의 합이 1이다', () => {
-  for (const sizes of [[1, 1, 1, 1, 1, 1, 1], [5, 0], [0, 0], [3, 3, 3], [10, 0.001, 0.001]]) {
+test('이유는 큰 것부터 다섯 개까지이고 비중의 합이 1이다. 평소와 같은 값을 채워 넣지 않는다', () => {
+  // 전에는 이유가 하나뿐이면 크기가 0인 것까지 넣어 늘 둘을 채웠다. 그래서 '평소보다 큰 금액' 옆에 평소와 같은 값이 이유로 붙었다
+  for (const [sizes, n] of [[[1, 1, 1, 1, 1, 1, 1], 5], [[5, 0], 1], [[0, 0], 1], [[3, 3, 3], 3], [[10, 0.001, 0.001], 1], [[10, 1], 2]] as [number[], number][]) {
     const f = toFactors(sizes.map((size, i) => ({ key: `${i}`, label: '', value: '', normal: '', size })));
-    assert.ok(f.length >= 2 && f.length <= 5);
+    assert.equal(f.length, n, String(sizes));
     near(f.reduce((s, x) => s + x.weight, 0), 1, 1e-9);
     f.forEach((x, i) => assert.ok(x.weight > 0 && (i === 0 || x.weight <= f[i - 1].weight)));
   }

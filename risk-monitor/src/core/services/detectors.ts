@@ -102,7 +102,7 @@ function idleText(nodes: EntityNode[]): string {
 export function nothingToRun(ctx: Pick<AppContext, 'mart' | 'now'>, o: { trigger: string; codes?: string[] }): RunSummary | null {
   if (entityTree(ctx.mart).some((e) => e.status === '운영' && (!o.codes || o.codes.includes(e.entity_code)))) return null;
   const at = ctx.now();
-  return { id: '', started_at: at, finished_at: at, trigger: o.trigger, by_name: null, status: '완료', error: null, indicators: 0, detectors: 0, idle: { indicators: 0, detectors: 0 }, created: 0, reopened: 0, resolved: 0, open: 0, ms: 0 };
+  return { id: '', started_at: at, finished_at: at, trigger: o.trigger, by_name: null, status: '완료', error: null, indicators: 0, detectors: 0, idle: { indicators: 0, detectors: 0 }, created: 0, reopened: 0, resolved: 0, lost: 0, open: 0, ms: 0 };
 }
 
 /**

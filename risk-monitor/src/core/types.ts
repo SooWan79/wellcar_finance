@@ -136,6 +136,10 @@ export interface IndicatorMeta {
   tables: string[];
   /** 한 건이라도 채워져 있어야 점검할 수 있는 열('표.열'). 통째로 비었으면 어긋난 것이 아니라 받지 않은 것이다. 하나만 있으면 되는 열은 |로 잇고, 시각까지 있어야 하면 뒤에 @time을 붙인다 */
   needs?: string[];
+  /** 비어 있어도 나머지로 점검하는 열. 그 열로 찾는 건은 빠지므로 0건이어도 정상이라고 하지 않는다 */
+  partly?: string[];
+  /** 일부가 빠지면 답이 뒤집히는 표. 입고 기록이 빠진 거래를 '입고 전 지급'으로 읽는 지표가 그렇다 */
+  whole?: string[];
   custom?: boolean;
 }
 
@@ -149,6 +153,8 @@ export interface DetectorMeta {
   why: string;
   params: IndicatorParam[];
   tables: string[];
+  /** 지표의 needs와 같다 */
+  needs?: string[];
 }
 
 // ───────────── 알림 ─────────────

@@ -7,7 +7,7 @@ import { DETECTORS, INDICATOR, INDICATORS } from '../detect/catalog.ts';
 import { DetectConfig, levelOf } from '../detect/config.ts';
 import { dealSql } from '../detect/deal.ts';
 import { entityScore, riskScore, scoreLevel } from '../detect/engine.ts';
-import { inputsOf, readyIn, sqlTables } from '../detect/ready.ts';
+import { sourcesIn, sqlTables } from '../detect/ready.ts';
 import { isState } from '../detect/refs.ts';
 import { PROCESSES } from '../library/axes.ts';
 import { addDays, addMonths, diffDays, monthEnd, monthOf, monthsBetween, weekStart } from '../time.ts';
@@ -26,12 +26,12 @@ function monitored(ctx: AppContext, cfg: DetectConfig, nodes: EntityNode[]): Mon
   const out: Monitored = { processes: new Map(), empty: new Map(), indicators: new Set(), detectors: new Set() };
   const rules = [...INDICATORS, ...cfg.customs.map((c) => ({ id: c.id, process: c.process as ProcessCode, tables: sqlTables(c.sql) }))];
   const live = nodes.filter((e) => e.status === '운영').map((e) => e.entity_code);
-  const ready = readyIn(ctx, [...rules, ...DETECTORS].flatMap(inputsOf));
+  const { fit } = sourcesIn(ctx);
   for (const code of live) {
     const [set, waiting] = [new Set<ProcessCode>(), new Set<ProcessCode>()];
     for (const [list, ids] of [[rules, out.indicators], [DETECTORS, out.detectors]] as const) for (const m of list) {
       if (!cfg.active(m.id, code)) continue;
-      if (inputsOf(m).every((t) => ready(t, code))) { set.add(m.process); ids.add(m.id); } else waiting.add(m.process);
+      if (fit(m, code).ready) { set.add(m.process); ids.add(m.id); } else waiting.add(m.process);
     }
     out.processes.set(code, set);
     out.empty.set(code, PROCESSES.map((p) => p.code).filter((p) => waiting.has(p) && !set.has(p)));
