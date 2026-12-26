@@ -4,7 +4,7 @@ import { demoLog, demoGraph } from '../demo/seed/index.js';
 import { Studio } from '../core/studio.js';
 import { memoryBackend } from '../server/store/memory.js';
 import { openFindings, check } from '../core/validate.js';
-import { progressOf, levelCounts, linksOf, findByName, evidenceOf, underIds, statusOf } from '../core/views.js';
+import { progressOf, levelCounts, linksOf, findByName, evidenceOf, underIds, statusOf, rollOf } from '../core/views.js';
 import { flowOf } from '../core/flow.js';
 import { answersOf, pendingOf } from '../core/interview.js';
 import { freshAnswers } from '../core/studio.js';
@@ -36,13 +36,18 @@ test('사업계획은 승인까지 끝났고 남은 문제가 없다', () => {
   const p = progressOf(g, plan);
   assert.equal(p.approved, p.total);
   assert.deepEqual(openFindings(g, plan), []);
+  assert.deepEqual(g.from(plan, 'ABOUT').map((v) => v.dept), ['경영기획팀', '본부', '재무팀'], '자료를 내고 손익을 맡은 부서의 말도 들었다');
+  assert.equal(new Set(underIds(g, plan).map((id) => g.node(id).checkedBy)).size, 3, '부서마다 자기가 맡은 업무를 확인했다');
 });
 
 test('리스크 업무에는 네 가지 상태와 풀리지 않은 의견이 섞여 있다', () => {
   const p = progressOf(g, risk);
   for (const k of ['draft', 'checked', 'approved', 'fix']) assert.ok(p[k] > 0, k);
-  assert.equal(check(g).filter((f) => f.waived).length, 1);
+  assert.deepEqual(check(g).filter((f) => f.waived).map((f) => `${f.rule} ${f.name}`), ['D7 관찰 목록', 'S3 대응 실행']);
   assert.ok(openFindings(g, risk).some((f) => f.rule === 'D5' && f.name === '키워드 목록'));
+  const first = findByName(g, 'Unit', '신호 수집').id;
+  assert.equal(rollOf(g, first), 'approved');
+  assert.deepEqual(openFindings(g, first), [], '승인한 묶음에는 남은 문제가 없다');
 });
 
 test('ESG 업무는 막 나눈 상태라 초안뿐이고, 고칠 곳과 보완 질문이 남아 있다', () => {

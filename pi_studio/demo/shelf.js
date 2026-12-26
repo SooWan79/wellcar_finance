@@ -24,7 +24,7 @@ async function browserShelf(idb) {
     kept: true,
     list: () => ask(db.transaction('projects').objectStore('projects').getAll()),
     log: async (pid) => (await ask(db.transaction('changes').objectStore('changes').getAll(all(pid)))).map(({ pid: _, ...c }) => c),
-    make: (meta, log) => change((projects, changes) => { projects.put(meta); for (const c of log) changes.add({ pid: meta.id, ...c }); }),
+    make: (meta, log) => change((projects, changes) => { projects.put(meta); changes.delete(all(meta.id)); for (const c of log) changes.add({ pid: meta.id, ...c }); }), // 같은 번호가 있으면 통째로 바꿉니다
     put: (meta) => change((projects) => { projects.put(meta); }),
     add: (pid, c) => change((_, changes) => { changes.add({ pid, ...c }); }),
     drop: (pid) => change((projects, changes) => { projects.delete(pid); changes.delete(all(pid)); }),

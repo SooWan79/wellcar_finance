@@ -39,6 +39,10 @@ test('데이터: 출처·사용처·중복 생산·비슷한 이름·앞뒤 뒤�
   assert.ok(rules(g, y).includes('D4'));
   const z = k.io(d, 'out', '검토 의견'); k.io(a, 'in', '검토 의견');
   assert.ok(rules(g, z).includes('D7'), '뒤에서 만드는 것을 앞에서 쓴다');
+  const [d1, d2] = k.kids(d, ['의견 모으기', '의견 다듬기']); k.io(d1, 'out', '검토 의견'); k.io(d2, 'in', '검토 의견'); k.io(d2, 'out', '검토 의견');
+  assert.ok(rules(g, z).includes('D7'), '한 업무 안의 여러 태스크가 만들어도 만드는 곳은 하나다');
+  k.io(b, 'in', '검토 의견'); k.io(b, 'out', '검토 의견');
+  assert.deepEqual(rules(g, z).filter((r) => /D[47]/.test(r)), ['D7'], '받아서 고쳐 돌려놓는 곳은 만드는 곳으로 세지 않는다');
   k.next(d, a, '재작업');
   assert.ok(!rules(g, z).includes('D7'), '되돌이가 있으면 앞에서 쓰는 것이 자연스럽다');
   k.io(b, 'in', '부문별 제출본');
@@ -52,6 +56,8 @@ test('담당·분해·근거 규칙', () => {
   assert.ok(!rules(g, a).includes('R1'));
   k.kids(a, ['처리']);
   assert.deepEqual(rules(g, a).filter((r) => r.startsWith('S')), ['S2']);
+  k.kids(k.id('처리'), ['파일 열기', '값 적기']);
+  assert.deepEqual(rules(g, a).filter((r) => r.startsWith('S')), ['S2'], '하나뿐인 태스크가 스텝으로 나뉘어 있어도, 쓸데없는 단계이거나 빠진 태스크가 있다');
   assert.ok(rules(g, k.id('처리')).includes('S5') && rules(g, k.id('처리')).includes('D6'));
   k.do(SME, 'comment.add', { on: b, kind: 'fix', body: '순서가 다릅니다' });
   assert.ok(rules(g, b).includes('E2'));
@@ -102,6 +108,20 @@ test('펼친 단계에 따라 순서를 위아래로 옮겨 잇는다', () => {
   const f = flowOf(g, l3, 5);
   assert.deepEqual(f.edges.filter((e) => e.back).map((e) => e.label), ['반려']);
   assert.deepEqual(f.starts, [a]);
+});
+
+test('되돌아가기만 하는 재작업은 다음 묶음으로 이어지지 않는다', () => {
+  const k = new Kit(), { g } = k, l3 = k.path('경영관리 > 경영기획 > 사업계획'), [p, q] = k.kids(l3, ['조정', '확정']);
+  const [make, meet, redo] = k.kids(p, ['손익 작성', '목표를 맞췄는지', '조정안 작성']), [report] = k.kids(q, ['보고서 작성']);
+  k.do(LEAD, 'unit.set', { id: meet, props: { kind: 'decision' } });
+  k.do(LEAD, 'flow.unlink', { from: meet, to: redo });
+  k.next(meet, redo, '미달'); k.next(redo, make, '조정안 반영');
+  const f = flowOf(g, l3, 5), pairs = f.edges.map((e) => `${g.node(e.from).name}>${g.node(e.to).name}${e.back ? '(되돌이)' : ''}`);
+  assert.ok(!pairs.includes('조정안 작성>보고서 작성'), pairs.join(', '));
+  assert.ok(pairs.includes('조정안 작성>손익 작성(되돌이)'));
+  // 판단은 되돌아가는 갈래만 적혀 있어도, 적지 않은 나머지 갈래가 다음으로 넘어간다고 본다
+  k.do(LEAD, 'flow.unlink', { from: meet, to: redo }); k.do(LEAD, 'unit.del', { id: redo }); k.next(meet, make, '미달');
+  assert.ok(flowOf(g, l3, 5).edges.some((e) => e.from === meet && e.to === report && !e.back));
 });
 
 test('받아서 고쳐 돌려놓는 곳은 중복 생산으로 보지 않는다', () => {

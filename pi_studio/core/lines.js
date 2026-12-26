@@ -101,7 +101,7 @@ export function applyLines(g, lines, { root, answers = [], keys = new Map(), who
     if (evidence(line.ev).length && n.inferred) v.inferred = false;
     if (Object.keys(v).length) w.tx.set(id, v);
     const org = str(line.org, 80), main = () => g.outs(id, 'DONE_BY').filter((e) => (e.role || '주관') === '주관');
-    if (org && (set || !g.outs(id, 'DONE_BY').length)) {
+    if (org && (set || !main().length)) {
       for (const e of main()) w.tx.unlink('DONE_BY', id, e.to);
       w.tx.link('DONE_BY', id, w.named('Org', org), { role: '주관' });
     }
@@ -234,7 +234,7 @@ export function applyLines(g, lines, { root, answers = [], keys = new Map(), who
     if (type === 'OUTPUT' && old?.status === 'approved' && who.role === 'sme') return keep(old.id, `만드는 업무: ${g.node(u).name}`);
     const d = dataId(line, name);
     if (type === 'INPUT') w.tx.link(type, d, u, { how });
-    else if (type === 'OUTPUT') { w.tx.link(type, u, d, { how }); w.adopt(d); }
+    else if (type === 'OUTPUT') { w.tx.link(type, u, d, { how }); w.adopt(d); if (g.node(d).status === 'draft') settled.delete(d); } // 만드는 쪽이 드러나 확인이 풀린 정의는 그쪽 답변으로 채웁니다
     else w.tx.link(type, u, d, { access: oneOf(line.access, ACCESS) || '조회' });
     made.link++;
     return null;

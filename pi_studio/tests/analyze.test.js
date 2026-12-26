@@ -7,7 +7,7 @@ import path from 'node:path';
 import { Kit, testNeo4j } from './helper.js';
 import { reachOf, pathBetween, processLinks, sharedRank, handoffs, loops, manualSpans, issueSpots, systemUse, around, CYPHER, EXAMPLES } from '../core/analyze.js';
 import { ladybugBackend } from '../server/store/ladybug.js';
-import { findByName, codeOf } from '../core/views.js';
+import { findByName, codeOf, orgOf } from '../core/views.js';
 import { Graph, Tx } from '../core/graph.js';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pi-analyze-'));
@@ -28,6 +28,7 @@ function company() {
   k.do({ name: 'x', role: 'consultant' }, 'unit.set', { id: b, props: { kind: 'decision' } });
   k.next(b, a, '부적합'); k.next(b, c, '적합');
   for (const [u, o] of [[a, '기획팀'], [b, '기획팀'], [c, '재무팀'], [d, '재무팀'], [e, '기획팀'], [x, '리스크팀'], [y, '리스크팀']]) k.org(u, o);
+  k.org(p1, '전략실'); k.do({ name: 'x', role: 'consultant' }, 'unit.org', { id: a2, name: '재무팀', role: '협조' });
   for (const u of [a1, a2, c1]) k.do({ name: 'x', role: 'consultant' }, 'unit.set', { id: u, props: { mode: '수작업', effort: '1일' } });
   k.io(a1, 'in', '부문 제출본'); k.io(a1, 'out', '취합본'); k.io(c1, 'in', '취합본'); k.io(c1, 'out', '점검표'); k.io(d, 'in', '점검표'); k.io(d, 'out', '추정 손익');
   k.io(x, 'out', '평가표'); k.io(y, 'in', '평가표'); k.io(y, 'out', '리스크 등급표'); k.io(e, 'in', '리스크 등급표'); k.io(e, 'in', '추정 손익'); k.io(e, 'out', '비상 계획서'); k.io(x, 'in', '비상 계획서');
@@ -120,6 +121,9 @@ for (const [name, dialect, make] of backends) {
       if (two) { const [r] = await rows(CYPHER.path(g, two, dialect)); assert.equal(r.steps, pathBetween(g, ...two).steps.length - 1); }
       for (const ex of EXAMPLES) await assert.doesNotReject(store.cypher(ex.text), ex.name);
       assert.deepEqual((await store.cypher(EXAMPLES[0].text)).columns, ['부서', '태스크'], '결과가 없어도 열 이름은 나온다');
+      const tasks = new Map();
+      for (const u of g.all('Unit')) { const o = u.level === 6 && orgOf(g, u.id); if (o && o.via !== 'down') tasks.set(o.node.name, (tasks.get(o.node.name) || 0) + 1); }
+      assert.deepEqual(sort((await rows(EXAMPLES[0].text)).map((r) => [r.부서, r.태스크])), sort([...tasks]), '한 태스크는 가장 가까운 주관 부서 하나에만 센다');
       await store.close(); await backend.remove(pid);
       assert.ok(Graph.from(g.toJSON()));
     }

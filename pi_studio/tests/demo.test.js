@@ -6,8 +6,9 @@ import { memoryShelf } from '../demo/shelf.js';
 import { ViewerClaude } from '../demo/claude.js';
 import { Graph } from '../core/graph.js';
 import { pack } from '../core/port.js';
-import { levelCounts, underIds } from '../core/views.js';
+import { levelCounts, underIds, findByName } from '../core/views.js';
 import { answersOf, pendingOf } from '../core/interview.js';
+import { demoLog } from '../demo/seed/index.js';
 import { fakeAi } from './fake_ai.js';
 
 // claude.ai가 페이지에 주는 sample을 흉내 냅니다. 글은 조각이 아니라 '지금까지의 전부'가 거듭 옵니다.
@@ -20,7 +21,7 @@ const sampleOf = (reply) => Object.assign(async (input, { onText, signal } = {})
 });
 const scripted = () => { const ai = fakeAi({ pause: 0 }); return sampleOf(async (input) => (await ai.run({ system: input, prompt: input })).text); };
 async function linked(sample) { const c = new ViewerClaude(); await c.find(async () => sample); return c; }
-async function opened({ shelf = memoryShelf(), sample = null } = {}) { return new DemoHost({ shelf, claude: await linked(sample) }).ready(); }
+async function opened({ shelf = memoryShelf(), sample = null, seed } = {}) { return new DemoHost({ shelf, claude: await linked(sample), seed }).ready(); }
 const graphOf = async (host, pid) => Graph.from((await host.open(pid)).graph);
 const SME = { id: 'x', login: '', name: '박담당', dept: '총무팀', role: 'sme' };
 
@@ -42,7 +43,7 @@ test('처음 열면 예시가 있고, 컨설턴트와 답한 분들의 화면을
   assert.equal(projects[0].name, 'A사 업무 재설계 (예시)');
   assert.ok(projects[0].summary.total > 300);
   const { graph } = await host.open(SAMPLE);
-  assert.deepEqual(host.people({ p: { g: Graph.from(graph) } }).map((u) => [u.name, u.role]), [['이컨설턴트', 'consultant'], ['사업계획 담당', 'sme'], ['리스크 센싱 담당', 'sme'], ['ESG 데이터 담당', 'sme']]);
+  assert.deepEqual(host.people({ p: { g: Graph.from(graph) } }).map((u) => [u.name, u.role]), [['이컨설턴트', 'consultant'], ['사업계획 담당', 'sme'], ['부문계획 담당', 'sme'], ['손익 담당', 'sme'], ['리스크 센싱 담당', 'sme'], ['ESG 데이터 담당', 'sme']]);
   assert.equal(host.cypher, null); // 엔진 없이 연 데모
   await host.ready();
   assert.equal((await host.projects()).projects.length, 1); // 다시 열어도 늘지 않는다
@@ -52,7 +53,7 @@ test('고른 사람의 이름과 권한으로 일한다', async () => {
   const host = await opened();
   await assert.rejects(host.act(SAMPLE, 'cmd', { name: '없는 명령', args: {} }));
   host.be({ id: 'v2', login: '', name: '리스크 센싱 담당', dept: '리스크관리팀', role: 'sme' });
-  const g = await graphOf(host, SAMPLE), draft = underIds(g, 'u138').find((id) => g.node(id).status === 'draft');
+  const g = await graphOf(host, SAMPLE), draft = underIds(g, await host.unitOf('리스크 센싱·조기경보')).find((id) => g.node(id).status === 'draft');
   await host.act(SAMPLE, 'cmd', { name: 'review.check', args: { ids: [draft] } });
   assert.equal((await graphOf(host, SAMPLE)).node(draft).checkedBy, '리스크 센싱 담당(리스크관리팀)');
   await assert.rejects(host.act(SAMPLE, 'cmd', { name: 'review.approve', args: { ids: [draft] } }), /컨설턴트/);
@@ -61,7 +62,7 @@ test('고른 사람의 이름과 권한으로 일한다', async () => {
 test('화면이 받은 것을 고쳐도 창구의 그래프와 이력은 그대로다', async () => {
   const host = await opened(), seen = await host.open(SAMPLE), before = JSON.stringify((await host.open(SAMPLE)).graph);
   seen.graph.nodes.forEach((n) => { n.name = '망가짐'; });
-  const r = await host.act(SAMPLE, 'cmd', { name: 'unit.set', args: { id: 'u4', props: { effort: '2일' } } }, { since: seen.seq }).catch((e) => e);
+  const r = await host.act(SAMPLE, 'cmd', { name: 'unit.set', args: { id: await host.unitOf('연간 사업계획 수립'), props: { effort: '2일' } } }, { since: seen.seq }).catch((e) => e);
   if (r instanceof Error) assert.match(r.message, /승인/); // 승인된 단위라면 막힌다
   else for (const c of r.changes) for (const o of c.ops) o.v = null;
   const now = JSON.stringify((await host.open(SAMPLE)).graph);
@@ -99,6 +100,32 @@ test('저장해 둔 것은 다시 열어도 같고, 두 창에서 함께 고치�
   await assert.rejects(b.act(SAMPLE, 'cmd', { name: 'project.set', args: { props: { client: '둘째 창' } } }), (e) => e.code === 'conflict' && /다른 창/.test(e.message));
   assert.equal((await graphOf(await opened({ shelf }), SAMPLE)).node('project').client, '첫 창');
   assert.notEqual((await graphOf(b, SAMPLE)).node('project').client, '둘째 창');
+});
+
+test('예시가 새로 나오면, 손댄 적 없는 예시만 새것으로 바꾼다', async () => {
+  const shelf = memoryShelf(), sample = async () => (await shelf.list()).find((p) => p.id === SAMPLE), size = async () => (await shelf.log(SAMPLE)).length, full = demoLog().length;
+  // 예시의 판을 적지 않던 예전 데모가 남긴 것
+  const old = demoLog().slice(0, 9).map((c, i) => ({ seq: i + 1, undoOf: 0, ...c }));
+  await shelf.make({ id: SAMPLE, name: '예시 프로젝트', createdAt: new Date().toISOString(), archived: false }, old);
+  await shelf.make({ id: 'mine', name: '내 것', createdAt: new Date().toISOString(), archived: false }, old);
+  await opened({ shelf, seed: 'b' });
+  assert.deepEqual([await size(), (await sample()).seed, (await shelf.log('mine')).length], [full, 'b', 9], '예시만 바뀌고 내가 만든 것은 그대로다');
+
+  const { createdAt } = await sample(), host = await opened({ shelf, seed: 'b' });
+  assert.equal((await sample()).createdAt, createdAt, '같은 예시면 다시 만들지 않는다');
+  await host.act(SAMPLE, 'cmd', { name: 'project.set', args: { props: { client: '내가 고침' } } });
+  const next = await opened({ shelf, seed: 'c' });
+  assert.deepEqual([(await graphOf(next, SAMPLE)).node('project').client, await size()], ['내가 고침', full + 1], '손댄 예시는 지킨다');
+  await next.reset();
+  assert.deepEqual([(await sample()).seed, await size()], ['c', full], '되돌리면 새 예시가 된다');
+});
+
+test('예시의 업무를 이름으로 찾는다', async () => {
+  const host = await opened(), g = await graphOf(host, SAMPLE);
+  for (const name of ['연간 사업계획 수립', '리스크 센싱·조기경보', 'ESG 데이터 수집·검증·공시']) assert.equal(g.node(await host.unitOf(name)).level, 3);
+  assert.equal(await host.unitOf('없는 업무'), null);
+  await host.removeProject(SAMPLE, 'A사 업무 재설계 (예시)');
+  assert.equal(await host.unitOf('연간 사업계획 수립'), null, '예시를 지웠어도 오류 없이 없다고 한다');
 });
 
 test('보는 분의 Claude로 인터뷰하고 L7까지 나눈다', async () => {

@@ -423,22 +423,23 @@ async function patching(text, { during, stop = 'end' } = {}) {
 
 test('AI는 확인·승인된 업무와 데이터에 아무것도 붙이지 않고, 한 건의 의견으로 모아 제안한다', async () => {
   const o = await patching(lines({ t: 'in', u: '1', d: '새 자료', ev: [1] }, { t: 'issue', u: '1', name: '제출이 늦음', ev: [1] }, { t: 'next', from: '1', to: '2', label: '적합' }, { t: 'set', k: '1', effort: '2일', ev: [1] },
-    { t: 'data', name: '기준표', owner: '재무팀', store: '공유폴더', ev: [1] }, { t: 'out', u: '2', d: '기준표', ev: [1] }, { t: 'unit', k: '1.1', name: '새 하위', ev: [1] }));
-  const { s, g, iv, a, d } = o;
-  await s.exec(SME, 'review.check', { ids: [a, d] });
+    { t: 'data', name: '기준표', owner: '재무팀', store: '공유폴더', ev: [1] }, { t: 'data', name: '집계표', owner: '재무팀', detail: 'AI의 설명', ev: [1] }, { t: 'out', u: '2', d: '집계표', ev: [1] }, { t: 'unit', k: '1.1', name: '새 하위', ev: [1] }));
+  const { s, g, iv, a, d } = o, sum = (await s.exec(LEAD, 'io.add', { unit: o.b, dir: 'in', name: '집계표' })).result.id;
+  await s.exec(LEAD, 'data.set', { id: sum, props: { detail: '사람이 적은 설명' } });
+  await s.exec(SME, 'review.check', { ids: [a, d, sum] });
   await s.exec(LEAD, 'review.approve', { ids: [a] });
-  const links = g.edges.size;
+  const links = new Set(g.edges.keys());
   await s.patch(LEAD, iv);
   assert.deepEqual([g.node(a).status, g.node(a).effort, kidsOf(g, a).length], ['approved', '', 0]);
   assert.deepEqual([g.ins(a, 'INPUT').length, g.outs(a, 'HAS_ISSUE').length, g.outs(a, 'NEXT').length, g.outs(d, 'OWNED_BY').length, g.outs(d, 'STORED_IN').length], [0, 0, 0, 0, 0]);
-  // 만드는 업무가 새로 드러난 데이터는 잇되, 확인을 풀어 만드는 쪽에서 다시 보게 한다
-  assert.deepEqual([g.ins(d, 'OUTPUT').length, g.node(d).status], [1, 'draft']);
+  // 만드는 업무가 새로 드러난 데이터는 잇고 빈칸을 채우되, 확인을 풀어 만드는 쪽에서 다시 보게 한다. 사람이 적은 것은 그대로 둔다
+  assert.deepEqual([g.ins(sum, 'OUTPUT').length, g.node(sum).status, g.to(sum, 'OWNED_BY')[0].name, g.node(sum).detail, commentsOf(g, sum).length], [1, 'draft', '재무팀', '사람이 적은 설명', 0]);
   assert.equal(findByName(g, 'Data', '새 자료'), null, '쓰이지 않는 데이터를 남기지 않는다');
   const [note, ...more] = commentsOf(g, a);
   assert.equal(more.length, 0);
   for (const part of ['새 자료', '제출이 늦음', '점검', '2일', '새 하위']) assert.ok(note.body.includes(part), part);
   assert.match(commentsOf(g, d)[0].body, /재무팀.*공유폴더/);
-  assert.ok(g.edges.size - links <= 5, '의견, 근거, 만드는 업무 말고는 늘어난 연결이 없다');
+  assert.deepEqual([...g.edges].filter(([key, e]) => !links.has(key) && e.t !== 'EVIDENCE').map(([, e]) => e.t).sort(), ['ON_ITEM', 'ON_ITEM', 'OUTPUT', 'OWNED_BY'], '의견 둘, 만드는 업무, 새로 채운 책임 부서 말고는 늘어난 연결이 없다');
   // 같은 제안을 두 번 남기지 않는다
   await heard(s, iv, ['한 번 더']);
   await s.patch(LEAD, iv);

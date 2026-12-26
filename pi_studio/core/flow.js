@@ -27,13 +27,13 @@ function build(g, root, level) {
   const spans = all.filter((id) => !owner.has(id) && kidIds(g, id).length); // 상자보다 위에 있는 묶음
   const relation = new Map(spans.map((p) => [p, siblingLinks(g, p)]));
 
-  // 묶음의 첫 상자·마지막 상자
+  // 묶음의 첫 상자·마지막 상자. 되돌아온 것만 받는 상자는 처음이 아니고, 되돌아가기만 하는 업무는 마지막이 아닙니다.
   const edgeKids = (p, side) => {
     const kids = kidIds(g, p), rank = new Map(kids.map((k, i) => [k, i])), links = relation.get(p) || [];
-    const hit = kids.filter((k) => (side === 'first'
-      ? !links.some((l) => l.b === k && rank.get(l.a) < rank.get(k))
-      : !links.some((l) => l.a === k && rank.get(l.b) > rank.get(k))));
-    const pickOne = side === 'first' ? kids[0] : kids.at(-1);
+    const hit = kids.filter((k, i) => (side === 'first'
+      ? !i || !links.some((l) => l.b === k)
+      : !links.some((l) => l.a === k && (g.node(k).kind === 'work' || rank.get(l.b) > rank.get(k)))));
+    const pickOne = kids.findLast((k) => g.node(k).kind === 'decision' && links.filter((l) => l.a === k).length < 2) || kids.at(-1); // 모두 되돌아가면, 갈래가 덜 적힌 판단에서 다음으로 넘어간다고 봅니다
     return (hit.length ? hit : [pickOne]).flatMap((k) => (owner.has(k) ? [owner.get(k)] : kidIds(g, k).length ? edgeKids(k, side) : []));
   };
   const firsts = (u) => (owner.has(u) ? [owner.get(u)] : edgeKids(u, 'first'));

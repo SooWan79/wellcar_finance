@@ -7,8 +7,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { build } from '../demo/build.js';
 import { demoGraph } from '../demo/seed/index.js';
+import { findByName } from '../core/views.js';
 import { fakeAi } from './fake_ai.js';
 import { open, must, same, unzip, PC, PHONE } from './ui_kit.js';
+
+// 예시 안의 주소. 번호는 예시를 고치면 달라지므로 이름으로 찾습니다.
+const SEEN = demoGraph(), unit = (name) => findByName(SEEN, 'Unit', name).id;
+const ESG_TALK = `#/p/demo/talk/${SEEN.all('Interview').find((x) => x.person === 'ESG 데이터 담당').id}`;
 
 const out = fs.mkdtempSync(path.join(os.tmpdir(), 'pi-demo-'));
 let heavy = !process.argv.includes('--light');
@@ -89,7 +94,7 @@ try {
 
   await step('ESG 담당이 되어 보완 질문에 답하고, 컨설턴트가 반영한다', async () => {
     await who(v, 'ESG 데이터 담당');
-    await v.go('#/p/demo/talk/v3', '.next textarea');
+    await v.go(ESG_TALK, '.next textarea');
     const before = await p.locator('.heard').count();
     await p.locator('.next textarea').fill('협력사 설문은 매년 2월에 메일로 보내고 3월 말까지 받습니다.');
     await v.click('답하기');
@@ -174,7 +179,7 @@ try {
     await p.locator('.console textarea').fill('MATCH (u:Unit) WHERE u.level = 6 RETURN count(u) AS 태스크');
     await v.click('실행', { exact: true });
     await p.locator('.console .table td').first().waitFor({ timeout: 60000 });
-    same(Number(await p.locator('.console .table td').first().innerText()), demoGraph().all('Unit').filter((u) => u.level === 6).length, '태스크 수');
+    same(Number(await p.locator('.console .table td').first().innerText()), SEEN.all('Unit').filter((u) => u.level === 6).length, '태스크 수');
     await v.shot('d7-cypher');
     // 화면에서 바꾼 것이 그래프DB에도 따라온다
     const last = async () => { await p.locator('.console textarea').fill('MATCH (c:Change) RETURN max(c.seq) AS 마지막'); await v.click('실행', { exact: true }); await p.locator('.console th', { hasText: '마지막' }).waitFor(); return Number(await p.locator('.console .table td').first().innerText()); };
@@ -213,7 +218,7 @@ try {
     await v.click('처음 상태로 되돌리기');
     await v.click('되돌리기', { exact: true });
     await v.toast('처음 상태로 되돌렸습니다');
-    await v.go('#/p/demo/talk/v3', '.next textarea');
+    await v.go(ESG_TALK, '.next textarea');
     must(!/2월에 메일로/.test(await p.locator('.qa').innerText()), '남긴 답이 사라진다');
   });
 
@@ -240,7 +245,7 @@ try {
     await p.locator('.next textarea').fill('적다 만 답');
     const was = await p.evaluate(() => JSON.parse(JSON.stringify(window.__snapshot())));
     must(/talk/.test(was.hash) && Object.values(was.says).includes('적다 만 답'), JSON.stringify(was));
-    const w = await visitor('이어서', PC, { was: { ...was, hash: '#/p/demo/talk/v3', user: { id: 'x', login: '', name: 'ESG 데이터 담당', dept: '지속가능경영팀', role: 'sme' } } });
+    const w = await visitor('이어서', PC, { was: { ...was, hash: ESG_TALK, user: { id: 'x', login: '', name: 'ESG 데이터 담당', dept: '지속가능경영팀', role: 'sme' } } });
     await w.page.goto(base);
     await w.page.locator('.next textarea').waitFor();
     await as(w, '현업');
@@ -250,7 +255,10 @@ try {
     const g = await visitor('밖의 손님', PC, { mode: 'none' });
     await g.page.goto(`${base}#esg`);
     await g.sees('ESG 데이터 수집·검증·공시');
-    must(/map\/u236/.test(g.page.url()), g.page.url());
+    must(g.page.url().endsWith(`#/p/demo/map/${unit('ESG 데이터 수집·검증·공시')}`), g.page.url());
+    await g.page.evaluate(() => { location.hash = '#risk'; });
+    await g.sees('리스크 센싱·조기경보');
+    must(g.page.url().endsWith(`#/p/demo/map/${unit('리스크 센싱·조기경보')}`), g.page.url());
     await g.go('#/p/demo/files', '.files');
     await g.click('SVG 받기');
     await g.toast('파일을 받을 수 없습니다');
@@ -267,8 +275,8 @@ try {
     await m.page.locator('.who .menu-open').click();
     await m.shot('d10-phone-who');
     await m.page.locator('.who-one', { hasText: 'ESG 데이터 담당' }).click();
-    await m.go('#/p/demo/talk/v3', '.next textarea'); await m.fits('휴대폰 인터뷰'); await m.shot('d11-phone-talk');
-    await m.go('#/p/demo/map/u3', 'main'); await m.fits('휴대폰 흐름도'); await m.shot('d12-phone-map');
+    await m.go(ESG_TALK, '.next textarea'); await m.fits('휴대폰 인터뷰'); await m.shot('d11-phone-talk');
+    await m.go(`#/p/demo/map/${unit('연간 사업계획 수립')}`, 'main'); await m.fits('휴대폰 흐름도'); await m.shot('d12-phone-map');
   });
   ok = true;
 } catch (e) { console.error(e.message); } finally {

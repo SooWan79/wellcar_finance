@@ -3,17 +3,16 @@
 import { App } from '../js/app.js';
 import { h, cx } from '../js/lib/dom.js';
 import { Btn, icon } from '../js/parts/bits.js';
+import { findByName } from '../core/views.js';
 import { DemoHost, SAMPLE } from './host.js';
 import { openShelf } from './shelf.js';
 import { ViewerClaude } from './claude.js';
 import { Engine } from './engine.js';
-import { ENGINE } from './parts.js';
+import { ENGINE, SEED } from './parts.js';
 
 const HOME = `#/p/${SAMPLE}/home`;
-// 주소 끝에 붙여 바로 열 수 있는 이름. 예) …#plan
-const DOORS = { plan: `#/p/${SAMPLE}/map/u3`, risk: `#/p/${SAMPLE}/map/u138`, esg: `#/p/${SAMPLE}/map/u236` };
-const enter = () => { const to = DOORS[location.hash.slice(1)]; if (to) history.replaceState(null, '', to); };
-addEventListener('hashchange', enter); // 화면보다 먼저 듣도록 여기서 겁니다
+// 예시의 업무 3건. 앞의 이름은 주소 끝에 붙여 바로 여는 데에도 씁니다. 예) …#plan
+const WORK = { plan: '연간 사업계획 수립', risk: '리스크 센싱·조기경보', esg: 'ESG 데이터 수집·검증·공시' };
 
 // ── 파일 받기 ── 페이지가 직접 내려받을 수 없어, 보는 분에게 저장할지 묻는 기능을 씁니다.
 async function save(name, blob) {
@@ -45,16 +44,16 @@ function Who(app) {
 
 // ── 둘러보기 ── 예시 프로젝트의 개요 맨 위에 한 번 보여 줍니다.
 function Tour(app) {
-  const { host } = app;
+  const { host } = app, unit = (name) => findByName(app.g, 'Unit', name)?.id;
   if (app.p.id !== SAMPLE || app.toured || app.read('tour') === 'off') return null;
   const close = () => { app.toured = true; app.write('tour', 'off'); app.draw(); };
-  const asSme = () => { const u = host.people(app).find((x) => x.dept === '리스크관리팀'); if (u) app.me = host.be(u); app.go('review', 'u138'); };
+  const asSme = () => { const u = host.people(app).find((x) => x.dept === '리스크관리팀'); if (u) app.me = host.be(u); app.go('review', unit(WORK.risk)); };
   const own = async () => { const p = await app.try(() => host.addProject({ id: 'mine', name: '내 업무 연습', goal: 'redesign' })); if (p) app.jump(`#/p/${p.id}/talk`); };
   const step = (name, line, onclick) => h('li', { key: name }, h('button', { type: 'button', class: 'linky', onclick }, name), h('small', null, line));
   return h('aside', { key: 'tour', class: 'tour', 'aria-label': '둘러보기' },
     h('p', null, '가상의 제조회사 A사의 업무 3건을 인터뷰해 정리한 예시입니다. 마음대로 고쳐도 됩니다.'),
     h('ul', null,
-      step('As-Is 흐름도 보기', '승인까지 끝난 사업계획 업무를 L4에서 L7까지 봅니다.', () => app.go('map', 'u3')),
+      step('As-Is 흐름도 보기', '승인까지 끝난 사업계획 업무를 L4에서 L7까지 봅니다.', () => app.go('map', unit(WORK.plan))),
       step('현업이 되어 확인하기', '리스크 센싱 담당의 화면으로 바꿔 맞는 것은 확인하고 틀린 곳은 고쳐 달라고 합니다.', asSme),
       step('내 업무로 AI 인터뷰 해 보기', '업무 하나를 적으면 보는 분의 Claude가 묻고, 답을 L7까지 나눕니다.', own)),
     Btn({ kind: 'bare', icon: 'close', label: '안내 닫기', onclick: close }));
@@ -63,10 +62,20 @@ function Tour(app) {
 // ── 시작 ──
 async function start(was = {}) {
   const claude = new ViewerClaude(), engine = ENGINE && new Engine({ base: new URL('../lbug/', import.meta.url).href, bytes: ENGINE.bytes });
-  const host = await new DemoHost({ shelf: await openShelf(), claude, engine }).ready();
+  const host = await new DemoHost({ shelf: await openShelf(), claude, engine, seed: SEED }).ready();
   Object.assign(host, { Who, Tour });
   if (was.user) host.be(was.user);
-  if (was.hash) history.replaceState(null, '', was.hash); else enter();
+  // 이름으로 온 주소를 진짜 주소로 바꿉니다. 화면은 그 이름을 모르므로, 화면보다 먼저 듣고 바꾼 뒤에 알립니다.
+  const enter = async (e) => {
+    const name = location.hash.slice(1);
+    if (!Object.hasOwn(WORK, name)) return;
+    e?.stopImmediatePropagation();
+    const id = await host.unitOf(WORK[name]);
+    history.replaceState(null, '', id ? `#/p/${SAMPLE}/map/${id}` : HOME);
+    if (e) dispatchEvent(new HashChangeEvent('hashchange'));
+  };
+  addEventListener('hashchange', enter);
+  if (was.hash) history.replaceState(null, '', was.hash); else await enter();
   if (!location.hash) history.replaceState(null, '', HOME);
   const app = new App({ host, root: document.getElementById('app') });
   host.save = async (name, blob) => { if (await save(name, blob)) app.toast('파일을 저장했습니다.'); }; // 저장 창 없이 바로 저장되기도 합니다

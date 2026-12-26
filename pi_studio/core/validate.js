@@ -76,7 +76,7 @@ function scan(g) {
     // 분해
     const names = new Map();
     for (const k of kids) { const key = norm(k.name); if (names.has(key)) add('S1', k.id, `같은 묶음 안에 ‘${k.name}’이(가) 또 있습니다.`, { also: [{ id: names.get(key), name: k.name }] }); else names.set(key, k.id); }
-    if (kids.length === 1 && u.level >= 3 && u.level < 7 && !(u.level === 5 && kidIds(g, kids[0].id).length > 1)) add('S2', u.id, `하위 업무가 ‘${kids[0].name}’ 하나뿐입니다.`);
+    if (kids.length === 1 && u.level >= 3 && u.level < 7) add('S2', u.id, `하위 업무가 ‘${kids[0].name}’ 하나뿐입니다.`);
     if (kids.length > 9) add('S4', u.id, `하위 업무가 ${kids.length}개입니다.`);
     if (!started.has(u.id) || u.level < 4) continue;
     if (VAGUE.test(u.name.trim()) || u.name.trim().length < 2) add('S5', u.id, `이름만으로는 무엇을 하는지 알기 어렵습니다.`);
@@ -169,10 +169,9 @@ function scan(g) {
     const { makers, users, sharers } = usesOf(g, d.id);
     if (users.length && !makers.length && !d.isExternal) add('D1', d.id, `‘${n(g, users[0])}’에서 쓰는데 어디서 오는지 적혀 있지 않습니다.`);
     if (makers.length && !users.length && !sharers.length && !d.isFinal) add('D2', d.id, `‘${n(g, makers[0])}’에서 만들지만 받아 쓰는 곳이 없습니다.`);
-    // 받아서 고쳐 돌려놓는 곳(Input이면서 Output)은 새로 만드는 곳으로 세지 않습니다
-    const homeOf = (u) => atLevel(g, u, 5)?.id || u, takes = new Set(users.map(homeOf));
-    const homes = new Set(makers.map(homeOf).filter((h) => !takes.has(h)));
-    if (homes.size > 1) add('D4', d.id, `${homes.size}곳(${[...homes].slice(0, 3).map((h) => `‘${n(g, h)}’`).join(', ')})에서 만듭니다.`);
+    // 받아서 고쳐 돌려놓는 곳은 새로 만드는 곳으로 세지 않습니다. 업무(L5) 안에서 이 자료를 처음 다루는 태스크가 받아서 시작하는지 봅니다
+    const homes = [...new Set(makers.map((u) => atLevel(g, u, 5)?.id || u))].filter((h) => !users.includes(underIds(g, h).find((x) => makers.includes(x) || users.includes(x))));
+    if (homes.length > 1) add('D4', d.id, `${homes.length}곳(${homes.slice(0, 3).map((h) => `‘${n(g, h)}’`).join(', ')})에서 만듭니다.`);
     const owner = g.outs(d.id, 'OWNED_BY').length > 0, stored = g.outs(d.id, 'STORED_IN').length > 0;
     if (isShared(g, d.id) && (!owner || !stored)) add('D5', d.id, `${[!owner && '책임 부서', !stored && '원본 위치'].filter(Boolean).join('와 ')}가 적혀 있지 않습니다.`);
     const missing = [];
@@ -181,9 +180,9 @@ function scan(g) {
     if (need.has('storage') && !stored && !isShared(g, d.id)) missing.push(NEED_NAME.storage);
     if (missing.length) add('N2', d.id, `${missing.join(', ')}이(가) 비어 있습니다.`, { missing });
 
-    // 만들기 전에 쓰는지
-    if (makers.length === 1 && users.length) {
-      const p = processOf(g, makers[0]), made = atLevel(g, makers[0], 5);
+    // 만들기 전에 쓰는지. 한 업무(L5)에서 처음 만드는 것만 봅니다
+    if (homes.length === 1 && users.length) {
+      const p = processOf(g, homes[0]), made = atLevel(g, homes[0], 5);
       if (p && made) {
         const flow = flowOf(g, p.id, 5);
         for (const u of users) {

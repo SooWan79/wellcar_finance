@@ -70,10 +70,8 @@ export function shortCode(g, id) {
 
 // ── 담당과 시스템 ──────────────────────────────────────────
 
-const ownOrg = (g, id) => {
-  const e = g.outs(id, 'DONE_BY');
-  return e.length ? g.node((e.find((x) => x.role === '주관') || e.find((x) => !x.role) || e[0]).to) : null;
-};
+// 주관으로 적은 곳만 담당입니다. 협조나 승인만 적혀 있으면 아직 적지 않은 것으로 보고 상위를 따릅니다.
+const ownOrg = (g, id) => { const e = g.outs(id, 'DONE_BY').find((x) => (x.role || '주관') === '주관'); return e ? g.node(e.to) : null; };
 
 // 담당 부서: 직접 적은 것 → 가까운 상위에 적은 것 → 하위에서 가장 많이 나온 것
 export function orgOf(g, id) {

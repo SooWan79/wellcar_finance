@@ -5,6 +5,7 @@ import { Studio } from '../core/studio.js';
 import { Desk } from '../core/desk.js';
 import { summaryOf } from '../core/todo.js';
 import { unpack } from '../core/port.js';
+import { findByName } from '../core/views.js';
 import { say, signOf } from '../core/words.js';
 import { demoLog, LEAD } from './seed/index.js';
 import { LogStore } from './shelf.js';
@@ -14,14 +15,24 @@ const LEADER = { id: 'lead', login: '', name: LEAD.name, dept: '', role: 'consul
 const copy = (v) => structuredClone(v); // 화면과 창구가 같은 객체를 나눠 쓰지 않게 합니다
 
 export class DemoHost {
-  constructor({ shelf, claude, engine = null }) {
-    Object.assign(this, { demo: true, shelf, claude, engine, user: LEADER, desks: new Map() });
+  // seed는 예시의 판입니다(demo/build.js가 적음). 예시가 바뀌면 달라집니다.
+  constructor({ shelf, claude, engine = null, seed }) {
+    Object.assign(this, { demo: true, shelf, claude, engine, seed, user: LEADER, desks: new Map() });
     if (!engine) this.cypher = null; // 엔진 없이 만든 데모에서는 직접 질의 화면을 감춥니다
     this.cypherNote = engine ? '이 브라우저에서 그래프DB(Ladybug)를 직접 돌립니다. 처음 한 번 엔진 27MB를 내려받습니다.' : '서버 앱에서는 이 질의를 그래프DB에 바로 실행하고 고쳐 쓸 수 있습니다. 이 데모에는 그래프DB 엔진을 넣지 않았습니다.';
   }
 
-  // 처음 여는 브라우저에는 예시를 넣어 둡니다.
-  async ready() { if (!(await this.shelf.list()).length) await this.addSample(SAMPLE); return this; }
+  // 처음 여는 브라우저에는 예시를 넣어 둡니다. 예시가 새로 나왔으면, 손댄 적 없는 예시만 새것으로 바꿉니다.
+  async ready() {
+    const list = await this.shelf.list(), was = list.find((p) => p.id === SAMPLE);
+    if (!list.length || (was && was.seed !== this.seed && await this.untouched(was))) await this.addSample(SAMPLE);
+    return this;
+  }
+  // 예시의 이력은 모두 예시를 넣은 때보다 앞선 날짜로 적혀 있습니다. 그 뒤의 것이 있으면 보는 분이 고친 것입니다.
+  async untouched(p) { return !p.archived && (await this.shelf.log(p.id)).every((c) => c.at < p.createdAt); }
+
+  // 예시에 있는 업무의 번호. 번호는 예시가 바뀌면 달라지고 보는 분이 지웠을 수도 있어, 그때그때 이름으로 찾습니다.
+  async unitOf(name) { try { return findByName((await this.desk(SAMPLE)).studio.g, 'Unit', name)?.id || null; } catch { return null; } }
 
   // ── 사람 ── 컨설턴트 한 명과, 프로젝트의 인터뷰에 답한 현업
   people(app) {
@@ -67,7 +78,7 @@ export class DemoHost {
   }
   async addSample(id = newId('p')) {
     const log = demoLog().map(({ at, author, role, label, ops }, i) => ({ seq: i + 1, at, author, role, label: say(label), ops, undoOf: 0 }));
-    const meta = { id, name: '예시 프로젝트', createdAt: new Date().toISOString(), archived: false };
+    const meta = { id, name: '예시 프로젝트', createdAt: new Date().toISOString(), archived: false, seed: this.seed };
     await this.shelf.make(meta, log);
     return meta;
   }

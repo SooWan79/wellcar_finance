@@ -39,6 +39,15 @@ test('담당 부서: 직접 적은 것이 먼저, 없으면 상위, 상위에도
   assert.equal(orgOf(g, p2), null);
 });
 
+test('협조나 승인만 적힌 업무의 담당은 상위의 주관 부서다', () => {
+  const { k, g, p1, a, b, c } = two(), help = (id, name, role) => k.do(LEAD, 'unit.org', { id, name, role });
+  k.org(p1, '기획팀'); help(a, '재무팀', '협조'); help(b, '기획실장', '승인'); help(c, '이사회', '승인');
+  assert.deepEqual([a, b].map((x) => orgOf(g, x).node.name), ['기획팀', '기획팀']);
+  assert.equal(orgOf(g, c), null, '승인하는 곳만 알면 누가 하는 일인지는 아직 모르는 것이다');
+  k.org(a, '전략실');
+  assert.equal(orgOf(g, a).node.name, '전략실');
+});
+
 test('하위의 데이터를 모아 상위의 Input·Output·안에서만 도는 데이터를 가른다', () => {
   const { g, p1, plan } = two();
   const names = (rows) => rows.map((r) => r.data.name).sort();

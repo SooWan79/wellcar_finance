@@ -3,7 +3,9 @@
 //   node demo/build.js --light    엔진을 빼고 가볍게(직접 질의 화면이 사라짐)
 import fs from 'node:fs';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { demoLog } from './seed/index.js';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url)), VERSION = '0.24.1', PACK = '@ladybugdb/wasm-core';
 
@@ -26,7 +28,8 @@ export function build({ out = path.join(ROOT, 'demo', 'dist'), light = false, en
     for (const f of ['index.js', 'lbug_wasm_worker.js', 'LICENSE']) fs.cpSync(path.join(engine, f), path.join(out, 'lbug', f === 'LICENSE' ? 'LICENSE.txt' : f), { recursive: true });
     bytes = fs.statSync(path.join(out, 'lbug', 'lbug_wasm_worker.js')).size;
   }
-  fs.writeFileSync(path.join(out, 'demo', 'parts.js'), `// demo/build.js가 적습니다. 함께 담은 그래프DB 엔진\nexport const ENGINE = ${engine ? JSON.stringify({ name: PACK, version: VERSION, bytes }) : 'null'};\n`);
+  const seed = createHash('sha256').update(JSON.stringify(demoLog())).digest('hex').slice(0, 12);
+  fs.writeFileSync(path.join(out, 'demo', 'parts.js'), `// demo/build.js가 적습니다. 함께 담은 그래프DB 엔진과, 예시가 바뀌었는지 알아보는 표시\nexport const ENGINE = ${engine ? JSON.stringify({ name: PACK, version: VERSION, bytes }) : 'null'};\nexport const SEED = '${seed}';\n`);
   return { out, files: filesOf(out) };
 }
 

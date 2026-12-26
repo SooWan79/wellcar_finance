@@ -112,6 +112,21 @@ test('다시 분해해도 사람이 확인한 내용은 고치지 않고 제안�
   assert.equal(r.made.unit, 1);
 });
 
+test('쓰는 쪽에서 먼저 확인한 데이터도, 만드는 업무가 나중에 드러나면 그 답변으로 빈칸을 채운다', () => {
+  const { k, g, l3, answers } = start(), use = k.kids(k.path('지속가능경영 > ESG 관리 > 배출량 산정'), ['목표에 반영하기'])[0];
+  const d = k.io(use, 'in', '배출량 실적');
+  k.do(LEAD, 'data.set', { id: d, props: { isExternal: true } });
+  k.do(SME, 'review.check', { ids: [d] });
+  const define = { t: 'data', name: '배출량 실적', kind: '엑셀', detail: '사업장별 배출량', items: ['사업장', '배출량'], owner: '지속가능경영팀', ev: [2] };
+  applyLines(g, [{ t: 'unit', k: '1', name: '배출량 계산', ev: [1] }, define], { root: l3, answers });
+  assert.deepEqual([g.node(d).status, g.node(d).detail, commentsOf(g, d).length], ['checked', '', 1], '만드는 업무가 드러나지 않았으면 확인한 정의를 지킨다');
+
+  applyLines(g, [{ ...define, detail: '사업장이 낸 사용량으로 계산한 배출량' }, { t: 'out', u: '1', d: '배출량 실적', ev: [1] }], { root: l3, answers, keys: keyMapOf(g, l3) });
+  const n = g.node(d);
+  assert.deepEqual([n.status, n.isExternal, n.kind, n.detail, JSON.parse(n.items).map((x) => x.name), g.to(d, 'OWNED_BY')[0]?.name], ['draft', false, '엑셀', '사업장이 낸 사용량으로 계산한 배출량', ['사업장', '배출량'], '지속가능경영팀']);
+  assert.equal(commentsOf(g, d).length, 1, '채운 것을 제안으로 또 남기지 않는다');
+});
+
 test('같은 줄을 두 번 넣어도 늘어나지 않는다', () => {
   const { g, l3, answers } = start();
   applyLines(g, SKELETON, { root: l3, answers });
@@ -258,6 +273,8 @@ test('업무 전체의 정의와 새 칸(시작 계기, 끝나는 조건, 지표
   assert.deepEqual([u.trigger, u.finish, u.measure, u.freq, u.effort], ['9월 첫째 주에 전략이 정리되면', '이사회 승인본을 배포하면', '12월 둘째 주 이사회 기한', '연 1회', '3개월']);
   assert.deepEqual([orgOf(g, l3).node.name, evidenceOf(g, l3).map((a) => a.ord)], ['경영기획팀', [1]]);
   assert.deepEqual([one.wait, g.outs(one.id, 'DONE_BY').map((e) => `${g.node(e.to).name} ${e.role}`)], ['본부 회신 2주', ['재무팀 협조', '경영기획실장 승인']]);
+  applyLines(g, [{ t: 'unit', k: '1', name: '계획 취합', org: '총괄팀' }], { root: l3, answers });
+  assert.equal(orgOf(g, one.id).node.name, '총괄팀', '협조·승인만 적혀 있던 업무에는 주관 부서를 채운다');
   applyLines(g, [{ t: 'whole', trigger: '다른 계기', finish: '' }], { root: l3, answers });
   assert.equal(u.trigger, '9월 첫째 주에 전략이 정리되면', '이미 적힌 칸은 두고 빈칸만 채운다');
   applyLines(g, [{ t: 'whole', trigger: '10월에 전략이 정리되면', ev: [3] }], { root: l3, answers, patch: true });

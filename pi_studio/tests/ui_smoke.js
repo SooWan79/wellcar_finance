@@ -382,7 +382,7 @@ try {
     const demo = /#\/p\/(\w+)/.exec(p.url())[1], phone = await person('컨설턴트 휴대폰', PHONE), q = phone.page;
     await phone.ctx.addCookies(await lead.ctx.cookies());
     await q.goto(base);
-    const g = await p.evaluate(async (id) => (await (await fetch(`/api/p/${id}`)).json()).graph, demo), l3 = g.nodes.filter((n) => n.t === 'Unit' && n.level === 3).map((n) => n.id), unit = g.nodes.find((n) => n.name === '취합 파일 만들기').id, data = g.nodes.find((n) => n.name === '부문 계획서').id;
+    const g = await p.evaluate(async (id) => (await (await fetch(`/api/p/${id}`)).json()).graph, demo), l3 = g.nodes.filter((n) => n.t === 'Unit' && n.level === 3).map((n) => n.id), unit = g.nodes.find((n) => n.name === '취합 파일 작성').id, data = g.nodes.find((n) => n.name === '부문 계획서').id;
     const all = ['home', 'talk', ...l3.flatMap((u) => [`map/${u}`, `map/${u}?view=link`, `map/${u}?view=table`, `review/${u}`, `review/${u}?tab=check`, `review/${u}?tab=notes`]), `map/${unit}?sel=${unit}`, 'data', 'data?view=matrix', `data/${data}`, 'graph', 'review?tab=history', 'files', 'people'];
     await Promise.all([lead, phone].map(async (who) => {
       for (const at of all) {

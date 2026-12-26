@@ -189,7 +189,7 @@ ORDER BY steps, name`;
 
 // 직접 질의 화면의 예시
 export const EXAMPLES = [
-  { name: '부서마다 맡은 태스크 수', text: "MATCH (o:Org)<-[:DONE_BY]-(:Unit)-[:HAS*0..3]->(t:Unit)\nWHERE t.level = 6\nRETURN o.name AS 부서, count(DISTINCT t.id) AS 태스크\nORDER BY 태스크 DESC" },
+  { name: '부서마다 맡은 태스크 수', text: "MATCH (:Org)<-[r:DONE_BY]-(u:Unit)-[:HAS*0..5]->(t:Unit)\nWHERE t.level = 6 AND r.role = '주관'\nWITH t, max(u.level) AS 가까운_단계\nMATCH (o:Org)<-[r:DONE_BY]-(u:Unit)-[:HAS*0..5]->(t)\nWHERE r.role = '주관' AND u.level = 가까운_단계\nRETURN o.name AS 부서, count(DISTINCT t.id) AS 태스크\nORDER BY 태스크 DESC" },
   { name: '엑셀로 만들어 다른 업무로 넘기는 데이터', text: "MATCH (a:Unit)-[:OUTPUT]->(d:Data)-[:INPUT]->(b:Unit)\nWHERE d.kind = '엑셀'\nRETURN d.name AS 데이터, a.name AS 만드는_곳, b.name AS 쓰는_곳\nORDER BY 데이터" },
   { name: '문제점이 달린 수작업', text: "MATCH (u:Unit)-[:HAS_ISSUE]->(i:Issue)\nRETURN u.name AS 업무, u.mode AS 처리, i.kind AS 종류, i.name AS 문제점\nORDER BY 종류" },
   { name: '답변 하나에서 나온 업무', text: "MATCH (u:Unit)-[:EVIDENCE]->(a:Answer)\nRETURN a.question AS 질문, count(u) AS 업무_수, collect(u.name) AS 업무\nORDER BY 업무_수 DESC" },
