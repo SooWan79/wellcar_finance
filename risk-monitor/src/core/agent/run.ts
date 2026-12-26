@@ -69,17 +69,23 @@ export async function runBook(job: Job, notice: string | null = null): Promise<A
   if (notice) job.notes.unshift(notice);
   for (const delta of job.notes) job.request.emit?.({ t: 'text', delta });
   q.plan(book.plan);
-  const label = TABLE[book.needs].label;
+  const { label } = TABLE[book.needs];
   const bare = q.env.mart.all<{ code: string }>(`SELECT e.entity_code AS code FROM entities e WHERE e.entity_code IN (SELECT value FROM json_each(:codes)) AND NOT EXISTS (SELECT 1 FROM ${book.needs} t WHERE t.entity_code = e.entity_code)`, { codes: JSON.stringify(q.codes) }).map((x) => x.code);
   if (bare.length === q.codes.length) return assemble(job, await nothing(q, book, label), BUILTIN);
+  q.bare = bare;
   const draft = await book.run(q, job.fields);
-  for (const s of q.unreceived(bare)) q.limit(s);
-  if (bare.length) q.limit(`${names(bare.map((c) => q.name(c)))}에는 '${label}' 자료가 없어 이 점검에서 빠졌습니다.`);
+  for (const s of q.unreceived()) q.limit(s);
+  const out = names(bare.map((c) => q.name(c)));
+  if (bare.length) q.limit(RESULT(book) ? `${josa(out, '은', '는')} 지표로 점검한 결과가 없어 이 점검에서 빠졌습니다. 알릴 것이 없다는 뜻은 아닙니다.` : `${out}에는 '${label}' 자료가 없어 이 점검에서 빠졌습니다.`);
   return assemble(job, draft, BUILTIN);
 }
 
+/** 받은 자료가 아니라 점검한 결과를 모아 쓰는 절차인지. 결과가 없는 까닭은 연결이 아니라 아직 점검하지 않은 것이다 */
+const RESULT = (book: Book): boolean => TABLE[book.needs].group === 'RESULT';
+
 /** 볼 자료가 아예 없을 때. '문제가 없다'로 읽히지 않게 따로 답한다 */
 async function nothing(q: Inquiry, book: Book, label: string): Promise<Draft> {
+  if (RESULT(book)) return unchecked(q, book);
   const r = await q.look<{ 법인: string; 행수: number; 연결: string }>({
     title: `'${label}' 자료가 들어와 있는지 봅니다`, as: `'${label}' 자료의 유무`, chart: { type: 'table' }, hints: { 행수: { label: '자료 행 수', format: 'int' }, 연결: { label: '법인 상태' } },
     sql: `SELECT e.short_name AS 법인, (SELECT count(*) FROM ${book.needs} t WHERE t.entity_code = e.entity_code) AS 행수, e.status AS 연결 FROM entities e WHERE e.entity_code IN ${inList(q.codes)}`,
@@ -93,13 +99,31 @@ async function nothing(q: Inquiry, book: Book, label: string): Promise<Draft> {
   };
 }
 
+/** 지표로 점검한 결과가 아직 없을 때 */
+async function unchecked(q: Inquiry, book: Book): Promise<Draft> {
+  const r = await q.look<{ 법인: string; 점검결과: number; 상태: string }>({
+    title: '지표로 점검한 결과가 있는지 봅니다', as: '법인마다 점검한 결과', chart: { type: 'table' }, hints: { 점검결과: { label: '점검한 지표 값', format: 'int' }, 상태: { label: '법인 상태' } },
+    sql: `SELECT e.short_name AS 법인, (SELECT count(*) FROM ${book.needs} t WHERE t.entity_code = e.entity_code) AS 점검결과, e.status AS 상태 FROM entities e WHERE e.entity_code IN ${inList(q.codes)}`,
+    tell: (rows) => `${josa(names(rows.map((x) => x.법인)), '은', '는')} 점검한 결과가 없습니다.`,
+  });
+  const who = names(q.codes.map((c) => q.name(c)));
+  return {
+    title: book.title, headline: `${josa(who, '은', '는')} 지표로 점검한 결과가 없어 정리할 것이 없습니다.`,
+    summary: [`이 보고서는 지표로 점검한 결과를 모아 쓰는데, ${josa(who, '은', '는')} 아직 그 결과가 없습니다.`, '문제가 없다는 뜻이 아니라 아직 알 수 없다는 뜻입니다.', '탐지 엔진 화면에서 점검을 마치면 같은 보고서를 다시 만들 수 있습니다.'],
+    findings: [finding(`${josa(who, '을', '를')} 점검한 결과가 없습니다`, '자료를 수집하고 리스크 Pool을 정한 법인이면 탐지 엔진 화면에서 바로 점검할 수 있습니다. 준비 중인 법인은 법인 관리 화면에서 운영을 시작해야 점검합니다.', 1, null, r.ids)],
+  };
+}
+
 export function assemble(job: Job, d: Draft, engine: string): AgentReport {
   const { q, request: r } = job;
   return {
     id: r.env.newId('RPT'), title: d.title, goal: r.goal.trim(), scope: job.scope, scope_label: job.label, engine, created_at: r.env.now(), author: r.author,
-    headline: d.headline, summary: d.summary.join(' '), findings: [...d.findings].sort((a, b) => b.severity - a.severity),
+    headline: d.headline, summary: d.summary.filter(Boolean).join(' ') || BLIND, findings: [...d.findings].sort((a, b) => b.severity - a.severity),
     actions: q.actions, limits: [...job.notes, ...q.limits, ...(d.limits ?? [])], evidence: q.evidence, steps: q.steps,
   };
 }
+
+/** 볼 수 있는 것이 하나도 없어 요약할 말이 없을 때 */
+const BLIND = '이 점검에 필요한 자료를 거의 받지 않아 답할 수 있는 것이 없었습니다. 문제가 없다는 뜻이 아니라 아직 알 수 없다는 뜻입니다.';
 
 export { BOOKS };

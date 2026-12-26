@@ -99,7 +99,7 @@ describe('지표 목록과 상세', () => {
     await t.lines('risk', 'POST', '/api/runs', {});
     const see = async (id: string) => { const d = (await t.call<IndicatorDetail>('risk', 'GET', `/api/indicators/${id}`)).json; const r = row(d, 'KR10'); return [r.enabled && r.inPool, r.missing, r.blank, d.card.value]; };
     assert.deepEqual(await see('P2P-02'), [true, [], ['매입 송장의 발주번호'], null]);
-    assert.deepEqual(await see('O2C-02'), [true, [], ['매출과 채권의 수금 상태나 수금액(원)'], null]);
+    assert.deepEqual(await see('O2C-02'), [true, [], ['매출과 채권의 수금 상태나 수금액'], null]);
     assert.deepEqual(await see('CRD-02'), [true, [], ['법인카드 사용의 사용 시각'], null]);
     assert.deepEqual(await see('CRD-08'), [true, [], ['법인카드 사용의 정산 상태나 영수증 첨부'], null]);
     // 표를 아예 받지 않았으면 열을 하나하나 말하지 않는다

@@ -33,6 +33,11 @@ export interface LookOptions<T extends Row> {
    * 받은 적이 없는 법인은 이 단계에서 빼고, 모두 그러면 조회하지 않는다. 받지 않은 것의 0건을 '없다'고 말하지 않으려는 것이다
    */
   needs?: string[];
+  /**
+   * 한 단계가 함께 보는 것과 저마다 받았어야 하는 자료. 이름은 보고서의 한계에 그대로 적힌다. 받지 않은 것만 보지 못했다고 적고 나머지는 본다.
+   * needs가 없으면 여기 적은 것을 하나도 볼 수 없을 때만 조회하지 않는다
+   */
+  parts?: Record<string, string[]>;
   /** 이 단계가 보는 법인. 적지 않으면 조사 범위 전부다 */
   of?: string[];
   sql: string;
@@ -47,8 +52,10 @@ export interface LookOptions<T extends Row> {
   /** 무엇을 알았는지 한 문장 */
   tell: (rows: T[]) => string;
 }
-/** ok가 false면 보지 못한 것이다. rows가 비어 있어도 '없다'고 적지 않는다 */
-export interface Look<T extends Row> { id: string; ids: string[]; rows: T[]; ok: boolean; truncated: boolean }
+/** ok가 false면 보지 못한 것이다. rows가 비어 있어도 '없다'고 적지 않는다. what은 그때 받지 않은 자료의 이름이고, partial은 일부 법인만 보았다는 뜻이다 */
+export interface Look<T extends Row> { id: string; ids: string[]; rows: T[]; ok: boolean; truncated: boolean; what?: string; partial?: boolean }
+/** 일부 법인만 받은 자료로 '없다'고 말할 때 그 앞에 붙인다 */
+const AMONG = '자료를 받은 법인에서는 ';
 
 export interface Draft {
   title: string;
@@ -57,6 +64,14 @@ export interface Draft {
   findings: AgentFinding[];
   limits?: string[];
 }
+
+/** 보지 못한 까닭. 받지 않은 것과 조회하지 못한 것을 가려 적는다 */
+export const because = (...looks: { what?: string }[]): string => {
+  const what = [...new Set(looks.flatMap((x) => x.what?.split(', ') ?? []))].join(', ');
+  return what ? `${josa(what, '을', '를')} 받지 않아` : '조회하지 못해';
+};
+/** 이으면 볼 수 있다는 안내 */
+export const LINKABLE = '원천에 있는 값이면 데이터 연결 화면에서 이어 두면 다음부터 볼 수 있습니다.';
 
 export const lit = (v: SqlValue): string => (v == null ? 'NULL' : typeof v === 'number' ? String(v) : `'${v.replace(/\0/g, '').replace(/'/g, "''")}'`);
 export const inList = (v: string[]): string => `(${v.length ? v.map(lit).join(', ') : 'NULL'})`;
@@ -72,6 +87,8 @@ export class Inquiry {
   readonly evidence: AgentEvidence[] = [];
   readonly actions: AgentReport['actions'] = [];
   readonly limits: string[] = [];
+  /** 이 점검의 바탕이 되는 자료가 아예 없는 법인. 보고서의 한계에 따로 적으므로 단계마다 다시 말하지 않는다 */
+  bare: string[] = [];
   /** 받지 않은 자료마다 그 때문에 보지 못한 것 */
   private readonly unseen = new Map<string, Set<string>>();
   /** 일부 법인만 받지 않은 자료 */
@@ -148,24 +165,33 @@ export class Inquiry {
   /** 이 자료를 모두 받은 법인. 하나라도 받은 적이 없는 법인에서 0건은 '없다'가 아니라 '모른다'이다 */
   having(...needs: string[]): string[] { return this.codes.filter((c) => !this.lacks(needs, c).length); }
 
-  /** 이 자료를 받은 법인만 남긴다. 나머지는 as를 보지 못한 것으로 적어 두었다가 보고서의 한계에 쓴다. what은 아무도 받지 않았을 때 그 자료의 이름 */
-  able(needs: string[], as: string, of = this.codes): { codes: string[]; what: string } {
+  /** 이 자료를 받은 법인만 남긴다. 나머지는 as를 보지 못한 것으로 적어 두었다가 보고서의 한계에 쓴다. what은 아무도 받지 않았을 때 그 자료의 이름, partial은 일부만 받았다는 뜻 */
+  able(needs: string[], as: string, of = this.codes): { codes: string[]; what: string; partial: boolean } {
     const lost = new Map(of.map((c) => [c, this.lacks(needs, c)] as const).filter(([, what]) => what.length));
     const codes = this.codes.filter((c) => !lost.has(c));
-    if (!lost.size || lost.size < of.length) {
-      for (const [c, what] of lost) this.partly.set(c, new Set([...(this.partly.get(c) ?? []), ...what]));
-      return { codes, what: '' };
+    const told = [...lost].filter(([c]) => !this.bare.includes(c));
+    if (!told.length || told.length < of.filter((c) => !this.bare.includes(c)).length) {
+      for (const [c, what] of told) this.partly.set(c, new Set([...(this.partly.get(c) ?? []), ...what]));
+      return { codes, what: '', partial: told.length > 0 };
     }
     // 표는 있는데 열만 없는 법인의 까닭이 더 도움이 된다
-    const what = [...lost.values()].sort((a, b) => Number(b.some((x) => !x.endsWith(' 자료'))) - Number(a.some((x) => !x.endsWith(' 자료'))))[0].join(', ');
+    const what = told.map(([, x]) => x).sort((a, b) => Number(b.some((x) => !x.endsWith(' 자료'))) - Number(a.some((x) => !x.endsWith(' 자료'))))[0].join(', ');
     this.unseen.set(what, (this.unseen.get(what) ?? new Set()).add(as));
-    return { codes: [], what };
+    return { codes: [], what, partial: false };
   }
 
-  /** 받지 않은 자료 때문에 보지 못한 것을 까닭마다 한 줄로 적는다. 아예 자료가 없어 점검에서 빠진 법인(bare)은 따로 적으므로 뺀다 */
-  unreceived(bare: string[] = []): string[] {
+  /** '없다'고 말하기 전에 붙이는 말. 일부 법인만 받은 자료로 본 것이면 그렇다고 밝힌다. 단계의 결과나, 그 문장이 기대는 자료를 넘긴다 */
+  among(x: { partial?: boolean } | string[]): string {
+    if (!Array.isArray(x)) return x.partial ? AMONG : '';
+    const of = this.codes.filter((c) => !this.bare.includes(c));
+    const got = of.filter((c) => !this.lacks(x, c).length).length;
+    return got && got < of.length ? AMONG : '';
+  }
+
+  /** 받지 않은 자료 때문에 보지 못한 것을 까닭마다 한 줄로 적는다 */
+  unreceived(): string[] {
     const who = new Map<string, string[]>();
-    for (const [code, what] of this.partly) if (!bare.includes(code)) { const k = [...what].join(', '); who.set(k, [...(who.get(k) ?? []), this.name(code)]); }
+    for (const [code, what] of this.partly) { const k = [...what].join(', '); who.set(k, [...(who.get(k) ?? []), this.name(code)]); }
     return [
       ...[...this.unseen].map(([what, list]) => `${josa(what, '을', '를')} 받지 않아 ${josa([...list].map((x) => `'${x}'`).join(', '), '은', '는')} 확인하지 못했습니다. 문제가 없다는 뜻은 아닙니다.`),
       ...[...who].map(([what, list]) => `${josa(list.join(', '), '은', '는')} ${josa(what, '을', '를')} 받지 않아, 그 자료로 보는 항목에서 뺐습니다.`),
@@ -186,8 +212,13 @@ export class Inquiry {
 
   /** 조회 한 번이 한 단계다. 틀린 단계는 기록만 남기고 다음으로 넘어간다 */
   async look<T extends Row>(o: LookOptions<T>): Promise<Look<T>> {
-    const { codes, what } = this.able(o.needs ?? [], o.as, o.of);
-    if (what) return await this.step({ tool: o.tool ?? 'run_sql', title: o.title, detail: o.why }, async () => ({ value: { id: '', ids: [], rows: [], ok: false, truncated: false }, summary: `${josa(what, '을', '를')} 받지 않아 보지 못했습니다.` }));
+    const main = this.able(o.needs ?? [], o.as, o.of);
+    const parts = main.what ? [] : Object.entries(o.parts ?? {}).map(([as, needs]) => this.able(needs, as, (o.of ?? this.codes).filter((c) => main.codes.includes(c))));
+    const blind = !o.needs && parts.length > 0 && parts.every((p) => p.what);
+    const what = main.what || (blind ? [...new Set(parts.map((p) => p.what))].join(', ') : '');
+    if (what) return await this.step({ tool: o.tool ?? 'run_sql', title: o.title, detail: o.why }, async () => ({ value: { id: '', ids: [], rows: [], ok: false, truncated: false, what }, summary: `${josa(what, '을', '를')} 받지 않아 보지 못했습니다.` }));
+    const codes = o.needs || !parts.length ? main.codes : this.codes.filter((c) => parts.some((p) => p.codes.includes(c)));
+    const partial = o.needs ? main.partial : parts.some((p) => p.partial);
     try {
       return await this.step({ tool: o.tool ?? 'run_sql', title: o.title, detail: o.why }, async () => {
         const data = await this.sql(o.sql, o, codes);
@@ -195,7 +226,7 @@ export class Inquiry {
         const shown = without(data, o.keys ?? []);
         const evidence = rows.length ? this.addEvidence(o.as, shown) : undefined;
         if (data.result.truncated) this.limit(`'${o.as}' 표에는 앞의 ${EVIDENCE_ROWS}행만 담았습니다.`);
-        return { value: { id: evidence?.id ?? '', ids: evidence ? [evidence.id] : [], rows, ok: true, truncated: data.result.truncated }, summary: o.tell(rows), evidence };
+        return { value: { id: evidence?.id ?? '', ids: evidence ? [evidence.id] : [], rows, ok: true, truncated: data.result.truncated, partial }, summary: `${rows.length ? '' : this.among({ partial })}${o.tell(rows)}`, evidence };
       });
     } catch (e) {
       if (e instanceof LlmError) throw e;

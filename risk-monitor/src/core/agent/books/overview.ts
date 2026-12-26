@@ -172,7 +172,7 @@ SELECT 주, sum(n) AS 새알림, sum(c) AS 종결 FROM w GROUP BY 주 ORDER BY �
       const f = fresh.rows.find((r) => r.entity_code === riser.entity_code);
       const mine = hot.rows.filter((r) => r.entity_code === riser.entity_code);
       const kinds = (JSON.parse(f?.kinds ?? '[]') as (string | null)[]).filter((k) => k != null);
-      findings.push(finding(`${riser.법인}의 위험도가 ${int(riser.앞선위험도 ?? 0)}점에서 ${int(riser.위험도)}점으로 올랐습니다`, `${word} 동안 새 알림이 ${int(f?.새알림 ?? 0)}건 나왔고 ${ofWhich(f?.새알림 ?? 0, f?.무거운알림 ?? 0)} 끝나지 않은 알림은 모두 ${int(riser.미해결건수)}건입니다.${kinds.length ? ` 새로 나온 것은 ${names(kinds, '가지')}입니다.` : ''}`, riser.위험도 >= 70 ? 4 : riser.위험도 >= 45 ? 3 : 2, null, [...score.ids, ...fresh.ids], mine.slice(0, 6).map((r) => r.알림번호)));
+      findings.push(finding(`${riser.법인}의 위험도가 ${int(riser.앞선위험도 ?? 0)}점에서 ${int(riser.위험도)}점으로 올랐습니다`, `${f?.새알림 ? `${word} 동안 새 알림이 ${int(f.새알림)}건 나왔고 ${ofWhich(f.새알림, f.무거운알림)}` : `${word} 동안 새로 나온 알림은 없습니다.`} 끝나지 않은 알림은 모두 ${int(riser.미해결건수)}건입니다.${kinds.length ? ` 새로 나온 것은 ${names(kinds, '가지')}입니다.` : ''}`, riser.위험도 >= 70 ? 4 : riser.위험도 >= 45 ? 3 : 2, null, [...score.ids, ...fresh.ids], mine.slice(0, 6).map((r) => r.알림번호)));
     }
     if (over.rows.length) {
       const n = sum(over.rows, (r) => r.기한넘김);

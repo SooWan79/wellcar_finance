@@ -52,7 +52,9 @@ test('거래처와 임직원: 이어진 곳이 없으면 없다고 하고 다른
   a.mart.run("UPDATE employees SET bank_account = NULL, phone = CASE emp_id WHEN 'E1' THEN '010-9999-0000' END");
   const r = await book(a, 'links');
   assert.equal(r.headline, '임직원과 바로 이어지는 거래처는 없지만, 이름은 다른데 주소가 같은 거래처가 1묶음 있습니다.');
-  assert.match(r.summary, /^임직원과 계좌나 전화번호가 같은 거래처는 없습니다\. 이름은 다른데 주소가 같은/);
+  // 직원의 계좌는 한 건도 받지 않았으므로 견준 것은 전화번호뿐이고, 계좌는 보지 못했다고 한계에 적는다
+  assert.match(r.summary, /^임직원과 전화번호가 같은 거래처는 없습니다\. 이름은 다른데 주소가 같은/);
+  assert.ok(r.limits.some((x: string) => /계좌번호/.test(x) && /받지 않아/.test(x)), r.limits.join('\n'));
   // 받지 않은 급여 자료를 두고 '없습니다'라고 하지 않는다
   assert.doesNotMatch(r.summary, /급여/);
   a.mart.run('UPDATE vendors SET address = NULL');

@@ -162,7 +162,9 @@ export function without<T>(mart: Db, gaps: Gap[], run: () => T): T {
 const labelsOf = (input: string): { table: string; label: string }[] => input.split('|').map((x) => {
   const [table, column, time] = x.split(/[.@]/);
   const { label } = TABLE[table].columns.find((c) => c.name === column)!;
-  return { table, label: time ? label.replace('일시', '시각') : label };
+  // '여신 한도(원)을 받지 않아'처럼 읽히지 않게 단위는 뺀다. 거래 통화와 현지 통화는 다른 열이라는 뜻이므로 남긴다
+  const bare = label.replace(/\((원|일)\)$/, '');
+  return { table, label: time ? bare.replace('일시', '시각') : bare };
 });
 /** 자료의 이름. 표가 없으면 표만 적고, 표는 있는데 열이 통째로 비었으면 '매입 송장의 발주번호'처럼 적는다. 같은 표의 열이 이어지면 표 이름은 한 번만 적는다 */
 export function namesOf(inputs: string[], ready: Ready, entity: string): { tables: string[]; columns: string[] } {

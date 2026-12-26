@@ -70,5 +70,8 @@ const BY_PROCESS: Record<ProcessCode, string> = {
 export const firstAction = (indicator: string, process: ProcessCode): string =>
   BY_INDICATOR[indicator] ?? (METRIC_IDS.includes(indicator) || indicator === 'AI-TRD' || indicator === 'AI-PEER' ? '지표가 나빠진 까닭을 확인하고 언제까지 어떻게 돌려놓을지 계획을 적습니다.' : BY_PROCESS[process]);
 
+/** 거래처와 고객의 이름. 목록을 받지 않았거나 목록에 없는 곳이면 번호를 적고, 번호도 없으면 모른다고 적는다. JOIN으로 이으면 그 거래가 통째로 빠져 '없다'는 말이 된다 */
+export const vendorName = (a: string): string => `coalesce((SELECT v.vendor_name FROM vendors v WHERE v.entity_code = ${a}.entity_code AND v.vendor_id = ${a}.vendor_id), ${a}.vendor_id, '이름 모를 거래처')`;
+export const customerName = (a: string): string => `coalesce((SELECT c.customer_name FROM customers c WHERE c.entity_code = ${a}.entity_code AND c.customer_id = ${a}.customer_id), ${a}.customer_id, '이름 모를 고객')`;
 /** 사번을 이름으로 바꾸는 조각. LEFT JOIN으로 쓰면 실행 비용 어림이 실제보다 훨씬 크게 나와 조회가 막힌다 */
 export const emp = (col: string): string => `(SELECT w.emp_name FROM employees w WHERE w.entity_code = ${col.split('.')[0]}.entity_code AND w.emp_id = ${col})`;
