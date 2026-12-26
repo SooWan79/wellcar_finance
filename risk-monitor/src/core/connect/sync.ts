@@ -23,6 +23,11 @@ import type { ConvertEnv } from './transform.ts';
 import type { SourceConnection, SourceValue, TableMapping } from './types.ts';
 
 export type Watermark = string | number;
+/**
+ * 새것만 더하고 난 뒤 원천에 있던 건수. total은 전체, tail은 기준값과 같거나 뒤인 것이다.
+ * 다음에 읽기 전에 다시 세면, 기준값보다 앞에 늦게 들어와 읽지 못한 것이 몇 건인지 안다. missed는 지금까지 그렇게 놓친 건수다
+ */
+export interface Tally { total: number; tail: number; missed: number }
 
 /** 같은 자료를 함께 채우는 다른 연결. id가 빈 글자면 주인이 적히지 않은 행(견본 자료)의 주인이다 */
 export interface OtherSource { id: string; name: string }
@@ -42,10 +47,14 @@ export interface SyncInput {
   source: SourceConnection;
   mappings: TableMapping[];
   watermarks: Map<string, Watermark>;
+  /** 새것만 더하는 표마다 앞서 세어 둔 건수 */
+  tallies?: Map<string, Tally>;
+  /** 새것만 더하는 표도 이번에는 처음부터 다시 읽는다 */
+  full?: boolean;
   today: string;
   send: (e: SyncEvent) => void;
 }
-export interface SyncOutput { status: '완료' | '주의' | '실패'; tables: SyncTable[]; checks: LoadCheck[]; watermarks: Map<string, Watermark>; error: string | null }
+export interface SyncOutput { status: '완료' | '주의' | '실패'; tables: SyncTable[]; checks: LoadCheck[]; watermarks: Map<string, Watermark>; tallies: Map<string, Tally>; error: string | null }
 
 /** 점검에서 걸려 되돌릴 때 던진다 */
 class Rejected extends Error {}
@@ -53,7 +62,7 @@ class Rejected extends Error {}
 const BATCH = 2000;
 const rateRows = (db: Db, from: string) => db.all<{ month: string; currency: string; rate_krw: number | null }>(`SELECT month, currency, rate_krw FROM ${from}`);
 
-interface Stage { t: TableDef; m: TableMapping; name: string; stats: LoadStats; mark: Watermark | null; ms: number }
+interface Stage { t: TableDef; m: TableMapping; name: string; stats: LoadStats; mark: Watermark | null; tally: Tally | null; ms: number }
 
 export async function syncAll(o: SyncInput): Promise<SyncOutput> {
   // 환율과 기준정보가 먼저 들어와야 금액 계산과 점검을 할 수 있다. 사전 순서가 그 순서다
@@ -115,10 +124,15 @@ export async function syncAll(o: SyncInput): Promise<SyncOutput> {
   for (const table of tables) o.send({ t: 'table', table });
 
   const watermarks = new Map(o.watermarks);
-  if (loaded) for (const s of stages) if (s.m.mode === 'append' && s.mark != null) watermarks.set(s.t.name, s.mark);
+  const tallies = new Map(o.tallies);
+  if (loaded) for (const s of stages) {
+    if (s.m.mode !== 'append' || s.mark == null) continue;
+    watermarks.set(s.t.name, s.mark);
+    if (s.tally) tallies.set(s.t.name, s.tally); else tallies.delete(s.t.name);
+  }
   const error = failed ? `${josa(TABLE[failed.m.target].label, '을', '를')} 읽지 못했습니다. ${failed.error} 기존 자료는 그대로 두었습니다.`
     : bad.length ? `${bad[0].label} 점검에서 멈췄습니다. ${bad[0].detail} 기존 자료는 그대로 두었습니다.` : null;
-  return { status: error ? '실패' : checks.some((c) => c.status === '주의') ? '주의' : '완료', tables, checks, watermarks, error };
+  return { status: error ? '실패' : checks.some((c) => c.status === '주의') ? '주의' : '완료', tables, checks, watermarks, tallies, error };
 }
 
 const stageName = (runId: string, target: string): string => `stage_${runId.replace(/\W/g, '')}_${target}`;
@@ -132,19 +146,23 @@ async function stage(o: SyncInput, t: TableDef, given: TableMapping, envOf: (s: 
   const name = stageName(o.runId, t.name);
   o.mart.exec(`CREATE TEMP TABLE ${name} AS SELECT * FROM ${t.name} WHERE 0`);
   // 예전에 합계 줄에서 잘못 적힌 기준값은 버리고 처음부터 다시 받는다
-  const kept = m.mode === 'append' ? o.watermarks.get(t.name) : undefined;
+  const kept = m.mode === 'append' && !o.full ? o.watermarks.get(t.name) : undefined;
   const since = kept == null || endsTotal(kept) ? null : markOf(kept) ?? null;
+  // 전체를 먼저 센다. 두 번 세는 사이에 들어온 거래를 놓친 것으로 보지 않게 하기 위해서다
+  const past = since == null ? undefined : o.tallies?.get(t.name);
+  const total = past ? await countAll(o.source, m, null) : null;
   const uneven = m.mode === 'append' && await comparesAsText(o.source, m);
   const filter = companyFilter(m);
   const amount = t.columns.findIndex((c) => c.name === 'amount_krw');
   const stats: LoadStats = {
     table: t, mode: m.mode, expected: await countAll(o.source, m, since), read: 0, dropped: 0, skipped: new Map(), issues: new Map(), duplicates: 0, amountRead: 0, staged: 0, amountLoaded: 0,
-    ...(m.pair ? { pairs: pairStats() } : {}), once: m.once,
+    ...(m.pair ? { pairs: pairStats() } : {}), once: m.once, later: since != null,
     companies: new Set(), loose: await companyNote(o.source, m, o.company) ?? undefined, before: existing(o, t), src: o.src ?? null, allowDrop: o.allowDrop,
     ...(filter ? { filtered: filter } : {}), made: t.key.some((k) => m.columns[k]?.transform === 'made'), orders: orders.filter((x) => !x.sure).map((x) => ({ label: x.label, order: ORDER_LABEL[x.order], example: x.example })),
     asIs: o.entity.currency === 'KRW' ? [] : t.columns.filter((c) => { const x = m.columns[c.name]; return c.type === 'krw' && x?.from?.length && x.transform !== 'fx_krw' && x.transform !== 'fx_either' && !saysWon(...x.from); }).map((c) => c.label),
   };
   stats.units = await unitsIn(o.source, m);
+  if (past) stats.missed = past.missed + (total != null && stats.expected != null ? Math.max(0, total - past.total - (stats.expected - past.tail)) : 0);
   const env = envOf(stats);
   const issues: Parameters<ConvertEnv['issue']>[] = [];
   let file = 0;
@@ -169,6 +187,7 @@ async function stage(o: SyncInput, t: TableDef, given: TableMapping, envOf: (s: 
   for await (const part of joinedRows(o.source, m, { batch: BATCH, since, pairs: stats.pairs })) {
     stats.read += part.read;
     stats.dropped += part.dropped;
+    if (part.orphans) stats.orphans = part.orphans;
     file = part.at;
     const rows: SqlValue[][] = [];
     for (const [nth, get] of part.rows.entries()) {
@@ -213,7 +232,7 @@ async function stage(o: SyncInput, t: TableDef, given: TableMapping, envOf: (s: 
   if (!m.pair && !m.once && hasEntity(t)) {
     stats.repeats = settleRepeats({
       db: o.mart, stage: name, t, m, files: [m.source, ...(m.more ?? [])],
-      ...(m.mode === 'append' ? { held: { where: `x.entity_code = :e AND NOT ${THEIRS}`, params: { e: o.entity.entity_code, others: othersOf(o, t) } } } : {}),
+      ...(m.mode === 'append' && since != null ? { held: { where: `x.entity_code = :e AND NOT ${THEIRS}`, params: { e: o.entity.entity_code, others: othersOf(o, t) } } } : {}),
     });
     stats.amountRead -= stats.repeats.amount;
   }
@@ -222,7 +241,18 @@ async function stage(o: SyncInput, t: TableDef, given: TableMapping, envOf: (s: 
   stats.staged = Number(n.one);
   stats.duplicates = Number(n.all_) - stats.staged;
   if (amount >= 0) stats.amountLoaded = Number(o.mart.get<{ s: number | null }>(`SELECT total(amount_krw) AS s FROM ${name} WHERE rowid IN (SELECT max(rowid) FROM ${name} GROUP BY ${keys})`)?.s ?? 0);
-  return { t, m, name, stats, mark, ms: Date.now() - from };
+  // 새것만 더하는 표를 처음부터 다시 읽었으면, 읽은 기간의 앞 자료는 이번 것으로 바꾼다. 원천에서 지웠거나 번호가 달라진 것이 두 번 남지 않는다
+  if (m.mode === 'append' && since == null && t.dateColumn && hasEntity(t)) {
+    const span = o.mart.get<{ a: string | null; b: string | null }>(`SELECT min(substr(${t.dateColumn}, 1, 10)) AS a, max(substr(${t.dateColumn}, 1, 10)) AS b FROM ${name}`);
+    if (span?.a) { stats.span = [span.a, span.b!]; stats.before = existing(o, t, stats.span); }
+  }
+  let tally: Tally | null = null;
+  if (m.mode === 'append' && mark != null) {
+    const tail = await countAll(o.source, m, mark);
+    const all = tail == null ? null : await countAll(o.source, m, null);
+    if (tail != null && all != null) tally = { total: all, tail, missed: stats.missed ?? 0 };
+  }
+  return { t, m, name, stats, mark, tally, ms: Date.now() - from };
 }
 
 /** 표 위에 금액 단위를 적은 파일이 있으면, 파일마다 적힌 단위와 매핑에서 곱하는 수 */
@@ -252,9 +282,11 @@ const othersOf = (o: SyncInput, t: TableDef): string => JSON.stringify((o.others
 /** 지금도 그 표를 받고 있는 다른 연결이 넣은 행 */
 const THEIRS = `coalesce(x.${OWNER_COLUMN}, '') IN (SELECT value FROM json_each(:others))`;
 
+const within = (t: TableDef): string => `substr(x.${t.dateColumn}, 1, 10) BETWEEN :from AND :to`;
+
 /** 이 연결이 바꿀 수 있는 행: 이 연결이 넣었거나, 주인이 없거나, 지금은 받지 않는 연결의 것 */
-function existing(o: SyncInput, t: TableDef): LoadStats['before'] {
-  const r = o.mart.get<{ n: number }>(`SELECT count(*) AS n FROM ${t.name} x WHERE ${hasEntity(t) ? 'x.entity_code = :e' : '1 = 1'} AND NOT ${THEIRS}`, { e: o.entity.entity_code, others: othersOf(o, t) });
+function existing(o: SyncInput, t: TableDef, span?: [string, string]): LoadStats['before'] {
+  const r = o.mart.get<{ n: number }>(`SELECT count(*) AS n FROM ${t.name} x WHERE ${hasEntity(t) ? 'x.entity_code = :e' : '1 = 1'} AND NOT ${THEIRS}${span ? ` AND ${within(t)}` : ''}`, { e: o.entity.entity_code, others: othersOf(o, t), ...(span ? { from: span[0], to: span[1] } : {}) });
   return { n: Number(r?.n ?? 0) };
 }
 
@@ -303,5 +335,6 @@ function swap(o: SyncInput, s: Stage): void {
   // 법인 구분이 없는 표(환율, 계정과목)는 그룹이 함께 쓰므로 지우지 않고 더하거나 고치기만 한다
   if (s.m.pair && s.m.mode === 'append') dropVouchers(o, s);
   if (s.m.mode === 'replace' && hasEntity(s.t)) o.mart.run(`DELETE FROM ${s.t.name} AS x WHERE x.entity_code = :e AND NOT ${THEIRS}`, { e: o.entity.entity_code, others: othersOf(o, s.t) });
+  else if (s.stats.span) o.mart.run(`DELETE FROM ${s.t.name} AS x WHERE x.entity_code = :e AND NOT ${THEIRS} AND ${within(s.t)}`, { e: o.entity.entity_code, others: othersOf(o, s.t), from: s.stats.span[0], to: s.stats.span[1] });
   o.mart.run(`INSERT OR ${s.m.once ? 'IGNORE' : 'REPLACE'} INTO ${s.t.name} (${cols}, ${OWNER_COLUMN}) SELECT ${cols}, :src FROM temp.${s.name} ORDER BY rowid`, { src: o.src ?? null });
 }

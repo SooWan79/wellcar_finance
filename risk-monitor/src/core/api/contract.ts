@@ -441,13 +441,13 @@ export interface EntityRow extends EntityNode { score: number; level: Level; ope
 //   받은 매핑의 filter와 origin은 화면이 손대지 않고 그대로 돌려보낸다. 빠지면 다른 회사 자료가 섞인다
 // POST /api/connectors/:id/review {mappings} → MapReview
 // POST /api/connectors/:id/preview {mapping} → {columns: ResultColumn[], rows, issues: string[]}
-// POST /api/connectors/:id/sync {allowDrop?} → NDJSON SyncEvent
+// POST /api/connectors/:id/sync {allowDrop?, full?} → NDJSON SyncEvent
 export interface ConnectorView {
   id: string; entity_code: string; short_name: string; name: string; kind: ConnectorKind; kind_label: string; endpoint: string; config: ConnectorConfig; has_secret: boolean;
   schedule: string | null; status: '정상' | '오류' | '주의' | '미확인' | '수집중'; message: string | null; last_test_at: string | null; last_sync_at: string | null;
   mapped: number; rows: number; next_sync_at: string | null;
 }
-export interface LoadCheck { table: string; label: string; name: string; status: '통과' | '주의' | '실패'; detail: string; /** 사람이 확인하면 넘어갈 수 있는 실패. drop은 자료가 크게 줄어든 것이고, 수집할 때 allowDrop을 보내면 넘어간다 */ ask?: 'drop' }
+export interface LoadCheck { table: string; label: string; name: string; status: '통과' | '주의' | '실패'; detail: string; /** 사람이 고를 수 있는 일. drop은 자료가 크게 줄어 멈춘 것이고 수집할 때 allowDrop을 보내면 넘어간다. full은 새것만 더하다 놓친 자료가 있는 것이고 full을 보내면 처음부터 다시 받는다 */ ask?: 'drop' | 'full' }
 export interface SyncTable { target: string; label: string; read: number; written: number; skipped: number; ms: number; error: string | null }
 export interface SyncRun { id: string; started_at: string; finished_at: string | null; status: '완료' | '주의' | '실패' | '수집중'; tables: SyncTable[]; checks: LoadCheck[]; error: string | null }
 /** 열 맞추기를 저장하기 전에 확인할 것 */

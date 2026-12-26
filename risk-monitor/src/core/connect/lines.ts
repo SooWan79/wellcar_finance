@@ -31,10 +31,28 @@ export const canHold = (m: TableMapping, column: string, name: string): boolean 
 /** 고르는 목록에 보일 이름인지. 묶을 때 정해지는 열이 아니면 원천의 열 이름만 보여 목록이 길어지지 않게 한다 */
 export const offers = (m: TableMapping, column: string, name: string): boolean => canHold(m, column, name) && (!!MADE[column] || !isPaired(name));
 
-/** 차대 구분에 적는 값. 앞이 차변, 뒤가 대변이다 */
-const SIDES: [string, string][] = [['S', 'H'], ['D', 'C'], ['DR', 'CR'], ['차변', '대변'], ['차', '대'], ['1', '2'], ['3', '4'], ['Debit', 'Credit'], ['debit', 'credit']];
-/** 값을 보니 차대 구분이면 차변과 대변을 뜻하는 값. worded면 뜻이 글자로 적힌 것만 본다 */
-export const sidesIn = (c: SourceColumn, worded = false): [string, string] | undefined => (c.sample?.length ? SIDES.find((p) => (!worded || /[차대]/.test(p[0])) && c.sample!.every((v) => p.includes(v))) : undefined);
+/**
+ * 차대 구분에 적는 말. 앞이 차변, 뒤가 대변이다. 더존은 결산 전표를 '결차', '결대'로 적고, 번호로는 1 출금, 2 입금, 3 차변, 4 대변, 5 결산차변, 6 결산대변이다.
+ * 출금전표는 차변 계정만, 입금전표는 대변 계정만 적은 것이다
+ */
+const SIDES: [RegExp, RegExp] = [/^(차변?|결차|결산차변?|출금|debit|dr?|s|借方?|nợ|[135])$/i, /^(대변?|결대|결산대변?|입금|credit|cr?|h|[贷貸]方?|có|[246])$/i];
+/** 이 말이 차변을 뜻하면 0, 대변을 뜻하면 1. '3.차변'처럼 번호를 앞에 단 것도 읽는다 */
+export function sideOf(v: string): 0 | 1 | undefined {
+  const s = v.replace(/^\d+\s*[.:)\-]\s*(?=\D)/, '').replace(/\s|\(.*?\)/g, '');
+  return SIDES[0].test(s) ? 0 : SIDES[1].test(s) ? 1 : undefined;
+}
+/** 값을 보니 차대 구분이면 차변을 뜻하는 값과 대변을 뜻하는 값. worded면 '차'와 '대'가 글자로 적힌 것만 본다 */
+export function sidesIn(values: string[] | undefined, worded = false): [string, string] | undefined {
+  if (!values?.length || values.some((v) => sideOf(v) === undefined)) return undefined;
+  const [d, c] = ([0, 1] as const).map((s) => values.filter((v) => sideOf(v) === s));
+  if (worded) return d.some((v) => /차/.test(v)) && c.some((v) => /대/.test(v)) ? [d.join(', '), c.join(', ')] : undefined;
+  return [d.join(', ') || other(c[0]), c.join(', ') || other(d[0])];
+}
+/** 한쪽 값만 보였을 때 나머지 쪽의 값. S의 짝은 H이고 1의 짝은 2다 */
+const TWINS: [string, string][] = [['S', 'H'], ['DR', 'CR'], ['D', 'C'], ['차변', '대변'], ['차', '대'], ['1', '2'], ['3', '4'], ['5', '6'], ['Debit', 'Credit'], ['출금', '입금'], ['借', '贷']];
+const other = (v: string): string => { const t = TWINS.find((p) => p.some((x) => x.toLowerCase() === v.toLowerCase())); return t ? t[sideOf(v) === 0 ? 1 : 0] : sideOf(v) === 0 ? '대변' : '차변'; };
+/** 쉼표로 이은 값 */
+export const wordsOf = (text: string): string[] => text.split(',').map((x) => x.trim()).filter(Boolean);
 /** 묶은 금액을 넣는 방법. 법인 통화가 원화가 아니고 열 이름에도 원화라고 적혀 있지 않으면 환율을 곱한다 */
 export function pairedAmount(c: { name: string; label?: string; unit?: number }, currency: string): Partial<ColumnMapping> {
   const factor = unitOf(c);
@@ -71,17 +89,29 @@ export interface PairStats {
   example: string;
   /** 금액이 적힌 줄이 하나도 없는 전표 */
   empty: number;
+  /** 줄마다 전기일이 다른 전표. 달마다 번호를 다시 매긴 파일을 날짜 없이 묶은 것이다 */
+  mixed: number;
+  mixedExample: string;
+  /** 금액은 있는데 차변인지 대변인지 알 수 없어 넣지 못한 줄과 거기 적힌 값 */
+  strange: number;
+  strangeWords: Set<string>;
   /** 소계나 합계라서 뺀 줄 */
   totals: number;
   /** 앞의 파일에도 적혀 있어 다시 세지 않은 줄 */
   overlap: number;
 }
-export const pairStats = (): PairStats => ({ entries: 0, split: 0, off: 0, example: '', empty: 0, totals: 0, overlap: 0 });
+export const pairStats = (): PairStats => ({ entries: 0, split: 0, off: 0, example: '', empty: 0, mixed: 0, mixedExample: '', strange: 0, strangeWords: new Set(), totals: 0, overlap: 0 });
 
-export interface RowPart { rows: Getter[]; mains: SourceRow[]; read: number; dropped: number; /** 이어 읽는 표 가운데 몇 번째의 행인지 */ at: number }
+export interface RowPart {
+  rows: Getter[]; mains: SourceRow[]; read: number; dropped: number;
+  /** 이어 읽는 표 가운데 몇 번째의 행인지 */
+  at: number;
+  /** 뺀 줄 가운데, 함께 읽는 표(전표 머리)에 번호가 아예 없는 줄. 다른 회사의 것이 아니라 파일이 빠진 것이다 */
+  orphans?: { n: number; example: string; table: string };
+}
 
 interface Line { get: Getter; main: SourceRow; amount: number | null }
-interface Entry { no: string; debits: Line[]; credits: Line[]; first: Line; /** 같은 줄이 파일마다 몇 번 적혔는지 */ met: Map<string, { at: number; now: number; most: number }> }
+interface Entry { no: string; /** 줄에 적힌 전기일 */ days: Set<string>; debits: Line[]; credits: Line[]; first: Line; /** 같은 줄이 파일마다 몇 번 적혔는지 */ met: Map<string, { at: number; now: number; most: number }> }
 interface Pair { debit?: Line; credit?: Line; amount: number | null }
 
 const blank = (v: SourceValue | undefined): boolean => toText(v) == null;
@@ -126,12 +156,26 @@ export function pairsOf(debits: Line[], credits: Line[]): Pair[] {
   return out.sort((x, y) => x.a - y.a || x.b - y.b).map(({ debit, credit, amount }) => ({ debit, credit, amount }));
 }
 
+/** 정한 값과, 정하지 않은 값도 뜻으로 읽어도 되는지. 차변에 H를 적어 두었으면 이 원천은 우리가 아는 말과 반대로 쓰는 것이라 뜻으로 읽지 않는다 */
+const sideWords = (() => {
+  const met = new WeakMap<object, { debit: Set<string>; credit: Set<string>; trust: boolean }>();
+  return (side: NonNullable<LinePair['side']>) => {
+    let x = met.get(side);
+    if (!x) { const [d, c] = [wordsOf(side.debit), wordsOf(side.credit)]; x = { debit: new Set(d), credit: new Set(c), trust: d.every((v) => sideOf(v) !== 1) && c.every((v) => sideOf(v) !== 0) }; met.set(side, x); }
+    return x;
+  };
+})();
+
 /** 차변 줄인지 대변 줄인지와 금액. 둘 다 적힌 줄은 양쪽에 넣는다 */
 export function sidesOf(get: Getter, p: Omit<LinePair, 'entry'>): { debit?: number | null; credit?: number | null } {
   const n = (f: string): number | null => parseNumber(get(f)) ?? null;
   const s = p.side && toText(get(p.side.column));
-  if (s != null && s === p.side!.debit) return { debit: n(p.debit) };
-  if (s != null && s === p.side!.credit) return { credit: n(p.credit) };
+  if (s != null) {
+    const words = sideWords(p.side!);
+    const at = words.debit.has(s) ? 0 : words.credit.has(s) ? 1 : words.trust ? sideOf(s) : undefined;
+    if (at === 0) return { debit: n(p.debit) };
+    if (at === 1) return { credit: n(p.credit) };
+  }
   if (p.debit === p.credit) {
     // 구분이 없는 한 열이면 차변은 양수, 대변은 음수로 적은 것이다
     const v = p.side ? null : n(p.debit);
@@ -151,6 +195,9 @@ export async function* pairLines(parts: AsyncIterable<RowPart>, m: TableMapping,
   const accounts = [m.columns.account_debit, m.columns.account_credit].flatMap((x) => (x?.from ?? []).map((f) => lineColumn(f)).filter((f): f is string => f != null));
   const above = new Map<string, SourceValue>();
   const entries = new Map<string, Entry>();
+  // 날짜가 전표 머리에 따로 있거나 이미 날짜까지 보고 묶으면 섞일 일이 없다
+  const date = m.columns.posting_date?.from?.find((f) => !p.entry.includes(f) && !(m.lookups ?? []).some((l) => f.startsWith(`${l.as ?? l.source}.`)));
+  const dayOf = (get: Getter): string | null => toText(get(date!))?.slice(0, 10) ?? null;
   const loose: { get: Getter; main: SourceRow }[] = [];
   let read = 0;
   let last = '';
@@ -170,9 +217,17 @@ export async function* pairLines(parts: AsyncIterable<RowPart>, m: TableMapping,
       if (key.some((v) => v == null)) { loose.push({ get: () => null, main }); continue; }
       const id = key.join('\u0001');
       let e = entries.get(id);
-      if (!e) { e = { no: key.map((v) => compact(v!)).join('-'), debits: [], credits: [], first: { get, main, amount: null }, met: new Map() }; entries.set(id, e); }
+      const day = date ? dayOf(get) : null;
+      if (!e) { e = { no: key.map((v) => compact(v!)).join('-'), days: new Set(), debits: [], credits: [], first: { get, main, amount: null }, met: new Map() }; entries.set(id, e); }
       last = id;
       const s = sidesOf(get, p);
+      if (s.debit === undefined && s.credit === undefined && p.side && parseNumber(get(p.debit))) {
+        // 계정도 구분도 없이 금액만 있는 줄은 이름을 적지 않은 합계다
+        if (nowhere) { stats.totals += 1; continue; }
+        stats.strange += 1;
+        if (stats.strangeWords.size < 4) stats.strangeWords.add(toText(get(p.side.column)) ?? '빈칸');
+      }
+      if (day) e.days.add(day);
       if (m.more?.length) {
         // 12월 파일에 11월 전표까지 들어 있으면 같은 줄이 두 파일에 다 있다. 앞의 파일에 이미 있던 줄은 다시 세지 않는다
         const same = JSON.stringify([accounts.map((f) => toText(get(f))), s.debit, s.credit]);
@@ -185,7 +240,7 @@ export async function* pairLines(parts: AsyncIterable<RowPart>, m: TableMapping,
       if (s.debit !== undefined) e.debits.push({ get, main, amount: s.debit });
       if (s.credit !== undefined) e.credits.push({ get, main, amount: s.credit });
     }
-    yield { rows: [], mains: [], read: part.read, dropped: part.dropped, at: part.at };
+    yield { ...part, rows: [], mains: [] };
   }
   // 앞부분만 읽는 미리 보기에서는 끝에서 잘린 전표를 뺀다
   if (limit && read >= limit && entries.size > 1) entries.delete(last);
@@ -198,6 +253,8 @@ export async function* pairLines(parts: AsyncIterable<RowPart>, m: TableMapping,
     stats.entries += 1;
     if (pairs.length > 1) stats.split += 1;
     if (!same(sum(e.debits), sum(e.credits))) { stats.off += 1; stats.example ||= e.no; }
+    // 날짜마다 차변과 대변이 맞으면 서로 다른 전표가 한 번호로 묶인 것이다. 증빙일자처럼 줄마다 다른 날짜면 날짜로 나눴을 때 맞지 않는다
+    else if (e.days.size > 1 && [...e.days].every((d) => same(...[e.debits, e.credits].map((list) => sum(list.filter((l) => dayOf(l.get) === d))) as [number, number]))) { stats.mixed += 1; stats.mixedExample ||= `${e.no} ${[...e.days].slice(0, 2).join(', ')}`; }
     for (const [i, { debit, credit, amount }] of pairs.entries()) {
       const no = pairNo(e.no, pairs.length > 1 ? i + 1 : undefined);
       out.rows.push((name) => {

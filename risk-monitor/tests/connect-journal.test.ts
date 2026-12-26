@@ -213,7 +213,7 @@ test('분개장 파일을 올려 저장하고 탐지하고 질문한다', async 
   assert.deepEqual(je.pair, { entry: ['전표번호'], debit: '차변금액', credit: '대변금액' });
   const bad = async (m: Partial<TableMapping>) => { const r = await a.call('admin', 'PUT', `${path}/mappings`, { mappings: [{ ...je, ...m }] }); return [r.status, r.json.error?.message ?? '']; };
   assert.match(String((await bad({ pair: undefined })).join()), /^400,.*차변 줄과 대변 줄을 묶을 때만/);
-  assert.match(String((await bad({ mode: 'append', watermarkColumn: '적요' })).join()), /^400,.*전표일자나 전표번호만/);
+  assert.match(String((await bad({ mode: 'append', watermarkColumn: '적요' })).join()), /^400,.*전표일자, 전표번호, 입력일시만/);
   assert.match(String((await bad({ mode: 'append', watermarkColumn: '전표일자', pair: { ...je.pair!, down: true } })).join()), /^400,.*첫 줄에만/);
   assert.match(String((await bad({ pair: { ...je.pair!, side: { column: '적요', debit: '차', credit: '차' } } })).join()), /^400,.*서로 다르게/);
   const saved = await a.call('admin', 'PUT', `${path}/mappings`, { mappings: maps });
@@ -256,4 +256,54 @@ test('분개장 파일을 올려 저장하고 탐지하고 질문한다', async 
   assert.match(pay.answer, /모두 1건이고, 전표금액을 모두 더하면 3,000만 원/, pay.answer);
   const night = await ask('이번 달 휴일이나 심야에 손으로 넣은 전표 보여줘');
   assert.match(night.answer, /확인이 필요한 건은 2건이고, 전표 금액을 모두 더하면 8,500만 원/, night.answer);
+});
+
+test('결산 전표, 입출금 전표, 번호로 적은 구분과 앞에 번호를 단 구분도 차변과 대변으로 읽는다', async () => {
+  const head = '전표일자 | 번호 | 구분 | 계정코드 | 계정과목 | 금액 | 적요\n';
+  const want = { debit: { 1110: 700, 5100: 1000, 8010: 50 }, credit: { 1200: 50, 2100: 1000, 4000: 700 } };
+  const lines = (d: string, c: string, kd = d, kc = c): string => head + [
+    `2026-11-03 | 1 | ${d} | 5100 | 원재료비 | 1000 | 자재`, `2026-11-03 | 1 | ${c} | 2100 | 미지급금 | 1000 | 자재`, `2026-11-04 | 1 | ${d} | 1110 | 보통예금 | 700 | 매출`, `2026-11-04 | 1 | ${c} | 4000 | 매출 | 700 | 매출`,
+    // 결산 전표는 파일의 맨 끝에 있어 앞의 표본만 보면 알 수 없다
+    ...Array.from({ length: 30 }, (_, i) => [`2026-11-${10 + (i % 18)} | ${i + 2} | ${d} | 5100 | 원재료비 | 0 | 빈 전표`, `2026-11-${10 + (i % 18)} | ${i + 2} | ${c} | 2100 | 미지급금 | 0 | 빈 전표`]).flat(),
+    `2026-11-30 | 1 | ${kd} | 8010 | 감가상각비 | 50 | 결산`, `2026-11-30 | 1 | ${kc} | 1200 | 감가상각누계액 | 50 | 결산`].join('\n');
+  for (const [d, c, kd, kc] of [['차변', '대변', '결차', '결대'], ['3', '4', '5', '6'], ['3.차변', '4.대변', '5.결차', '6.결대'], ['S', 'H'], ['借', '贷']]) {
+    const x = await load(fixture(), await sheet(lines(d, c, kd ?? d, kc ?? c)));
+    assert.deepEqual([x.je?.pair?.entry, x.out.status, x.debit, x.credit], [['전표일자', '번호'], '완료', want.debit, want.credit], `${d} ${kd ?? ''}`);
+  }
+  // 출금 전표에는 차변 계정만, 입금 전표에는 대변 계정만 적힌다
+  const cash = await load(fixture(), await sheet(`${lines('차변', '대변')}\n2026-11-30 | 7 | 출금 | 5100 | 원재료비 | 30 | 현금 매입\n2026-11-30 | 8 | 입금 | 4000 | 매출 | 40 | 현금 매출`));
+  assert.deepEqual(cash.rows.filter((r) => r.t === '현금 매입' || r.t === '현금 매출').map((r) => [r.d, r.c, r.n]), [['5100', null, 30], [null, '4000', 40]]);
+});
+
+test('차변인지 대변인지 알 수 없는 줄이 있으면 버리지 않고 멈추고, 그 값을 적어 주면 읽는다', async () => {
+  const text = `전표일자 | 번호 | 차대구분 | 계정코드 | 금액
+    2026-11-03 | 1 | 차변 | 5100 | 1000
+    2026-11-03 | 1 | 대변 | 2100 | 1000
+    2026-11-04 | 2 | 갑 | 5100 | 300
+    2026-11-04 | 2 | 을 | 2100 | 300`;
+  const tables = await sheet(text);
+  const stop = await load(fixture(), tables);
+  const m = stop.je!;
+  const side = { column: '차대구분', debit: '차변', credit: '대변' };
+  assert.deepEqual([m.pair!.side, stop.out.status, stop.rows.length], [side, '실패', 0]);
+  assert.match(String(stop.told.find((c) => c.name === '차변과 대변의 구분')?.detail), /알 수 없는 줄이 2건 있습니다\(적힌 값: '갑', '을'\)/);
+  const told = await load(fixture(), tables, { mappings: [{ ...m, pair: { ...m.pair!, side: { ...side, debit: '차변, 갑', credit: '대변,을' } } }] });
+  assert.deepEqual([told.out.status, told.debit, told.credit], ['완료', { 5100: 1300 }, { 2100: 1300 }]);
+  // 우리가 아는 뜻과 반대로 정해 두었으면 정한 대로 읽는다
+  const turned = await load(fixture(), tables, { mappings: [{ ...m, pair: { ...m.pair!, side: { ...side, debit: '대변, 을', credit: '차변, 갑' } } }] });
+  assert.deepEqual([turned.debit, turned.credit], [{ 2100: 1300 }, { 5100: 1300 }]);
+});
+
+test('번호를 달마다 다시 매긴 분개장은 날짜까지 보고 묶고, 번호만으로 묶어 두었으면 두 달을 섞지 않고 멈춘다', async () => {
+  const month = (m: string, n: number, d: string, c: string): string => Array.from({ length: n }, (_, i) => `2026-${m}-${String((i % 28) + 1).padStart(2, '0')} | ${i + 1} | ${d} | 100 | 0\n2026-${m}-${String((i % 28) + 1).padStart(2, '0')} | ${i + 1} | ${c} | 0 | 100`).join('\n');
+  const head = '전표일자 | 전표번호 | 계정코드 | 차변금액 | 대변금액\n';
+  const text = `${head}${month('10', 20, '5200', '1100')}\n${month('11', 25, '5100', '2100')}`;
+  const x = await load(fixture(), await sheet(text));
+  assert.deepEqual([x.je!.pair!.entry, x.rows.length, x.out.status, x.debit], [['전표일자', '전표번호'], 45, '완료', { 5100: 2500, 5200: 2000 }]);
+  const stop = await load(fixture(), await sheet(text), { mappings: [{ ...x.je!, pair: { ...x.je!.pair!, entry: ['전표번호'] } }] });
+  assert.deepEqual([stop.out.status, stop.rows.length], ['실패', 0]);
+  assert.match(String(stop.told.find((c) => c.name === '날짜가 섞인 전표')?.detail), /한 전표로 묶인 것이 20건 있습니다\(예: 1 2026-10-01, 2026-11-01\).*전표일자를 골라 주세요/);
+  // 증빙일자처럼 줄마다 다른 날짜가 적힌 전표는 섞인 것이 아니다. 날짜로 나누면 차변과 대변이 맞지 않는다
+  const slip = await load(fixture(), await sheet(`전표일자 | 전표번호 | 계정코드 | 차변금액 | 대변금액\n${Array.from({ length: 8 }, (_, i) => `2026-11-0${i + 1} | ${i + 1} | 5100 | 100 | 0\n2026-11-1${i} | ${i + 1} | 2100 | 0 | 100`).join('\n')}`));
+  assert.deepEqual([slip.je!.pair!.entry, slip.rows.length, slip.told.filter((c) => c.status !== '통과').map((c) => c.name)], [['전표번호'], 8, []]);
 });

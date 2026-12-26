@@ -132,7 +132,7 @@ connectors.post('/:id/preview', allow('connector.sync'), async (c) => {
 
 connectors.post('/:id/sync', allow('connector.sync'), async (c) => {
   const r = target(c);
-  const b = await readBody(c, z.object({ allowDrop: z.boolean().optional() }));
+  const b = await readBody(c, z.object({ allowDrop: z.boolean().optional(), full: z.boolean().optional() }));
   // 화면을 닫아도 수집은 끝까지 한다
-  return ndjson<SyncEvent>(c, async (send) => { await S.syncConnector(c.get('ctx'), r.id, { by: c.get('user'), ip: c.get('ip'), trigger: '직접 실행', allowDrop: b.allowDrop, send }); });
+  return ndjson<SyncEvent>(c, async (send) => { await S.syncConnector(c.get('ctx'), r.id, { by: c.get('user'), ip: c.get('ip'), trigger: '직접 실행', allowDrop: b.allowDrop, full: b.full, send }); });
 });

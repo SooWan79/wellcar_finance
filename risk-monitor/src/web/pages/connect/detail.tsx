@@ -48,7 +48,10 @@ export function Detail({ d, reload }: { d: ConnectorDetail; reload: () => void }
   const last = d.runs[0];
   // 자료가 크게 줄어 멈춘 것은 사람이 맞다고 하면 넣을 수 있다
   const drops = last?.status === '실패' ? last.checks.filter((x) => x.ask === 'drop') : [];
-  const shrink = async () => { if (await ask({ title: '줄어든 자료로 바꿀까요?', text: `${drops.map((x) => x.label).join(', ')} 자료가 크게 줄었습니다. 바꾸면 빠진 자료로 만든 알림은 조건이 풀린 것으로 보아 닫힙니다. 원천에서 자료를 정리한 것이 맞을 때만 바꿔 주세요.`, ok: '줄어든 자료로 바꾸기', danger: true })) { patchQuery({ run: null }); void start({ allowDrop: true }); } };
+  const shrink = async () => { if (await ask({ title: '줄어든 자료로 바꿀까요?', text: `${drops.map((x) => x.label).join(', ')} 자료가 크게 줄었습니다. 바꾸면 빠진 자료로 만든 알림은 원장에서 자료가 없어졌다고 적고 닫습니다. 원천에서 자료를 정리한 것이 맞을 때만 바꿔 주세요.`, ok: '줄어든 자료로 바꾸기', danger: true })) { patchQuery({ run: null }); void start({ allowDrop: true }); } };
+  // 새것만 더하는 표에서 놓친 자료가 있으면 처음부터 다시 받을 수 있다
+  const gaps = last && last.status !== '실패' ? last.checks.filter((x) => x.ask === 'full') : [];
+  const refill = async () => { if (await ask({ title: '처음부터 다시 받을까요?', text: `새것만 더하던 표도 이번에는 원천에 있는 것을 모두 읽습니다. 읽은 기간의 자료는 새로 읽은 것으로 바꾸고, 그보다 앞 기간의 자료는 그대로 둡니다. 자료가 많으면 오래 걸릴 수 있습니다.`, ok: '처음부터 다시 받기' })) { patchQuery({ run: null }); void start({ full: true }); } };
   const picked = d.runs.find((r) => r.id === q.get('run'));
   const good = d.runs.find((r) => r.tables.length > 0) ?? null;
   const shown = picked ?? good;
@@ -69,12 +72,13 @@ export function Detail({ d, reload }: { d: ConnectorDetail; reload: () => void }
     <>
       <PageHead back={{ href: href('connect'), label: '데이터 연결' }} title={title} sub={`${entity(c.entity_code)?.entity_name ?? c.short_name}, ${c.kind_label}${on.length ? `, 받는 표 ${int(on.length)}개` : ''}`}
         actions={<>
-          {edit && <Menu items={[{ label: '연결 설정 고치기', icon: 'edit', run: () => setBox('set') }, files && { label: '파일 올리기', icon: 'upload', run: () => setBox('file') }, { label: '연결 지우기', icon: 'trash', danger: true, run: () => void remove() }]} label="연결 다루기" kind="plain" align={phone ? 'left' : 'right'} />}
+          {edit && <Menu items={[{ label: '연결 설정 고치기', icon: 'edit', run: () => setBox('set') }, sync && !!c.last_sync_at && on.some((m) => m.mode === 'append') && !flow && !elsewhere && { label: '처음부터 다시 받기', icon: 'refresh', run: () => void refill() }, files && { label: '파일 올리기', icon: 'upload', run: () => setBox('file') }, { label: '연결 지우기', icon: 'trash', danger: true, run: () => void remove() }]} label="연결 다루기" kind="plain" align={phone ? 'left' : 'right'} />}
           {on.length > 0 ? sync && <Btn kind="primary" icon="refresh" busy={!!flow || elsewhere} onClick={() => { patchQuery({ run: null }); void start(); }}>{flow || elsewhere ? '받는 중' : c.last_sync_at ? '지금 수집' : '첫 수집'}</Btn> : edit && <LinkBtn kind="primary" icon="table" href={href('connect', { view: 'map' }, c.id)}>표 맞추기</LinkBtn>}
         </>} />
       <div className="stack">
         {error && <Notice tone="bad">{error}</Notice>}
         {!flow && failed && <Notice tone="bad" action={drops.length && sync ? <Btn size="sm" onClick={() => void shrink()}>줄어든 자료로 바꾸기</Btn> : edit && !test.result && !last?.checks.length ? <Btn size="sm" busy={test.busy} onClick={() => void retest()}>접속 시험</Btn> : undefined}><strong>{c.message}</strong> {c.last_sync_at ? `지금 화면들은 ${dateTimeKo(c.last_sync_at, session.today)}에 받은 자료로 점검합니다.` : ''} {sync ? (last?.checks.length ? '점검 결과를 보고 고친 뒤 다시 수집해 주세요.' : '원천이 켜져 있는지 확인하고 다시 수집해 주세요.') : '그룹 리스크관리실에 알려 주세요.'}</Notice>}
+        {!flow && gaps.length > 0 && <Notice tone="warn" action={sync ? <Btn size="sm" onClick={() => void refill()}>처음부터 다시 받기</Btn> : undefined}><strong>{gaps.map((x) => x.label).join(', ')}에서 받지 못한 자료가 있습니다.</strong> 앞서 받은 것보다 앞 날짜로 늦게 들어온 자료입니다. 자세한 건수는 점검 결과에 있습니다.</Notice>}
         {test.result && <TestResult r={test.result} />}
         {waiting && next && <Notice action={next.step === 'start' && can('entity.edit') ? <StartButton e={c} size="sm" kind="plain" /> : <LinkBtn size="sm" href={next.href}>{next.label}</LinkBtn>}>{josa(c.short_name, '은', '는')} 아직 준비 중입니다. {next.text}</Notice>}
         {flow && <FlowView flow={flow} mappings={d.mappings} />}

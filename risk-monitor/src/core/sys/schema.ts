@@ -69,7 +69,10 @@ CREATE INDEX IF NOT EXISTS ix_notifications ON notifications (user_id, read_at);
 `;
 
 /** 이미 쓰는 DB에 나중에 더한 열. [표, 열, 정의] */
-const ADDED_COLUMNS: [string, string, string][] = [];
+const ADDED_COLUMNS: [string, string, string][] = [
+  // 새것만 더하는 표에서 원천의 건수를 세어 둔 것(connect/sync.ts의 Tally)
+  ['connector_mappings', 'tally', 'TEXT'],
+];
 
 export function createSystemSchema(db: Db): void {
   db.exec(DDL);

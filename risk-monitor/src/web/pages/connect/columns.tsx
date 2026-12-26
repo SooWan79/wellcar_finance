@@ -6,6 +6,7 @@ import type { ColumnMapping, DateOrder, Lookup, TransformName } from '../../../c
 import { companyFilter, companyRows, filterBy, sameCompany } from '../../../core/connect/company.ts';
 import { isPaired, offers, pairOff } from '../../../core/connect/lines.ts';
 import { canMake, contentOf } from '../../../core/connect/made.ts';
+import { markColumn, pairMarks } from '../../../core/connect/marks.ts';
 import { ORDER_LABEL, isShortDate } from '../../../core/connect/parse.ts';
 import { hasEntity } from '../../../core/dict/tables.ts';
 import { dec, int } from '../../../core/format.ts';
@@ -14,7 +15,7 @@ import { messageOf, useApi } from '../../lib/store.ts';
 import { Btn, Check, DataGrid, Dialog, Fail, Field, Fold, Input, Notice, Segment, Select, Skeleton, Tag } from '../../ui/index.ts';
 import type { Option } from '../../ui/index.ts';
 import { PAIR, SURE, TWO, UNITS, defaultTransform, editable, filled, halfway, mustHave, problems, refText, review, targetOf, transformLabel, unknownValues, ways } from './data.ts';
-import { PairForm, marksOf, pairName, pairSay, withPairs } from './pair.tsx';
+import { PairForm, pairName, pairSay, withPairs } from './pair.tsx';
 
 const NONE = '';
 const KEEP = '\u0001now';
@@ -227,8 +228,8 @@ function HowTo({ id, company, currency, m, sources, mixed, found, onChange }: { 
   if (mixed && !open) setOpen(true);
   const t = targetOf(m);
   const main = sources.filter((s) => s.table === m.source);
-  const marks = m.pair ? marksOf(m) : null;
-  const mode = (v: 'replace' | 'append') => onChange({ ...m, mode: v, ...(v === 'append' && (!m.watermarkColumn || (marks && !marks.includes(m.watermarkColumn))) ? { watermarkColumn: main.find((s) => s.ref === m.columns[t.dateColumn ?? '']?.from?.[0])?.name } : {}) });
+  const marks = m.pair ? pairMarks(m) : null;
+  const mode = (v: 'replace' | 'append') => onChange({ ...m, mode: v, ...(v === 'append' && (!m.watermarkColumn || (marks && !marks.includes(m.watermarkColumn))) ? { watermarkColumn: markColumn(t, m, main) } : {}) });
   const drop = (l: Lookup) => {
     const p = `${l.as ?? l.source}.`;
     const lookups = m.lookups!.filter((x) => x !== l && !Object.values(x.on).some((f) => f.startsWith(p)));
@@ -238,14 +239,14 @@ function HowTo({ id, company, currency, m, sources, mixed, found, onChange }: { 
     <Fold title="받는 방식과 함께 읽는 표" open={open}>
       <div className="stack-s cn-how">
         <Field label="수집할 때마다" hint={m.pair?.down ? '번호가 첫 줄에만 있는 분개장은 새것만 가려 읽을 수 없어 전부 새로 받습니다.' : undefined}><Select value={m.mode} onPick={(v) => mode(v as 'replace' | 'append')} options={[{ value: 'replace', label: '전부 새로 받기 (권장)' }, { value: 'append', label: '지난번 뒤에 생긴 것만 더하기', disabled: m.pair?.down }]} /></Field>
-        {m.mode === 'append' && <Field label="새것을 가려낼 열" error={m.watermarkColumn ? null : '열을 골라야 저장할 수 있습니다.'} hint="마지막으로 받은 값보다 큰 행만 읽습니다. 수정 일시처럼 고칠 때마다 커지는 열이면 고친 자료도 다시 받습니다. 지운 자료는 알아채지 못합니다."><Select value={m.watermarkColumn ?? ''} onPick={(v) => onChange({ ...m, watermarkColumn: v || undefined })} options={[{ value: '', label: '열을 골라 주세요' }, ...main.filter((s) => !marks || marks.includes(s.name)).map((s) => ({ value: s.name, label: colName(s) }))]} /></Field>}
+        {m.mode === 'append' && <Field label="새것을 가려낼 열" error={m.watermarkColumn ? null : '열을 골라야 저장할 수 있습니다.'} hint="마지막으로 받은 값과 같거나 뒤인 행만 읽습니다. 수정 일시처럼 고칠 때마다 커지는 열이면 고친 자료도 다시 받습니다. 거래일로 고르면 마감 뒤에 앞 날짜로 넣은 자료는 읽지 못해 몇 건인지 알려 드립니다. 지운 자료는 알아채지 못합니다."><Select value={m.watermarkColumn ?? ''} onPick={(v) => onChange({ ...m, watermarkColumn: v || undefined })} options={[{ value: '', label: '열을 골라 주세요' }, ...main.filter((s) => !marks || marks.includes(s.name)).map((s) => ({ value: s.name, label: colName(s) }))]} /></Field>}
         {hasEntity(t) && <CompanyForm m={m} main={main} company={company} found={found} onChange={onChange} />}
         {m.target === 'journal_entries' && (pairing ? <PairForm m={m} sources={sources} currency={currency} name={(ref) => nameOf(sources, ref)} onClose={() => setPairing(false)} onDone={(next) => { onChange(next); setPairing(false); }} />
           : m.pair ? <ul className="cn-joins"><li><span><strong>차변 줄과 대변 줄 묶어 읽기</strong><small>{pairSay(m.pair, (ref) => nameOf(sources, ref))}</small></span><Btn size="sm" onClick={() => setPairing(true)}>고치기</Btn><Btn size="sm" kind="quiet" icon="close" aria-label="묶지 않고 줄마다 읽기" onClick={() => onChange(pairOff(m))} /></li></ul>
           : <div><Btn size="sm" icon="plus" onClick={() => setPairing(true)}>차변 줄과 대변 줄 묶기</Btn><p className="hint cn-gap-t">전표 한 건이 계정마다 한 줄씩 여러 줄로 적혀 있을 때 씁니다. 금액이 전표마다 하나로 모입니다.</p></div>)}
         {(!!m.more?.length || !!m.lookups?.length) && <ul className="cn-joins">
           {m.more?.map((n) => <li key={n}><span><strong>{n}</strong><small>열 이름이 같아 이어서 읽습니다.</small></span><Btn size="sm" kind="quiet" icon="close" aria-label={`${n} 빼기`} onClick={() => { const more = m.more!.filter((x) => x !== n); onChange({ ...m, more: more.length ? more : undefined }); }} /></li>)}
-          {m.lookups?.map((l) => <li key={l.as ?? l.source}><span><strong>{l.as ? `${l.as} (${l.source})` : l.source}</strong><small>{Object.entries(l.on).map(([a, b]) => (a === b ? a : `그 표의 ${a}, 이 표의 ${b}`)).join(', ')} 값이 같은 행을 붙입니다.{l.filter?.length ? ` ${l.filter.map((f) => `${f.column} 값이 ${f.values.join(', ')}`).join(', ')}인 행만 봅니다.` : ''}</small></span><Btn size="sm" kind="quiet" icon="close" aria-label={`${l.as ?? l.source} 빼기`} onClick={() => drop(l)} /></li>)}
+          {m.lookups?.map((l) => <li key={l.as ?? l.source}><span><strong>{l.as ? `${l.as} (${l.source})` : l.source}</strong><small>{Object.entries(l.on).map(([a, b]) => (a === b ? a : `그 표의 ${a}, 이 표의 ${b}`)).join(', ')} 값이 같은 행을 붙입니다.{l.more?.length ? ` ${l.more.join(', ')}에서도 찾습니다.` : ''}{l.filter?.length ? ` ${l.filter.map((f) => `${f.column} 값이 ${f.values.join(', ')}`).join(', ')}인 행만 봅니다.` : ''}</small></span><Btn size="sm" kind="quiet" icon="close" aria-label={`${l.as ?? l.source} 빼기`} onClick={() => drop(l)} /></li>)}
         </ul>}
         {joining ? <JoinForm id={id} company={company} m={m} main={main} onClose={() => setJoining(false)} onAdd={(l) => { onChange({ ...m, lookups: [...(m.lookups ?? []), l] }); setJoining(false); }} />
           : <div><Btn size="sm" icon="plus" onClick={() => setJoining(true)}>다른 표 함께 읽기</Btn><p className="hint cn-gap-t">전표의 머리와 줄처럼 한 건이 여러 표로 나뉘어 있을 때 씁니다. 더한 표의 열은 아래에서 고를 수 있습니다.</p></div>}

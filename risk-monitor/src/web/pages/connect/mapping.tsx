@@ -1,6 +1,7 @@
 // 표 맞추기. 자동으로 맞춘 결과를 보고 고칠 곳만 고친다. 저장하기 전에는 아무것도 바뀌지 않는다.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ConnectorDetail, MapReview, SourceTable, TableMapping } from '../../../core/api/contract.ts';
+import { joinSheets, sourcesOf } from '../../../core/connect/heads.ts';
 import { int, josa } from '../../../core/format.ts';
 import { api } from '../../lib/api.ts';
 import { go, href, patchQuery, useRoute } from '../../lib/router.ts';
@@ -27,8 +28,6 @@ function spreadPrefix(list: TableMapping[], was: TableMapping | undefined, m: Ta
     return [name, key && c.from?.length ? { ...c, prefix: m.columns[key].prefix } : c];
   })) }));
 }
-
-const sourcesOf = (m: TableMapping): string[] => [m.source, ...(m.more ?? []), ...(m.lookups ?? []).map((l) => l.source)];
 
 /** 저장하기 전에 확인할 것을 서버에 묻는다. 읽는 곳이 바뀔 때만 다시 묻는다. 파일은 함께 받을 수 있는지가 읽는 열에 달려 있어 열이 바뀔 때도 묻는다 */
 function useReview(id: string, list: TableMapping[] | null, on: boolean, file: boolean): MapReview | null {
@@ -121,12 +120,12 @@ export function MapPage({ d }: { d: ConnectorDetail }) {
   const left = (seen?.unused ?? []).filter((t) => t.rows !== 0 && !using.has(t.name));
   // 이미 받는 자료와 같아 보이는 파일. 모르고 두면 그 파일의 거래는 점검하지 않으므로 따로 앞에 보인다
   const kin = left.filter((t) => t.like || t.same?.length);
-  const join = (t: MapReview['unused'][number]) => change(list.map((m) => (t.same!.some((s) => s.target === m.target) ? { ...m, more: [...(m.more ?? []), t.name] } : m)));
+  const join = (t: MapReview['unused'][number]) => change(list.map((m) => t.same!.filter((s) => s.target === m.target).reduce((to, s) => joinSheets(to, s.source, [t.name]), m)));
   const unused = left.filter((t) => !kin.includes(t)).sort((a, b) => Number(!a.guess) - Number(!b.guess) || (b.rows ?? 0) - (a.rows ?? 0));
   const open = list.find((m) => m.target === q.get('table'));
   const cols: Col<(typeof rows)[number]>[] = [
     { key: 'target', label: '넣을 곳', phone: 'title', render: ({ m }) => <><strong className="cn-strong">{targetOf(m).label}</strong>{seen?.shared[m.target] && <small className="cn-under">'{seen.shared[m.target].join("', '")}' 연결도 채움</small>}</> },
-    { key: 'source', label: '원천 표', render: ({ m }) => <span className="cn-src clip" title={m.source}>{m.source}{(m.lookups?.length || m.more?.length) && <small> 외 {(m.lookups?.length ?? 0) + (m.more?.length ?? 0)}개</small>}</span> },
+    { key: 'source', label: '원천 표', render: ({ m }) => <span className="cn-src clip" title={m.source}>{m.source}{sourcesOf(m).length > 1 && <small> 외 {sourcesOf(m).length - 1}개</small>}</span> },
     { key: 'cols', label: '이은 열', align: 'right', render: ({ r }) => <span className="num">{r.total}개 가운데 {r.done}개</span> },
     { key: 'sure', label: '확신', align: 'right', render: ({ r }) => (r.low == null ? <span className="muted">직접 고름</span> : <span className="num" title="이은 열 가운데 가장 낮은 값">{r.low}%</span>) },
     { key: 'look', label: '확인할 것', render: ({ m, r }) => <Look m={m} r={r} known={!!seen} /> },

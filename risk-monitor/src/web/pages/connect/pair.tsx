@@ -1,7 +1,8 @@
 // 분개장처럼 전표 한 건이 차변 줄과 대변 줄로 나뉜 자료를 전표마다 묶어 읽게 한다.
 import { useState } from 'react';
 import type { SourceColumn, TableMapping } from '../../../core/api/contract.ts';
-import { CREDIT, DEBIT, PAIR_AMOUNT, PAIR_NO, lineColumn, pairUp, pairedAmount, sidesIn } from '../../../core/connect/lines.ts';
+import { CREDIT, DEBIT, PAIR_AMOUNT, PAIR_NO, lineColumn, pairUp, pairedAmount, sidesIn, wordsOf } from '../../../core/connect/lines.ts';
+import { pairMarks } from '../../../core/connect/marks.ts';
 import type { LinePair } from '../../../core/connect/types.ts';
 import { Btn, Check, Field, Input, Select } from '../../ui/index.ts';
 import type { Option } from '../../ui/index.ts';
@@ -19,12 +20,12 @@ export function withPairs(list: Source[], m: TableMapping): Source[] {
   return [...list, ...([[DEBIT, '차변 줄'], [CREDIT, '대변 줄']] as const).flatMap(([side, table]) => list.map((s) => ({ ...s, ref: side + s.ref, table }))), made(PAIR_NO, p.entry[0]), made(PAIR_AMOUNT, p.debit)];
 }
 
-/** 새것을 가려내는 데 쓸 수 있는 열. 줄마다 다른 열로 가려내면 전표의 일부만 읽게 된다 */
-export const marksOf = (m: TableMapping): string[] => [...(m.pair?.entry ?? []), ...(m.columns.posting_date?.from ?? [])];
+/** '차변'이나 '결차'이면 */
+const orText = (text: string): string => { const list = wordsOf(text).map((v) => `'${v}'`); return `${list.length > 1 ? `${list.slice(0, -1).join(', ')}이나 ` : ''}${list.at(-1) ?? ''}이면`; };
 
 /** 어떻게 묶는지를 문장으로 */
 export function pairSay(p: LinePair, name: (ref: string) => string): string {
-  const side = p.side ? `${name(p.side.column)} 열이 '${p.side.debit}'이면 차변, '${p.side.credit}'이면 대변입니다.` : p.debit === p.credit ? `${name(p.debit)} 값이 양수면 차변, 음수면 대변입니다.` : `${name(p.debit)}에 적힌 줄은 차변, ${name(p.credit)}에 적힌 줄은 대변입니다.`;
+  const side = p.side ? `${name(p.side.column)} 열이 ${orText(p.side.debit)} 차변, ${orText(p.side.credit)} 대변입니다.` : p.debit === p.credit ? `${name(p.debit)} 값이 양수면 차변, 음수면 대변입니다.` : `${name(p.debit)}에 적힌 줄은 차변, ${name(p.credit)}에 적힌 줄은 대변입니다.`;
   return `${p.entry.map(name).join(', ')} 값이 같은 줄을 전표 한 건으로 봅니다. ${side}${p.down ? ' 번호가 빈 줄은 바로 위 전표에 넣습니다.' : ''}`;
 }
 
@@ -46,17 +47,17 @@ export function PairForm({ m, sources, currency, name, onDone, onClose }: { m: T
   const options = (none: string): Option[] => [{ value: '', label: none }, ...sources.map((s) => ({ value: s.ref, label: name(s.ref), ...(m.lookups?.length ? { group: s.table } : {}) }))];
   /** 한 열에 다 적힌 원천이 많아, 앞을 고르면 비어 있거나 앞과 같던 뒤도 함께 바꾼다 */
   const both = ([a, b]: [string, string], v: string): [string, string] => [v, !b || a === b ? v : b];
-  const pickSide = (column: string) => { const [debit, credit] = sidesIn(sources.find((s) => s.ref === column) ?? { name: '', type: '' }) ?? ['', '']; setSide(column ? { column, debit, credit } : null); };
+  const pickSide = (column: string) => { const [debit, credit] = sidesIn(sources.find((s) => s.ref === column)?.sample) ?? ['', '']; setSide(column ? { column, debit, credit } : null); };
   const pickEntry = (i: number, v: string) => setEntry((old) => [...old.slice(0, i), ...(v ? [v] : []), ...old.slice(i + 1)].filter((x, at, all) => all.indexOf(x) === at));
-  const clash = !!side && !!side.debit.trim() && side.debit.trim() === side.credit.trim();
-  const ready = entry.length > 0 && account.every(Boolean) && money.every(Boolean) && !clash && (!side || (!!side.debit.trim() && !!side.credit.trim()));
+  const clash = !!side && wordsOf(side.debit).some((v) => wordsOf(side.credit).includes(v));
+  const ready = entry.length > 0 && account.every(Boolean) && money.every(Boolean) && !clash && (!side || (wordsOf(side.debit).length > 0 && wordsOf(side.credit).length > 0));
   const done = () => {
-    const pair: LinePair = { entry, debit: money[0], credit: money[1], ...(side ? { side: { column: side.column, debit: side.debit.trim(), credit: side.credit.trim() } } : {}), ...(down ? { down } : {}) };
+    const pair: LinePair = { entry, debit: money[0], credit: money[1], ...(side ? { side: { column: side.column, debit: wordsOf(side.debit).join(', '), credit: wordsOf(side.credit).join(', ') } } : {}), ...(down ? { down } : {}) };
     // 금액에 이미 정해 둔 단위와 환율 계산은 그대로 둔다
     const was = m.columns.amount_krw;
     const amount = was?.from?.length ? { from: [PAIR_AMOUNT, ...was.from.slice(1)], transform: was.transform, ...(was.factor ? { factor: was.factor } : {}) } : pairedAmount(sources.find((s) => s.ref === money[0])!, currency);
     const next = pairUp(m, pair, account, amount);
-    onDone(next.mode === 'append' && (down || !marksOf(next).includes(next.watermarkColumn!)) ? { ...next, mode: 'replace', watermarkColumn: undefined } : next);
+    onDone(next.mode === 'append' && (down || !pairMarks(next).includes(next.watermarkColumn!)) ? { ...next, mode: 'replace', watermarkColumn: undefined } : next);
   };
   return (
     <div className="cn-join">
@@ -72,8 +73,8 @@ export function PairForm({ m, sources, currency, name, onDone, onClose }: { m: T
         <Field label="대변 금액이 적힌 열"><Select value={money[1]} onPick={(v) => setMoney(([a]) => [a, v])} options={options('열을 골라 주세요')} /></Field>
         <Field className="cn-full" label="차변인지 대변인지 적힌 열" optional hint={side ? undefined : money[0] && money[0] === money[1] ? '고르지 않으면 양수를 차변, 음수를 대변으로 봅니다.' : '고르지 않으면 금액이 적힌 쪽으로 봅니다.'}><Select value={side?.column ?? ''} onPick={pickSide} options={options('없음')} /></Field>
         {side && <>
-          <Field label="차변을 뜻하는 값" error={clash ? '두 값이 같으면 가를 수 없습니다.' : null}><Input value={side.debit} placeholder="예: 차변" onChange={(e) => setSide({ ...side, debit: e.target.value })} /></Field>
-          <Field label="대변을 뜻하는 값"><Input value={side.credit} placeholder="예: 대변" onChange={(e) => setSide({ ...side, credit: e.target.value })} /></Field>
+          <Field label="차변을 뜻하는 값" error={clash ? '같은 값이 양쪽에 있으면 가를 수 없습니다.' : null} hint={clash ? undefined : '여럿이면 쉼표로 나눠 적습니다.'}><Input value={side.debit} placeholder="예: 차변, 결차" onChange={(e) => setSide({ ...side, debit: e.target.value })} /></Field>
+          <Field label="대변을 뜻하는 값"><Input value={side.credit} placeholder="예: 대변, 결대" onChange={(e) => setSide({ ...side, credit: e.target.value })} /></Field>
         </>}
       </div>
       <Check checked={down} onToggle={setDown}>번호와 날짜가 전표의 첫 줄에만 적혀 있습니다</Check>

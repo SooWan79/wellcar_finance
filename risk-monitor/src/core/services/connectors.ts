@@ -6,7 +6,7 @@ import { ApiError, badRequest, conflict, notFound } from '../context.ts';
 import type { Db, SqlValue } from '../db/types.ts';
 import { OWNER_COLUMN } from '../dict/ddl.ts';
 import { SOURCE_TABLES, TABLE, formatOf, hasEntity } from '../dict/tables.ts';
-import { josa } from '../format.ts';
+import { int, josa } from '../format.ts';
 import { allowedCodes, entityTree } from '../scope.ts';
 import { setSetting } from '../sys/schema.ts';
 import type { User } from '../types.ts';
@@ -17,17 +17,18 @@ import { companiesIn, companyNote, sameCompany } from '../connect/company.ts';
 import { settleClocks, settleDates, withOrders } from '../connect/dates.ts';
 import { FILE_LIMIT, FILE_TYPES, extension, openFiles, readFiles } from '../connect/files.ts';
 import type { UploadedFile } from '../connect/files.ts';
-import { kinOf } from '../connect/heads.ts';
+import { dropSheets, kinOf, sourcesOf } from '../connect/heads.ts';
 import { KIND, SECRET_BOUND, endpointOf } from '../connect/kinds.ts';
 import { joinedRows } from '../connect/reader.ts';
 import { openSample } from '../connect/sample.ts';
 import { syncAll } from '../connect/sync.ts';
-import type { OtherSource, Watermark } from '../connect/sync.ts';
+import type { OtherSource, Tally, Watermark } from '../connect/sync.ts';
 import { columnNeeds } from '../connect/needs.ts';
 import { canMake } from '../connect/made.ts';
+import { pairMarks } from '../connect/marks.ts';
 import type { MemoryTable } from '../connect/memory.ts';
 import { parseDate, toText } from '../connect/parse.ts';
-import { canHold, isPaired } from '../connect/lines.ts';
+import { canHold, isPaired, wordsOf } from '../connect/lines.ts';
 import { totalsIn } from '../connect/totals.ts';
 import { compileRow, rateFinder, styleOf } from '../connect/transform.ts';
 import type { ConnectorConfig, ConnectorKind, SourceColumn, SourceConnection, SourceTable, TableMapping } from '../connect/types.ts';
@@ -340,8 +341,8 @@ export function dropFile(ctx: AppContext, c: ConnectorRow, name: string): void {
   if (files.length === 1) throw badRequest('하나뿐인 파일은 지울 수 없습니다. 새 파일을 먼저 올리거나 연결을 지워 주세요.');
   if (runningIn(ctx.sys).has(c.id)) throw conflict('자료를 받고 있습니다. 끝난 뒤 다시 해 주세요.');
   const gone = sheetOf(name);
-  const next = mappingsOf(ctx, c.id).map((m): TableMapping => { const [source = '', ...more] = [m.source, ...(m.more ?? [])].filter((s) => !gone(s)); return { ...m, source, more: more.length ? more : undefined }; });
-  const stuck = next.filter((m) => !m.source || m.lookups?.some((l) => gone(l.source)));
+  const next = mappingsOf(ctx, c.id).map((m) => dropSheets(m, gone));
+  const stuck = next.filter((m) => !m.source || m.lookups?.some((l) => !l.source));
   if (stuck.length) throw badRequest(`이 파일을 지우면 ${stuck.map((m) => TABLE[m.target].label).join(', ')}에 받을 자료가 없습니다. 같은 이름의 새 파일을 올려 바꾸거나, 열 맞추기에서 그 표를 먼저 빼 주세요.`);
   ctx.sys.tx(() => {
     ctx.sys.run('DELETE FROM upload_files WHERE connector_id = :id AND name = :name', { id: c.id, name });
@@ -412,7 +413,6 @@ function kinsOf(mappings: TableMapping[], heads: Map<string, string[]>, sheet: s
   const like = kin.find((k) => k.lack.length);
   return { same: kin.filter((k) => !k.lack.length).map(({ target, source, extra }) => ({ target, source, ...(extra.length ? { extra } : {}) })), ...(like ? { like: { target: like.target, source: like.source, lack: like.lack } } : {}) };
 }
-const sourcesOf = (m: TableMapping): string[] => [m.source, ...(m.more ?? []), ...(m.lookups ?? []).map((l) => l.source)];
 
 // ───────────── 표와 매핑 ─────────────
 
@@ -449,29 +449,35 @@ export function checkMapping(m: TableMapping): void {
   if ((m.lookups ?? []).some((l) => !Object.keys(l.on).length)) throw badRequest(`${t.label}에 붙일 표를 잇는 열이 비어 있습니다.`);
   const made = Object.values(m.columns).flatMap((x) => x.from ?? []).find((f) => isPaired(f));
   if (!m.pair) { if (made) throw badRequest(`${t.label}에서 '${made}'는 차변 줄과 대변 줄을 묶을 때만 고를 수 있습니다. 원천 열을 다시 골라 주세요.`); return; }
-  const { entry, debit, credit, side, down } = m.pair;
+  const { debit, credit, side, down, entry } = m.pair;
   if (m.target !== 'journal_entries') throw badRequest(`차변 줄과 대변 줄을 묶는 것은 ${TABLE.journal_entries.label}에서만 할 수 있습니다.`);
-  if (!entry.length || !debit || !credit || (side && (!side.column || !side.debit || !side.credit || side.debit === side.credit))) throw badRequest('차변 줄과 대변 줄을 묶으려면 전표번호와 금액이 적힌 열을 골라 주세요. 차변인지 대변인지 적힌 열을 골랐으면 두 값도 서로 다르게 적어 주세요.');
+  if (!entry.length || !debit || !credit || (side && (!side.column || !wordsOf(side.debit).length || !wordsOf(side.credit).length || wordsOf(side.debit).some((v) => wordsOf(side.credit).includes(v))))) throw badRequest('차변 줄과 대변 줄을 묶으려면 전표번호와 금액이 적힌 열을 골라 주세요. 차변인지 대변인지 적힌 열을 골랐으면 두 값도 서로 다르게 적어 주세요.');
   const wrong = Object.entries(m.columns).find(([name, x]) => (x.from ?? []).slice(0, 1).some((f) => !canHold(m, name, f)));
   if (wrong) throw badRequest(`차변 줄과 대변 줄을 묶을 때 ${t.columns.find((c) => c.name === wrong[0])!.label}에는 '${wrong[1].from![0]}'를 넣을 수 없습니다. 열을 다시 골라 주세요.`);
   if (m.mode !== 'append') return;
   // 줄마다 다른 열로 새것을 가려내면 전표의 일부만 읽어 차변과 대변이 맞지 않게 된다
   if (down) throw badRequest('전표번호가 첫 줄에만 있는 분개장은 새것만 가려 읽을 수 없습니다. 전부 새로 받기로 바꿔 주세요.');
-  if (![...entry, ...(m.columns.posting_date?.from ?? [])].includes(m.watermarkColumn!)) throw badRequest('차변 줄과 대변 줄을 묶을 때 새것을 가려낼 열은 전표일자나 전표번호만 고를 수 있습니다.');
+  if (!pairMarks(m).includes(m.watermarkColumn!)) throw badRequest('차변 줄과 대변 줄을 묶을 때 새것을 가려낼 열은 전표일자, 전표번호, 입력일시만 고를 수 있습니다.');
+}
+
+/** 원천을 어떻게 읽는지. 확신과 이름만 다른 매핑은 같은 것이다. 날짜 순서와 시각의 자릿수를 어림해 적어 둔 것도 보지 않는다 */
+function readsAs(m: TableMapping): string {
+  const { origin: _origin, enabled: _enabled, whole: _whole, columns, ...rest } = m;
+  const plain = (x: unknown): unknown => (Array.isArray(x) ? x.map(plain) : x && typeof x === 'object' ? Object.fromEntries(Object.entries(x).filter(([, v]) => v !== undefined && v !== false && !(Array.isArray(v) && !v.length)).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => [k, plain(v)])) : x);
+  return JSON.stringify(plain({ ...rest, columns: Object.fromEntries(Object.entries(columns).map(([k, { confidence, order, clock: _clock, ...x }]) => [k, { ...x, ...(order && (confidence ?? 100) >= 80 ? { order } : {}) }])) }));
 }
 
 export function saveMappings(ctx: AppContext, c: ConnectorRow, mappings: TableMapping[]): void {
   mappings.forEach(checkMapping);
   if (new Set(mappings.map((m) => m.target)).size < mappings.length) throw badRequest('표준 표 하나에는 원천 표를 하나만 이을 수 있습니다.');
-  const old = new Map(ctx.sys.all<{ target: string; mapping: string; watermark: string | null }>('SELECT target, mapping, watermark FROM connector_mappings WHERE connector_id = :id', { id: c.id }).map((r) => [r.target, r]));
+  const old = new Map(ctx.sys.all<{ target: string; mapping: string; watermark: string | null; tally: string | null }>('SELECT target, mapping, watermark, tally FROM connector_mappings WHERE connector_id = :id', { id: c.id }).map((r) => [r.target, r]));
   ctx.sys.tx(() => {
     ctx.sys.run('DELETE FROM connector_mappings WHERE connector_id = :id', { id: c.id });
     for (const m of mappings) {
-      // 읽는 곳이나 기준 열이 바뀌면 지난 기준값은 뜻이 없다
+      // 읽는 곳이나 기준 열이 바뀌면 지난 기준값은 뜻이 없다. 금액 열이나 단위를 고쳤을 때도 앞서 받은 것이 틀린 값으로 남지 않게 처음부터 다시 받는다
       const was = old.get(m.target);
-      const w = was && (JSON.parse(was.mapping) as TableMapping);
-      const keep = w && w.mode === m.mode && w.source === m.source && w.watermarkColumn === m.watermarkColumn && JSON.stringify([w.filter ?? [], w.more ?? [], w.pair ?? null]) === JSON.stringify([m.filter ?? [], m.more ?? [], m.pair ?? null]);
-      ctx.sys.run('INSERT INTO connector_mappings (connector_id, target, mapping, watermark, updated_at) VALUES (:id, :target, :mapping, :watermark, :at)', { id: c.id, target: m.target, mapping: JSON.stringify(m), watermark: keep ? was!.watermark : null, at: ctx.now() });
+      const keep = !!was && readsAs(JSON.parse(was.mapping) as TableMapping) === readsAs(m);
+      ctx.sys.run('INSERT INTO connector_mappings (connector_id, target, mapping, watermark, tally, updated_at) VALUES (:id, :target, :mapping, :watermark, :tally, :at)', { id: c.id, target: m.target, mapping: JSON.stringify(m), watermark: keep ? was.watermark : null, tally: keep ? was.tally : null, at: ctx.now() });
     }
   });
 }
@@ -567,7 +573,7 @@ export function preview(ctx: AppContext, c: ConnectorRow, m: TableMapping, pii: 
 // ───────────── 수집 ─────────────
 
 /** 자료를 가져와 표준 표를 바꾸고, 그 법인의 위험을 다시 탐지한다 */
-export async function syncConnector(ctx: AppContext, id: string, o: { by?: User | null; ip?: string | null; trigger: '직접 실행' | '예약'; /** 자료가 크게 줄어든 것을 사람이 확인했다 */ allowDrop?: boolean; send?: (e: SyncEvent) => void }): Promise<SyncRun> {
+export async function syncConnector(ctx: AppContext, id: string, o: { by?: User | null; ip?: string | null; trigger: '직접 실행' | '예약'; /** 자료가 크게 줄어든 것을 사람이 확인했다 */ allowDrop?: boolean; /** 새것만 더하는 표도 처음부터 다시 받는다 */ full?: boolean; send?: (e: SyncEvent) => void }): Promise<SyncRun> {
   const send = o.send ?? (() => {});
   const c = findConnector(ctx, id);
   const busy = runningIn(ctx.sys);
@@ -581,13 +587,15 @@ export async function syncConnector(ctx: AppContext, id: string, o: { by?: User 
     ctx.sys.run("UPDATE connectors SET status = '수집중', message = NULL WHERE id = :id", { id });
     send({ t: 'stage', text: '원천에 접속하고 있습니다.', done: 0, total: mappings.length + 1 });
     try {
-      const marks = new Map(ctx.sys.all<{ target: string; watermark: string }>('SELECT target, watermark FROM connector_mappings WHERE connector_id = :id AND watermark IS NOT NULL', { id }).map((r) => [r.target, JSON.parse(r.watermark) as Watermark]));
+      const kept = ctx.sys.all<{ target: string; watermark: string; tally: string | null }>('SELECT target, watermark, tally FROM connector_mappings WHERE connector_id = :id AND watermark IS NOT NULL', { id });
+      const marks = new Map(kept.map((r) => [r.target, JSON.parse(r.watermark) as Watermark]));
+      const tallies = new Map(kept.flatMap((r) => (r.tally ? [[r.target, JSON.parse(r.tally) as Tally] as const] : [])));
       const [out, left] = await withSource(ctx, c, async (source) => [
-        await syncAll({ mart: ctx.mart, src: c.kind === 'sample' ? null : c.id, others: othersOf(ctx, c), allowDrop: o.allowDrop, runId: run.id, entity: entityOf(ctx, c.entity_code), company: companyOf(c), source, mappings, watermarks: marks, today: ctx.today(), send }),
+        await syncAll({ mart: ctx.mart, src: c.kind === 'sample' ? null : c.id, others: othersOf(ctx, c), allowDrop: o.allowDrop, runId: run.id, entity: entityOf(ctx, c.entity_code), company: companyOf(c), source, mappings, watermarks: marks, tallies, full: o.full, today: ctx.today(), send }),
         c.kind === 'file' ? await leftOut(source, mappingsOf(ctx, id)) : [],
       ] as const);
       Object.assign(run, { status: out.status === '완료' && left.length ? '주의' : out.status, tables: out.tables, checks: [...out.checks, ...left], error: out.error });
-      for (const [target, w] of out.watermarks) ctx.sys.run('UPDATE connector_mappings SET watermark = :w WHERE connector_id = :id AND target = :target', { id, target, w: JSON.stringify(w) });
+      for (const [target, w] of out.watermarks) ctx.sys.run('UPDATE connector_mappings SET watermark = :w, tally = :tally WHERE connector_id = :id AND target = :target', { id, target, w: JSON.stringify(w), tally: out.tallies.has(target) ? JSON.stringify(out.tallies.get(target)) : null });
     } catch (e) {
       if (!(e instanceof ApiError)) console.error(e);
       Object.assign(run, { status: '실패', error: e instanceof ApiError ? e.message : '수집하는 중에 문제가 생겼습니다. 기존 자료는 그대로 두었습니다.' });
@@ -595,7 +603,14 @@ export async function syncConnector(ctx: AppContext, id: string, o: { by?: User 
     if (run.status !== '실패') {
       setSetting(ctx.sys, 'asOf', ctx.now());
       send({ t: 'stage', text: '새 자료로 위험을 다시 탐지하고 있습니다.', done: mappings.length + 1, total: mappings.length + 1 });
-      try { await ctx.detect({ trigger: '데이터 수집', codes: [c.entity_code], by: o.by ?? null }); } catch (e) {
+      try {
+        const { lost } = await ctx.detect({ trigger: '데이터 수집', codes: [c.entity_code], by: o.by ?? null });
+        // 원천에서 자료를 지웠거나 파일을 잘못 바꾼 것이다. 알림이 말없이 줄지 않게 알린다
+        if (lost) {
+          run.checks.push({ table: '', label: '알림', name: '자료가 없어진 알림', status: '주의', detail: `가리키던 자료가 원장에서 없어져 알림 ${int(lost)}건을 닫았습니다. 원천에서 자료를 정리한 것이 아니라면 받은 파일과 거르는 조건을 확인해 주세요. 자료가 다시 들어오면 알림도 다시 엽니다.` });
+          if (run.status === '완료') run.status = '주의';
+        }
+      } catch (e) {
         console.error(e);
         run.status = '주의';
         run.error = '자료는 모두 넣었지만 위험 탐지를 끝내지 못했습니다. 탐지를 따로 실행해 주세요.';
@@ -607,7 +622,7 @@ export async function syncConnector(ctx: AppContext, id: string, o: { by?: User 
     ctx.sys.run('UPDATE sync_runs SET finished_at = :at, status = :status, tables = :tables, checks = :checks, error = :error WHERE id = :id', { id: run.id, at: run.finished_at, status: run.status, tables: JSON.stringify(run.tables), checks: JSON.stringify(run.checks), error: run.error });
     ctx.sys.run(`UPDATE connectors SET status = :status, message = :message${run.status === '실패' ? '' : ', last_sync_at = :at'} WHERE id = :id`, { id, at: run.finished_at, status: run.status === '완료' ? '정상' : run.status === '주의' ? '주의' : '오류', message });
     if (run.status === '실패') notifyFailure(ctx, c, message);
-    writeAudit(ctx, o.by ?? null, o.ip ?? null, '자료 수집', c.name, { 연결: id, 방법: o.trigger, ...(o.allowDrop ? { 확인: '줄어든 자료로 바꿈' } : {}), 결과: run.status, 건수: run.tables.reduce((n, t) => n + t.written, 0) });
+    writeAudit(ctx, o.by ?? null, o.ip ?? null, '자료 수집', c.name, { 연결: id, 방법: o.trigger, ...(o.allowDrop ? { 확인: '줄어든 자료로 바꿈' } : o.full ? { 확인: '처음부터 다시 받음' } : {}), 결과: run.status, 건수: run.tables.reduce((n, t) => n + t.written, 0) });
     send({ t: 'done', run });
     return run;
   } finally { busy.delete(id); }

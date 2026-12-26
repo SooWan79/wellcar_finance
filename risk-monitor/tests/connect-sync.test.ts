@@ -6,7 +6,7 @@ import type { Fixture } from './helpers/fixture.ts';
 import { memorySource, sampleOf } from '../src/core/connect/memory.ts';
 import { automap } from '../src/core/connect/automap.ts';
 import { syncAll } from '../src/core/connect/sync.ts';
-import type { Watermark } from '../src/core/connect/sync.ts';
+import type { Tally, Watermark } from '../src/core/connect/sync.ts';
 import { checkMapping } from '../src/core/services/connectors.ts';
 import type { SourceConnection, SourceRow, TableMapping } from '../src/core/connect/types.ts';
 
@@ -166,4 +166,53 @@ test('카드사 자료에 사용자가 없으면 카드 대장에서 찾고, 공
   const out = await sync(f, source({ 승인내역: uses }), [{ target: 'card_transactions', source: '승인내역', mode: 'replace', enabled: true, columns: { txn_id: { from: ['no'] }, card_id: { from: ['card'] }, emp_id: { from: ['emp'] }, used_at: { from: ['at'] }, merchant_name: { from: ['shop'] }, amount: { from: ['krw'] }, currency: { from: [], value: 'KRW' }, amount_krw: { from: ['krw'] } } }]);
   assert.equal(out.error, null);
   assert.deepEqual(f.mart.all<{ emp_id: string | null }>('SELECT emp_id FROM card_transactions ORDER BY txn_id').map((r) => r.emp_id || null), ['E7', null, 'E9', null]);
+});
+
+test('거래일로 새것을 가려내다 앞 날짜로 늦게 들어온 자료를 놓치면 몇 건인지 알리고, 처음부터 다시 받으면 들어온다', async () => {
+  const f = fixture();
+  const m: TableMapping = { target: 'payments', source: 'PAY', mode: 'append', watermarkColumn: 'PAID', enabled: true, columns: { payment_id: { from: ['ID'] }, paid_at: { from: ['PAID'] }, amount: { from: ['AMT'] }, currency: { value: 'KRW' }, amount_krw: { from: ['AMT'] } } };
+  let marks = new Map<string, Watermark>();
+  let tallies: Map<string, Tally> = new Map();
+  const run = async (days: [string, string][], full = false) => {
+    const out = await syncAll({ mart: f.mart, runId: 'R1', entity: KR10, source: source({ PAY: days.map(([ID, PAID]) => ({ ID, PAID, AMT: '100' })) }), mappings: [m], watermarks: marks, tallies, full, today: TODAY, send: () => {} });
+    [marks, tallies] = [out.watermarks, out.tallies];
+    return { out, ids: f.mart.all<{ payment_id: string }>('SELECT payment_id FROM payments ORDER BY payment_id').map((r) => r.payment_id).join(' '), missed: out.checks.filter((c) => c.name === '놓친 자료') };
+  };
+  const base: [string, string][] = [['P1', '2026-11-28'], ['P2', '2026-12-01'], ['P3', '2026-12-02']];
+  assert.deepEqual((await run(base)).out.status, '완료');
+  assert.deepEqual(tallies.get('payments'), { total: 3, tail: 1, missed: 0 });
+  // 같은 날 뒤늦게 들어온 것(P4)과 새것(P5)은 읽고, 앞 달 날짜로 들어온 것(L1, L2)은 읽지 못한다
+  const late: [string, string][] = [...base, ['P4', '2026-12-02'], ['P5', '2026-12-03'], ['L1', '2026-11-30'], ['L2', '2026-11-30']];
+  const second = await run(late);
+  assert.deepEqual([second.out.status, second.ids, second.missed.map((c) => [c.status, c.ask])], ['주의', 'P1 P2 P3 P4 P5', [['주의', 'full']]]);
+  assert.match(second.missed[0].detail, /읽지 못한 자료가 2건 있습니다/);
+  // 다시 받을 때까지 잊지 않고 알린다
+  assert.match((await run([...late, ['P6', '2026-12-04']])).missed[0].detail, /2건/);
+  const all = await run([...late, ['P6', '2026-12-04']], true);
+  assert.deepEqual([all.out.status, all.ids, all.missed], ['완료', 'L1 L2 P1 P2 P3 P4 P5 P6', []]);
+  assert.deepEqual((await run([...late, ['P6', '2026-12-04']])).missed, []);
+});
+
+test('처음부터 다시 받으면 원천에서 지운 자료는 빠지고, 원천이 더는 주지 않는 앞 기간의 자료는 남는다', async () => {
+  const f = fixture();
+  const m: TableMapping = { target: 'payments', source: 'PAY', mode: 'append', watermarkColumn: 'PAID', enabled: true, columns: { payment_id: { from: ['ID'] }, paid_at: { from: ['PAID'] }, amount: { from: ['AMT'] }, currency: { value: 'KRW' }, amount_krw: { from: ['AMT'] } } };
+  const run = (days: [string, string][], watermarks = new Map<string, Watermark>(), full = false) => syncAll({ mart: f.mart, runId: 'R1', entity: KR10, source: source({ PAY: days.map(([ID, PAID]) => ({ ID, PAID, AMT: '100' })) }), mappings: [m], watermarks, full, today: TODAY, send: () => {} });
+  const year = Array.from({ length: 12 }, (_, i): [string, string] => [`P${String(i + 1).padStart(2, '0')}`, `2026-${String(i + 1).padStart(2, '0')}-05`]);
+  const first = await run(year);
+  // 원천은 이제 7월부터만 주고, 9월 것 하나를 지웠다
+  const again = await run(year.filter(([id]) => id > 'P06' && id !== 'P09'), first.watermarks, true);
+  assert.equal(again.error, null);
+  assert.equal(f.mart.all<{ payment_id: string }>('SELECT payment_id FROM payments ORDER BY payment_id').map((r) => r.payment_id).join(' '), 'P01 P02 P03 P04 P05 P06 P07 P08 P10 P11 P12');
+});
+
+test('새것을 가려낼 열은 고친 시각이나 입력 시각을 먼저 고르고, 없으면 거래일을 고른다', async () => {
+  const row = { 지급번호: 'P1', 지급일자: '2026-12-01', 예금주: '한빛정밀', 지급금액: '100', 입금계좌: '110-123' };
+  const pick = async (more: SourceRow, nullable?: boolean) => {
+    const s = source({ 지급내역: [{ ...row, ...more }, { ...row, 지급번호: 'P2', ...more }] });
+    const [m] = await automap({ ...s, columns: async (t) => (await s.columns(t)).map((c) => (nullable == null ? c : { ...c, nullable })) }, { entity: KR10 });
+    return m.watermarkColumn;
+  };
+  assert.deepEqual([await pick({}), await pick({ 입력일시: '2026-12-01 10:00:00' }), await pick({ updated_at: '2026-12-01 10:00:00' }), await pick({ updated_at: '2026-12-01 10:00:00' }, false)], ['지급일자', '입력일시', '지급일자', 'updated_at']);
+  // 앞뒤를 견줄 수 없는 날짜로는 가려내지 않는다
+  assert.equal(await pick({ 입력일시: '01/02/26 10:00' }), '지급일자');
 });

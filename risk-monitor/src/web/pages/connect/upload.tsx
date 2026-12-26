@@ -1,6 +1,7 @@
 // 파일 올리기. 요청 하나의 크기에 한도가 있어 큰 파일은 여러 번에 나눠 보낸다.
 import { useState } from 'react';
 import type { ConnectorDetail, ConnectorView, FreshSheet, SourceFile, TableMapping } from '../../../core/api/contract.ts';
+import { joinSheets } from '../../../core/connect/heads.ts';
 import { dateTimeKo, dec, int, josa } from '../../../core/format.ts';
 import { api } from '../../lib/api.ts';
 import { go } from '../../lib/router.ts';
@@ -59,13 +60,11 @@ export function useUpload(target: { entity_code: string; name: string }): { file
 type Use = 'swap' | 'add' | 'none';
 /** 고른 대로 매핑을 고친다. 같은 자리에 바꿀 시트가 여럿이면 첫 시트로 바꾸고 나머지는 이어 읽는다 */
 function place(mappings: TableMapping[], fresh: FreshSheet[], use: Record<string, Use>): TableMapping[] {
-  return mappings.map((m) => {
-    const of = (u: Use) => fresh.filter((f) => use[f.table] === u && f.same.some((s) => s.target === m.target)).map((f) => f.table);
+  return mappings.map((m) => [m.source, ...(m.lookups ?? []).map((l) => l.source)].reduce((to, source) => {
+    const of = (u: Use) => fresh.filter((f) => use[f.table] === u && f.same.some((s) => s.target === m.target && s.source === source)).map((f) => f.table);
     const [swap, add] = [of('swap'), of('add')];
-    if (!swap.length && !add.length) return m;
-    const all = [...new Set([...(swap.length ? swap : [m.source, ...(m.more ?? [])]), ...add])];
-    return { ...m, source: all[0], more: all.length > 1 ? all.slice(1) : undefined };
-  });
+    return joinSheets(to, source, [...swap, ...add], swap.length > 0);
+  }, m));
 }
 
 /** 올린 시트가 아직 어느 표에도 쓰이지 않을 때, 어디에 쓸지 묻는다 */

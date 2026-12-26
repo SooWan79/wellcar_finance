@@ -95,6 +95,8 @@ export interface ColumnMapping {
 /** 원천이 여러 표로 나뉘어 있을 때(전표 머리와 줄처럼) 열쇠로 찾아 붙이는 표 */
 export interface Lookup {
   source: string;
+  /** 열 이름이 같아 함께 찾는 표. 달마다 나뉜 전표 머리가 그렇다 */
+  more?: string[];
   /** 열 이름 앞에 쓸 별명. 같은 표를 두 번 붙일 때만 필요하다 */
   as?: string;
   /** {붙일 표의 열: 주 표의 열}. 앞에서 붙인 표의 열은 '표이름.열' */
@@ -112,7 +114,7 @@ export interface LinePair {
   /** 차변금액과 대변금액의 열. 금액이 한 열이면 둘이 같고 side로 가른다. side도 없으면 양수가 차변, 음수가 대변이다 */
   debit: string;
   credit: string;
-  /** 차변 줄인지 대변 줄인지 적힌 열과 그 값 */
+  /** 차변 줄인지 대변 줄인지 적힌 열과 그 값. 값이 여럿이면 쉼표로 잇는다('차변, 결차') */
   side?: { column: string; debit: string; credit: string };
   /** 번호와 날짜가 전표의 첫 줄에만 있는 엑셀이면, 빈 칸을 윗줄과 같은 값으로 읽는다 */
   down?: boolean;

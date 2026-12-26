@@ -9,10 +9,10 @@ import { checkText, targetOf } from './data.ts';
 
 export interface Flow { text: string; done: number; total: number; tables: SyncTable[] }
 
-export function useSync(id: string, name: string): { flow: Flow | null; error: string | null; start: (o?: { allowDrop?: boolean }) => Promise<SyncRun | null> } {
+export function useSync(id: string, name: string): { flow: Flow | null; error: string | null; start: (o?: { allowDrop?: boolean; full?: boolean }) => Promise<SyncRun | null> } {
   const [flow, setFlow] = useState<Flow | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const start = useCallback(async (o: { allowDrop?: boolean } = {}) => {
+  const start = useCallback(async (o: { allowDrop?: boolean; full?: boolean } = {}) => {
     setError(null);
     setFlow({ text: '원천에 접속하고 있습니다.', done: 0, total: 1, tables: [] });
     let run: SyncRun | null = null;

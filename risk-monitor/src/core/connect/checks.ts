@@ -18,6 +18,14 @@ export interface LoadStats {
   read: number;
   /** 다른 회사 자료라서 뺀 행. 분개장이면 고르지 않은 종류의 전표도 들어 있다 */
   dropped: number;
+  /** 뺀 행 가운데, 함께 읽는 표에 번호가 없어 넣지 못한 것 */
+  orphans?: { n: number; example: string; table: string };
+  /** 앞서 받은 것 뒤의 것만 읽었다. 새 자료가 없을 수도 있다 */
+  later?: boolean;
+  /** 새것만 더하는 표에서 지금까지 읽지 못한 것으로 보이는 건수 */
+  missed?: number;
+  /** 새것만 더하는 표를 처음부터 다시 읽어 바꿔 넣을 기간 */
+  span?: [string, string];
   /** 차변과 대변이 줄로 나뉜 전표를 묶은 결과 */
   pairs?: PairStats;
   /** 되풀이되는 값에서 한 번씩만 뽑은 자료 */
@@ -76,6 +84,8 @@ const LINES_USUAL = 0.05;
 /** 겹친 날의 거래가 이만큼 같고 건수도 이만큼은 되면 같은 자료를 다시 내려받은 것이 분명하다 */
 const CLOSE = 0.95;
 const CLOSE_FROM = 5;
+/** 머리를 찾지 못한 줄이나 날짜가 섞인 전표가 이 비율을 넘으면 몇 건이 어긋난 것이 아니라 파일이나 묶는 열이 잘못된 것이다 */
+const FEW = 0.1;
 /** 맞지 않는 전표가 이만큼은 있어야 묶는 열을 잘못 고른 것으로 본다 */
 const OFF_FROM = 5;
 /** 시각까지 보는 지표가 있는 열과, 날짜만 받았을 때 그 지표가 어떻게 하는지 */
@@ -113,12 +123,16 @@ export function checkLoad(mart: Db, entity: string, s: LoadStats, today: string)
   // 건수
   const skipped = total(s.skipped);
   const others = s.pairs ? '받지 않기로 한 전표나 다른 회사의 줄' : '다른 회사의 자료';
+  const away = s.dropped - (s.orphans?.n ?? 0);
   const why = [...s.skipped].map(([k, n]) => `${k} ${int(n)}건`).join(', ');
   if (!s.read && s.mode === 'replace' && s.before.n) add('건수', '실패', `원천에서 한 건도 읽지 못했습니다. 지금 있는 ${int(s.before.n)}건을 지우지 않으려고 바꾸지 않았습니다. 조건과 회사 코드를 확인해 주세요.`);
   else if (s.expected != null && s.expected !== s.read) add('건수', '주의', `원천은 ${int(s.expected)}건이라고 했는데 ${int(s.read)}건을 읽었습니다. 읽는 동안 원천이 바뀌었을 수 있습니다.`);
-  else if (s.read && s.read === s.dropped && s.mode === 'replace' && s.before.n) add('건수', '실패', `읽은 ${int(s.read)}건이 모두 다른 회사의 자료입니다. 회사 코드를 확인해 주세요.`);
+  else if (s.read && s.read === away && s.mode === 'replace' && s.before.n) add('건수', '실패', `읽은 ${int(s.read)}건이 모두 다른 회사의 자료입니다. 회사 코드를 확인해 주세요.`);
   else add('건수', '통과', `${s.pairs ? `분개장 ${int(s.read)}줄을 전표 ${int(s.pairs.entries)}건으로 묶었습니다.${s.pairs.split ? ` 차변이나 대변이 여러 줄인 ${int(s.pairs.split)}건은 계정의 짝마다 나눠 모두 ${int(s.staged)}행으로 넣었습니다.` : ''}`
-    : `원천 ${int(s.read)}건 가운데 ${int(s.staged)}건을 넣었습니다.`}${s.dropped ? ` ${others} ${int(s.dropped)}건은 뺐습니다.` : ''}${s.pairs?.empty ? ` 금액이 없는 전표 ${int(s.pairs.empty)}건은 뺐습니다.` : ''}${s.totals ? ` 합계 줄 ${int(s.totals)}건${s.amountTotals ? `(적힌 금액 ${won(s.amountTotals)})` : ''}은 뺐습니다.` : ''}${s.pairs?.overlap ? ` 여러 파일에 겹쳐 적힌 ${int(s.pairs.overlap)}줄은 한 번만 읽었습니다.` : s.repeats?.overlap ? ` 여러 파일에 겹쳐 적힌 ${int(s.repeats.overlap)}건은 한 번만 넣었습니다.` : ''}`);
+    : `원천 ${int(s.read)}건 가운데 ${int(s.staged)}건을 넣었습니다.`}${away ? ` ${others} ${int(away)}건은 뺐습니다.` : ''}${s.pairs?.empty ? ` 금액이 없는 전표 ${int(s.pairs.empty)}건은 뺐습니다.` : ''}${s.totals ? ` 합계 줄 ${int(s.totals)}건${s.amountTotals ? `(적힌 금액 ${won(s.amountTotals)})` : ''}은 뺐습니다.` : ''}${s.pairs?.overlap ? ` 여러 파일에 겹쳐 적힌 ${int(s.pairs.overlap)}줄은 한 번만 읽었습니다.` : s.repeats?.overlap ? ` 여러 파일에 겹쳐 적힌 ${int(s.repeats.overlap)}건은 한 번만 넣었습니다.` : ''}`);
+
+  if (s.orphans) add('짝 없는 줄', s.orphans.n > (s.read - away) * FEW ? '실패' : '주의', `'${s.orphans.table}'에서 번호를 찾지 못한 줄이 ${int(s.orphans.n)}건 있어 넣지 않았습니다(예: ${s.orphans.example}). ${s.pairs ? '전표 머리' : '함께 읽는 자료'}가 적힌 파일을 빠뜨리지 않았는지, 두 표를 잇는 열이 맞는지 확인해 주세요.`);
+  if (s.missed) add('놓친 자료', '주의', `새것을 가려낼 열의 값이 앞서 받은 것보다 앞이라 읽지 못한 자료가 ${int(s.missed)}건 있습니다. 마감 뒤에 앞 날짜로 넣은 거래일 수 있습니다. 처음부터 다시 받으면 들어옵니다.`, 'full');
 
   // 필수 값
   if (skipped) add('필수 값', skipped > (s.read - s.dropped - (s.totals ?? 0)) * MAX_SKIP ? '실패' : '주의', `꼭 있어야 하는 값이 비어 ${int(skipped)}건을 건너뛰었습니다(${why}).`);
@@ -184,7 +198,13 @@ export function checkLoad(mart: Db, entity: string, s: LoadStats, today: string)
   else if (twice) add('열쇠 중복', '주의', `${josa(keyLabel(t), '이', '가')} 같은 자료가 ${int(twice)}건 더 있어 마지막 것만 남겼습니다.`);
   else if (s.staged) add('열쇠 중복', '통과', '같은 번호로 두 번 들어온 자료가 없습니다.');
 
-  if (!s.staged) return out;
+  if (s.pairs?.strange) add('차변과 대변의 구분', '실패', `금액은 있는데 차변인지 대변인지 알 수 없는 줄이 ${int(s.pairs.strange)}건 있습니다(적힌 값: ${[...s.pairs.strangeWords].map((v) => `'${v}'`).join(', ')}). '받는 방식과 함께 읽는 표'의 '차변 줄과 대변 줄 묶기'에서 차변을 뜻하는 값과 대변을 뜻하는 값에 적어 주세요.`);
+  if (s.pairs?.mixed) add('날짜가 섞인 전표', s.pairs.mixed > s.pairs.entries * FEW ? '실패' : '주의', `전표번호는 같은데 날짜가 다른 줄이 한 전표로 묶인 것이 ${int(s.pairs.mixed)}건 있습니다(예: ${s.pairs.mixedExample}). 번호를 날마다나 달마다 다시 매긴 자료로 보입니다. '받는 방식과 함께 읽는 표'의 '차변 줄과 대변 줄 묶기'에서 '번호가 겹치면 함께 볼 열'에 전표일자를 골라 주세요.`);
+  if (!s.staged) {
+    // 읽기는 했는데 넣을 것이 하나도 없으면 표나 열을 잘못 이은 것이다. 다른 회사의 것뿐일 때는 위에서 알렸다
+    if (s.read && !s.later && !s.absent && !out.some((c) => c.status === '실패')) add('넣은 자료', s.mode === 'replace' && s.before.n ? '실패' : '주의', `읽은 ${int(s.read)}건 가운데 넣을 수 있는 자료가 하나도 없습니다. 원천의 표와 열을 맞게 이었는지 확인해 주세요.`);
+    return out;
+  }
 
   if (s.made) add('번호', '통과', `날짜와 금액, 상대로 ${josa(key, '을', '를')} 지어 붙였습니다. 같은 자료를 다시 받아도 번호가 같습니다.`);
   // 겹친 날의 거래가 통째로 같으면 같은 자료를 다시 내려받은 것이다. 몇 건만 같으면 사람이 봐야 한다
@@ -222,7 +242,7 @@ export function checkLoad(mart: Db, entity: string, s: LoadStats, today: string)
   }
 
   // 이전 수집과 비교
-  if (s.mode === 'replace' && own && s.before.n) {
+  if ((s.mode === 'replace' || s.span) && own && s.before.n) {
     const diff = (s.staged - s.before.n) / s.before.n;
     if (s.before.n >= DROP_FROM && s.staged < s.before.n * DROP_TO && !s.allowDrop) add('이전 수집과 비교', '실패', `이 연결이 넣어 둔 ${int(s.before.n)}건이 ${int(s.staged)}건으로 크게 줄어 바꾸지 않고 멈췄습니다. 원천의 표와 조건이 맞는지 확인해 주세요. 줄어든 것이 맞으면 줄어든 자료로 바꿀 수 있습니다.`, 'drop');
     else if (Math.abs(diff) > 0.3 && Math.abs(s.staged - s.before.n) >= 10) add('이전 수집과 비교', '주의', `이전 ${int(s.before.n)}건에서 ${int(s.staged)}건으로 ${Math.round(Math.abs(diff) * 100)}% ${diff > 0 ? '늘었습니다' : '줄었습니다'}. 기간이나 조건이 바뀌지 않았는지 확인해 주세요.`);
