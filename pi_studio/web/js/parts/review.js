@@ -35,7 +35,7 @@ export function ReviewActs(app, id, { deep = false } = {}) {
   return h('div', { class: 'review-acts' },
     open ? Btn({ kind: app.lead && ripe ? 'line' : 'main', cls: 'agree', icon: 'check', onclick: () => check(app, [id], deep) }, app.lead ? `현업 확인으로 표시${deep ? ` (${open})` : ''}` : deep ? `남은 ${open}건 모두 맞습니다` : '맞습니다') : null,
     app.lead && ripe ? Btn({ kind: 'main', cls: 'stamp', onclick: () => approve(app, [id], deep) }, `승인${deep ? ` (${ripe})` : ''}`) : null,
-    status !== 'approved' || app.lead ? Btn({ icon: 'pen', onclick: () => askFix(app, id) }, '고칠 것이 있습니다') : null,
+    status !== 'approved' || app.lead ? Btn({ icon: 'say', onclick: () => askFix(app, id) }, '고칠 것이 있습니다') : null,
     app.lead && sealed && (!deep || sealed === all.length) ? Btn({ kind: 'bare', onclick: () => reopen(app, [id], deep) }, '승인 취소') : null,
     !deep && n.status === 'checked' && stop.has(id) && app.lead ? h('p', { class: 'dim small' }, `승인 전에 풀 것: ${stop.get(id)}`) : null);
 }

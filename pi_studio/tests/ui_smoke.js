@@ -59,7 +59,7 @@ try {
   await step('답하면 되짚고 다음을 묻는다. 보기와 예시 답도 쓸 수 있다', async () => {
     const box = p.locator('.next textarea');
     await lead.click('답하기');
-    await lead.toast('답을 적어 주세요');
+    await p.locator('.next .form-error', { hasText: '답을 적어 주세요' }).waitFor();
     await box.fill('요청 부서가 물건을 신청하면 사서 검수까지 하는 일입니다.');
     await p.keyboard.press('Control+Enter');
     await lead.sees('요청서가 들어온 뒤 물건을 받을 때까지');
@@ -207,10 +207,14 @@ try {
     await m.locator('.paper').waitFor();
     await sme.fits('현업 검토');
     await sme.shot('09-sme-review');
-    const first = await m.locator('.paper h2').innerText();
-    await sme.click(/모두 맞습니다/);
-    await m.waitForFunction((t) => document.querySelector('.paper h2').innerText !== t, first);
-    same(await m.evaluate(() => scrollY), 0, '다음 장은 맨 위부터 보인다');
+    must((await m.getByLabel('볼 장 고르기').innerText()).startsWith('업무 개요'), '맨 앞 장은 업무 전체를 본다');
+    await m.locator('.paper h3', { hasText: '큰 단계' }).waitFor();
+    for (let i = 0; i < 2; i++) { // 업무 개요 한 장, 액티비티 한 장
+      const now = await m.locator('.paper h2').innerText();
+      await sme.click(/모두 맞습니다/);
+      await m.waitForFunction((t) => document.querySelector('.paper h2').innerText !== t, now);
+      same(await m.evaluate(() => scrollY), 0, '다음 장은 맨 위부터 보인다');
+    }
     await m.locator('.sheet-bar').getByRole('button', { name: '고칠 것이 있습니다' }).click();
     await m.locator('dialog textarea').fill('예산은 재무팀이 확인합니다.');
     await sme.click('남기기');
@@ -241,26 +245,71 @@ try {
   await step('승인: 현업이 확인한 것만 도장을 찍는다', async () => {
     await lead.click('검토표');
     await p.getByLabel('보여 줄 것').selectOption('checked');
-    await p.locator('.sheet-list li a').first().click();
-    await lead.click(/^승인 \(/);
-    await p.locator('.seal').waitFor();
+    same(await p.locator('.sheet-list li a').count(), 2, '현업이 확인한 두 장만 나온다');
+    for (const at of ['last', 'first']) {
+      await p.locator('.sheet-list li a')[at]().click();
+      await lead.click(/^승인 \(/);
+      await p.locator('.seal').waitFor();
+    }
     await lead.shot('12-approved');
     const g = await graph();
     must(g.nodes.some((n) => n.status === 'approved' && n.approvedBy === '김컨설턴트' && n.checkedBy === '박담당(총무팀)'), '누가 확인하고 승인했는지 남는다');
   });
 
+  await step('자판만으로 하나씩 확인하고 이름을 고친다. 커서는 하던 자리에 남는다', async () => {
+    await p.getByLabel('보여 줄 것').selectOption('open');
+    await p.locator('.sheet-list li a', { hasText: /[4-9]건/ }).first().click();
+    await p.waitForFunction(() => document.querySelectorAll('.paper .tickbox').length > 1);
+    const boxes = p.locator('.paper .tickbox'), before = await boxes.count();
+    await boxes.first().focus();
+    await p.keyboard.press('Enter');
+    await p.waitForFunction((n) => document.querySelectorAll('.paper .tickbox').length < n, before);
+    await p.waitForFunction(() => document.activeElement?.classList.contains('tickbox'));
+    const name = p.locator('.task .edit.inline').first(), was = (await name.innerText()).trim();
+    await name.focus();
+    await p.keyboard.press('Enter');
+    await p.locator('.task input.field').fill(`${was} 다시`);
+    await p.keyboard.press('Enter');
+    await p.waitForFunction((t) => document.activeElement?.classList.contains('edit') && document.activeElement.innerText.trim() === t, `${was} 다시`);
+    await p.locator('.toast button', { hasText: '되돌리기' }).click();
+    await p.waitForFunction((t) => document.querySelector('.task .edit.inline').innerText.trim() === t, was);
+  });
+
+  await step('부서 이름을 정리하고, 태블릿 폭에서도 넘치지 않는다', async () => {
+    await lead.menu('개요');
+    await lead.click('부서·시스템 이름');
+    await p.locator('dialog').getByRole('button', { name: /^부서 이름 고치기: 총무팀/ }).click();
+    await p.locator('dialog input.field').fill('총무지원팀');
+    await p.keyboard.press('Enter');
+    await p.locator('dialog').getByRole('button', { name: /총무지원팀/ }).first().waitFor();
+    must((await names('Org')).includes('총무지원팀') && !(await names('Org')).includes('총무팀'), '이름을 바꾸면 모든 업무에 반영된다');
+    await p.locator('dialog').getByRole('button', { name: /총무지원팀/ }).first().click();
+    await p.locator('dialog input.field').fill('총무팀');
+    await p.keyboard.press('Enter');
+    await p.locator('dialog').getByRole('button', { name: /^부서 이름 고치기: 총무팀/ }).waitFor();
+    await lead.click('닫기');
+    await p.setViewportSize({ width: 880, height: 1000 });
+    for (const t of ['개요', '인터뷰', '프로세스', '데이터', '그래프 분석', '검토', '산출물']) { await lead.menu(t); await lead.fits(`태블릿 ${t}`); }
+    await lead.menu('프로세스');
+    await lead.click('업무 구조');
+    await p.locator('.side-tree .tree').waitFor({ state: 'visible' });
+    await lead.click('업무 구조 접기');
+    await p.locator('.side-tree').waitFor({ state: 'hidden' });
+    await p.setViewportSize({ width: 1440, height: 900 });
+  });
+
   await step('현업은 승인된 것을 고칠 수 없다', async () => {
     await m.evaluate((id) => { location.hash = `#/p/${id}/review`; }, pid);
     await m.locator('.paper').waitFor();
-    await m.waitForTimeout(4300);
     const sheet = await m.evaluate(async (id) => { const g = (await (await fetch(`/api/p/${id}`)).json()).graph; return g.nodes.find((n) => n.t === 'Unit' && n.level === 6 && n.status === 'approved')?.id; }, pid);
     must(sheet, '승인된 태스크가 있어야 한다');
     await m.evaluate(([id, u]) => { location.hash = `#/p/${id}/map/${u}?sel=${u}`; }, [pid, sheet]);
-    await m.locator('.side-panel h2').waitFor();
+    await m.locator('.side-panel .def-head .mark.approved').waitFor({ timeout: 12000 }); // 승인한 것이 현업 화면에 저절로 도착한 뒤에 봅니다
     same(await m.locator('.side-panel .def-moves').count(), 0, '옮기기·지우기 단추가 없다');
   });
 
   await step('이력에서 하나를 골라 되돌린다', async () => {
+    await lead.menu('검토');
     await lead.click('수정 이력');
     await p.locator('.history li').first().waitFor();
     const all = await p.locator('.history li').count();

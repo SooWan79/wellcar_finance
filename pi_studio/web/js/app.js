@@ -77,7 +77,7 @@ export class App {
 
   // 주소가 가리키는 것을 준비합니다.
   async sync() {
-    const { at } = this.route;
+    const { at, q } = this.route;
     if (at[0] === 'join' && at[1]) {
       const r = await this.try(() => this.host.join(at[1]));
       if (r) { const { user, project, ...rest } = r; Object.assign(this, { me: user, ...rest, p: null }); this.jump(`#/p/${project}/home`, true); return; }
@@ -88,8 +88,8 @@ export class App {
     const pid = this.me && at[0] === 'p' ? at[1] : '';
     if (pid && this.p?.id !== pid) await this.open(pid);
     else if (!pid && at[0] !== 'p') this.p = null;
-    const spot = `${at[1]}/${at[2]}`;
-    if (this.spot !== spot) { this.spot = spot; this.spotNo = (this.spotNo || 0) + 1; scrollTo(0, 0); } // 화면이 바뀔 때마다 번호가 늘어, 목록 화면이 새로 받을 때를 압니다
+    const spot = [at[1], at[2], ...(['review', 'talk'].includes(at[2]) ? [at[3], q.top, q.tab] : [])].join('/'); // 검토표와 인터뷰는 장이 바뀌면 다른 화면으로 봅니다
+    if (this.spot !== spot) { this.spot = spot; this.spotNo = (this.spotNo || 0) + 1; this.toasts = this.toasts.filter((t) => !t.bad); scrollTo(0, 0); } // 화면이 바뀔 때마다 번호가 늘어, 목록 화면이 새로 받을 때를 압니다
     this.sheet = null;
     this.draw();
   }
@@ -193,7 +193,7 @@ export class App {
   toast(text, { act, run, bad = false } = {}) {
     if (!text) return;
     const t = { id: Math.random(), text: say(text), act, run, bad };
-    this.toasts = [...this.toasts.filter((x) => x.bad).slice(-1), t]; // 화면을 가리지 않게 최근 것 하나, 오류는 하나 더
+    this.toasts = [t]; // 화면을 가리지 않게 최근 것 하나만. 일이 되면 앞의 오류도 지워집니다
     setTimeout(() => this.hush(t), bad ? 9000 : 6000);
     this.draw();
   }
@@ -201,12 +201,18 @@ export class App {
 
   // 물음 하나짜리 창과 입력 창. 그만두면 null, 아니면 적은 값을 돌려줍니다.
   form({ title, text = '', fields = [], ok = '저장', danger = false, wide = false, body = null, check = null }) {
+    const back = this.mark();
     return new Promise((resolve) => {
       const value = Object.fromEntries(fields.map((f) => [f.id, f.value ?? (f.type === 'check' ? false : '')]));
-      const d = { title: say(title), text: say(text), fields, ok, danger, wide, value, body, check, close: (v) => { this.dialog = null; this.draw(); resolve(v); } };
+      const d = { title: say(title), text: say(text), fields, ok, danger, wide, value, body, check, close: (v) => { this.dialog = null; this.draw(); resolve(v); back(); } };
       this.dialog = d;
       this.draw();
     });
+  }
+  // 창이나 메뉴를 열기 전에 커서가 있던 곳. 돌려받은 함수를 부르면, 갈 곳을 잃은 커서가 그 자리로 돌아갑니다.
+  mark() {
+    const now = document.activeElement, home = now?.closest?.('.menu')?.querySelector('.menu-open') || now;
+    return () => setTimeout(() => { if (home?.isConnected && document.activeElement === document.body) home.focus({ preventScroll: true }); });
   }
   async sure(title, text, ok = '지우기') { return !!(await this.form({ title, text, ok, danger: true })); }
 
@@ -216,7 +222,7 @@ export class App {
   theme(t) { this.look = t; if (this.host.demo) return; if (t) document.documentElement.dataset.theme = t; else delete document.documentElement.dataset.theme; }
 
   key(e) {
-    if (e.key === 'Escape' && this.menu) { this.menu = ''; this.draw(); return; }
+    if (e.key === 'Escape' && this.menu) { const opener = document.querySelector('.menu-open[aria-expanded="true"]'); this.menu = ''; this.draw(); opener?.focus(); return; }
     if (e.key === '/' && this.p?.g && !this.dialog && !/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName) && !e.ctrlKey && !e.metaKey) { e.preventDefault(); this.openSearch(); }
   }
 
@@ -229,17 +235,22 @@ export class App {
   }
 
   // ── 찾기 ──
-  openSearch() { this.finding = { text: '' }; this.draw(); }
+  openSearch() { this.finding = { text: '', at: 0, back: this.mark() }; this.draw(); }
   searchBox() {
-    const f = this.finding, close = () => { this.finding = null; this.draw(); };
+    const f = this.finding, close = () => { this.finding = null; this.draw(); f.back(); };
     const hits = f.text ? find(this.g, f.text, 20) : [];
     const to = (n) => (n.t === 'Unit' ? this.link('map', n.id) : n.t === 'Data' ? this.link('data', n.id) : this.link('graph', '', { kind: 'around', of: n.id }));
-    const KIND = { Unit: '업무', Data: '데이터', Org: '부서', System: '시스템' };
+    const KIND = { Unit: '업무', Data: '데이터', Org: '부서', System: '시스템' }, open = (n) => { this.jump(to(n)); close(); };
+    const keys = (e) => {
+      if (e.isComposing) return;
+      const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+      if (e.key === 'Escape') { e.preventDefault(); close(); } else if (e.key === 'Enter' && hits[f.at]) { e.preventDefault(); open(hits[f.at]); } else if (step && hits.length) { e.preventDefault(); f.at = (f.at + step + hits.length) % hits.length; this.draw(); }
+    };
     return h('dialog', { class: 'finder', made: (el) => el.showModal(), oncancel: (e) => { e.preventDefault(); close(); }, onclick: (e) => { if (e.target === e.currentTarget) close(); } },
       h('div', { class: 'finder-in' },
-        h('div', { class: 'finder-box' }, icon('search'), h('input', { class: 'field', type: 'search', placeholder: '업무, 데이터, 부서, 시스템 이름', 'aria-label': '찾을 이름', autofocus: true, value: f.text, oninput: (e) => { f.text = e.target.value; this.draw(); }, onkeydown: (e) => { if (e.key === 'Enter' && !e.isComposing && hits[0]) { this.jump(to(hits[0])); close(); } } })),
-        f.text && !hits.length && h('p', { class: 'dim pad' }, '맞는 이름이 없습니다.'),
-        h('ul', { class: 'hits' }, hits.map((n) => h('li', { key: n.id }, h('a', { href: to(n), onclick: close }, h('span', { class: 'tag' }, n.t === 'Unit' ? `L${n.level}` : KIND[n.t]), h('b', null, n.name), n.t === 'Unit' && h('small', null, `${codeOf(this.g, n.id)} ${pathOf(this.g, n.id)}`)))))));
+        h('div', { class: 'finder-box' }, icon('search'), h('input', { class: 'field', type: 'search', placeholder: '업무, 데이터, 부서, 시스템 이름', 'aria-label': '찾을 이름', role: 'combobox', 'aria-expanded': String(!!hits.length), 'aria-controls': 'hits', 'aria-activedescendant': hits[f.at] ? `hit-${hits[f.at].id}` : undefined, autofocus: true, value: f.text, oninput: (e) => { f.text = e.target.value; f.at = 0; this.draw(); }, onkeydown: keys })),
+        f.text && !hits.length && h('p', { class: 'dim pad', role: 'status' }, '맞는 이름이 없습니다.'),
+        h('ul', { class: 'hits', id: 'hits', role: 'listbox', 'aria-label': '찾은 것' }, hits.map((n, i) => h('li', { key: n.id, id: `hit-${n.id}`, role: 'option', 'aria-selected': String(i === f.at), drawn: (el) => { if (i === f.at) el.scrollIntoView({ block: 'nearest' }); } }, h('a', { href: to(n), tabindex: -1, class: cx(i === f.at && 'on'), onclick: close }, h('span', { class: 'tag' }, n.t === 'Unit' ? `L${n.level}` : KIND[n.t]), h('b', null, n.name), n.t === 'Unit' && h('small', null, `${codeOf(this.g, n.id)} ${pathOf(this.g, n.id)}`)))))));
   }
 
   // ── 그리기 ──
@@ -249,7 +260,7 @@ export class App {
       console.error(e);
       page = h('main', { class: 'plain' }, Empty({ title: '화면을 그리다 문제가 생겼습니다.' }, h('p', null, String(e.message)), Btn({ onclick: () => location.reload() }, '새로 고치기')));
     }
-    return h('div', { class: cx('app', this.small && 'small') }, page,
+    return h('div', { class: cx('app', this.small && 'small') }, this.p?.g && h('a', { key: 'skip', class: 'skip', href: '#', onclick: (e) => { e.preventDefault(); const to = document.querySelector('.canvas, .script, .analyze-main, .split-main, .sheet-area, main'); to?.setAttribute('tabindex', '-1'); to?.focus(); } }, '본문으로 건너뛰기'), page,
       this.finding && this.p?.g && this.searchBox(),
       this.dialog && Dialog(this, this.dialog),
       h('div', { class: 'toasts', role: 'status', 'aria-live': 'polite', drawn: (el) => el.style.setProperty('--lift', `${document.querySelector('.sheet-bar')?.offsetHeight || 0}px`) }, this.toasts.map((t) => h('div', { key: t.id, class: cx('toast', t.bad && 'bad') }, h('span', null, t.text), t.act && h('button', { type: 'button', onclick: () => { this.hush(t); t.run(); } }, t.act), h('button', { type: 'button', class: 'x', 'aria-label': '알림 닫기', onclick: () => this.hush(t) }, icon('close', 13))))));

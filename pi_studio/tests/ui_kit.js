@@ -39,11 +39,12 @@ export async function open({ shots = process.env.SHOT_DIR } = {}) {
     people.push(me);
     return me;
   };
+  let broke = '';
   const step = async (title, work) => {
     const at = Date.now();
-    try { await work(); done.push(title); console.log(`  ✓ ${title} (${Date.now() - at}ms)`); } catch (e) { console.log(`  ✗ ${title}\n    ${String(e.message || e).split('\n').slice(0, 12).join('\n    ')}`); for (const x of people) await x.shot(`멈춤-${x.name}`).catch(() => {}); throw new Error(`‘${title}’에서 멈춤`); }
+    try { await work(); done.push(title); console.log(`  ✓ ${title} (${Date.now() - at}ms)`); } catch (e) { console.log(`  ✗ ${title}\n    ${String(e.message || e).split('\n').slice(0, 12).join('\n    ')}`); for (const x of people) await x.shot(`멈춤-${x.name}`).catch(() => {}); broke = title; throw new Error(`‘${title}’에서 멈춤`); }
   };
-  const finish = async () => { await browser.close(); if (errors.length) console.log(`\n화면 오류 ${errors.length}건\n${[...new Set(errors)].map((e) => `  ${e}`).join('\n')}`); console.log(errors.length ? '\n실패' : `\n모두 통과: ${done.length}단계, 화면 오류 0건`); return errors.length === 0; };
+  const finish = async () => { await browser.close(); if (errors.length) console.log(`\n화면 오류 ${errors.length}건\n${[...new Set(errors)].map((e) => `  ${e}`).join('\n')}`); const good = !broke && !errors.length; console.log(good ? `\n모두 통과: ${done.length}단계, 화면 오류 0건` : `\n실패: ${broke ? `‘${broke}’에서 멈춤, ` : ''}통과 ${done.length}단계, 화면 오류 ${errors.length}건`); return good; };
   return { person, step, finish, errors };
 }
 

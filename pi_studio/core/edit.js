@@ -425,7 +425,7 @@ const COMMANDS = {
       const twin = findByName(w.g, n.t, text);
       if (twin && twin.id !== id) { // 이미 있는 이름으로 바꾸면 하나로 합칩니다
         for (const t of n.t === 'Org' ? ['DONE_BY', 'OWNED_BY'] : ['USES', 'STORED_IN']) {
-          for (const e of w.g.ins(id, t)) if (!w.g.edge(t, e.from, twin.id)) w.tx.link(t, e.from, twin.id, t === 'DONE_BY' ? { role: e.role } : {});
+          for (const e of w.g.ins(id, t)) { const had = w.g.edge(t, e.from, twin.id); if (!had || (t === 'DONE_BY' && e.role === '주관')) w.tx.link(t, e.from, twin.id, t === 'DONE_BY' ? { role: e.role } : {}); } // 두 이름이 한 업무에 함께 있으면 주관이 남습니다
         }
         w.tx.del(id);
         return { label: `${eul(n)} ${quote(twin)}에 합침`, result: { id: twin.id } };

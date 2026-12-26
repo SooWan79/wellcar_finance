@@ -6,10 +6,11 @@ import { DATA_KINDS } from '../../core/schema.js';
 import { usesOf, isShared, processOf, statusOf, norm, underIds, kidIds } from '../../core/views.js';
 import { openFindings } from '../../core/validate.js';
 import { processesOf } from '../../core/todo.js';
+import { StartHere } from './talk.js';
 
 export function DataScreen(app, id, q) {
   const g = app.g, s = app.keep(`data:${app.p.id}`, () => ({ text: '', kind: '', only: '', process: '' })), view = q.view || 'list', all = g.all('Data');
-  if (!all.length) return h('main', { class: 'page' }, h('h1', null, '데이터'), Empty({ title: '아직 데이터가 없습니다.' }, h('p', null, '인터뷰로 업무를 나누면 Input, 공유, Output 데이터가 여기에 모입니다. 프로세스 화면의 정의에서 직접 추가할 수도 있습니다.')));
+  if (!all.length) return h('main', { class: 'page' }, h('h1', null, '데이터'), Empty({ title: '아직 데이터가 없습니다.' }, h('p', null, '인터뷰로 업무를 나누면 Input, 공유, Output 데이터가 여기에 모입니다. 프로세스 화면의 정의에서 직접 추가할 수도 있습니다.'), StartHere(app)));
   const bad = new Set(openFindings(g).filter((f) => g.is(f.on, 'Data') && f.level !== 'info').map((f) => f.on)), procs = processesOf(g).filter((p) => kidIds(g, p.id).length);
   const homes = (d) => { const u = usesOf(g, d.id); return new Set([...u.makers, ...u.users, ...u.sharers.map((x) => x.unit)].map((x) => processOf(g, x)?.id)); };
   const ONLY = { shared: (d) => isShared(g, d.id), external: (d) => d.isExternal, final: (d) => d.isFinal, bad: (d) => bad.has(d.id), draft: (d) => statusOf(g, d.id) === 'draft' };

@@ -9,6 +9,7 @@ import { cypherScript } from '../../core/script.js';
 import { pack } from '../../core/port.js';
 import { kidIds, levelNames } from '../../core/views.js';
 import { processesOf } from '../../core/todo.js';
+import { StartHere } from './talk.js';
 
 const clean = (s) => String(s).replace(/[\\/:*?"<>|\n]+/g, ' ').trim().slice(0, 80);
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
@@ -53,7 +54,7 @@ const preview = (app, map) => { if (!seen.has(map)) seen.set(map, `data:image/sv
 export function Files(app) {
   const g = app.g, procs = processesOf(g).filter((p) => kidIds(g, p.id).length), name = g.node('project')?.name || app.p.info.name, names = levelNames(g);
   const s = app.keep(`files:${app.p.id}`, () => ({ book: '', maps: true, talks: false, unit: '', level: 5, data: true, busy: '' }));
-  if (!procs.length) return h('main', { class: 'page' }, h('h1', null, '산출물'), Empty({ title: '받을 산출물이 아직 없습니다.' }, h('p', null, '업무를 나누면 엑셀 정의서와 흐름도를 받을 수 있습니다.')));
+  if (!procs.length) return h('main', { class: 'page' }, h('h1', null, '산출물'), Empty({ title: '받을 산출물이 아직 없습니다.' }, h('p', null, '업무를 나누면 엑셀 정의서와 흐름도를 받을 수 있습니다.'), StartHere(app)));
   // 고른 업무가 그 사이 지워졌거나 비워졌으면 목록의 것으로 바꿉니다
   const here = (id) => procs.some((p) => p.id === id);
   if (!here(s.unit)) s.unit = procs[0].id;

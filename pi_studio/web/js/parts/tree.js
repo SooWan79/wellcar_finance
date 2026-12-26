@@ -8,11 +8,11 @@ export function Tree(app, { sel, link, upto = 7 }) {
   if (sel && s.at !== sel) { s.at = sel; for (const u of ancestorsOf(g, sel)) s.open.add(u.id); if (g.node(sel)?.level <= 4) s.open.add(sel); }
   const row = (u) => {
     const kids = u.level < upto ? kidIds(g, u.id) : [], open = s.open.has(u.id), status = u.level >= 3 ? rollOf(g, u.id) : '';
-    return h('li', { key: u.id, role: 'treeitem', 'aria-expanded': kids.length ? String(open) : undefined, 'aria-selected': String(u.id === sel) },
+    return h('li', { key: u.id },
       h('div', { class: cx('tree-row', `l${u.level}`, u.id === sel && 'on'), drawn: (el) => { if (u.id === sel && el._on_ !== sel) { el._on_ = sel; el.scrollIntoView({ block: 'nearest' }); } else if (u.id !== sel) el._on_ = ''; } },
-        kids.length ? h('button', { type: 'button', class: cx('twist', open && 'open'), 'aria-label': `${u.name} ${open ? '접기' : '펼치기'}`, onclick: () => { if (open) s.open.delete(u.id); else s.open.add(u.id); app.draw(); } }, icon('right', 12)) : h('i', { class: 'twist' }),
-        h('a', { href: link(u) }, Code(g, u.id), h('span', { class: cx('name', status === 'fix' && 'fix', status === 'draft' && 'draft', u.inferred && u.status === 'draft' && 'guess') }, u.name)), kidIds(g, u.id).length || u.level >= 4 ? status !== 'draft' && Mark({ status: status === 'fix' ? '' : status || 'draft' }) : null),
-      open && kids.length ? h('ul', { role: 'group' }, kidsOf(g, u.id).map(row)) : null);
+        kids.length ? h('button', { type: 'button', class: cx('twist', open && 'open'), 'aria-expanded': String(open), 'aria-label': `${u.name} 하위 업무`, onclick: () => { if (open) s.open.delete(u.id); else s.open.add(u.id); app.draw(); } }, icon('right', 12)) : h('i', { class: 'twist' }),
+        h('a', { href: link(u), 'aria-current': u.id === sel ? 'true' : undefined }, Code(g, u.id), h('span', { class: cx('name', status === 'fix' && 'fix', status === 'draft' && 'draft', u.inferred && u.status === 'draft' && 'guess') }, u.name)), kidIds(g, u.id).length || u.level >= 4 ? status !== 'draft' && Mark({ status: status === 'fix' ? '' : status || 'draft' }) : null),
+      open && kids.length ? h('ul', null, kidsOf(g, u.id).map(row)) : null);
   };
-  return h('ul', { class: 'tree', role: 'tree', 'aria-label': '업무 구조' }, rootsOf(g).map(row));
+  return h('ul', { class: 'tree', 'aria-label': '업무 구조' }, rootsOf(g).map(row));
 }

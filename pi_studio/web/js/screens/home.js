@@ -2,6 +2,7 @@
 import { h, cx } from '../lib/dom.js';
 import { Btn, Go, Empty, Progress, Name, when, num } from '../parts/bits.js';
 import { projectFields } from './door.js';
+import { tidyNames } from '../parts/names.js';
 import { newInterview } from './talk.js';
 import { GOALS } from '../../core/schema.js';
 import { ancestorsOf, progressOf, levelCounts, kidIds, levelNames } from '../../core/views.js';
@@ -15,7 +16,7 @@ export function Home(app) {
   return h('main', { class: 'page home' },
     app.host.Tour?.(app),
     h('div', { class: 'page-head' }, h('div', null, h('h1', null, meta.name || app.p.info.name), h('p', { class: 'lead' }, [meta.client, goal && `${goal.name}: ${goal.line}`].filter(Boolean).join('. ')), meta.scope && h('p', { class: 'dim' }, meta.scope)),
-      app.lead && !app.locked && h('div', { class: 'acts' }, Btn({ icon: 'pen', onclick: () => editProject(app) }, '프로젝트 정보'), Btn({ kind: list.length ? 'line' : 'main', icon: 'plus', onclick: () => newInterview(app) }, '업무와 인터뷰 추가'))),
+      app.lead && !app.locked && h('div', { class: 'acts' }, Btn({ icon: 'pen', onclick: () => editProject(app) }, '프로젝트 정보'), g.all('Org').length + g.all('System').length ? Btn({ onclick: () => tidyNames(app) }, '부서·시스템 이름') : null, Btn({ kind: list.length ? 'line' : 'main', icon: 'plus', onclick: () => newInterview(app) }, '업무와 인터뷰 추가'))),
     list.length ? [
       Todo(app, todo),
       h('section', { key: 'work' }, h('h2', null, '업무'), h('ul', { class: 'works' }, list.map((u) => WorkRow(app, u)))),
@@ -44,7 +45,7 @@ function WorkRow(app, u) {
     h('div', { class: 'work-name' }, h('small', null, up), h('a', { href: app.link('map', u.id) }, h('b', null, u.name)), h('p', { class: 'dim' }, talks.length ? `인터뷰 ${rate}% 파악${talks[0].person ? `, ${talks.map((v) => v.person).filter(Boolean).join(', ')}` : ''}` : '인터뷰 없음')),
     h('div', { class: 'work-size' }, split ? [4, 5, 6, 7].map((l) => h('span', { key: l }, h('i', null, `L${l}`), h('b', null, num(c[l])))) : h('span', { class: 'dim' }, '아직 나누지 않음')),
     h('div', { class: 'work-progress' }, split ? Progress({ count: progressOf(g, u.id) }) : null),
-    h('div', { class: 'work-found' }, split && (bad + warn ? h('a', { href: app.link('review', u.id, { tab: 'check' }), class: cx(bad && 'bad') }, [bad && `오류 ${bad}`, warn && `확인 필요 ${warn}`].filter(Boolean).join(', ')) : h('span', { class: 'dim' }, '검증 문제 없음'))),
+    h('div', { class: 'work-found' }, app.lead && split && (bad + warn ? h('a', { href: app.link('review', u.id, { tab: 'check' }), class: cx(bad && 'bad') }, [bad && `오류 ${bad}`, warn && `확인 필요 ${warn}`].filter(Boolean).join(', ')) : h('span', { class: 'dim' }, '검증 문제 없음'))),
     h('div', { class: 'work-acts' }, split ? Go({ cls: 'btn line', href: app.link('map', u.id) }, '흐름도') : talks[0] ? Go({ cls: 'btn line', href: app.link('talk', talks[0].id) }, '인터뷰') : null));
 }
 

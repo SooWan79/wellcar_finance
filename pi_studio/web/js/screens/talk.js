@@ -27,11 +27,19 @@ export async function newInterview(app, unit = null) {
   app.run(`talk:${r.result.id}`, 'ask', { interview: r.result.id });
 }
 
+// 빈 화면에서 바로 할 수 있는 다음 일: 업무가 없으면 하나 만들고, 있으면 인터뷰로 갑니다.
+export function StartHere(app) {
+  if (app.locked) return null;
+  const g = app.g, talk = processesOf(g).flatMap((u) => interviewsOf(g, u.id))[0];
+  if (talk) return h('a', { class: 'btn main', href: app.link('talk') }, '인터뷰로 가기');
+  return app.lead ? Btn({ kind: 'main', icon: 'plus', onclick: () => newInterview(app) }, '업무와 인터뷰 추가') : null;
+}
+
 export function Talk(app, id, q) {
   const g = app.g, list = mineFirst(g, processesOf(g), app.me).flatMap((u) => interviewsOf(g, u.id).map((v) => ({ v, u })));
   const now = list.find((x) => x.v.id === id) || (id ? null : list.find((x) => pendingOf(g, x.v.id).length) || list[0]);
   if (q.unit && !id && app.lead && app.asked !== location.hash) { app.asked = location.hash; queueMicrotask(() => newInterview(app, q.unit)); }
-  if (!list.length) return h('main', { class: 'page' }, h('h1', null, '인터뷰'), Empty({ title: '아직 인터뷰가 없습니다.' }, app.lead && !app.locked ? [h('p', null, '업무 하나를 정하면 순서, 담당, 시스템, 데이터, 예외를 빠짐없이 묻습니다.'), Btn({ kind: 'main', onclick: () => newInterview(app) }, '업무와 인터뷰 추가')] : h('p', null, '컨설턴트가 인터뷰를 만들면 여기에 나타납니다.')));
+  if (!list.length) return h('main', { class: 'page' }, h('h1', null, '인터뷰'), Empty({ title: '아직 인터뷰가 없습니다.' }, h('p', null, app.lead ? '업무 하나를 정하면 순서, 담당, 시스템, 데이터, 예외를 빠짐없이 묻습니다.' : '컨설턴트가 인터뷰를 만들면 여기에 나타납니다.'), StartHere(app)));
   return h('main', { class: 'talk' },
     h('aside', { class: 'talk-list' }, app.small
       ? h('div', { class: 'row' }, h('label', { for: 'talk-pick' }, '인터뷰'), h('select', { id: 'talk-pick', class: 'field', value: now?.v.id || '', onchange: (e) => app.go('talk', e.target.value) }, list.map(({ v, u }) => h('option', { key: v.id, value: v.id }, `${u.name}${v.person ? `, ${v.person}` : ''}`))))
@@ -78,7 +86,7 @@ function Composer(app, v, wait) {
   let hints = [];
   try { hints = JSON.parse(a.hints || '[]'); } catch { /* 보기 없이 */ }
   const send = async (skip) => {
-    if (!skip && !s.text.trim()) { app.toast('답을 적어 주세요.', { bad: true }); return; }
+    if (!skip && !s.text.trim()) { s.miss = true; app.draw(); document.getElementById(`say-${a.id}`)?.focus(); return; }
     const r = await app.run(`talk:${v.id}`, 'answer', { interview: v.id, answerId: a.id, body: s.text, skip });
     if (r) app.memory.delete(`say:${a.id}`);
   };
@@ -87,7 +95,8 @@ function Composer(app, v, wait) {
     h('p', { class: 'question', id: `ask-${a.id}` }, a.kind === 'follow' && h('span', { class: 'tag' }, '보완 질문'), a.question),
     a.why && h('p', { class: 'why' }, a.why),
     app.locked ? null : [
-      h('textarea', { key: 'box', class: 'field', rows: 5, 'aria-labelledby': `ask-${a.id}`, placeholder: '평소에 하시는 대로 편하게 적어 주세요.', value: sample ? sample.out : s.text, disabled: !!sample, autofocus: !app.small, made: grow, drawn: grow, oninput: (e) => { s.text = e.target.value; grow(e.target); }, onkeydown: (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) send(false); } }),
+      h('textarea', { key: 'box', id: `say-${a.id}`, class: 'field', rows: 5, 'aria-labelledby': `ask-${a.id}`, 'aria-invalid': s.miss ? 'true' : undefined, 'aria-describedby': s.miss ? `miss-${a.id}` : undefined, placeholder: '평소에 하시는 대로 편하게 적어 주세요.', value: sample ? sample.out : s.text, disabled: !!sample, autofocus: !app.small, made: grow, drawn: grow, oninput: (e) => { s.text = e.target.value; grow(e.target); if (s.miss) { s.miss = false; app.draw(); } }, onkeydown: (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) send(false); } }),
+      s.miss ? h('p', { key: 'miss', id: `miss-${a.id}`, class: 'form-error', role: 'alert' }, '답을 적어 주세요. 모르시면 아래 ‘잘 모릅니다’를 누르시면 됩니다.') : null,
       hints.length ? h('div', { key: 'hints', class: 'hints' }, h('span', { class: 'dim' }, '이렇게 답할 수 있습니다'), hints.map((x) => h('button', { key: x, type: 'button', class: 'hint', onclick: () => { s.text = s.text ? `${s.text.trimEnd()} ${x}` : x; app.draw(); } }, x))) : null,
       h('div', { key: 'end', class: 'next-end' }, Btn({ kind: 'main', icon: 'send', onclick: () => send(false), disabled: !!sample }, '답하기'), Btn({ onclick: () => send(true), disabled: !!sample }, '잘 모릅니다. 다른 분께 확인'),
         app.ai?.ok && app.lead && Btn({ kind: 'bare', onclick: example, disabled: !!sample }, sample ? '예시 답을 쓰는 중' : '예시 답 만들기'), !app.small && h('small', { class: 'dim' }, 'Ctrl+Enter로 보내기')),
@@ -137,7 +146,7 @@ function Working(app, run) {
 export async function addOutline(app, unit) {
   const g = app.g, u = g.node(unit), deep = 7 - u.level;
   const v = await app.form({ title: '텍스트로 넣기', wide: true, ok: '넣기', text: `‘${u.name}’ 아래에 붙입니다. 한 줄에 업무 하나, 들여쓰기 한 번에 한 단계씩 내려갑니다(${deep}단계까지).`, fields: [{ id: 'text', label: '업무 목록', type: 'area', rows: 13, need: true, place: '제출본 접수 | @경영기획팀 | #그룹웨어 | <부문 제출본(메일) | >취합 파일 | 1일\n  첨부 파일 내려받기\n  공유폴더에 저장\n양식이 맞는지? | 기준: 필수 칸이 채워짐 | →맞음: 정합성 점검, 맞지 않음: 제출본 접수\n정합성 점검' }],
-    body: () => h('dl', { class: 'syntax' }, [['@부서', '담당. @협조:부서도 됩니다'], ['#시스템', '쓰는 시스템이나 파일'], ['<자료  >자료  =자료', 'Input, Output, 함께 쓰는 자료'], ['이름?', '판단. →조건: 갈 곳, 끝나면 →끝'], ['!종류: 내용', '문제점'], ['1일  수작업  주기: 월 1회', '걸리는 시간, 처리 방식, 주기']].map(([a, b]) => [h('dt', { key: a }, a), h('dd', { key: `${a}d` }, b)])) });
+    body: () => h('dl', { class: 'syntax' }, [['@부서', '담당. @협조:부서, @승인:부서도 됩니다'], ['#시스템', '쓰는 시스템이나 파일'], ['<자료  >자료  =자료', 'Input, Output, 함께 쓰는 자료'], ['이름?', '판단. →조건: 갈 곳, 끝나면 →끝'], ['!종류: 내용', '문제점'], ['1일  수작업  주기: 월 1회', '걸리는 시간, 처리 방식, 주기'], ['기준: …  대기: 회신 2일', '판단 기준, 기다리는 시간'], ...(u.level === 3 ? [['업무 전체 | 계기: … | 끝: … | 지표: …', `‘${u.name}’ 자신의 시작 계기, 끝나는 조건, 지표`]] : [])].map(([a, b]) => [h('dt', { key: a }, a), h('dd', { key: `${a}d` }, b)])) });
   if (!v) return;
   const r = await app.act('outline', { unit, text: v.text });
   if (r?.result?.problems?.length) app.form({ title: '넣지 못한 줄이 있습니다', text: '나머지는 모두 넣었습니다.', ok: '', wide: true, body: () => h('ul', { class: 'plainlist' }, r.result.problems.map((t) => h('li', { key: t }, t))) });
@@ -172,5 +181,5 @@ function Work(app, v, u, done, goal, cover) {
       Btn({ onclick: () => addDoc(app, v), icon: 'doc' }, '참고 자료 붙이기'),
       Btn({ onclick: () => addOutline(app, u.id), icon: 'pen' }, '텍스트로 넣기'),
       done && !touched && app.ai?.ok ? Btn({ kind: 'bare', onclick: again, disabled: busy }, '처음부터 다시 나누기') : null),
-    !app.ai?.ok && h('p', { class: 'dim small' }, 'AI가 연결되어 있지 않습니다. 답변을 보며 직접 고치거나 텍스트로 넣을 수 있습니다.'));
+    !app.ai?.ok && h('p', { class: 'dim small' }, 'AI가 연결되어 있지 않습니다. 답변을 보며 업무를 직접 고치거나, ‘텍스트로 넣기’로 한꺼번에 넣을 수 있습니다.'));
 }

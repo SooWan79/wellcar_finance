@@ -4,6 +4,7 @@ import { Btn, Code, Dir, Mark, icon } from './bits.js';
 import { boxShapes, lineShapes, labelShapes, plate } from '../../core/map.js';
 import { contextShapes, contextLine, contextHeads } from '../../core/context.js';
 import { wrap } from '../../core/text.js';
+import { STATUS } from '../../core/schema.js';
 
 const r1 = (v) => Math.round(v * 10) / 10;
 const paint = (s) => ({ class: cx(`f-${s.fill || 'none'}`, s.stroke && `s-${s.stroke}`, s.soft && 'soft'), 'stroke-width': s.stroke ? s.sw : undefined, 'stroke-dasharray': s.dash || undefined });
@@ -20,17 +21,18 @@ const Arrows = () => h('defs', null, ['ink', 'ink2', 'ink3'].map((k) => h('marke
 // 그림은 그래프가 바뀔 때만 다시 만들고, 고르기나 확대에는 그대로 씁니다.
 const drawn = new WeakMap();
 function body(map) {
+  const lane = new Map(map.lanes.map((l) => [l.id, l.name]));
   if (!drawn.has(map)) drawn.set(map, h('g', { key: 'body' },
     map.lanes.map((l, i) => h('rect', { x: 0, y: l.y, width: map.width, height: l.h, class: i % 2 ? 'f-lane' : 'f-paper' })),
     [...map.lanes.slice(1).map((l) => l.y), map.height].map((y) => h('path', { d: `M0 ${r1(y)}H${map.width}`, class: 's-rule f-none' })),
     map.lines.flatMap(lineShapes).map(Shape), map.lines.flatMap(labelShapes).map(Shape),
-    map.boxes.map((b) => h('g', b.kind === 'start' || b.kind === 'end' ? { key: b.id } : { key: b.id, class: cx('box', b.kind), 'data-id': b.unit || b.id, role: 'button', 'aria-label': b.unit ? `이어지는 업무 ${b.name}` : `${b.code} ${b.name}` }, boxShapes(b).map(Shape)))));
+    map.boxes.map((b) => h('g', b.kind === 'start' || b.kind === 'end' ? { key: b.id } : { key: b.id, class: cx('box', b.kind), 'data-id': b.unit || b.id, role: 'button', 'aria-label': b.unit ? `이어지는 업무 ${b.name}` : [`${b.code} ${b.name}`, b.kind === 'decision' && '판단', lane.get(b.lane) || '담당 미정', STATUS[b.status]?.name].filter(Boolean).join(', ') }, boxShapes(b).map(Shape)))));
   return drawn.get(map);
 }
 
 const BAND = 30;
 export function MapView(app, { map, sel, pick, enter, pickData }) {
-  const s = app.keep(`map:${map.root}:${map.level}`, () => ({ z: 0 })), band = map.phases.length ? BAND : 0, W = map.width + 12, H = map.height + band + 8, z = s.z || 1;
+  const s = app.keep(`map:${map.root}:${map.level}`, () => ({ z: 0 })), far = s.z && s.z < 0.75 ? 1 / s.z : 1, band = map.phases.length ? BAND * far : 0, W = map.width + 12, H = map.height + band + 8, z = s.z || 1;
   const chosen = map.boxes.find((b) => b.id === sel), near = chosen ? map.lines.filter((l) => l.from === sel || l.to === sel) : [];
   const zoom = (next, at) => {
     const el = s.el;
@@ -48,8 +50,9 @@ export function MapView(app, { map, sel, pick, enter, pickData }) {
     }
     if (!chosen || el._shown === sel) return;
     el._shown = sel;
+    const panel = el.closest('.process')?.querySelector(':scope > .side-panel'), cover = panel ? Math.max(0, el.getBoundingClientRect().right - panel.getBoundingClientRect().left) : 0, room = el.clientWidth - cover; // 정의가 그림 위에 겹쳐 뜨면 그만큼 빼고 봅니다
     const lane = map.laneWidth * s.z, x = chosen.x * s.z, y = (chosen.y + band) * s.z, w = chosen.w * s.z, t = chosen.h * s.z;
-    if (x - lane < el.scrollLeft || x + w > el.scrollLeft + el.clientWidth) el.scrollLeft = x - lane - (el.clientWidth - lane - w) / 2;
+    if (x - lane < el.scrollLeft || x + w > el.scrollLeft + room) el.scrollLeft = x - lane - (room - lane - w) / 2;
     if (y < el.scrollTop + band || y + t > el.scrollTop + el.clientHeight) el.scrollTop = y - (el.clientHeight - t) / 2;
   };
   const down = (e) => {
@@ -90,7 +93,8 @@ export function MapView(app, { map, sel, pick, enter, pickData }) {
           ? h('polygon', { points: [[chosen.cx, chosen.y - 5], [chosen.x + chosen.w + 8, chosen.cy], [chosen.cx, chosen.y + chosen.h + 5], [chosen.x - 8, chosen.cy]].map((p) => p.map(r1).join(',')).join(' '), class: 's-ink f-none', 'stroke-width': 3 })
           : h('rect', { x: r1(chosen.x - 4), y: r1(chosen.y - 4), width: r1(chosen.w + 8), height: r1(chosen.h + 8), class: 's-ink f-none', 'stroke-width': 3 }))))),
       h('svg', { class: 'map-names', viewBox: `0 0 ${map.laneWidth - 11} ${H}`, width: r1((map.laneWidth - 11) * z), height: r1(H * z), 'aria-hidden': 'true' }, names),
-      band ? h('svg', { class: 'map-band', viewBox: `0 0 ${W} ${band}`, width: r1(W * z), height: r1(band * z) }, h('rect', { width: W, height: band, class: 'f-paper' }), map.phases.map((p) => h('g', { key: p.id, class: 'phase', onclick: (e) => { e.stopPropagation(); enter(p.id); } }, h('rect', { x: r1(p.x + 1.5), y: 2, width: r1(p.w - 3), height: band - 8, class: 'f-ink' }), h('text', { x: r1(p.x + 9), y: 17.5, 'font-size': 12, 'font-weight': 600, class: 'f-paper' }, wrap(`${p.code} ${p.name}`, p.w - 20, 12, 1)[0] || '')))) : null)),
+      band ? h('svg', { class: 'map-band', viewBox: `0 0 ${W} ${band}`, width: r1(W * z), height: r1(band * z) }, h('rect', { width: W, height: band, class: 'f-paper' }), map.phases.map((p) => h('g', { key: p.id, class: 'phase', onclick: (e) => { e.stopPropagation(); enter(p.id); } }, h('title', null, `${p.code} ${p.name}`), h('rect', { x: r1(p.x + 1.5), y: 2 * far, width: r1(p.w - 3), height: r1(band - 8 * far), class: 'f-ink' }), h('text', { x: r1(p.x + 9 * far), y: r1(17.5 * far), 'font-size': r1(12 * far), 'font-weight': 600, class: 'f-paper' }, wrap(`${p.code} ${p.name}`, p.w - 20 * far, 12 * far, 1)[0] || '')))) : null)),
+    band && z < 0.5 ? h('p', { class: 'map-hint' }, '검은 단계 이름을 누르면 그 안만 크게 봅니다') : null,
     h('div', { class: 'map-tools' }, Btn({ kind: 'bare', icon: 'minus', title: '작게', onclick: () => zoom(s.z / 1.2) }), h('button', { type: 'button', class: 'btn bare', title: '원래 크기로', onclick: () => zoom(1) }, `${Math.round(z * 100)}%`), Btn({ kind: 'bare', icon: 'plus', title: '크게', onclick: () => zoom(s.z * 1.2) }), Btn({ kind: 'bare', icon: 'fit', title: '폭에 맞추기', onclick: fit })));
 }
 

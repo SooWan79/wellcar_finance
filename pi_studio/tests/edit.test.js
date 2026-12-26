@@ -134,6 +134,15 @@ test('부서 이름을 이미 있는 이름으로 바꾸면 하나로 합친다'
   const { k, g, a, b } = base();
   k.org(a, '경영기획팀'); k.org(b, '기획팀');
   k.do(LEAD, 'name.set', { id: k.id('기획팀', 'Org'), name: '경영기획팀' });
+
+test('한 업무에 두 이름으로 적힌 부서를 합치면 주관이 남는다', () => {
+  const k = new Kit(), { g } = k, l3 = k.path('경영관리 > 경영기획 > 사업계획'), [a, b] = k.kids(l3, ['취합', '확정']);
+  k.org(a, '기획 1팀'); k.do(LEAD, 'unit.org', { id: a, name: '경영기획팀', role: '협조' });
+  k.org(b, '경영기획팀'); k.do(LEAD, 'unit.org', { id: b, name: '기획 1팀', role: '협조' });
+  k.do(LEAD, 'name.set', { id: k.id('기획 1팀', 'Org'), name: '경영기획팀' });
+  assert.equal(g.all('Org').length, 1);
+  assert.deepEqual([a, b].map((x) => g.outs(x, 'DONE_BY').map((e) => e.role)), [['주관'], ['주관']]);
+});
   assert.equal(g.all('Org').length, 1);
   assert.equal(g.to(b, 'DONE_BY')[0].name, '경영기획팀');
 });

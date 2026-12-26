@@ -25,17 +25,20 @@ export const Go = ({ href, cls, ...rest }, ...kids) => h('a', { href, class: cx(
 export const Lv = (level) => h('span', { class: 'lv' }, `L${level}`);
 export const Code = (g, id, full = false) => h('span', { class: 'code' }, full ? codeOf(g, id) : shortCode(g, id));
 
+// 눈에는 보이지 않고 화면 읽기 프로그램만 읽는 말
+export const Say = (text) => h('span', { class: 'sr' }, text);
+
 // 검토 표시. 초안은 이름에 형광펜, 현업 확인은 파란 체크, 승인은 도장, 수정 요청은 빨간 물결입니다.
 export function Mark({ status, text = false }) {
   if (status === 'draft') return text ? h('span', { class: 'mark draft' }, '초안') : null;
-  if (status === 'checked') return h('span', { class: 'mark checked', title: '현업 확인' }, icon('check', 14), text && '현업 확인');
+  if (status === 'checked') return h('span', { class: 'mark checked', title: '현업 확인' }, icon('check', 14), text ? '현업 확인' : Say('현업 확인'));
   if (status === 'approved') return h('span', { class: 'mark approved' }, '승인');
   return h('span', { class: 'mark fix' }, '수정 요청');
 }
 // 이름에 상태를 입힙니다. roll이면 하위까지 묶은 상태입니다.
 export function Name({ g, node, roll = false, cls }) {
   const status = node.t === 'Unit' && roll ? rollOf(g, node.id) : node.status === undefined ? '' : statusOf(g, node.id);
-  return h('span', { class: cx('name', status, node.inferred && node.status === 'draft' && 'guess', cls) }, node.name);
+  return h('span', { class: cx('name', status, node.inferred && node.status === 'draft' && 'guess', cls) }, node.name, ['draft', 'fix'].includes(status) && Say(` (${STATUS[status].name})`));
 }
 export const Guess = ({ node }) => (node.inferred && node.status === 'draft' ? h('span', { class: 'tag guess', title: '인터뷰 답변에 나오지 않아 AI가 추정한 내용입니다' }, '추정') : null);
 
@@ -67,7 +70,9 @@ export function Edit(app, { id, value = '', place = '적기', area = false, opti
   if (e?.id !== id) {
     const shown = options ? options.find(([v]) => v === value)?.[1] ?? value : value;
     if (!can) return h('span', { class: cx('read', !shown && 'dim', cls) }, shown || '적지 않음');
-    return h('button', { type: 'button', class: cx('edit', !shown && 'blank', cls), 'aria-label': `${label || place} 고치기: ${shown || '비어 있음'}`, onclick: () => { app.editing = { id, draft: value }; app.draw(); } }, h('span', null, shown || place), icon('pen', 13));
+    const back = app.refocus === id; // 자판으로 저장하거나 그만두면 커서가 이 칸으로 돌아옵니다
+    if (back) app.refocus = '';
+    return h('button', { type: 'button', class: cx('edit', !shown && 'blank', cls), autofocus: back, 'aria-label': `${label || place} 고치기: ${shown || '비어 있음'}`, onclick: () => { app.editing = { id, draft: value }; app.draw(); } }, h('span', null, shown || place), icon('pen', 13));
   }
   const close = () => { if (app.editing === e) app.editing = null; app.draw(); };
   const done = async (next) => {
@@ -80,7 +85,7 @@ export function Edit(app, { id, value = '', place = '적기', area = false, opti
   };
   const keys = (ev) => {
     if (ev.isComposing) return;
-    if (ev.key === 'Escape') { ev.stopPropagation(); e.busy = true; close(); } else if (ev.key === 'Enter' && (!area || ev.metaKey || ev.ctrlKey)) { ev.preventDefault(); done(e.draft); }
+    if (ev.key === 'Escape') { ev.stopPropagation(); ev.preventDefault(); e.busy = true; app.refocus = id; close(); } else if (ev.key === 'Enter' && (!area || ev.metaKey || ev.ctrlKey)) { ev.preventDefault(); app.refocus = id; done(e.draft); }
   };
   if (options) return h('select', { class: cx('field', cls), 'aria-label': label || place, value: e.draft, autofocus: true, disabled: e.busy, onkeydown: keys, onblur: close, onchange: (ev) => { e.draft = ev.target.value; done(e.draft); } }, options.map(([v, name]) => h('option', { key: v, value: v }, name)));
   const props = { class: cx('field', cls), 'aria-label': label || place, value: e.draft, autofocus: 'all', disabled: e.busy, onkeydown: keys, onblur: () => done(e.draft), oninput: (ev) => { e.draft = ev.target.value; if (area) grow(ev.target); } };

@@ -4,7 +4,7 @@ import { Btn, Code, Empty, Mark, Name, Progress, Tabs, Lv, icon } from '../parts
 import { Tree } from '../parts/tree.js';
 import { MapView, StepList, ContextView, Legend } from '../parts/mapview.js';
 import { UnitPanel } from '../parts/unit.js';
-import { newInterview, addOutline } from './talk.js';
+import { newInterview, addOutline, StartHere } from './talk.js';
 import { savePicture } from './files.js';
 import { mapOf } from '../../core/map.js';
 import { contextOf } from '../../core/context.js';
@@ -15,7 +15,7 @@ const VIEWS = [{ id: 'flow', name: '흐름도' }, { id: 'link', name: '연결·�
 
 export function Process(app, id, q) {
   const g = app.g, list = processesOf(g), kept = app.keep(`map:${app.p.id}`, () => ({ root: '', data: false, level: {}, shut: innerWidth < 1240 }));
-  if (!g.all('Unit').length) return h('main', { class: 'page' }, h('h1', null, '프로세스'), Empty({ title: '아직 업무가 없습니다.' }, app.lead && !app.locked ? [h('p', null, '업무를 하나 정해 인터뷰를 시작하세요.'), Btn({ kind: 'main', onclick: () => newInterview(app) }, '업무와 인터뷰 추가')] : h('p', null, '컨설턴트가 업무를 추가하면 여기에 나타납니다.')));
+  if (!g.all('Unit').length) return h('main', { class: 'page' }, h('h1', null, '프로세스'), Empty({ title: '아직 업무가 없습니다.' }, h('p', null, app.lead ? '업무를 하나 정해 인터뷰를 시작하세요.' : '컨설턴트가 업무를 추가하면 여기에 나타납니다.'), StartHere(app)));
   if (id && !g.is(id, 'Unit')) return h('main', { class: 'page' }, Empty({ title: '지워졌거나 없는 업무입니다.' }, h('p', null, h('a', { href: app.link('map') }, '프로세스 화면으로'))));
 
   // 주소의 업무에 하위가 있으면 그 안을 펼치고, 없으면 그 업무가 든 묶음을 펼쳐 보여 줍니다.
@@ -43,10 +43,11 @@ export function Process(app, id, q) {
         : view === 'table' ? h('div', { key: 'table', class: 'canvas-body scroll' }, DefTable(app, root, sel, pick))
           : flowOr(app, { g, root, level, kept, sel, pick, enter });
 
-  return h('main', { class: cx('process', app.small && q.sel && 'has-panel', wide && 'wide') },
-    !app.small && h('aside', { class: 'side-tree' }, Tree(app, { sel: shown, link: (u) => app.link('map', u.id, { view: view === 'flow' ? '' : view }) }), app.lead && !app.locked && h('div', { class: 'side-end' }, Btn({ kind: 'bare', icon: 'plus', onclick: () => newInterview(app) }, '업무와 인터뷰 추가'))),
+  return h('main', { class: cx('process', app.small && q.sel && 'has-panel', wide && 'wide', kept.tree && 'tree-open') },
+    !app.small && h('aside', { class: 'side-tree' }, Btn({ kind: 'bare', cls: 'tree-close', icon: 'close', onclick: () => { kept.tree = false; app.draw(); } }, '업무 구조 접기'), Tree(app, { sel: shown, link: (u) => app.link('map', u.id, { view: view === 'flow' ? '' : view }) }), app.lead && !app.locked && h('div', { class: 'side-end' }, Btn({ kind: 'bare', icon: 'plus', onclick: () => newInterview(app) }, '업무와 인터뷰 추가'))),
     h('section', { class: 'canvas' },
       h('div', { class: 'canvas-head' },
+        !app.small && Btn({ kind: 'bare', cls: 'tree-btn', icon: 'menu', onclick: () => { kept.tree = true; app.draw(); } }, '업무 구조'),
         app.small ? h('select', { class: 'field', 'aria-label': '업무 고르기', value: root, onchange: (e) => app.jump(app.link('map', e.target.value)) }, optionsOf(g).map(([v, name]) => h('option', { key: v, value: v }, name)))
           : h('nav', { class: 'crumbs', 'aria-label': '위치' }, up.map((u) => [h('a', { key: u.id, href: app.link('map', u.id, { view: view === 'flow' ? '' : view }) }, u.name), h('i', { key: `${u.id}i` }, '›')]), h('b', null, Lv(top.level), ' ', top.name)),
         h('div', { class: 'canvas-bar' }, top.level >= 3 && kidIds(g, root).length ? Tabs({ label: '보기', list: VIEWS, on: view, pick: (v) => app.jump(to({ view: v === 'flow' ? '' : v })) }) : null, tools, open)),
@@ -88,12 +89,12 @@ function Group(app, u) {
 export function DefTable(app, root, sel, pick, { limit = 400 } = {}) {
   const g = app.g, names = levelNames(g), ids = underIds(g, root).filter((x) => x !== root), show = ids.slice(0, limit), base = g.node(root).level;
   const datas = (list) => h('ul', { class: 'cells' }, list.map((d) => h('li', { key: d.id }, h('a', { href: app.link('data', d.id), onclick: (e) => e.stopPropagation() }, d.name))));
-  return h('div', null, h('table', { class: 'table def-table' }, h('thead', null, h('tr', null, ['번호', '업무', '담당', '시스템', 'Input', '공유', 'Output', '시간', '상태'].map((t) => h('th', { key: t }, t)))),
+  return h('div', null, h('table', { class: 'table def-table' }, h('thead', null, h('tr', null, ['번호', '업무', '담당', '시스템', 'Input', '공유', 'Output', '시간'].map((t) => h('th', { key: t }, t)))),
     h('tbody', null, show.map((x) => {
-      const u = g.node(x), leaf = !kidIds(g, x).length, io = leaf || u.level === 6 ? ioOf(g, x) : null, shared = new Set(io?.shared.map((r) => r.data.id)), org = orgOf(g, x), status = statusOf(g, x);
+      const u = g.node(x), leaf = !kidIds(g, x).length, io = leaf || u.level === 6 ? ioOf(g, x) : null, shared = new Set(io?.shared.map((r) => r.data.id)), org = orgOf(g, x);
       return h('tr', { key: x, class: cx(`l${u.level}`, x === sel && 'on'), onclick: () => pick(x) },
-        h('td', { class: 'code' }, Code(g, x)), h('td', { class: 'what', style: { 'padding-left': `${8 + (u.level - base - 1) * 16}px` } }, h('button', { type: 'button', class: 'plain', onclick: (e) => { e.stopPropagation(); pick(x); } }, Name({ g, node: u })), u.kind === 'decision' && h('small', null, ' 판단')),
+        h('td', { class: 'code' }, Code(g, x)), h('td', { class: 'what', style: { 'padding-left': `${8 + (u.level - base - 1) * 16}px` } }, h('button', { type: 'button', class: 'plain', onclick: (e) => { e.stopPropagation(); pick(x); } }, Name({ g, node: u })), u.kind === 'decision' && h('small', null, ' 판단'), ' ', Mark({ status: statusOf(g, x) })),
         h('td', { class: cx(org?.via !== 'own' && 'dim') }, org?.node.name || h('span', { class: 'bad' }, '미정')), h('td', null, systemsOf(g, x, u.level >= 6).map((s) => s.name).join(', ')),
-        h('td', null, io && datas(io.input.filter((r) => !shared.has(r.data.id)).map((r) => r.data))), h('td', null, io && datas(io.shared.map((r) => r.data))), h('td', null, io && datas(io.output.filter((r) => !shared.has(r.data.id)).map((r) => r.data))), h('td', null, u.effort), h('td', { class: 'state' }, Mark({ status, text: status === 'draft' })));
+        h('td', null, io && datas(io.input.filter((r) => !shared.has(r.data.id)).map((r) => r.data))), h('td', null, io && datas(io.shared.map((r) => r.data))), h('td', null, io && datas(io.output.filter((r) => !shared.has(r.data.id)).map((r) => r.data))), h('td', null, u.effort, u.wait && h('small', { class: 'block' }, `대기 ${u.wait}`)));
     }))), ids.length > limit && h('p', { class: 'dim pad' }, `${ids.length}개 가운데 ${limit}개까지 보여 줍니다. 단계를 하나 골라 들어가면 모두 볼 수 있습니다.`), h('p', { class: 'dim small pad' }, `L${base + 1} ${names[base]}부터 차례대로입니다. 데이터는 태스크(L6)와 스텝(L7)에 적힌 것입니다.`));
 }

@@ -1,9 +1,9 @@
 // 업무 단위의 정의: 담당, 시스템, 시간, Input·공유·Output 데이터, 연결 업무, 문제점, 근거, 의견
 import { h, cx } from '../lib/dom.js';
 import { Btn, Edit, Name, Lv, Code, Dir, DIR_NAME, Mark, Guess, icon } from './bits.js';
-import { ReviewActs, Signed, Comments } from './review.js';
+import { ReviewActs, Signed, Comments, reopen } from './review.js';
 import { UNIT_KINDS, MODES, DUTY, ISSUE_KINDS, ACCESS } from '../../core/schema.js';
-import { kidsOf, kidIds, parentOf, orgOf, dutiesOf, systemsOf, ioOf, evidenceOf, issuesOf, statusOf, rollOf, levelNames, peerOf, underIds, pathOf, processOf } from '../../core/views.js';
+import { kidsOf, kidIds, parentOf, orgOf, dutiesOf, systemsOf, ioOf, evidenceOf, issuesOf, statusOf, rollOf, levelNames, peerOf, underIds, pathOf, processOf, isReviewed } from '../../core/views.js';
 import { nearOf, orderWritten } from '../../core/flow.js';
 import { check as findings, RULES, LEVEL_NAME } from '../../core/validate.js';
 import { addOutline } from '../screens/talk.js';
@@ -19,7 +19,7 @@ export function UnitPanel(app, id, { close } = {}) {
   const bad = findings(g).filter((f) => f.on === id);
   return h('div', { key: id, class: 'def' },
     h('header', { class: 'def-head' }, h('p', { class: 'def-kind' }, Lv(u.level), `${level} `, Code(g, id), h('span', { class: 'fill' }), Mark({ status, text: true }), Guess({ node: u }), close && Btn({ kind: 'bare', icon: 'close', label: '닫기', title: '닫기', onclick: close })),
-      h('h2', null, Edit(app, { id: `${id}:name`, value: u.name, can, label: '이름', cls: cx('title', status), save: set('name') })), Signed({ node: u }), u.level >= 4 && ReviewActs(app, id, { deep: kids.length > 0 })),
+      h('h2', null, Edit(app, { id: `${id}:name`, value: u.name, can, label: '이름', cls: cx('title', status), save: set('name') })), Signed({ node: u }), u.level >= 4 ? ReviewActs(app, id, { deep: kids.length > 0 }) : isReviewed(g, u) && h('div', { class: 'review-acts' }, h('a', { class: 'btn line', href: app.link('review', id, { top: 1 }) }, '검토표로 가기'), app.lead && !app.locked && u.status === 'approved' && Btn({ kind: 'bare', onclick: () => reopen(app, [id], false) }, '업무 전체의 정의만 승인 취소'))),
     bad.length ? h('section', { class: 'def-found' }, bad.map((f) => Finding(app, f))) : null,
     u.level >= 3 && Basics(app, u, can, set),
     u.level >= 3 && Flows(app, u, can),
@@ -36,18 +36,19 @@ const Row = (name, ...kids) => h('div', { class: 'def-row' }, h('dt', null, name
 function Basics(app, u, can, set) {
   const g = app.g, id = u.id, org = orgOf(g, id), duty = dutiesOf(g, id), leaf = !kidIds(g, id).length, own = g.to(id, 'USES'), below = systemsOf(g, id).filter((s) => !own.includes(s));
   const orgs = namesOf(g, 'Org'), of = (role) => duty.filter((d) => d.role === role).map((d) => d.org.name).join(', ');
-  const main = of('주관');
+  const main = of('주관'), more = app.keep(`duty:${id}`, () => ({})), whole = u.level < 5 || more.whole; // 시작 계기, 끝, 지표는 L3와 L4에 늘 보이고, 그 아래는 적혀 있거나 찾을 때만 보입니다
+  const Fact = (k, name, place, area = false) => (u[k] || (can && (whole || !area)) ? Row(name, Edit(app, { id: `${id}:${k}`, value: u[k], can, area, place, label: name, save: set(k) })) : null);
   return h('section', null, h('dl', null,
     Row('담당', Edit(app, { id: `${id}:org`, value: main, list: orgs, can, place: org ? `${org.node.name} (${org.via === 'up' ? '상위에서' : '하위에서'})` : '정해 주세요', label: '담당 부서', cls: !org && 'need', save: (name) => app.cmd('unit.org', { id, name, role: '주관' }) })),
-    DUTY.slice(1).filter((r) => of(r) || app.keep(`duty:${id}`, () => ({}))[r]).map((role) => Row(role, Edit(app, { id: `${id}:${role}`, value: of(role), list: orgs, can, label: `${role} 부서`, save: (name) => app.cmd('unit.org', { id, name, role }) }))),
+    DUTY.slice(1).filter((r) => of(r) || more[r]).map((role) => Row(role, Edit(app, { id: `${id}:${role}`, value: of(role), list: orgs, can, label: `${role} 부서`, save: (name) => app.cmd('unit.org', { id, name, role }) }))),
     Row('시스템', h('span', { class: 'pills' }, own.map((s) => h('span', { key: s.id, class: 'pill' }, s.name, can && h('button', { type: 'button', 'aria-label': `${s.name} 빼기`, onclick: () => app.cmd('unit.system', { id, name: s.name, remove: true }) }, icon('close', 11)))), below.map((s) => h('span', { key: s.id, class: 'pill from-below', title: '하위 업무에서 쓰는 시스템' }, s.name)), can && Edit(app, { id: `${id}:sys`, value: '', list: namesOf(g, 'System'), place: '추가', label: '시스템 추가', save: (name) => app.cmd('unit.system', { id, name }) }))),
-    Row('걸리는 시간', Edit(app, { id: `${id}:effort`, value: u.effort, can, place: '예: 2일, 30분', label: '걸리는 시간', save: set('effort') })),
-    Row('주기·건수', Edit(app, { id: `${id}:freq`, value: u.freq, can, place: '예: 월 1회', label: '주기와 건수', save: set('freq') })),
+    Fact('trigger', '시작 계기', '언제, 무엇을 계기로 시작하는지', true), Fact('finish', '끝나는 조건', '무엇이 되면 끝나는지', true), Fact('measure', '지표·목표', '잘했는지 보는 지표나 마감', true),
+    Fact('freq', '주기·건수', '예: 월 1회'), Fact('effort', '걸리는 시간', '손이 가는 시간. 예: 2일, 30분'), Fact('wait', '기다리는 시간', '답이나 결재를 기다리는 시간'),
     Row('처리 방식', Edit(app, { id: `${id}:mode`, value: u.mode, can, place: '고르기', label: '처리 방식', options: [['', '정하지 않음'], ...MODES.map((m) => [m, m])], save: set('mode') })),
     (leaf || u.kind === 'decision') && Row('종류', Edit(app, { id: `${id}:kind`, value: u.kind, can, label: '종류', options: Object.entries(UNIT_KINDS), save: set('kind') })),
     Row('기준·규칙', Edit(app, { id: `${id}:rule`, value: u.rule, can, area: true, place: '판단 기준이나 지켜야 할 규칙', label: '기준과 규칙', save: set('rule') })),
     Row('설명', Edit(app, { id: `${id}:detail`, value: u.detail, can, area: true, place: '어떻게 하는 일인지', label: '설명', save: set('detail') }))),
-  can && DUTY.slice(1).some((r) => !of(r) && !app.keep(`duty:${id}`, () => ({}))[r]) && h('p', { class: 'adds' }, DUTY.slice(1).filter((r) => !of(r) && !app.keep(`duty:${id}`, () => ({}))[r]).map((r) => h('button', { key: r, type: 'button', class: 'linky', onclick: () => { app.keep(`duty:${id}`)[r] = true; app.editing = { id: `${id}:${r}`, draft: '' }; app.draw(); } }, `${r} 부서 추가`))));
+  can && h('p', { class: 'adds' }, DUTY.slice(1).filter((r) => !of(r) && !more[r]).map((r) => h('button', { key: r, type: 'button', class: 'linky', onclick: () => { more[r] = true; app.editing = { id: `${id}:${r}`, draft: '' }; app.draw(); } }, `${r} 부서 추가`)), !whole && h('button', { key: 'whole', type: 'button', class: 'linky', onclick: () => { more.whole = true; app.draw(); } }, '시작 계기·지표 적기')));
 }
 
 // Input, 공유 데이터, Output. 하위가 있으면 하위에 적힌 것을 모아 보여 줍니다.
@@ -119,7 +120,7 @@ export function Finding(app, f, { on = false } = {}) {
   const g = app.g, rule = RULES[f.rule], n = g.node(f.on), to = n.t === 'Unit' ? app.link('map', f.on) : app.link('data', f.on);
   const waive = async () => { const v = await app.form({ title: '예외로 인정하기', text: `‘${n.name}’: ${rule.title}`, ok: '인정하기', fields: [{ id: 'reason', label: '까닭', type: 'area', rows: 3, need: true, hint: '산출물의 검증 결과에 함께 적힙니다.' }] }); if (v) app.cmd('waive.add', { on: f.on, rule: f.rule, reason: v.reason }); };
   return h('div', { key: f.key, class: cx('finding', f.level, f.waived && 'waived') }, h('p', null, h('b', null, f.waived ? '예외 인정' : LEVEL_NAME[f.level]), on ? h('a', { href: to }, n.name) : rule.title), h('p', { class: 'dim small' }, f.waived ? `${f.waived.reason} (${f.waived.author})` : `${f.text ? `${f.text} ` : ''}${rule.fix}`),
-    app.lead && !app.locked && (f.waived ? h('button', { type: 'button', class: 'linky', onclick: () => app.cmd('waive.del', { id: f.waived.id }) }, '인정 거두기') : f.rule !== 'E2' && h('button', { type: 'button', class: 'linky', onclick: waive }, '예외로 인정')));
+    app.lead && !app.locked && (f.waived ? h('button', { type: 'button', class: 'linky', onclick: () => app.cmd('waive.del', { id: f.waived.id }) }, '인정 거두기') : f.rule === 'E2' ? null : h('button', { type: 'button', class: 'linky', onclick: waive }, '예외로 인정')));
 }
 
 function Moves(app, u) {

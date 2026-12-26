@@ -3,9 +3,9 @@ const lines = (...rows) => rows.map((r) => JSON.stringify(r)).join('\n');
 const full = (...slots) => slots.map(([slot, note]) => ({ slot, state: 'full', note }));
 
 const ASKS = [
-  { ack: '요청을 받아 물건이 들어올 때까지 책임지는 일이군요.', slot: 'steps', question: '요청서가 들어온 뒤 물건을 받을 때까지 어떤 순서로 진행되나요?', why: '큰 단계를 먼저 알아야 나눌 수 있습니다.', hints: ['요청을 확인하고, 업체를 고르고, 발주합니다', '예산부터 확인합니다'], coverage: full(['purpose', '검수까지 끝난 물건'], ['trigger', '요청이 올 때마다'], ['people', '총무팀, 구매팀']), enough: false },
-  { ack: '예산을 넘으면 요청 부서로 되돌아가는군요.', slot: 'input', question: '업체를 고를 때 어떤 자료를 받아 보시나요?', why: '받는 자료와 앞 업무를 잇기 위해 여쭙니다.', hints: ['업체 견적서를 메일로 받습니다'], coverage: full(['steps', '접수, 업체 선정, 발주와 검수'], ['detail', '요청서를 내려받아 목록에 적음'], ['decision', '예산을 넘으면 반려'], ['owner', '접수는 총무팀, 나머지는 구매팀'], ['system', '그룹웨어와 엑셀']), enough: false },
-  { ack: '견적서는 업체에서 메일로 받으시는군요.', slot: '', question: '', why: '', hints: [], coverage: full(['input', '구매 요청서, 업체 견적서'], ['output', '발주서'], ['shared', '예산 현황표'], ['items', '품목, 수량, 금액'], ['exception', '급하면 전화로 먼저 주문'], ['pain', '목록을 두 번 적음'], ['g_wait', '견적 회신에 사흘'], ['g_measure', '요청부터 입고까지 일수']), enough: true },
+  { ack: '요청을 받아 물건이 들어올 때까지 책임지는 일이군요.', slot: 'steps', question: '요청서가 들어온 뒤 물건을 받을 때까지 어떤 순서로 진행되나요?', why: '큰 단계를 먼저 알아야 나눌 수 있습니다.', hints: ['요청을 확인하고, 업체를 고르고, 발주합니다', '예산부터 확인합니다'], coverage: full(['purpose', '검수까지 끝난 물건'], ['trigger', '요청이 올 때마다'], ['volume', '한 달에 서른 건, 건마다 일주일쯤'], ['people', '총무팀, 구매팀']), enough: false },
+  { ack: '예산을 넘으면 요청 부서로 되돌아가는군요.', slot: 'input', question: '업체를 고를 때 어떤 자료를 받아 보시나요?', why: '받는 자료와 앞 업무를 잇기 위해 여쭙니다.', hints: ['업체 견적서를 메일로 받습니다'], coverage: full(['steps', '접수, 업체 선정, 발주와 검수'], ['detail', '요청서를 내려받아 목록에 적음'], ['decision', '예산을 넘으면 반려'], ['rule', '남은 예산과 비교'], ['owner', '접수는 총무팀, 나머지는 구매팀'], ['system', '그룹웨어와 엑셀']), enough: false },
+  { ack: '견적서는 업체에서 메일로 받으시는군요.', slot: '', question: '', why: '', hints: [], coverage: full(['input', '구매 요청서, 업체 견적서'], ['output', '발주서'], ['shared', '예산 현황표'], ['items', '품목, 수량, 금액'], ['exception', '급하면 전화로 먼저 주문'], ['pain', '목록을 두 번 적음'], ['wish', '목록을 한 번만 적기'], ['g_wait', '견적 회신에 사흘'], ['g_measure', '요청부터 입고까지 일수']), enough: true },
 ];
 
 const SKELETON = lines(

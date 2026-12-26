@@ -39,7 +39,7 @@ export const RULES = {
   N1: { level: 'warn', group: '목적', title: '목적에 필요한 칸이 빈 업무', fix: '프로젝트 목적에 꼭 필요한 정보입니다. 현업에게 확인해 채워 주세요.', ask: (f) => (f.also?.length ? `‘${f.name}’의 ${few(f.also)}은(는) 각각 ${f.missing.join(', ')}이(가) 어떻게 되나요?` : `‘${f.name}’의 ${f.missing.join(', ')}을(를) 알려 주세요.`) },
   N2: { level: 'warn', group: '목적', title: '목적에 필요한 칸이 빈 데이터', fix: '프로젝트 목적에 꼭 필요한 정보입니다. 현업에게 확인해 채워 주세요.', ask: (f) => `‘${f.name}’의 ${f.missing.join(', ')}을(를) 알려 주세요.` },
   E1: { level: 'warn', group: '근거', title: '확인하지 않은 AI 추정', fix: '인터뷰에 나오지 않은 내용입니다. 맞는지 확인하거나 고쳐 주세요.', ask: (f) => (f.also?.length ? `‘${f.name}’을(를) 할 때 ${few(f.also)}도 하시나요? 실제와 다르면 어떻게 하시는지 알려 주세요.` : `‘${f.name}’은(는) 말씀 중에 직접 나오지 않아 추정한 내용입니다. 실제로 이렇게 하시나요?`) },
-  E2: { level: 'error', group: '근거', title: '풀리지 않은 수정 요청', fix: '요청 내용을 반영한 뒤 ‘해결’을 누르세요.', ask: null },
+  E2: { level: 'error', group: '근거', title: '풀리지 않은 수정 요청', fix: '요청 내용을 반영한 뒤 ‘고쳤습니다’를 누르세요.', ask: null },
 };
 for (const r of Object.values(RULES)) if (r.ask) { const ask = r.ask; r.ask = (f) => say(ask(f)); }
 export const LEVEL_NAME = { error: '오류', warn: '확인 필요', info: '참고' };
