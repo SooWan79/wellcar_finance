@@ -12,7 +12,7 @@
     "demo-data": "node server/manage.js seed",
     "test": "node --test --test-force-exit \"tests/*.test.js\"",
     "test:neo4j": "node --test --test-force-exit --test-concurrency=1 tests/store.test.js tests/analyze.test.js",
-    "build-demo": "node demo/build.js"
+    "build-demo": "node demo/build.js --light"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "1.25.0",
@@ -20,5 +20,8 @@
   },
   "optionalDependencies": {
     "neo4j-driver": "6.3.2"
+  },
+  "allowScripts": {
+    "@ladybugdb/core@0.24.1": true
   }
 }

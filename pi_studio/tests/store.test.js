@@ -169,3 +169,12 @@ test('같은 노드를 여러 번 고친 묶음은 한 문장으로 준다', () 
   assert.equal(s.length, ops.length);
   assert.equal(s.find((o) => o.id === ids.a).v.effort, '4일');
 });
+
+test('그래프DB 실행 파일이 설치되지 않았으면 무엇을 할지 알려 준다', async () => {
+  await assert.rejects(ladybugBackend(path.join(tmp, 'none'), async () => { throw new Error("Cannot find module './lbugjs.node'\nRequire stack: …"); }), (e) => {
+    assert.match(e.message, /npm install/);
+    assert.match(e.message, /Cannot find module '\.\/lbugjs\.node'\)?$/, '원래 까닭도 한 줄로 남긴다');
+    return true;
+  });
+  assert.ok(!fs.existsSync(path.join(tmp, 'none')));
+});

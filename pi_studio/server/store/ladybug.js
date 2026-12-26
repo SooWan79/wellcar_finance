@@ -6,8 +6,8 @@ import { LadybugProject } from '../../core/lbug.js';
 const MB = 1024 * 1024;
 const FILE = /^[A-Za-z0-9_-]{1,64}$/;
 
-export async function ladybugBackend(dir) {
-  const mod = await import('@ladybugdb/core');
+export async function ladybugBackend(dir, load = () => import('@ladybugdb/core')) {
+  const mod = await load().catch((e) => { throw new Error(`내장 그래프DB를 불러오지 못했습니다. node_modules 폴더를 지우고 npm install을 다시 실행해 보세요. 이 컴퓨터에서 쓸 수 없는 것이라면 Neo4j로 켤 수 있습니다(README 참고). (${String(e.message).split('\n')[0]})`); });
   const lb = mod.default ?? mod;
   fs.mkdirSync(dir, { recursive: true });
   const fileOf = (pid) => {
