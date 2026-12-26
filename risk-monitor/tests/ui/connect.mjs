@@ -19,7 +19,13 @@ const shared = (p) => `승인번호,카드번호,이용일시,가맹점명,업�
 const cards = (p, extra) => `승인번호,카드번호,이용일시,가맹점명,업종,이용금액${extra ? ',정산상태,영수증첨부' : ''}\n${Array.from({ length: 5 }, (_, i) => `${p}${i},5310-1234-0000-0002,2026-12-0${i + 1} 12:10,한밭식당,일반음식점,${20000 + i}${extra ? ',정산완료,Y' : ''}`).join('\n')}\n`;
 /** 거래번호가 없고 월, 일, 연도 순서로 적힌 통장 내역 */
 const BANK = `거래일시,적요,의뢰인/수취인,출금액,입금액,거래후잔액\n${Array.from({ length: 6 }, (_, i) => `12/0${i + 1}/2026 09:10:11,이체,한빛정밀,${i % 2 ? '' : 31000 + i},${i % 2 ? 52000 + i : ''},${99000 + i}`).join('\n')}\n`;
-const upload = async (ui, files) => (await call(ui, 'POST', '/api/connectors/upload', { entity_code: 'IN14', name: made(ui), files: Object.entries(files).map(([name, text]) => ({ name, data: Buffer.from(text).toString('base64') })) })).id;
+const send = (ui, files) => call(ui, 'POST', '/api/connectors/upload', { entity_code: 'IN14', name: made(ui), files: Object.entries(files).map(([name, text]) => ({ name, data: Buffer.from(text).toString('base64') })) });
+/** 새 연결로 올린다. 앞 단계가 실패해 남긴 연결이 있으면 먼저 지운다 */
+const upload = async (ui, files) => { await clean(ui); return (await send(ui, files)).id; };
+/** 베트남 법인의 지급. 금액이 모두 '200.000' 모양이라 점이 천 단위인지 소수점인지 값만 봐서는 모른다 */
+const viet = (p) => `Số UNC,Ngày thanh toán,Mã nhà cung cấp,Tên nhà cung cấp,Số tiền thanh toán\n${Array.from({ length: 6 }, (_, i) => `${p}${i},${14 + i}/11/2026,NCC${i % 2},Công ty Tân Bình ${i % 2},${200 + i}.000`).join('\n')}\n`;
+/** 처리구분이 섞인 지급 */
+const paid = (p, days) => `지급번호,지급일자,거래처코드,거래처명,지급금액,처리구분\n${days.map((d, i) => `${p}${d},2026-11-${String(d).padStart(2, '0')},V${i % 3},한빛정밀${i % 3},${10000 + d},${['확정', '확정', '반려'][i % 3]}`).join('\n')}\n`;
 /** 첫 수집을 누르고 끝난 결과를 돌려준다 */
 const first = async (ui, id) => {
   await ui.click('main button:has-text("저장하고 첫 수집")');
@@ -167,7 +173,7 @@ export default {
       ui.ok(await field(ui, '대변 금액이 적힌 열').inputValue() === '금액란', '금액 열 하나를 고르면 양쪽에 채워지지 않습니다');
       await dialog(ui).locator('.field:has-text("차변인지 대변인지 적힌 열") select').selectOption('구분값');
       await field(ui, '차변을 뜻하는 값').fill('가'); await field(ui, '대변을 뜻하는 값').fill('가');
-      ui.ok(await go.isDisabled() && (await dialog(ui).innerText()).includes('두 값이 같으면 가를 수 없습니다'), '두 값이 같은 것을 알리지 않습니다');
+      ui.ok(await go.isDisabled() && (await dialog(ui).innerText()).includes('같은 값이 양쪽에 있으면 가를 수 없습니다'), '두 값이 같은 것을 알리지 않습니다');
       await field(ui, '대변을 뜻하는 값').fill('나');
       await ui.shot('connect-pair');
       await go.click();
@@ -265,6 +271,14 @@ export default {
       await kin.waitFor();
       ui.ok((await kin.innerText()).includes('정산상태') && (await kin.innerText()).includes('새 연결로 올려'), `무엇이 모자란지 적지 않습니다: ${await kin.innerText()}`);
       await ui.shot('connect-kin');
+      // 쓰지 않기로 한 파일은 더 묻지 않고, 언제든 되돌릴 수 있다
+      await kin.locator('button:has-text("쓰지 않기")').click();
+      const off = ui.$('main .cn-unused li:has-text("쓰지 않기로 함")');
+      await off.waitFor();
+      ui.ok(!(await ui.text('h1')).includes('받지 않고 있습니다'), `쓰지 않기로 한 파일을 아직 묻습니다: ${await ui.text('h1')}`);
+      await ui.shot('connect-off');
+      await off.locator('button:has-text("다시 보기")').click();
+      await off.waitFor({ state: 'detached' });
       const run = await first(ui, id);
       ui.ok(run.status === '주의' && run.checks.some((c) => c.name === '받지 않은 파일' && c.detail.includes('법인카드_공장')), `받지 않은 파일을 알리지 않습니다: ${JSON.stringify(run.checks)}`);
       const kept = () => ui.$('main .cn-kept li');
@@ -295,6 +309,73 @@ export default {
       await ui.click('dialog[open] button:has-text("다 봤습니다")');
       const run = await first(ui, id);
       ui.ok(run.tables[0].written === 6 && !run.error, `모두 들어가지 않았습니다: ${JSON.stringify(run)}`);
+      await clean(ui);
+      await ui.goto('#connect');
+    }],
+    ['해외법인 파일의 열은 우리말 이름과 함께 보이고, 점의 뜻을 고르면 금액이 바뀐다', async (ui) => {
+      const id = await upload(ui, { 'Thanh toán.csv': viet(ui.view) });
+      await ui.goto(`#connect-${id}?view=map&first=1&table=payments`);
+      await dialog(ui).locator('.cn-col').first().waitFor();
+      const col = dialog(ui).locator('.cn-col:has(select[aria-label^="금액(거래 통화)에"])');
+      ui.ok((await col.locator('select').first().locator('option:checked').innerText()) === '지급금액 (Số tiền thanh toán)', '금액 열을 알아보지 못했거나 우리말 이름이 없습니다');
+      const amounts = async () => { await dialog(ui).getByText('미리 보기', { exact: true }).click(); await dialog(ui).locator('table').waitFor(); await ui.settle(); const t = await dialog(ui).locator('table').innerText(); await dialog(ui).getByText('열 맞추기', { exact: true }).click(); await col.waitFor(); return t; };
+      ui.ok((await amounts()).includes('200,000'), '금액을 천 단위로 읽지 않습니다');
+      await field(ui, '점의 뜻').scrollIntoViewIfNeeded();
+      await ui.shot('connect-dots');
+      await field(ui, '점의 뜻').selectOption('decimal');
+      const t = await amounts();
+      ui.ok(!t.includes('200,000') && /\b200\b/.test(t), `소수점으로 바꿨는데 금액이 그대로입니다: ${t.replace(/\s+/g, ' ').slice(0, 300)}`);
+      await field(ui, '점의 뜻').selectOption('group');
+      await ui.click('dialog[open] button:has-text("다 봤습니다")');
+      const run = await first(ui, id);
+      ui.ok(run.tables[0].written === 6 && !run.error && !run.checks.some((c) => c.name === '숫자의 점' && c.status !== '통과'), `고른 뒤에도 묻거나 넣지 못했습니다: ${JSON.stringify(run)}`);
+      await clean(ui);
+      await ui.goto('#connect');
+    }],
+    ['고른 값이 적힌 줄만 읽고, 고르지 않은 값이 남으면 묻는다', async (ui) => {
+      const id = await upload(ui, { '지급내역.csv': paid(ui.view, [2, 3, 4, 5, 6, 9]) });
+      await ui.goto(`#connect-${id}?view=map&first=1&table=payments`);
+      await dialog(ui).locator('.cn-col').first().waitFor();
+      await dialog(ui).getByText('받는 방식과 함께 읽는 표').click();
+      await dialog(ui).locator('button:has-text("일부 줄만 읽기")').click();
+      await field(ui, '이 열의 값이').selectOption('처리구분');
+      await field(ui, '이 값인 줄만').fill('확정');
+      await dialog(ui).locator('button:has-text("이 값만 읽기")').click();
+      const box = dialog(ui).locator('fieldset.cn-who:has-text("처리구분 열에서 읽을 값")');
+      await box.locator('button:has-text("고른 값만 읽기")').waitFor();
+      ui.ok((await box.innerText()).includes('반려') && (await box.innerText()).includes('읽지 않는 줄이 2개'), `읽지 않는 줄을 알리지 않습니다: ${await box.innerText()}`);
+      await ui.shot('connect-only');
+      await box.locator('button:has-text("고른 값만 읽기")').click();
+      ui.ok(await box.locator('button:has-text("고른 값만 읽기")').count() === 0, '정했는데 다시 묻습니다');
+      await ui.click('dialog[open] button:has-text("다 봤습니다")');
+      const run = await first(ui, id);
+      ui.ok(run.tables[0].written === 4 && !run.error && run.status !== '주의', `고른 줄만 넣지 않았습니다: ${JSON.stringify(run)}`);
+      await clean(ui);
+      await ui.goto('#connect');
+    }],
+    ['새것만 더하는 표에서 앞 날짜로 늦게 들어온 자료를 알리고, 처음부터 다시 받는다', async (ui) => {
+      const id = await upload(ui, { '지급내역.csv': paid(ui.view, [2, 3, 6, 9]) });
+      await ui.goto(`#connect-${id}?view=map&first=1&table=payments`);
+      await dialog(ui).locator('.cn-col').first().waitFor();
+      await dialog(ui).getByText('받는 방식과 함께 읽는 표').click();
+      await field(ui, '수집할 때마다').selectOption('append');
+      await ui.settle();
+      await field(ui, '새것을 가려낼 열').selectOption({ label: '지급일자' });
+      await ui.click('dialog[open] button:has-text("다 봤습니다")');
+      ui.ok((await first(ui, id)).tables[0].written === 4, '첫 수집이 끝나지 않았습니다');
+      // 6일까지 받은 뒤에 4일과 5일 거래가 들어왔다
+      await send(ui, { '지급내역.csv': paid(ui.view, [2, 3, 4, 5, 6, 9, 10]) });
+      const done = (re) => ui.page.waitForFunction((s) => new RegExp(s).test(document.querySelector('main').innerText) && !document.querySelector('.cn-flow'), re, { timeout: 60_000 });
+      await ui.click('main button:has-text("지금 수집")');
+      await done('받지 못한 자료가 있습니다'); await ui.settle();
+      await ui.shot('connect-gap');
+      await ui.click('main .notice button:has-text("처음부터 다시 받기")');
+      ui.ok((await dialog(ui).innerText()).includes('읽은 기간의 자료는 새로 읽은 것으로'), '무엇이 바뀌는지 적지 않습니다');
+      await ui.click('dialog[open] button:has-text("처음부터 다시 받기")');
+      await ui.page.waitForFunction(() => !/받지 못한 자료가 있습니다/.test(document.querySelector('main').innerText) && !document.querySelector('.cn-flow') && /행을 받았습니다/.test(document.querySelector('main').innerText), undefined, { timeout: 60_000 });
+      await ui.settle();
+      const { runs } = await call(ui, 'GET', `/api/connectors/${id}`);
+      ui.ok(runs[0].tables[0].written === 7 && runs[0].status !== '실패' && !runs[0].checks.some((c) => c.ask === 'full'), `다시 받지 못했습니다: ${JSON.stringify(runs[0])}`);
       await clean(ui);
       await ui.goto('#connect');
     }],

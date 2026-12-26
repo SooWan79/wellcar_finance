@@ -91,7 +91,7 @@ export const ALIASES: Record<string, string[]> = {
   discount_pct: ['할인율', 'discount rate'],
   ship_date: ['출하일자', '출고일자', '출고일', '선적일자', '납품일자', '납품일', '인도일자', '인도일', 'shipping date', 'delivery date'],
   revenue_date: ['매출일자', '매출일', '매출인식일', '전기일자', '회계일자', '전표일자', '회계일', '전표일', '세금계산서일자', '계산서일자', '작성일자', '발행일자', '발행일', '판매일자', '판매일', '거래일자', '거래일', 'posting date', 'invoice date', 'billing date'],
-  'ar_invoices.ar_id': ['매출번호', '매출전표번호', '전표번호'],
+  'ar_invoices.ar_id': ['매출번호', '매출전표번호', '전표번호', '송장번호', '세금계산서번호', '계산서번호', '청구번호', '청구서번호'],
   'ar_invoices.amount': ['매출금액', '매출액', '합계금액', '합계', '판매금액', '판매액', '총금액', '청구금액', '공급대가', '공급가액'],
   'ar_invoices.due_date': ['수금예정일', '회수예정일', '만기일자', '회수기일', '만기일', '입금예정일'],
   collected_krw: ['수금액', '수금금액', '입금액', '회수액'],
@@ -137,7 +137,7 @@ export const ALIASES: Record<string, string[]> = {
   'bank_transactions.txn_id': ['거래번호', '거래고유번호', '거래일련번호', '이체번호'],
   'bank_transactions.txn_at': ['거래일시', '거래일자', '거래일', '입출금일시', '입출금일자', '이체일시', '이체일자', '거래시각', 'transaction date'],
   'bank_transactions.account_no': ['계좌번호', '법인계좌', '당사계좌'],
-  'bank_transactions.direction': ['입출금구분', '입출금', '거래구분', '입출구분', '입금출금구분', '입금/출금'],
+  'bank_transactions.direction': ['입출금구분', '입출금', '거래구분', '입출구분', '입금출금구분', '입금/출금', '차대구분'],
   'bank_transactions.amount_krw': ['거래금액', '금액'],
   // 신한은행은 '내용', 우리은행은 '기재내용' 칸에 상대의 이름을 적는다
   'bank_transactions.counterparty_name': ['상대예금주', '상대계좌예금주', '상대명', '거래상대', '거래상대방', '받는분', '보낸분', '의뢰인', '의뢰인수취인', '보낸분받는분', '보낸분/받는분', '기재내용', '내용', '거래기록사항', '거래내용'],
@@ -194,7 +194,8 @@ const ABROAD: Record<string, Record<string, string[]>> = {
   'ap_invoices.status': { 미지급: ['未付', '未付款', 'chưa thanh toán', 'unpaid', 'open', 'offen', 'belum dibayar'], 지급완료: ['已付', '已付款', 'đã thanh toán', 'paid', 'bezahlt', 'lunas'], 보류: ['暂停付款', 'on hold', 'tạm giữ'] },
   'payments.method': { 계좌이체: ['电汇', '转账', '银行转账', '网银', 'chuyển khoản', 'bank transfer', 'wire', 'wire transfer', 'transfer', 'transfer bank', 't/t', 'ach', 'neft', 'rtgs', 'überweisung'], 어음: ['承兑汇票', '银行承兑汇票', '商业承兑汇票'], 현금: ['现金', 'tiền mặt', 'cash', 'tunai', 'bar'], 카드: ['信用卡', 'thẻ', 'credit card', 'kartu kredit', 'kreditkarte'] },
   'ar_invoices.status': { 미수: ['未收', '未收款', 'chưa thu', 'unpaid', 'open', 'offen'], 부분수금: ['部分收款', 'thu một phần', 'partially paid', 'partial'], 완납: ['已收', '已收款', 'đã thu', 'paid', 'bezahlt', 'lunas'] },
-  'bank_transactions.direction': { 입금: ['收入', '转入', 'thu', 'tiền vào', 'deposit', 'credit', 'masuk', 'eingang'], 출금: ['支出', '转出', 'chi', 'tiền ra', 'withdrawal', 'debit', 'keluar', 'ausgang'] },
+  // 은행이 준 명세에서 대변은 우리 예금이 는 것(입금)이고 차변은 준 것(출금)이다
+  'bank_transactions.direction': { 입금: ['收入', '转入', '贷', '贷方', 'thu', 'có', 'ghi có', 'tiền vào', 'deposit', 'credit', 'cr', 'c', 'masuk', 'kredit', 'eingang', 'haben', '入金'], 출금: ['支出', '转出', '借', '借方', 'chi', 'nợ', 'ghi nợ', 'tiền ra', 'withdrawal', 'debit', 'dr', 'd', 'keluar', 'debet', 'ausgang', 'soll', '出金'] },
   'card_transactions.approval_status': { 승인: ['成功', '已入账', 'thành công', 'approved', 'posted'], 취소: ['撤销', '退款', 'đã hủy', 'cancelled', 'canceled', 'reversed', 'refund'] },
 };
 const same = (a: string, b: string): boolean => a.normalize('NFC').replace(/\s/g, '').toLowerCase() === b;

@@ -65,12 +65,32 @@ test('베트남 법인의 지급: 점으로 나눈 금액과 부호 있는 이�
   assert.equal((await r.source.columns('Thanh toán')).find((c) => c.name === 'Ngày thanh toán')?.label, '지급일자');
 });
 
-test('베트남 분개장(한 줄에 두 계정), 독일 송장, 인도 통장도 시트 이름과 상관없이 알아본다', async () => {
+test('받는 사람은 거래처 코드가 아니라 거래처 이름으로 채운다', async () => {
+  const load = async (code: string, name: string, codes: string[], names: string[], country: string, currency: string) => {
+    const f = fixture();
+    rates(f);
+    const r = await feed(f, { 지급: `지급번호,지급일자,${code},${name},지급금액\n${codes.map((c, i) => `P${i},2026-11-0${i + 1},${c},${names[i]},${(i + 1) * 1000}`).join('\n')}` }, { country, currency });
+    return [r.cols('payments').vendor_id, r.cols('payments').payee_name];
+  };
+  assert.deepEqual(await load('Mã nhà cung cấp', 'Tên nhà cung cấp', ['NCC1', 'NCC2', 'NCC1'], ['Công ty Tân Bình', 'Công ty Hoà Bình', 'Công ty Tân Bình'], 'VN', 'VND'), ['Mã nhà cung cấp', 'Tên nhà cung cấp']);
+  assert.deepEqual(await load('供应商编码', '供应商名称', ['SUP-1', 'SUP-2', 'SUP-1'], ['苏州明达电子有限公司', '上海远东贸易公司', '苏州明达电子有限公司'], 'CN', 'CNY'), ['供应商编码', '供应商名称']);
+  assert.deepEqual(await load('벤더코드', '벤더명', ['VEN01', 'VEN02', 'VEN03'], ['한빛정밀', 'Global Parts 2', '나루상사'], 'KR', 'KRW'), ['벤더코드', '벤더명']);
+});
+
+test('분개장, 송장, 통장, 매출도 나라마다 다른 모양 그대로 알아본다', async () => {
   const load = async (name: string, text: string, country: string, currency: string) => { const f = fixture(); rates(f); return feed(f, { [name]: text }, { country, currency }); };
   const vn = await load('Sheet1', 'Ngày hạch toán,Ngày chứng từ,Số chứng từ,Diễn giải,TK Nợ,TK Có,Số tiền\n03/11/2026,03/11/2026,CT01,Mua hàng,1561,331,1500000\n14/11/2026,14/11/2026,CT02,Mua hàng,1561,331,2500000', 'VN', 'VND');
   assert.deepEqual(vn.all('SELECT count(*) AS n, round(sum(amount_krw)) AS s, min(account_debit) AS d FROM journal_entries'), [{ n: 2, s: 216000, d: '1561' }]);
   const de = await load('Export', 'Rechnungsnummer;Rechnungsdatum;Lieferantennummer;Lieferant;Nettobetrag;MwSt;Bruttobetrag;Währung\nRE-1;03.11.2026;70001;Muster Chemie GmbH;1.000,00;190,00;1.190,00;EUR\nRE-2;14.11.2026;70002;Beispiel AG;100,50;19,10;119,60;EUR', 'DE', 'EUR');
   assert.deepEqual(de.all('SELECT invoice_id AS id, supply_amount AS net, vat_amount AS tax, amount FROM ap_invoices ORDER BY 1'), [{ id: 'RE-1', net: 1000, tax: 190, amount: 1190 }, { id: 'RE-2', net: 100.5, tax: 19.1, amount: 119.6 }]);
+  // 전표일자(Belegdatum)가 앞 칸에 있어도 장부에 올린 날(Buchungsdatum)로 본다
+  const gl = await load('Export', 'Belegnummer;Belegdatum;Buchungsdatum;Sollkonto;Habenkonto;Betrag;Buchungstext\nB1;28.10.2026;03.11.2026;5400;1600;1.000,50;Wareneinkauf\nB2;29.10.2026;14.11.2026;5400;1600;250,00;Wareneinkauf', 'DE', 'EUR');
+  assert.deepEqual(gl.all('SELECT je_no AS id, posting_date AS day, round(amount_krw) AS s FROM journal_entries ORDER BY 1'), [{ id: 'B1', day: '2026-11-03', s: 1500750 }, { id: 'B2', day: '2026-11-14', s: 375000 }]);
+  // 은행이 준 명세의 借는 출금, 贷는 입금이다
+  const cn = await load('对账单', '流水号,交易日期,借贷标志,交易金额,对方单位\nL1,2026-11-03,借,1000.5,苏州明达电子有限公司\nL2,2026-11-14,贷,700,上海远东贸易公司', 'CN', 'CNY');
+  assert.deepEqual(cn.all('SELECT txn_id AS id, direction AS d, round(amount_krw) AS s, counterparty_name AS who FROM bank_transactions ORDER BY 1'), [{ id: 'L1', d: '출금', s: 190095, who: '苏州明达电子有限公司' }, { id: 'L2', d: '입금', s: 133000, who: '上海远东贸易公司' }]);
+  const vnSales = await load('Bán hàng', 'Số hóa đơn,Ngày hóa đơn,Mã khách hàng,Tên khách hàng,Tổng tiền thanh toán\n0001,03/11/2026,KH01,Công ty Khách Một,1500000\n0002,14/11/2026,KH02,Công ty Khách Hai,2500000', 'VN', 'VND');
+  assert.deepEqual(vnSales.all('SELECT ar_id AS id, customer_id AS who, amount FROM ar_invoices ORDER BY 1'), [{ id: '0001', who: 'KH01', amount: 1500000 }, { id: '0002', who: 'KH02', amount: 2500000 }]);
   const inr = await load('Statement', 'Transaction Date,Narration,UTR No,Withdrawal Amt,Deposit Amt,Closing Balance\n03/11/2026,NEFT ACME,UTR1,1500.5,,9000\n14/11/2026,NEFT BETA,UTR2,,700,9700', 'IN', 'INR');
   assert.deepEqual(inr.all('SELECT direction AS d, round(amount_krw) AS s FROM bank_transactions ORDER BY txn_id'), [{ d: '출금', s: 24008 }, { d: '입금', s: 11200 }]);
 });

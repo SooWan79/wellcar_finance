@@ -260,7 +260,7 @@ export function parseFlag(v: SourceValue | undefined): 0 | 1 | null | undefined 
 
 // 엑셀에는 소계와 합계 줄이 섞여 있다. 칸 전체가 그런 말일 때만 합계로 본다.
 // '총계정원장 입력' 같은 권한 이름이나 '12월 식대 합계' 같은 적요는 자료다. 그런 칸은 행 전체를 보고 정한다(totals.ts).
-const SUM = '(?:총\\s*)?합\\s*계|소\\s*계|총\\s*계|누\\s*계|合\\s*计|小\\s*计|总\\s*计|tổng\\s*cộng|(?:grand|sub)?[\\s-]*total';
+const SUM = '(?:총\\s*)?합\\s*계|소\\s*계|총\\s*계|누\\s*계|合\\s*[计計]|小\\s*[计計]|[总総]\\s*[计計]|tổng\\s*cộng|(?:grand|sub)?[\\s-]*total';
 /** 이름 뒤에 붙으면 사람 이름일 수도 있어(Nguyễn Văn Cộng) 칸 전체가 그 말일 때만 합계로 보는 말 */
 const ALONE = '本\\s*[日月年期]\\s*(?:合\\s*计|累\\s*计|小\\s*计)|累\\s*计|tổng|cộng(?:\\s*phát\\s*sinh)?|(?:zwischen|gesamt)?summe|gesamt|jumlah';
 /** '합계: 3건', '합계 (3건)', '합계금액'처럼 뒤에 붙는 말 */

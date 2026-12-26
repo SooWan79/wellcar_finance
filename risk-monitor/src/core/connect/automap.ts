@@ -391,8 +391,9 @@ function columnScore(def: TableDef, c: ColumnDef, s: SourceColumn): number {
 const isAccount = (v: string): boolean => !/^(19|20)\d{2}-?(0[1-9]|1[0-2])-?([0-2]\d|3[01])$/.test(v) && !/^0\d{1,2}-\d{3,4}-\d{4}$/.test(v) && !/^\d{3}-\d{2}-\d{5}$/.test(v)
   && (/^[\d-]{8,}$/.test(v) || /^[A-Z]{2}\d{2}[A-Z0-9]{8,}$/.test(v));
 
-/** 코드가 아니라 사람이나 회사의 이름을 적은 열인지 */
-const isNames = (c: SourceColumn | undefined): boolean => !!c?.sample?.length && c.sample.filter((v) => /[가-힣]{2,}|[a-z]{2,}\s?[a-z]/i.test(v) && !/\d{3,}/.test(v)).length / c.sample.length > 0.8;
+/** 코드가 아니라 사람이나 회사의 이름을 적은 열인지. 'NCC01', 'SUP-7'처럼 빈칸 없이 숫자가 붙은 로마자는 코드다 */
+const isName = (v: string): boolean => !/\d{3,}/.test(v) && (/[가-힣]{2,}|\p{Script=Han}{2,}/u.test(v) || (/\p{L}{2,}\s?\p{L}/u.test(v) && !/^\S*\d\S*$/.test(v)));
+const isNames = (c: SourceColumn | undefined): boolean => !!c?.sample?.length && c.sample.filter(isName).length / c.sample.length > 0.8;
 
 /** 값 표본이 표준 열의 형식에 맞는지. 표본이 없으면 0, 맞으면 +, 어긋나면 크게 - */
 function shapeScore(c: ColumnDef, s: SourceColumn): number {
@@ -730,10 +731,10 @@ function taxNumber(def: TableDef, t: Loaded, columns: Record<string, ColumnMappi
 const TRANSFORM: Record<ColumnDef['type'], ColumnMapping['transform']> = { text: 'trim', date: 'date', datetime: 'datetime', month: 'month', flag: 'flag', int: 'int', num: 'number', pct: 'number', krw: 'number' };
 
 /** 받는 쪽의 이름을 적는 열 */
-const SELLER = /^(거래처|업체|공급처|공급사|공급자|공급업체|매입처|구매처|지급처|협력사|협력업체|vendor|supplier|payee)(명|명칭|이름|name)?$|^상호(명)?$/;
+const SELLER = /^(거래처|업체|공급처|공급사|공급자|공급업체|매입처|구매처|지급처|협력사|협력업체|벤더|vendor|supplier|payee)(명|명칭|이름|name)?$|^상호(명)?$/;
 /** loose면 번호 열을 찾지 못해도 찾은 열만 이어 돌려준다 */
 function byName(def: TableDef, t: Loaded, o: AutomapOptions, loose = false): TableMapping | null {
-  const pairs: { c: ColumnDef; s: SourceColumn; score: number }[] = [];
+  const pairs: { c: ColumnDef; s: SourceColumn; score: number; name: number }[] = [];
   // 엑셀의 'No' 칸은 줄의 차례다. 번호를 지을 수 없는 표에서만, 다른 번호가 없을 때 번호로 쓴다
   const counters = new Set(t.kind === 'sheet' ? t.columns.filter(countsRows).map((c) => c.name) : []);
   for (const c of def.columns) {
@@ -744,12 +745,13 @@ function byName(def: TableDef, t: Loaded, o: AutomapOptions, loose = false): Tab
       const shape = shapeScore(c, s);
       // 이름이 전혀 달라도 사업자번호와 계좌는 모양으로 알아본다
       const score = name >= 0.4 ? Math.min(0.97, name + (name < 1 ? shape : Math.min(0, shape))) : shape >= 0.3 && !c.enum && s.sample!.some((v) => v.includes('-')) ? 0.5 : 0;
-      if (score >= 0.45) pairs.push({ c, s, score });
+      if (score >= 0.45) pairs.push({ c, s, score, name });
     }
   }
   const columns: Record<string, ColumnMapping> = {};
   const taken = new Set<string>();
-  for (const { c, s, score } of pairs.sort((a, b) => b.score - a.score)) {
+  // 전표일자와 전기일자가 함께 있으면 값의 모양은 같다. 이름이 더 맞는 쪽을 먼저 잇는다
+  for (const { c, s, score } of pairs.sort((a, b) => b.score - a.score || b.name - a.name)) {
     if (columns[c.name] || taken.has(s.name)) continue;
     taken.add(s.name);
     columns[c.name] = { from: [s.name], transform: TRANSFORM[c.type], confidence: Math.round(score * 100) };
