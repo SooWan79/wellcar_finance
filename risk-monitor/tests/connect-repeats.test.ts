@@ -189,3 +189,49 @@ test('지어 붙인 번호는 날짜와 이름을 다르게 적어도 같고, �
   const no = await feed(fixture(), { 근태현황: csv('근무일자,사번,성명,출근시각,퇴근시각', Array.from({ length: 20 }, (_, i) => [day(12, i), `E${i % 3}`, WHO[i % 3], '09:00', '18:00'])), 교육이력: '사번,성명,교육과정,시작일,종료일\nE1,강하늘,정보보호,2026-12-01,2026-12-01\nE2,노을,윤리경영,2026-12-02,2026-12-02' });
   assert.deepEqual(no.mappings.map((m) => m.target), []);
 });
+
+test('한 달에 한 줄인 표를 나눠 적은 것은 더하고, 다시 받은 것은 한 번만, 고친 것은 뒤의 것으로 넣는다', async () => {
+  const PAY = '귀속월,사번,성명,기본급,연장수당,지급총액,지급일';
+  const of = (n: number, base: number, extra: number, date: string): (string | number)[][] => Array.from({ length: n }, (_, i) => ['2026-11', `E${i + 1}`, `김${i + 1}`, base + i, extra, base + i + extra, date]);
+  const total = 'SELECT count(*) AS n, sum(gross_pay_krw) AS s, sum(base_pay_krw) AS b FROM payroll';
+  const [pay, bonus] = [of(6, 3_000_000, 100_000, '2026-11-25'), of(6, 5_000_000, 0, '2026-11-10')];
+  const both = [{ n: 6, s: 6 * 8_100_000 + 30, b: 6 * 8_000_000 + 30 }];
+  const why = /사번이 같은 12줄은 급여와 상여처럼 같은 달에 나눠 준 것으로 보고 금액을 더해 6건으로 넣었습니다\(예: E1\)/;
+
+  // 주는 날이 떨어져 있으면 이름과 상관없이 따로 준 것이다
+  const days = await feed(fixture(), { '급여대장(1차)': csv(PAY, pay), '급여대장(2차)': csv(PAY, bonus) });
+  assert.deepEqual([days.out.status, days.all(total)], ['완료', both]);
+  assert.match(days.said('나눠 적은 줄')[0][1], why);
+  // 계좌와 지급일은 금액이 큰 쪽의 것이다
+  assert.deepEqual(days.all('SELECT DISTINCT pay_date AS d FROM payroll'), [{ d: '2026-11-10' }]);
+
+  // 지급일이 없으면 파일 이름의 '상여'를 본다
+  const bare = (rows: (string | number)[][]): (string | number)[][] => rows.map((r) => r.slice(0, 6));
+  const named = await feed(fixture(), { 급여대장: csv(PAY.replace(',지급일', ''), bare(pay)), 상여대장: csv(PAY.replace(',지급일', ''), bare(bonus)) });
+  assert.deepEqual([named.out.status, named.all(total)], ['완료', both]);
+
+  // 한 장에 급여와 상여를 함께 적은 것
+  const one = await feed(fixture(), { 급여대장: csv(`급여구분,${PAY}`, [...pay.map((r) => ['급여', ...r]), ...bonus.map((r) => ['상여', ...r])]) });
+  assert.deepEqual([one.out.status, one.all(total)], ['완료', both]);
+
+  // 같은 자료를 다시 내려받으면 한 번만, 고쳐서 다시 올리면 뒤의 것
+  const twice = await feed(fixture(), { '급여대장 11월': csv(PAY, pay), '급여대장 11월 다시': csv(PAY, pay) });
+  assert.deepEqual([twice.out.status, twice.all(total)[0].s], ['완료', 6 * 3_100_000 + 15]);
+  const fixed = await feed(fixture(), { '급여대장 11월': csv(PAY, pay), '급여대장 11월 수정': csv(PAY, of(6, 3_200_000, 100_000, '2026-11-25')) });
+  assert.deepEqual([fixed.out.status, fixed.all(total)[0].s], ['주의', 6 * 3_300_000 + 15]);
+  assert.match(fixed.said('바뀐 자료')[0][1], /6건 있어 뒤 파일의 것으로 바꿨습니다.*파일 이름에 '상여'라고 적거나 지급일을 이어 주세요/);
+
+  // 급여와 상여를 함께 받는데 급여만 고쳐서 다시 올려도 상여는 남는다
+  const three = await feed(fixture(), { 급여대장: csv(PAY, pay), 상여대장: csv(PAY, bonus), '급여대장 수정': csv(PAY, of(6, 3_200_000, 100_000, '2026-11-25')) });
+  assert.deepEqual(three.all(total), [{ n: 6, s: 6 * 8_300_000 + 30, b: 6 * 8_200_000 + 30 }]);
+
+  // 재고를 로트마다 적은 자료
+  const lots = await feed(fixture(), { '월말 재고': csv('기준월,품목코드,창고,로트번호,수량,재고금액', Array.from({ length: 24 }, (_, i) => ['2026-11', `M${i % 6}`, '본사', `L${i}`, 10 + i, 1000 * (i + 1)])) });
+  assert.deepEqual([lots.out.status, lots.all('SELECT count(*) AS n, sum(qty) AS q, sum(value_krw) AS s FROM inventory_balances')], ['완료', [{ n: 6, q: 24 * 10 + 276, s: 300_000 }]]);
+  assert.match(lots.said('나눠 적은 줄')[0][1], /같은 24줄은 로트나 위치마다 나눠 적은 것으로 보고 금액을 더해 6건으로/);
+
+  // 사번에 부서를 이으면 한 사람의 급여가 아니라 부서의 합이 된다. 더하지 않고 멈춘다
+  const dept = await feed(fixture(), { 급여대장: csv(`부서,${PAY}`, pay.map((r) => ['영업팀', ...r])) });
+  const wrong = await feed(fixture(), { 급여대장: csv(`부서,${PAY}`, pay.map((r) => ['영업팀', ...r])) }, { mappings: change(dept.mappings, 'payroll', {}, { emp_id: { from: ['부서'], transform: 'trim' } }) });
+  assert.deepEqual([wrong.out.status, wrong.said('열쇠 중복')[0][0]], ['실패', '실패']);
+});

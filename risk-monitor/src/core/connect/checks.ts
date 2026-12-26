@@ -221,9 +221,10 @@ export function checkLoad(mart: Db, entity: string, s: LoadStats, today: string)
     // 몇 건만 그러면 잘못 적힌 번호일 수 있다
     add('번호가 같은 줄', how === 'voucher' || entries >= s.staged * LINES_USUAL ? '통과' : '주의', `${josa(key, '이', '가')} 같은 줄이 ${int(rows)}줄 있습니다(예: ${example}). ${what}`);
   }
+  if (again?.monthly) add('나눠 적은 줄', '통과', `${josa(key, '이', '가')} 같은 ${int(again.monthly.rows)}줄은 ${again.monthly.why}으로 보고 금액을 더해 ${int(again.monthly.entries)}건으로 넣었습니다(예: ${again.monthly.example}).`);
   if (again?.dated) add('날마다 매긴 번호', '통과', `같은 전표번호가 다른 날짜에도 ${int(again.dated)}개 있어 번호 앞에 날짜를 붙였습니다.`);
   if (again?.cancels || again?.partial) add('카드 취소', '통과', [again.cancels ? `승인번호가 같은 취소 ${int(again.cancels)}건(${won(again.canceled)})을 앞의 승인과 짝지어 '취소'로 바꿨습니다.` : '', again.partial ? `일부만 취소한 ${int(again.partial)}건은 취소한 금액을 음수로 따로 넣었습니다.` : ''].filter(Boolean).join(' '));
-  if (again?.changed) add('바뀐 자료', '주의', `${josa(key, '은', '는')} 같은데 내용이 고쳐진 자료가 ${int(again.changed)}건 있어 ${s.mode === 'append' ? '새로 받은 것' : '뒤 파일의 것'}으로 바꿨습니다(예: ${again.changedExample}).`);
+  if (again?.changed) add('바뀐 자료', '주의', `${josa(key, '은', '는')} 같은데 내용이 고쳐진 자료가 ${int(again.changed)}건 있어 ${s.mode === 'append' ? '새로 받은 것' : '뒤 파일의 것'}으로 바꿨습니다(예: ${again.changedExample}).${t.name === 'payroll' ? " 고친 것이 아니라 급여와 상여처럼 따로 준 것이면 파일 이름에 '상여'라고 적거나 지급일을 이어 주세요. 그러면 더해서 넣습니다." : ''}`);
   if (again?.renamed) add('겹친 번호', '주의', `${josa(key, '은', '는')} 같은데 다른 거래로 보이는 자료 ${int(again.renamed)}건은 번호 뒤에 -2를 붙여 모두 넣었습니다(예: ${again.renamedExample}). 원천의 번호가 맞는지 확인해 주세요.`);
   // 절반 넘게 겹치면 번호가 아닌 열을 번호로 이은 것이다
   const twice = s.duplicates;

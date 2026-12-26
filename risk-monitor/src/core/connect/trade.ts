@@ -45,8 +45,8 @@ const APART = /반품|환입|환출|예정|계획|예산|취소|삭제|cancel|re
 const UNPAID = /미지급|미수/g;
 const PLANNED = /예정|계획|예산|forecast|budget|(?<![a-z])plan/i;
 const RETURNED = /반품|환입|환출|return/i;
-/** 변경 이력이나 교육 이력은 한 줄이 하나씩인 명부가 아니다 */
-const HISTORY = /이력|실적|history|(?<![a-z])logs?(?![a-z])/i;
+/** 변경 이력이나 인사 발령은 한 줄이 하나씩인 명부가 아니다 */
+const HISTORY = /이력|실적|발령|연차|근태|교육|평가|상담|history|(?<![a-z])logs?(?![a-z])/i;
 export function apartOf(t: SourceTable, target?: string): string {
   const name = bare(t).toLowerCase();
   return [...new Set([...name.match(APART) ?? [], ...(!target || sided(target) ? name.match(UNPAID) ?? [] : [])])].sort().join(' ');

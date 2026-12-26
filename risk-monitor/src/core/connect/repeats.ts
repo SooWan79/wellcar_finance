@@ -14,6 +14,18 @@ const ADDS = ['amount', 'amount_krw', 'supply_amount', 'vat_amount', 'qty', 'def
 const PER_LINE = ['item_code', 'unit_price', 'list_price', 'discount_pct'];
 const IDS = /^(account_no|card_id|vendor_id|customer_id|emp_id|account_id|payee_account|counterparty_account)$/;
 
+/** 한 달에 한 줄인 표. 급여와 상여, 로트마다 적은 재고처럼 나눠 적은 줄은 더해야 맞다. most보다 많은 줄이 겹치면 나눠 적은 것이 아니라 열을 잘못 이은 것이다 */
+const MONTHLY: Record<string, { adds: string[]; most: number; why: string }> = {
+  payroll: { adds: ['base_pay_krw', 'overtime_hours', 'overtime_pay_krw', 'gross_pay_krw'], most: 3, why: '급여와 상여처럼 같은 달에 나눠 준 것' },
+  inventory_balances: { adds: ['qty', 'value_krw'], most: 20, why: '로트나 위치마다 나눠 적은 것' },
+  intercompany_balances: { adds: ['amount_krw'], most: 20, why: '계정마다 나눠 적은 것' },
+  fx_exposures: { adds: ['exposure_krw', 'hedged_krw'], most: 20, why: '계정마다 나눠 적은 것' },
+};
+/** 다달이 주는 급여와 따로 주는 돈 */
+const BONUS = /상여|성과급|보너스|인센티브|격려금|연차\s*수당|소급|퇴직금|bonus|incentive|奖金|賞与|thưởng/i;
+/** 고쳐 적은 지급일은 며칠 차이고, 급여와 상여를 주는 날은 이보다 떨어져 있다 */
+const PAY_DAYS = 3;
+
 /** 이만큼은 있어야 하고, 한 파일의 행 가운데 이 비율을 넘으면 번호를 처음부터 다시 매긴 것으로 본다 */
 const AGAIN_FROM = 3;
 const AGAIN_SHARE = 0.2;
@@ -28,6 +40,8 @@ const FLAT_SHARE = 0.9;
 export interface Repeats {
   /** 한 건을 여러 줄로 적은 자료. sum은 줄을 더한 것, once는 줄마다 합계를 되풀이해 적어 한 번만 센 것, voucher는 전표의 줄에 차례를 붙인 것 */
   lines?: { how: 'sum' | 'once' | 'voucher'; rows: number; entries: number; /** 품목이나 단가가 여러 가지인 건 */ mixed: number; /** 앞 문서의 번호가 달라 나눈 건 */ divided: number; example: string };
+  /** 한 달치를 여러 줄로 나눠 적어 더한 것 */
+  monthly?: { rows: number; entries: number; example: string; why: string };
   /** 전표번호가 날마다 처음부터라 앞에 날짜를 붙인 전표 */
   dated?: number;
   /** 다른 파일에도 똑같이 있어 한 번만 남긴 것. close는 겹친 날의 거래가 얼마나 같은지(지어 붙인 번호일 때만) */
@@ -137,6 +151,7 @@ export function settleRepeats(input: RepeatInput): Repeats {
   const total = (): number => (x.has('amount_krw') ? Number(get<{ s: number }>(x, `SELECT total(amount_krw) AS s FROM ${stage}`).s) : 0);
   const was = total();
   if (t.name === 'card_transactions') pairCancels(x);
+  if (some && t.name in MONTHLY) { monthly(x); out.amount = was - total(); return out; }
   if (some && number && !made) {
     if (t.name === 'journal_entries') vouchers(x);
     else if (t.name in LINED) lines(x);
@@ -185,6 +200,62 @@ function rename(x: Ctx, id: number, no: string, o: { file?: number; from?: numbe
 }
 const renamed = (x: Ctx, no: string): void => { x.out.renamed += 1; x.out.renamedExample ??= no; };
 const changed = (x: Ctx, no: string): void => { x.out.changed += 1; x.out.changedExample ??= no; };
+
+/** 한 달에 한 줄인 표에서 겹친 줄. 나눠 적은 것은 더하고, 다시 내려받은 것은 한 번만 세고, 고쳐 적은 것은 뒤 파일의 것으로 바꾼다 */
+function monthly(x: Ctx): void {
+  const { db, stage, t, files, out } = x;
+  const { adds, most, why } = MONTHLY[t.name];
+  const label = t.key.find((k) => /^(item_code|counterparty_code)$/.test(k)) ?? t.key.at(-1)!;
+  const what = `json_array(${t.columns.map((c) => c.name).filter((n) => !t.key.includes(n)).map((n) => `s.${n}`).join(', ')})`;
+  /** 금액이 가장 큰 줄에 나머지를 더한다. 계좌와 지급일은 그 줄의 것이다 */
+  const add = (select: string): number => {
+    let gone = 0;
+    withTable(x, `SELECT id, g, first_value(id) OVER (PARTITION BY g ORDER BY size DESC, id) AS first FROM (${select})`, (h) => {
+      db.run(`UPDATE ${stage} AS s SET ${adds.map((c) => `${c} = g.${c}`).join(', ')} FROM (SELECT h.first, ${adds.map((c) => `sum(s.${c}) AS ${c}`).join(', ')} FROM ${h} h JOIN ${stage} s ON s.rowid = h.id GROUP BY h.first) g WHERE s.rowid = g.first`);
+      gone = db.run(`DELETE FROM ${stage} WHERE rowid IN (SELECT id FROM ${h} WHERE id <> first)`).changes;
+    });
+    return gone;
+  };
+  const tell = (rows: number, entries: number, example: string): void => { out.monthly = { rows: rows + (out.monthly?.rows ?? 0), entries: entries + (out.monthly?.entries ?? 0), example: out.monthly?.example ?? example, why }; };
+  const size = `abs(coalesce(s.${t.amountColumn}, 0)) AS size`;
+
+  const g = get<{ keys: number; rows: number; flat: number; example: string }>(x, `SELECT count(*) AS keys, total(n) AS rows, total(kinds = 1) AS flat, min(no) AS example FROM (SELECT count(*) AS n, count(DISTINCT ${what}) AS kinds, min(s.${label}) AS no FROM ${stage} s GROUP BY ${x.keys('s')}, s.${FILE} HAVING count(*) > 1)`);
+  if (g.keys) {
+    if (g.rows > g.keys * most) return;
+    const dup = `SELECT ${x.keys('s')}, s.${FILE} AS f FROM ${stage} s GROUP BY ${x.keys('s')}, s.${FILE} HAVING count(*) > 1`;
+    // 겹친 줄이 거의 다 똑같으면 나눠 적은 것이 아니라 같은 줄이 되풀이된 것이다
+    if (g.flat >= g.keys * FLAT_SHARE) out.overlap += db.run(`DELETE FROM ${stage} WHERE rowid IN (SELECT id FROM (SELECT s.rowid AS id, row_number() OVER (PARTITION BY ${x.keys('s')}, s.${FILE}, ${what} ORDER BY s.rowid) AS nth FROM ${stage} s) WHERE nth > 1)`).changes;
+    else { add(`SELECT s.rowid AS id, json_array(${x.keys('s')}, s.${FILE}) AS g, ${size} FROM ${stage} s JOIN (${dup}) d ON ${x.on('s', 'd')} AND s.${FILE} = d.f`); tell(g.rows, g.keys, g.example); }
+  }
+  if (files.length < 2) return;
+  interface Part { id: number; f: number; no: string; day: string; what: string }
+  const seen = new Map<string, Part[]>();
+  const drop: number[] = [];
+  const edits: string[] = [];
+  const paid = t.name === 'payroll';
+  const far = (a: string, b: string): boolean => !!a && !!b && Math.abs(Date.parse(a) - Date.parse(b)) > PAY_DAYS * 86_400_000;
+  for (const { key, ...r } of db.all<Part & { key: string }>(`SELECT s.rowid AS id, ${fileOf('s')} AS f, s.${label} AS no, json_array(${x.keys('s')}) AS key, ${paid ? "substr(coalesce(s.pay_date, ''), 1, 10)" : "''"} AS day, ${what} AS what FROM ${stage} s
+    JOIN (SELECT ${x.keys('s')} FROM ${stage} s GROUP BY ${x.keys('s')} HAVING count(DISTINCT s.${FILE}) > 1) g ON ${x.on('s', 'g')} ORDER BY s.${FILE}, s.rowid`)) {
+    const list = seen.get(key);
+    if (!list) { seen.set(key, [r]); continue; }
+    const apart = (k: Part): boolean => paid && k.what !== r.what && (BONUS.test(files[k.f]) !== BONUS.test(files[r.f]) || far(k.day, r.day));
+    const at = list.findIndex((k) => !apart(k));
+    if (at < 0) { list.push(r); continue; }
+    drop.push(list[at].id);
+    if (list[at].what === r.what) out.overlap += 1; else edits.push(r.no);
+    list[at] = r;
+  }
+  db.run(`DELETE FROM ${stage} WHERE rowid IN (SELECT value FROM json_each(:ids))`, { ids: JSON.stringify(drop) });
+  for (const no of edits) changed(x, no);
+  const parts = [...seen.values()].filter((l) => l.length > 1);
+  if (!parts.length) return;
+  db.exec(`CREATE TEMP TABLE ${stage}_p (id INTEGER, g INTEGER)`);
+  try {
+    db.run(`INSERT INTO temp.${stage}_p SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]') FROM json_each(:rows)`, { rows: JSON.stringify(parts.flatMap((l, i) => l.map((k) => [k.id, i]))) });
+    add(`SELECT p.id, p.g, ${size} FROM temp.${stage}_p p JOIN ${stage} s ON s.rowid = p.id`);
+  } finally { db.exec(`DROP TABLE temp.${stage}_p`); }
+  tell(parts.reduce((n, l) => n + l.length, 0), parts.length, parts[0][0].no);
+}
 
 /** 한 파일 안에서 한 건을 품목이나 앞 문서마다 한 줄로 적은 자료를 한 건으로 모은다 */
 function lines(x: Ctx): void {

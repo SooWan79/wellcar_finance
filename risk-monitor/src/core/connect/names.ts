@@ -58,7 +58,10 @@ const CANON = new Map<string, string>();
 for (const [k, list] of Object.entries(WORDS)) { CANON.set(k, k); for (const w of list) if (!CANON.has(w)) CANON.set(w, k); }
 const HANGUL = [...CANON.keys()].filter((w) => /[가-힣]/.test(w)).sort((a, b) => b.length - a.length);
 /** 뜻을 바꾸지 않는 앞뒤 말 */
-const NOISE = new Set(['tb', 'tbl', 't', 'z', 'zt', 'm', 'mst', 'master', 'v', 'vw', 'f', 'the', 'of', 'is', 'info', 'list', 'data', 'hdr', 'header', 'head', '머리', '헤더', 'dtl', 'detail', '정보', '목록', '내역', '여부', '기본', '관리', '현황', '대장', '마스터', '자료', '테이블']);
+const NOISE = new Set(['tb', 'tbl', 't', 'z', 'zt', 'm', 'mst', 'master', 'v', 'vw', 'f', 'the', 'of', 'is', 'info', 'list', 'data', 'hdr', 'header', 'head', '머리', '헤더', 'dtl', 'detail', '정보', '목록', '내역', '여부', '기본', '관리', '현황', '대장', '마스터', '자료', '테이블', '명세', '명세서', '리스트', '집계', '일람', '일람표']);
+
+/** 모르는 말 뒤에 붙어도 떼어 낼 말. '산업재해현황'은 '산업재해'다 */
+const TAILS = [...NOISE].filter((w) => /^[가-힣]{2,}$/.test(w));
 
 /** 같은 이름을 수십만 번 견주므로 한 번 계산한 값을 기억한다 */
 function memo<V>(f: (k: string) => V, max: number): (k: string) => V {
@@ -83,7 +86,7 @@ function splitHangul(w: string): string[] {
     if (hit) { out.push(CANON.get(hit)!); left = left.slice(hit.length); continue; }
     // 사전에 없는 부분은 다음에 아는 말이 나올 때까지 한 낱말로 본다
     let n = 1;
-    while (n < left.length && !HANGUL.some((h) => h.length > 1 && left.startsWith(h, n))) n += 1;
+    while (n < left.length && !HANGUL.some((h) => h.length > 1 && left.startsWith(h, n)) && !TAILS.some((h) => left.startsWith(h, n))) n += 1;
     out.push(left.slice(0, n));
     left = left.slice(n);
   }

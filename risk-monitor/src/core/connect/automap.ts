@@ -405,6 +405,8 @@ function shapeScore(c: ColumnDef, s: SourceColumn): number {
     if (/account(_no)?$/.test(c.name) && c.pii) return ok(isAccount) > 0.6 ? 0.3 : -0.2;
     if (c.enum && ok((v) => c.enum!.includes(v)) > 0.6) return 0.3;
     if (/(_name|description|memo|reason|address)$/.test(c.name) && ok((v) => /^[\d.,\s-]+$/.test(v)) > 0.8) return -0.4;
+    // SAP은 '공급업체'에 코드를, '공급업체명'에 이름을 적는다
+    if (/_name$/.test(c.name) && ok((v) => /^[A-Za-z]{0,6}[-_]?\d[\w-]*$/.test(v)) > 0.8) return -0.4;
     return 0;
   }
   const fits = ok((v) => coerce(c.type, v) !== undefined);
@@ -767,6 +769,9 @@ function byName(def: TableDef, t: Loaded, o: AutomapOptions, loose = false): Tab
   addKrw(def, columns);
   if (def.name === 'bank_transactions') outAndIn(t, columns, o.entity.currency);
   oneDate(def, columns);
+  if (def.name === 'inventory_balances' && !columns.warehouse) columns.warehouse = { value: '전체', confidence: 60 };
+  // 급여의 달을 따로 적지 않고 지급일만 적은 급여대장이 있다
+  if (def.name === 'payroll' && !columns.month && columns.pay_date?.from) columns.month = { from: columns.pay_date.from, transform: 'month', confidence: 60 };
   const lost = def.key.filter((k) => k !== 'entity_code' && !columns[k]);
   // 은행이나 카드사에서 받은 자료에는 번호가 없다. 언제 얼마를 누구와 거래했는지 알면 그 내용으로 번호를 짓는다
   if (lost.length === 1 && canMake(def, lost[0])) {
