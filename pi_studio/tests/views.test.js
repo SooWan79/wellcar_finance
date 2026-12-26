@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Kit, LEAD, SME } from './helper.js';
-import { codeOf, shortCode, orgOf, ioOf, linksOf, isShared, pathOf, search, progressOf, levelCounts, findByName, dataUnder, sheetsOf, rollOf } from '../core/views.js';
+import { codeOf, shortCode, orgOf, isShared, pathOf, search, progressOf, levelCounts, findByName, dataUnder, sheetsOf, rollOf } from '../core/views.js';
+import { ioOf, linksOf } from '../core/links.js';
 import { run } from '../core/edit.js';
 import { processesOf } from '../core/todo.js';
 import { demoGraph } from '../demo/seed/index.js';

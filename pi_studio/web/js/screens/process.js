@@ -8,7 +8,8 @@ import { newInterview, addOutline, StartHere } from './talk.js';
 import { savePicture } from './files.js';
 import { mapOf } from '../../core/map.js';
 import { contextOf } from '../../core/context.js';
-import { ancestorsOf, kidIds, kidsOf, underIds, orgOf, systemsOf, ioOf, statusOf, levelNames, progressOf, atLevel } from '../../core/views.js';
+import { ancestorsOf, kidIds, kidsOf, underIds, orgOf, systemsOf, statusOf, levelNames, progressOf, atLevel } from '../../core/views.js';
+import { ioOf } from '../../core/links.js';
 import { processesOf } from '../../core/todo.js';
 import { interviewsOf } from '../../core/interview.js';
 

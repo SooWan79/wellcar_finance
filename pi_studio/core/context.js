@@ -1,6 +1,7 @@
-// 연결도 한 장. 고른 업무를 가운데 두고 왼쪽에 받는 데이터와 그것을 만든 업무, 오른쪽에 만든 데이터와 그것을 쓰는 업무,
+// 연결도 한 장. 고른 업무를 가운데 두고 왼쪽에 받는 데이터와 그것을 넘겨주는 업무, 오른쪽에 만든 데이터와 그것을 받아 가는 업무,
 // 아래에 다른 업무와 함께 쓰는 데이터를 놓습니다. 화면과 산출물이 같은 모델을 씁니다.
-import { ioOf, peerOf, usesOf, underIds, shortCode, codeOf, processOf, rollOf, statusOf, orgOf, systemsOf } from './views.js';
+import { usesOf, underIds, shortCode, codeOf, processOf, rollOf, statusOf, orgOf, systemsOf } from './views.js';
+import { ioOf, peerOf } from './links.js';
 import { wrap, clip, textWidth } from './text.js';
 
 const UNIT = 152, DATA = 164, MID = 164, GAP = 32, SHARE = 34, ROW = 46, H = 36, TOP = 30;
@@ -10,8 +11,8 @@ export function contextOf(g, id) {
     const io = ioOf(g, id), inside = new Set(underIds(g, id)), shared = new Set(io.shared.map((r) => r.data.id));
     const peers = (list) => [...new Map(list.map((x) => peerOf(g, id, x)).filter((u) => u && !inside.has(u.id)).map((u) => [u.id, u])).values()];
     const side = (rows, far, none) => group(rows.filter((r) => !shared.has(r.data.id)).map((r) => ({ data: r.data, units: peers(r[far]), none: none(r) })));
-    const left = side(io.input, 'madeOutside', (r) => (r.data.isExternal ? '범위 밖' : '출처 모름'));
-    const right = side(io.output, 'usedOutside', (r) => (r.data.isFinal ? '최종 산출물' : '쓰는 곳 모름'));
+    const left = side(io.input, 'from', (r) => (r.data.isExternal ? '범위 밖' : '출처 모름'));
+    const right = side(io.output, 'to', (r) => (r.data.isFinal ? '최종 산출물' : '쓰는 곳 모름'));
     const below = group(io.shared.map((r) => {
       const mine = r.access.some((a) => a.access === '수정') ? '수정' : '조회', uses = usesOf(g, r.data.id);
       return { data: r.data, access: mine, units: peers([...uses.sharers.map((s) => s.unit), ...uses.makers, ...uses.users]), none: '다른 업무 없음' };
@@ -53,7 +54,7 @@ export function contextOf(g, id) {
       y += b.rows * ROW;
     }
     if (last) lines.push({ d: `M${spine} ${midY + midH}V${last}`, plain: true });
-    const heads = [[x.src, '만드는 업무'], [x.inp, 'Input 데이터'], [x.mid, '이 업무'], [x.out, 'Output 데이터'], [x.dst, '쓰는 업무']].map(([hx, name]) => ({ x: hx, y: 12, name }));
+    const heads = [[x.src, '어디에서'], [x.inp, 'Input 데이터'], [x.mid, '이 업무'], [x.out, 'Output 데이터'], [x.dst, '어디로']].map(([hx, name]) => ({ x: hx, y: 12, name }));
     if (below.length) heads.push({ x: x.mid + SHARE, y: top + deep * ROW + 22, name: '공유 데이터' }, { x: x.dst, y: top + deep * ROW + 22, name: '함께 쓰는 업무' });
     return { id, title: g.node(id).name, code: codeOf(g, id), width: x.dst + UNIT, height: y + 6, boxes, lines, heads, empty: !left.length && !right.length && !below.length };
   });

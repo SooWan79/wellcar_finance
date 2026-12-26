@@ -1,7 +1,8 @@
 // 흐름도 한 장. 그래프에서 상자·부서 줄·화살표를 모아 배치하고, 화면·SVG·PPT가 함께 쓰는 모델을 만듭니다.
 import { flowOf } from './flow.js';
 import { layout, pathOfLine } from './layout.js';
-import { orgOf, shortCode, codeOf, rollOf, systemsOf, ioOf, issuesOf, atLevel, kidIds } from './views.js';
+import { orgOf, shortCode, codeOf, rollOf, systemsOf, issuesOf, atLevel, kidIds } from './views.js';
+import { ioOf } from './links.js';
 import { wrap, clip, textWidth } from './text.js';
 
 export const NO_ORG = '담당 미정';

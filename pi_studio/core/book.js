@@ -1,8 +1,9 @@
 // 엑셀 정의서: 그래프에 쌓인 As-Is를 컨설팅 산출물 모양의 시트로 옮깁니다.
 import { GraphError } from './graph.js';
 import { GOALS, LEVELS, STATUS, COMMENT_KINDS, ANSWER_KINDS } from './schema.js';
-import { kidIds, kidsOf, underIds, ancestorsOf, atLevel, processOf, codeOf, shortCode, levelNames, orgOf, dutiesOf, systemsOf, ioOf, usesOf, isShared, itemsOf, evidenceOf, interviewOf, issuesOf, commentsOf, statusOf, progressOf, levelCounts, pathOf, isReviewed } from './views.js';
-import { flowOf, nearOf, handedOver } from './flow.js';
+import { kidIds, kidsOf, underIds, ancestorsOf, atLevel, processOf, codeOf, shortCode, levelNames, orgOf, dutiesOf, systemsOf, usesOf, isShared, itemsOf, evidenceOf, interviewOf, issuesOf, commentsOf, statusOf, progressOf, levelCounts, pathOf, isReviewed } from './views.js';
+import { feedsOf, ioOf, nearOf } from './links.js';
+import { flowOf, handedOver } from './flow.js';
 import { checkUnder, check, RULES, LEVEL_NAME } from './validate.js';
 import { processesOf } from './todo.js';
 import { interviewsOf } from './interview.js';
@@ -69,9 +70,9 @@ function ioText(g, id) {
   const io = ioOf(g, id), shared = new Set(io.shared.map((r) => r.data.id)), level = g.node(id).level;
   const up = (list) => some(g, list.map((x) => (atLevel(g, x, level) || g.node(x)).id).filter((x) => x !== id), id);
   return {
-    in: lines(io.input.filter((r) => !shared.has(r.data.id)).map((r) => `${r.data.name} ← ${r.madeOutside.length ? up(r.madeOutside) : r.data.isExternal ? '분석 범위 밖' : '출처 모름'}`)),
-    share: lines(io.shared.map((r) => `${r.data.name} (${r.access.some((a) => a.access === '수정') ? '수정' : '조회'})${!r.made.length && r.madeOutside.length ? ` ← ${up(r.madeOutside)}` : !r.made.length && r.data.isExternal ? ' ← 분석 범위 밖' : r.usedOutside.length ? ` → ${up(r.usedOutside)}` : ''}`)),
-    out: lines(io.output.filter((r) => !shared.has(r.data.id)).map((r) => `${r.data.name} → ${r.usedOutside.length ? up(r.usedOutside) : r.data.isFinal ? '최종 산출물' : '쓰는 곳 모름'}`)),
+    in: lines(io.input.filter((r) => !shared.has(r.data.id)).map((r) => `${r.data.name} ← ${r.from.length ? up(r.from) : r.data.isExternal ? '분석 범위 밖' : '출처 모름'}`)),
+    share: lines(io.shared.map((r) => `${r.data.name} (${r.access.some((a) => a.access === '수정') ? '수정' : '조회'})${!r.made.length && r.from.length ? ` ← ${up(r.from)}` : !r.made.length && r.data.isExternal ? ' ← 분석 범위 밖' : r.to.length ? ` → ${up(r.to)}` : ''}`)),
+    out: lines(io.output.filter((r) => !shared.has(r.data.id)).map((r) => `${r.data.name} → ${r.to.length ? up(r.to) : r.data.isFinal ? '최종 산출물' : '쓰는 곳 모름'}`)),
   };
 }
 // 순서로 이어진 업무는 한 줄씩, 데이터로만 이어진 업무는 끝에 한 줄로 모읍니다.
@@ -116,7 +117,7 @@ function linkSheet(g, procs) {
   const mine = new Set(procs.flatMap((p) => underIds(g, p.id))), pairs = new Map();
   const at = (a, b) => { const k = `${a}>${b}`; if (!pairs.has(k)) pairs.set(k, { a, b, flow: null, data: [] }); return pairs.get(k); };
   for (const p of procs) { const flow = flowOf(g, p.id, 5); for (const e of flow.edges) Object.assign(at(e.from, e.to), { flow: e, data: handedOver(g, flow, e.from, e.to).map((d) => g.node(d).name) }); }
-  for (const d of g.all('Data')) { const { makers, users } = usesOf(g, d.id); for (const a of new Set(makers.map((x) => cellOf(g, x)))) for (const b of new Set(users.map((x) => cellOf(g, x)))) if (a !== b && (mine.has(a) || mine.has(b)) && !at(a, b).data.includes(d.name)) at(a, b).data.push(d.name); }
+  for (const d of g.all('Data')) for (const [y, from] of feedsOf(g, d.id)) for (const x of from) { const a = cellOf(g, x), b = cellOf(g, y); if (a !== b && (mine.has(a) || mine.has(b)) && !at(a, b).data.includes(d.name)) at(a, b).data.push(d.name); }
   const side = (id) => [c(processOf(g, id)?.name || ''), c(refOf(g, id, id), S.bold), c(orgOf(g, id)?.node.name || '')], cmp = byCode(g);
   const rows = [...pairs.values()].sort((x, y) => cmp(x.a, y.a) || cmp(x.b, y.b)).map(({ a, b, flow, data }) => { const x = orgOf(g, a)?.node.id, y = orgOf(g, b)?.node.id; return [...side(a), ...side(b), c(flow ? (flow.back ? '되돌아감' : '이어짐') : '데이터만', flow?.back ? S.bad : S.text), c(flow?.label || ''), c(data.join(', ')), yes(x && y && x !== y), c(flow && !flow.back && x && y && x !== y && !data.length ? '부서가 바뀌는데 넘기는 데이터가 적혀 있지 않음' : '', S.bad)]; });
   return table('업무 연결', '업무 연결 (액티비티 사이)', '순서로 이어지거나 데이터를 주고받는 업무의 짝입니다.', [['보내는 쪽 업무(L3)', 22], ['보내는 업무', 32], ['부서', 14], ['받는 쪽 업무(L3)', 22], ['받는 업무', 32], ['부서', 14], ['순서', 11], ['조건', 16], ['넘기는 데이터', 40], ['부서 바뀜', 10], ['확인할 점', 34]], rows);
@@ -177,7 +178,8 @@ function systemSheet(g, procs) {
   const mine = new Set(procs.flatMap((p) => underIds(g, p.id))), rows = [];
   for (const s of g.all('System')) {
     const units = g.from(s.id, 'USES').map((u) => u.id).filter((u) => mine.has(u)), data = g.from(s.id, 'STORED_IN').filter((d) => { const u = usesOf(g, d.id); return [...u.makers, ...u.users, ...u.sharers.map((x) => x.unit)].some((x) => mine.has(x)); });
-    if (units.length || data.length) rows.push({ n: units.length, cells: [c(s.name, S.bold), c(units.length, S.mid), c(refs(g, units.map((u) => cellOf(g, u)), procs.length === 1 ? procs[0].id : '')), c([...new Set(units.map((u) => orgOf(g, u)?.node.name).filter(Boolean))].join(', ')), c(data.map((d) => d.name).join(', '))] });
+    const at = [...new Set(units.map((u) => cellOf(g, u)))];
+    if (units.length || data.length) rows.push({ n: at.length, cells: [c(s.name, S.bold), c(at.length, S.mid), c(refs(g, at, procs.length === 1 ? procs[0].id : '')), c([...new Set(units.map((u) => orgOf(g, u)?.node.name).filter(Boolean))].join(', ')), c(data.map((d) => d.name).join(', '))] });
   }
   return table('시스템', '시스템과 파일 도구', '업무에서 쓰는 시스템과 그 안에 원본을 두는 데이터입니다.', [['시스템', 24], ['쓰는 업무 수', 12], ['쓰는 업무', 44], ['쓰는 부서', 34], ['원본으로 둔 데이터', 44]], rows.sort((a, b) => b.n - a.n).map((r) => r.cells));
 }

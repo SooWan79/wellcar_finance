@@ -113,79 +113,21 @@ export function isShared(g, dataId) {
 
 export const itemsOf = (data) => { try { const v = JSON.parse(data.items || '[]'); return Array.isArray(v) ? v : []; } catch { return []; } };
 
-// 하위 단위에 적힌 데이터를 모아 이 단위의 Input·Output·안에서만 도는 데이터·공유 데이터를 만듭니다.
-export function ioOf(g, id) {
-  return g.memo(`io:${id}`, () => {
-    const inside = new Set(underIds(g, id));
-    const touched = new Map(); // 데이터 id → { made, used, shared }
-    const at = (d) => { let v = touched.get(d); if (!v) touched.set(d, (v = { made: [], used: [], shared: [] })); return v; };
-    for (const u of inside) {
+// 이 단위와 하위에서 만들고, 받고, 함께 쓰는 데이터. 데이터 id → { made: [업무], used: [업무], shared: [{ unit, access }] }
+export function touchedBy(g, id) {
+  return g.memo(`touched:${id}`, () => {
+    const touched = new Map(), at = (d) => { let v = touched.get(d); if (!v) touched.set(d, (v = { made: [], used: [], shared: [] })); return v; };
+    for (const u of underIds(g, id)) {
       for (const e of g.outs(u, 'OUTPUT')) at(e.to).made.push(u);
       for (const e of g.ins(u, 'INPUT')) at(e.from).used.push(u);
       for (const e of g.outs(u, 'SHARES')) at(e.to).shared.push({ unit: u, access: e.access || '조회' });
     }
-    const input = [], output = [], inner = [], shared = [];
-    for (const [d, v] of touched) {
-      const data = g.node(d), all = usesOf(g, d);
-      const row = { data, made: v.made, used: v.used, access: v.shared, madeOutside: all.makers.filter((u) => !inside.has(u)), usedOutside: all.users.filter((u) => !inside.has(u)), isShared: isShared(g, d) };
-      if (v.used.length && (!v.made.length || row.madeOutside.length)) input.push(row); // 밖에서 받아 안에서 고친 것도 받은 것입니다
-      if (v.made.length && (row.usedOutside.length || !v.used.length || data.isFinal)) output.push(row);
-      if (v.made.length && v.used.length && !row.madeOutside.length && !row.usedOutside.length && !data.isFinal) inner.push(row);
-      if (v.shared.length) shared.push(row);
-    }
-    return { input, output, inner, shared };
+    return touched;
   });
 }
 
 // 이 단위에서 검토할 데이터: 안에서 만들었거나, 만드는 곳이 따로 없는 것. 다른 업무가 만든 것은 그 업무에서 검토합니다.
-export function dataUnder(g, id) {
-  return g.memo(`data:${id}`, () => {
-    const io = ioOf(g, id), rows = new Map([...io.input, ...io.output, ...io.inner, ...io.shared].map((r) => [r.data.id, r]));
-    return [...rows.values()].filter((r) => r.made.length || !usesOf(g, r.data.id).makers.length).map((r) => r.data);
-  });
-}
-
-// ── 연결 업무 ─────────────────────────────────────────────
-
-// 바깥 단위 x를, 비교하기 좋게 id와 같은 단계까지 끌어올립니다.
-export function peerOf(g, id, x) {
-  const level = g.node(id).level;
-  let u = g.node(x);
-  while (u && u.level > level) { const p = parentOf(g, u.id); if (!p) break; u = p; }
-  return u;
-}
-
-export function linksOf(g, id) {
-  return g.memo(`links:${id}`, () => {
-    const io = ioOf(g, id), inside = new Set(underIds(g, id));
-    const collect = () => {
-      const m = new Map();
-      return {
-        add(x, data, label) {
-          const peer = peerOf(g, id, x);
-          if (!peer || inside.has(peer.id)) return;
-          let v = m.get(peer.id);
-          if (!v) m.set(peer.id, (v = { unit: peer, data: [], flow: false, labels: [] }));
-          if (data) { if (!v.data.includes(data)) v.data.push(data); } else { v.flow = true; if (label) v.labels.push(label); }
-        },
-        list: () => [...m.values()],
-      };
-    };
-    const before = collect(), after = collect(), shared = collect();
-    for (const r of io.input) for (const x of r.madeOutside) before.add(x, r.data);
-    for (const r of io.output) for (const x of r.usedOutside) after.add(x, r.data);
-    for (const u of inside) {
-      for (const e of g.ins(u, 'NEXT')) if (!inside.has(e.from)) before.add(e.from, null, e.label);
-      for (const e of g.outs(u, 'NEXT')) if (!inside.has(e.to)) after.add(e.to, null, e.label);
-    }
-    for (const r of io.shared) for (const s of usesOf(g, r.data.id).sharers) if (!inside.has(s.unit)) shared.add(s.unit, r.data);
-    return {
-      before: before.list(), after: after.list(), shared: shared.list(),
-      outsideIn: io.input.filter((r) => !r.madeOutside.length).map((r) => r.data), // 분석 범위 밖에서 오거나 출처를 모르는 것
-      finalOut: io.output.filter((r) => !r.usedOutside.length).map((r) => r.data), // 최종 산출물이거나 쓰는 곳을 모르는 것
-    };
-  });
-}
+export const dataUnder = (g, id) => g.memo(`data:${id}`, () => [...touchedBy(g, id)].filter(([d, v]) => v.made.length || !usesOf(g, d).makers.length).map(([d]) => g.node(d)));
 
 // ── 검토 상태와 근거 ──────────────────────────────────────
 

@@ -92,6 +92,16 @@ test('엑셀 정의서: 업무 하나만 고르면 그 업무 것만 담고, 그
   assert.deepEqual(leaked, [], '다른 업무의 L4가 정의서에 섞이지 않는다');
 });
 
+test('업무 연결 시트: 같은 목록을 이어서 고쳐도 바로 앞뒤만 짝지어 적는다', () => {
+  const g = demoGraph(), risk = g.all('Unit').find((u) => u.level === 3 && u.name.startsWith('리스크')).id, sheets = new Map(bookOf(g, { unit: risk }).sheets.map((s) => [s.name, s])), v = (c) => (c && typeof c === 'object' ? c.v : c);
+  const rows = sheets.get('업무 연결').rows.slice(4).map((r) => (Array.isArray(r) ? r : r.cells).map(v)), of = (from, to) => rows.find((r) => r[1].endsWith(from) && r[4].endsWith(to));
+  assert.deepEqual([of('관찰 신호 다시 보기', '위험 점수 매기기')[6], of('관찰 신호 다시 보기', '위험 점수 매기기')[8]], ['이어짐', '신호 목록']);
+  for (const [a, b] of [['위험 점수 매기기', '신호 목록 합치기'], ['신호 목록 합치기', '주간 센싱 보고서 작성'], ['종결 표시', '관련 신호 고르기']]) assert.equal(of(a, b), undefined, `${a} → ${b}`);
+  assert.ok(rows.length < 60, `${rows.length}줄`);
+  const systems = sheets.get('시스템').rows.slice(4).map((r) => r.map(v));
+  for (const r of systems) assert.equal(r[1], r[2] ? r[2].split('\n').filter((x) => !x.startsWith('[')).length : 0, `${r[0]}: 적힌 업무 수가 목록과 같다`);
+});
+
 test('PPT 흐름도: 전체 한 장과 L4마다 한 장, 선은 상자에 붙어 있다', async () => {
   const g = demoGraph();
   for (const p of processesOf(g)) {

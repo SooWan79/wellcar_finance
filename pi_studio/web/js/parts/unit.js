@@ -3,8 +3,9 @@ import { h, cx } from '../lib/dom.js';
 import { Btn, Edit, Name, Lv, Code, Dir, DIR_NAME, Mark, Guess, icon } from './bits.js';
 import { ReviewActs, Signed, Comments, reopen } from './review.js';
 import { UNIT_KINDS, MODES, DUTY, ISSUE_KINDS, ACCESS } from '../../core/schema.js';
-import { kidsOf, kidIds, parentOf, orgOf, dutiesOf, systemsOf, ioOf, evidenceOf, issuesOf, statusOf, rollOf, levelNames, peerOf, underIds, pathOf, processOf, isReviewed } from '../../core/views.js';
-import { nearOf, orderWritten } from '../../core/flow.js';
+import { kidsOf, kidIds, parentOf, orgOf, dutiesOf, systemsOf, evidenceOf, issuesOf, statusOf, rollOf, levelNames, underIds, pathOf, processOf, isReviewed } from '../../core/views.js';
+import { ioOf, nearOf, peerOf } from '../../core/links.js';
+import { orderWritten } from '../../core/flow.js';
 import { check as findings, RULES, LEVEL_NAME } from '../../core/validate.js';
 import { addOutline } from '../screens/talk.js';
 
@@ -56,8 +57,8 @@ function Flows(app, u, can) {
   const g = app.g, id = u.id, io = ioOf(g, id), shared = new Set(io.shared.map((r) => r.data.id)), leaf = !kidIds(g, id).length;
   const units = (list) => [...new Map(list.map((x) => peerOf(g, id, x)).filter(Boolean).map((x) => [x.id, x])).values()].map((x) => { const p = processOf(g, x.id), mine = processOf(g, id); return p && mine && p.id !== mine.id && p.id !== x.id ? `${p.name}의 ${x.name}` : x.name; }).join(', ');
   const note = {
-    in: (r) => (r.madeOutside.length ? ['만드는 곳: ', units(r.madeOutside)] : r.data.isExternal ? '분석 범위 밖에서 받는 자료' : h('span', { class: 'bad' }, '출처를 모름')),
-    out: (r) => (r.usedOutside.length ? ['쓰는 곳: ', units(r.usedOutside)] : r.data.isFinal ? '최종 산출물' : h('span', { class: 'bad' }, '쓰는 곳을 모름')),
+    in: (r) => (r.from.length ? ['어디에서: ', units(r.from)] : r.data.isExternal ? '분석 범위 밖에서 받는 자료' : h('span', { class: 'bad' }, '출처를 모름')),
+    out: (r) => (r.to.length ? ['어디로: ', units(r.to)] : r.data.isFinal ? '최종 산출물' : h('span', { class: 'bad' }, '쓰는 곳을 모름')),
     share: (r) => [r.access.some((a) => a.access === '수정') ? '함께 고침' : '조회', ...(g.to(r.data.id, 'OWNED_BY')[0] ? [`, 책임 ${g.to(r.data.id, 'OWNED_BY')[0].name}`] : [', ', h('span', { class: 'bad' }, '책임 부서 없음')]), g.to(r.data.id, 'STORED_IN')[0] && `, 원본 ${g.to(r.data.id, 'STORED_IN')[0].name}`],
   };
   const list = { in: io.input.filter((r) => !shared.has(r.data.id)), share: io.shared, out: io.output.filter((r) => !shared.has(r.data.id)) };
