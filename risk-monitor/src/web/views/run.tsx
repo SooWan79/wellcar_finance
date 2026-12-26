@@ -6,7 +6,7 @@ import { dec, int, josa } from '../../core/format.ts';
 import { api } from '../lib/api.ts';
 import { href } from '../lib/router.ts';
 import { useSession } from '../lib/session.tsx';
-import { messageOf, refreshAll } from '../lib/store.ts';
+import { messageOf, refreshAll, store } from '../lib/store.ts';
 import { Btn, Dialog, LinkBtn, Notice, Progress } from '../ui/index.ts';
 import type { BtnProps } from '../ui/index.ts';
 
@@ -23,7 +23,7 @@ export function ranText(s: RunSummary): string {
 }
 
 /** codes를 비우면 지금 고른 법인 범위에서 돌린다 */
-export function RunDialog({ open, onClose, codes, why }: { open: boolean; onClose: () => void; codes?: string[]; /** 무엇을 바꿔서 다시 점검하는지 */ why?: ReactNode }) {
+export function RunDialog({ open, onClose, codes, why, title }: { open: boolean; onClose: () => void; codes?: string[]; /** 무엇을 바꿔서 다시 점검하는지 */ why?: ReactNode; /** 점검을 권하는 창이면 방금 한 일 */ title?: string }) {
   const { session, scope, scopeLabel, nameOf } = useSession();
   const [p, setP] = useState<{ done: number; total: number; label: string } | null>(null);
   const [end, setEnd] = useState<RunSummary | null>(null);
@@ -49,8 +49,8 @@ export function RunDialog({ open, onClose, codes, why }: { open: boolean; onClos
     } catch (e) { setFail(messageOf(e)); } finally { setP(null); }
   };
   return (
-    <Dialog open={open} onClose={close} busy={!!p} size="sm" title={end ? '점검을 마쳤습니다' : '지금 점검하기'} sub={end || p ? undefined : where}
-      foot={p ? null : end ? <><Btn onClick={close}>닫기</Btn>{(end.created > 0 || end.reopened > 0) && <LinkBtn kind="primary" href={href('alerts', { status: 'open', sort: 'recent' })}>새 알림 보기</LinkBtn>}</> : <><Btn onClick={close}>그만두기</Btn><Btn kind="primary" icon="play" onClick={() => void run()}>점검 시작</Btn></>}>
+    <Dialog open={open} onClose={close} busy={!!p} size="sm" title={end ? '점검을 마쳤습니다' : p ? '점검하고 있습니다' : title ?? '지금 점검하기'} sub={end || p || title ? undefined : where}
+      foot={p ? null : end ? <><Btn onClick={close}>닫기</Btn>{(end.created > 0 || end.reopened > 0) && <LinkBtn kind="primary" href={href('alerts', { status: 'open', sort: 'recent' })}>새 알림 보기</LinkBtn>}</> : <><Btn onClick={close}>{title ? '나중에' : '그만두기'}</Btn><Btn kind="primary" icon="play" onClick={() => void run()}>{title ? '지금 점검' : '점검 시작'}</Btn></>}>
       {fail && <Notice tone="bad">{fail}</Notice>}
       {end?.error && <Notice tone="warn">{end.error}</Notice>}
       {p ? <div className="run-now"><p>{p.label}</p><Progress value={p.done / Math.max(1, p.total)} /></div>
@@ -59,6 +59,17 @@ export function RunDialog({ open, onClose, codes, why }: { open: boolean; onClos
     </Dialog>
   );
 }
+/** 누르면 사라지는 단추(운영 시작)를 누른 뒤처럼 점검 단추를 둘 자리가 없을 때 창으로 권한다. 창은 틀에 하나만 둔다 */
+const offered = store<{ codes: string[]; title: string; why: ReactNode } | null>(null);
+export const offerRun = (codes: string[], title: string, why: ReactNode): void => offered.set({ codes, title, why });
+export function RunHost() {
+  const a = offered.use();
+  // 닫히는 동안에도 글이 바뀌지 않게 마지막 것을 둔다
+  const last = useRef(a);
+  if (a) last.current = a;
+  return <RunDialog open={!!a} onClose={() => offered.set(null)} codes={last.current?.codes} why={last.current?.why} title={last.current?.title} />;
+}
+
 export function RunButton({ codes, why, kind, size, children = '지금 점검' }: { codes?: string[]; why?: ReactNode; kind?: BtnProps['kind']; size?: 'md' | 'sm'; children?: ReactNode }) {
   const { can } = useSession();
   const [open, setOpen] = useState(false);

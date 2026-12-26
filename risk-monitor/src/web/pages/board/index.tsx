@@ -45,7 +45,7 @@ function Weeks({ d }: { d: Dashboard }) {
   const last = (list: number[]) => list.slice(-4).reduce((a, n) => a + n, 0);
   const [m, c] = [last(made), last(d.trend.map((w) => w.closed))];
   return (
-    <Sheet title={m === 0 && c === 0 ? '최근 4주 동안 새 알림이 없었습니다' : `최근 4주 동안 ${int(m)}건이 생기고 ${int(c)}건을 닫았습니다`} sub="주별 건수이며 마지막 칸은 아직 끝나지 않은 이번 주입니다.">
+    <Sheet title={m && c ? `최근 4주 동안 ${int(m)}건이 생기고 ${int(c)}건을 닫았습니다` : m ? `최근 4주 동안 ${int(m)}건이 생겼고 닫은 것은 아직 없습니다` : c ? `최근 4주 동안 새 알림은 없고 ${int(c)}건을 닫았습니다` : '최근 4주 동안 새 알림이 없었습니다'} sub="주별 건수이며 마지막 칸은 아직 끝나지 않은 이번 주입니다.">
       <Columns title="주별 새 알림과 닫은 알림" partial height={196} labels={d.trend.map((w) => w.week)} series={[{ name: '새 알림', values: made, color: 'var(--pencil)' }, { name: '닫은 알림', values: d.trend.map((w) => w.closed), color: 'var(--blue)' }]} format="int" note={(i) => { const x = d.trend[i].counts; return x[4] ? `새 알림 가운데 위험 ${x[4]}건` : null; }} />
     </Sheet>
   );
@@ -90,7 +90,7 @@ function Sources({ d }: { d: Dashboard }) {
   if (!d.sources.length) return <Sheet title="연결한 자료가 없습니다"><Empty title="ERP나 카드사 자료를 연결하면 점검할 수 있습니다" action={<LinkBtn href={href('connect')} icon="plug">데이터 연결하기</LinkBtn>} /></Sheet>;
   return (
     <Sheet title={bad.length ? `자료 연결 ${int(d.sources.length)}개 가운데 ${int(bad.length)}개를 살펴봐야 합니다` : `자료 연결 ${int(d.sources.length)}개가 모두 정상입니다`} actions={<a href={href('connect')}>연결 모두 보기</a>}>
-      <ul className="bd-src">{list.map((s) => <li key={s.entity_code + s.name}><Health value={s.status} /><span><strong>{s.short_name} {s.name}</strong><small>{(s.status !== '미확인' && s.message) || (s.last_sync_at ? `${dateTimeKo(s.last_sync_at, session.today)}에 받았습니다.` : '아직 받은 자료가 없습니다.')}</small></span></li>)}</ul>
+      <ul className="bd-src">{list.map((s) => <li key={s.entity_code + s.name}><Health value={s.status} /><span><strong>{s.name.startsWith(s.short_name) ? s.name : `${s.short_name} ${s.name}`}</strong><small>{(s.status !== '미확인' && s.message) || (s.last_sync_at ? `${dateTimeKo(s.last_sync_at, session.today)}에 받았습니다.` : '아직 받은 자료가 없습니다.')}</small></span></li>)}</ul>
     </Sheet>
   );
 }
@@ -121,17 +121,19 @@ export default function Board() {
 }
 
 function Panels({ d }: { d: Dashboard }) {
-  const one = d.heat.length === 1;
+  // 법인이 적으면 위험도 표가, 벗어난 지표가 적으면 비율 지표 판이 짧다. 옆 판과 키를 맞추려고 다른 판을 그 아래에 둔다
+  const few = d.heat.length <= 5;
+  const light = d.breaches.length < 3;
   return (
     <div className="stack bd">
       <Lead d={d} />
       <div className="bd-main">
-        <div className="stack"><Heat rows={d.heat} />{one && <Weeks d={d} />}</div>
+        <div className="stack"><Heat rows={d.heat} />{few && <Weeks d={d} />}</div>
         <Sheet className="bd-todo" title="이어서 확인할 일" sub="심각도, 금액, 지난 날짜를 함께 따져 골랐습니다." actions={<a href={href('alerts', { status: 'open' })}>모두 보기</a>}><AlertLines list={d.todo} empty="먼저 확인할 다른 알림이 없습니다." /></Sheet>
       </div>
       <div className="cols-2">
-        <div className="stack">{!one && <Weeks d={d} />}<Flow d={d} /><Sources d={d} /></div>
-        <Breaches d={d} />
+        <div className="stack">{!few && <Weeks d={d} />}<Flow d={d} />{!light && <Sources d={d} />}</div>
+        {light ? <div className="stack"><Breaches d={d} /><Sources d={d} /></div> : <Breaches d={d} />}
       </div>
     </div>
   );

@@ -7,6 +7,7 @@ import { useSession } from '../../lib/session.tsx';
 import { refreshAll, toast, useAction, useApi } from '../../lib/store.ts';
 import { Btn, ask } from '../../ui/index.ts';
 import type { BtnProps } from '../../ui/index.ts';
+import { offerRun } from '../../views/run.tsx';
 import { nextOf } from './data.ts';
 import type { Next } from './data.ts';
 
@@ -30,7 +31,9 @@ export function StartButton({ e, left = [], kind = 'primary', size }: { e: Pick<
     if (left.length && !(await ask({ title: '이대로 운영을 시작할까요?', text: `${josa(left.join(', '), '이', '가')} 아직 끝나지 않았습니다. 시작하면 지금 들어온 자료와 담은 리스크만으로 점검합니다.`, ok: '운영 시작' }))) return;
     await api.put(`/api/entities/${e.entity_code}`, { status: '운영' });
     refreshAll();
-    toast(`${e.short_name}의 운영을 시작했습니다. ${can('run') ? "'지금 점검'을 누르면 바로 점검하고, 누르지 않아도 " : ''}날마다 정한 시각에 점검합니다.`);
+    const done = `${e.short_name}의 운영을 시작했습니다`;
+    if (can('run') && !left.length) offerRun([e.entity_code], done, '지금 점검하면 들어온 자료에서 확인할 거래를 바로 볼 수 있습니다. 나중에 해도 날마다 정한 시각에 점검합니다.');
+    else toast(`${done}. 날마다 정한 시각에 점검합니다.`);
   });
   return can('entity.edit') ? <Btn kind={kind} size={size} busy={busy} onClick={() => void start()}>운영 시작</Btn> : null;
 }

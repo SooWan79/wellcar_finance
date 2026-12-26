@@ -10,6 +10,7 @@ import { SessionProvider, useSession } from '../lib/session.tsx';
 import { ownedBy, refreshAll, rounds, startOver, themeStore, toast, useAction, useApi, usePhone, useMedia } from '../lib/store.ts';
 import type { Query } from '../lib/store.ts';
 import { AskHost, Btn, Dialog, Empty, Fail, Icon, Load, Popover, Segment, Skeleton, ToastHost, cx } from '../ui/index.ts';
+import { RunHost } from '../views/run.tsx';
 import { LiveDialog, ResetDialog, RoleDialog } from './demo.tsx';
 import { Login, PasswordDialog, Setup } from './login.tsx';
 import { Logo } from './logo.tsx';
@@ -198,7 +199,7 @@ export function App() {
   if (!q.data) return q.error ? <main className="gate"><Fail error={q.error} retry={q.reload} /></main> : <main className="gate"><Skeleton lines={3} /></main>;
   return (
     <>
-      {q.data.needsSetup ? <Setup onDone={enter} /> : !q.data.user ? <Login session={q.data} onDone={enter} /> : <SessionProvider q={q as Query<Session> & { data: Session }}><Shell key={`${user} ${round}`} /></SessionProvider>}
+      {q.data.needsSetup ? <Setup onDone={enter} /> : !q.data.user ? <Login session={q.data} onDone={enter} /> : <SessionProvider q={q as Query<Session> & { data: Session }}><Shell key={`${user} ${round}`} /><RunHost /></SessionProvider>}
       <AskHost /><ToastHost />
     </>
   );

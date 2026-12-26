@@ -1,6 +1,6 @@
 // 표 맞추기. 자동으로 맞춘 결과를 보고 고칠 곳만 고친다. 저장하기 전에는 아무것도 바뀌지 않는다.
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { ConnectorDetail, MapReview, SourceTable, TableMapping } from '../../../core/api/contract.ts';
+import type { ConnectorDetail, ConnectorView, MapReview, SourceTable, TableMapping } from '../../../core/api/contract.ts';
 import { companyValues, mixedIn } from '../../../core/connect/company.ts';
 import { joinSheets, sourcesOf } from '../../../core/connect/heads.ts';
 import { int, josa } from '../../../core/format.ts';
@@ -126,6 +126,8 @@ export function MapPage({ d }: { d: ConnectorDetail }) {
   const stuck = rows.filter((x) => x.m.enabled && (x.r.missing.length > 0 || (x.m.mode === 'append' && !x.m.watermarkColumn)));
   // 회사가 섞인 표는 표마다 묻지 않고 한 번만 묻는다
   const mixed = edit && seen ? mixedIn(list, seen.companies) : [];
+  const others = useApi<{ items: ConnectorView[] }>(mixed.length ? '/api/connectors?scope=ALL' : null).data?.items ?? [];
+  const taken = others.flatMap((x) => (x.entity_code !== c.entity_code && x.config.company ? [{ value: String(x.config.company), name: x.short_name }] : []));
   const sorted = [...rows].sort((a, b) => Number(b.m.enabled && problems(b.r) > 0) - Number(a.m.enabled && problems(a.r) > 0));
   const rest = TARGETS.filter((t) => !list.some((m) => m.target === t.name));
   const put = (m: TableMapping) => change(byOrder([...spreadPrefix(list, list.find((x) => x.target === m.target), m).filter((x) => x.target !== m.target), m]));
@@ -158,7 +160,7 @@ export function MapPage({ d }: { d: ConnectorDetail }) {
         }}>{first ? '저장하고 첫 수집' : '맞춘 표 저장'}</Btn></>} />
       <div className="stack">
         {edit && first && <Steps now={2} file={c.kind === 'file'} />}
-        {mixed.length > 0 && <WhoseSheet name={entity(c.entity_code)?.entity_name ?? c.short_name} names={[c.entity_code, c.short_name, entity(c.entity_code)?.entity_name ?? '']} list={list} seen={seen!} tried={tried} onPick={(next, say, own) => { if (own && !c.config.company) { codes.set(c.id, own); setCode(own); } change(next); toast(say); }} />}
+        {mixed.length > 0 && <WhoseSheet taken={taken} name={entity(c.entity_code)?.entity_name ?? c.short_name} names={[c.entity_code, c.short_name, entity(c.entity_code)?.entity_name ?? '']} list={list} seen={seen!} tried={tried} onPick={(next, say, own) => { if (own && !c.config.company) { codes.set(c.id, own); setCode(own); } change(next); toast(say); }} />}
         {list.length ? <Sheet flush><Table label="맞춘 표" rows={sorted} rowKey={({ m }) => m.target} cols={cols} active={open?.target} onRow={({ m }) => patchQuery({ table: m.target })} /></Sheet>
           : <Sheet><Empty icon="table" title="이름이 비슷한 표를 찾지 못했습니다" action={edit && <Btn icon="plus" onClick={() => setAdding({ target: TARGETS[0].name })}>표 직접 고르기</Btn>}>원천 표와 넣을 곳을 직접 골라 주세요.</Empty></Sheet>}
         {kin.length > 0 && <Sheet title={`같은 자료로 보이는데 받지 않는 파일 ${int(kin.length)}개`} sub="그대로 두면 이 파일의 거래는 점검하지 않습니다.">
