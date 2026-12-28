@@ -284,6 +284,12 @@ const HEARD: [question: string, text: string, said: RegExp][] = [
   // 들어온 사람과 나간 사람
   ['퇴직자 명단', "SELECT count(*) FROM employees WHERE status = '퇴직'", /퇴직자는 모두/],
   ['지난달 퇴사자', "SELECT count(*) FROM employees WHERE resign_date LIKE '2026-11%'", /퇴사한 날 기준/],
+  ['올해 퇴사한 인원', "SELECT count(*) FROM employees WHERE resign_date LIKE '2026%'", /퇴사한 날 기준/],
+  ['올해 퇴사 직원 명단', "SELECT count(*) FROM employees WHERE resign_date LIKE '2026%'", /퇴사한 날 기준/],
+  ['퇴직한 임직원 수', "SELECT count(*) FROM employees WHERE status = '퇴직'", /퇴직자는 모두/],
+  ['그만둔 직원 수', "SELECT count(*) FROM employees WHERE status = '퇴직'", /퇴직자는 모두/],
+  ['재직자 명단', "SELECT count(*) FROM employees WHERE status = '재직'", /재직/],
+  ['90일 넘게 받지 못한 매출채권', "SELECT count(*) FROM ar_invoices WHERE status <> '완납' AND amount_krw <> coalesce(collected_krw, 0) AND due_date < date('2026-12-24', '-90 days')", /90일 넘게 지난/],
   ['올해 입사자 명단', "SELECT count(*) FROM employees WHERE hire_date BETWEEN '2026-01-01' AND '2026-12-24'", /입사한 날 기준/],
   ['입사자 명단', "SELECT count(*) FROM employees WHERE hire_date BETWEEN '2026-01-01' AND '2026-12-24'", /기간을 말씀하지 않으셔서 입사한 날 기준/],
   ['이번 분기에 새로 뽑은 직원 몇 명', "SELECT count(*) FROM employees WHERE hire_date BETWEEN '2026-10-01' AND '2026-12-24'", /입사한 날 기준/],
@@ -391,9 +397,32 @@ for (const [q, text, said] of HEARD) test(`알아듣는다: ${q}`, async () => {
   const [rows, want] = [turn.data.result.rows, round(one(text))];
   const list = turn.data.result.columns.some((c) => /_id$|_no$|emp_name/.test(c)) || /법인$/.test(q);
   if (!list) assert.equal(round(rows[0][0]), want, `${turn.answer}\n${turn.sql}`);
-  else assert.ok(rows.length === want || turn.answer.includes(`${Number(want).toLocaleString('en-US')}건`), `${rows.length} ${want}\n${turn.sql}`);
+  else assert.ok(rows.length === want || new RegExp(`(?<![\\d,])${Number(want).toLocaleString('en-US')}(?:건|명|곳|개)`).test(turn.answer), `${rows.length} ${want}\n${turn.answer}\n${turn.sql}`);
   assert.match(turn.answer, said);
   assert.doesNotMatch(turn.answer, /→|·|—|!|undefined|null|NaN|\{|\[/, turn.answer);
+});
+
+test('재직과 휴직은 지금 상태만 적혀 있어 지난 때의 수에 걸지 않고, 퇴사자는 지금 다니는 직원에서 찾지 않는다', async () => {
+  const [all, working] = [(await ask('월별 직원 수')).turn, (await ask('월별 재직 중인 직원 수')).turn];
+  assert.deepEqual(working.data!.result.rows, all.data!.result.rows, working.answer);
+  assert.match(working.answer, /그때 휴직 중이던 사람까지 센 수입니다/);
+  for (const [q, said] of [['월별 휴직 직원 수', /^휴직은 지금 상태만 적혀 있어/], ['지난달 휴직 직원 수', /^휴직은 지금 상태만 적혀 있어/], ['퇴직자 평균 근속 연수', /^평균 근속 연수는 퇴직을 빼고 셈하는 값이라/]] as const) {
+    const { turn } = await ask(q);
+    assert.equal(turn.data ?? null, null, q);
+    assert.match(turn.answer, said, q);
+  }
+  // 나누어 보아도, 이어서 물어도 퇴사한 날로 센다
+  const by = (await ask('분기별 퇴사한 인원')).turn;
+  assert.deepEqual(by.data!.result.rows.map((r) => r[1]), sql("SELECT count(*) FROM employees WHERE status = '퇴직' GROUP BY substr(resign_date, 1, 4), (substr(resign_date, 6, 2) + 2) / 3 ORDER BY min(resign_date)").map((r) => r[0]));
+  const left = await ask('올해 퇴사자 수');
+  const joined = await ask('입사한 인원은', left.id);
+  const again = await ask('퇴사한 인원은', joined.id);
+  const count = (column: string): unknown => one(`SELECT count(*) FROM employees WHERE ${column} BETWEEN '2026-01-01' AND '2026-12-24'`);
+  assert.deepEqual([left, joined, again].map((x) => x.turn.data!.result.rows[0][0]), [count('resign_date'), count('hire_date'), count('resign_date')]);
+  // 계정을 앞에 두든 뒤에 두든 같은 지표로 찾는다
+  const live = (await ask('퇴직했는데 계정이 살아 있는 사람')).turn.data!.result.rows;
+  assert.ok(live.length > 0);
+  for (const q of ['퇴사한 직원의 살아 있는 계정', '퇴사한 분의 아직 막지 않은 계정']) assert.deepEqual((await ask(q)).turn.data?.result.rows, live, q);
 });
 
 test("'많이 산, 많이 판, 자주 간'은 금액이나 횟수가 큰 순서를 묻는 말이다", async () => {

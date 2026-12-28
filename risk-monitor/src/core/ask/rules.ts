@@ -21,7 +21,7 @@ const CARD = `used_at:사용일시 ${BY} merchant_name:가맹점 merchant_catego
 const JE = 'posting_date:전기일 debit_name:차변계정 credit_name:대변계정 amount_krw:전표금액 description:적요 creator:작성자';
 /** 쉬는 날과 밤을 함께 말했을 때만. 하나만 말했으면 그 조건(주말, 심야)으로 푼다 */
 const OFF_HOURS = '((휴일|주말)(이나|과|와|에|이랑|하고)? ?(또는 ?)?(심야|밤|새벽)|(심야|밤|새벽)(이나|과|와|에|이랑|하고)? ?(또는 ?)?(휴일|주말))(에|의)?';
-const RESIGNED = '(퇴직|퇴사|그만 ?둔|나간|떠난)(자|한|했는데|하고|했지만|했음에도|한 지)?( ?(직원|사람|임직원))?(들)?(의|이|가)?( ?뒤에?도?)?';
+const RESIGNED = '(퇴직|퇴사|그만 ?둔|나간|떠난)(자|한|했는데|하고|했지만|했음에도|한 지)?( ?(직원|사람|임직원|분(?!기)))?(들)?(의|이|가)?( ?뒤에?도?)?';
 
 export const RULE_WORDS: Record<string, RuleWord> = {
   'P2P-01': { say: [['(중복|이중|두 ?번) ?(지급|송금|결제|이체)(된|한)?( ?(건|내역))?'], ['같은 (송장|금액|거래처|청구서)[가-힣 ]{0,8}(두 ?번|또|다시|중복)', PAY]], show: 'paid_at:지급일시 vendor_name:거래처 amount_krw:지급금액 prev_paid_at:앞선지급일시 gap_days:지난날수 vendor_invoice_no:송장번호 creator_name:작성자 approver_name:승인자' },
@@ -77,7 +77,7 @@ export const RULE_WORDS: Record<string, RuleWord> = {
   'CRD-11': { say: [[RESIGNED, '(법인 ?)?카드[가-힣]{0,2}( ?(사용|쓴|결제)[가-힣]{0,2})?( ?(건|내역))?']], show: `${CARD} resign_date:퇴사일 leave_type:휴가종류` },
   'CRD-12': { say: [['(특정|한|같은) ?(가맹점|가게|곳)(에|에서만?|만)?', '(집중|몰아|몰린|자주|계속)[가-힣]{0,2}( ?(사용|쓴|결제)[가-힣]{0,2})?']], show: `month:월 ${BY} merchant_name:가맹점 merchant_category:업종 n:사용횟수 spot_krw:그가맹점사용액 month_krw:그달사용액 share:비중`, amount: 'spot_krw', day: 'month' },
   'CRD-13': { say: [['이동(할 ?수 ?없는|이 ?불가능한)[가-힣 ]{0,3}(연속 ?)?(사용|결제|거리|시간)?[가-힣]{0,2}'], ['(다른|서로 ?다른) ?(도시|지역)(에서)?', '(동시|연속|거의 ?같은|짧은)[가-힣 ]{0,4}', '(사용|결제|쓰인|쓴)[가-힣]{0,2}']], show: `prev_at:앞결제일시 prev_city:앞도시 used_at:뒤결제일시 city:뒤도시 gap_minutes:간격분 ${BY} merchant_name:가맹점 amount_krw:사용금액`, day: 'used_at' },
-  'ITG-01': { say: [[RESIGNED, '(활성 ?)?(계정|아이디|id)(이|가|을|도)?( ?(아직|여전히|그대로))?( ?(살아 ?있는|남아 ?있는|활성인?|활성화된|쓸 ?수 ?있는|안 ?(막은|지운|닫은)|유지(되는|된)|있는|사용 ?가능한))?']], show: 'emp_name:직원 dept_name:부서 resign_date:퇴사일 days_since:퇴사뒤지난날수 account_id:계정 system_name:시스템 privilege:권한구분 last_login_date:마지막로그인', noun: '계정', unit: '개' },
+  'ITG-01': { say: [[RESIGNED, '((아직 ?|여전히 ?)?(활성|활성화된|살아 ?있는|남아 ?있는|쓸 ?수 ?있는|안 ?(막은|지운|닫은)|(막지|지우지|닫지) ?않은) ?)?(계정|아이디|id)(이|가|을|도)?( ?(아직|여전히|그대로))?( ?(살아 ?있는|남아 ?있는|활성인?|활성화된|쓸 ?수 ?있는|안 ?(막은|지운|닫은)|유지(되는|된)|있는|사용 ?가능한))?']], show: 'emp_name:직원 dept_name:부서 resign_date:퇴사일 days_since:퇴사뒤지난날수 account_id:계정 system_name:시스템 privilege:권한구분 last_login_date:마지막로그인', noun: '계정', unit: '개' },
   'ITG-02': { say: [['(직무 ?분리|sod)[가-힣 ]{0,5}(위반|충돌|어긋난)?( ?(계정|권한|사람|직원))?'], ['(함께|같이|동시에) ?(가지면|가져서는|있으면) ?안 ?되는 ?권한[가-힣 ]{0,6}'], ['권한(이)? ?(충돌|겹치는)[가-힣]{0,2}( ?(계정|사람|직원))?']], show: 'emp_name:직원 dept_name:부서 system_name:시스템 role_a:권한1 role_b:권한2 risk_desc:겹치면생기는일 account_id:계정', noun: '계정', unit: '개' },
   'ITG-04': { say: [['(대량|대규모|많은 ?양의?) ?(다운로드|반출|자료 ?(다운로드|반출)|내려받)[가-힣]{0,2}( ?(기록|건|직원|사람))?']], show: 'accessed_at:접속일시 emp_name:직원 dept_name:부서 system_name:시스템 record_count:내려받은건수 resign_date:퇴사일 account_id:계정', noun: '기록' },
   'ITG-05': { say: [['로그인 ?실패(가|이)? ?(급증|폭증|갑자기 ?(많은|늘어난))[가-힣]{0,2}( ?(계정|날))?']], show: 'first_at:첫실패일시 last_at:마지막실패일시 account_id:계정 emp_name:직원 dept_name:부서 system_name:시스템 n:실패횟수', noun: '기록' },

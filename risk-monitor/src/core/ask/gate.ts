@@ -60,6 +60,8 @@ function held(p: Plan, h: Hit): boolean {
   return has(h.key) || !!WIDER[h.key]?.some(has) || !!INSIDE[h.key]?.some((k) => keys.includes(k)) || !!RULE_HAS[p.base.slice(5)]?.includes(h.key);
 }
 const valued = (p: Plan, h: Hit): boolean => h.values.some((v) => p.values.some((x) => x.dim === v.dim && x.value === v.value) || p.measures.some((m) => m.includes(`only:${v.dim}=${v.value}=`))
+  // 달마다 센 직원 수는 그날 다니던 사람을 센 것이라 '재직'을 이미 품고 있다
+  || (v.dim === 'status' && v.value === '재직' && p.measures.some((k) => plainKey(k) === 'headcount'))
   // 전표에서는 비용의 이름을 계정과목으로 본다
   || (v.dim === 'purpose' && p.names.some((n) => n.dim === 'account' && n.names.includes(String(v.value)))));
 

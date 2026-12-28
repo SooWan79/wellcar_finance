@@ -783,7 +783,10 @@ function read(question: string, env: ParseEnv, prev: Plan | null): Parsed {
   const seenIn = prev && (prev.base.startsWith('rule:') ? ruleBase(prev.base.slice(5)) : BASES[prev.base]);
   const narrows = hits.filter((h) => h.kind === 'cond' || h.kind === 'value');
   const onlyThose = !!seenIn && /만(?: ?(?:보여|알려|골라|추려|뽑아|봐|줘)[가-힣 ]*)?$/.test(text) && narrows.length > 0 && narrows.every((h) => (h.kind === 'cond' ? !!COND[h.key].on[seenIn.table] : h.values.some((v) => valueOn(seenIn, v))));
-  const bareTopic = !!prev && !rule && text.length <= 14 && /(은|는)$/.test(text) && strong.length + loose.length > 0 && !by.length && !plan.period && !hits.some((h) => h.kind === 'cond' || h.kind === 'value');
+  /** '퇴사한 인원, 퇴직 직원'의 퇴사는 거를 조건이 아니라 셀 사람을 가리킨다 */
+  const leaves = (h: Hit): boolean => h.kind === 'value' && !h.side && h.values.some((v) => v.dim === 'status' && v.on.employees && v.value === '퇴직');
+  const moves = (h: Hit): boolean => h.kind === 'cond' ? /^(?:hired|resigned)$/.test(h.key) : leaves(h);
+  const bareTopic = !!prev && !rule && text.length <= 14 && /(은|는)$/.test(text) && strong.length + loose.length > 0 && !by.length && !plan.period && !hits.some((h) => (h.kind === 'cond' || h.kind === 'value') && !(moves(h) && strong[0]?.key === 'headcount'));
   const follows = !!prev && (pointer || bareTopic || (!ownSubject && (!implied.length || implied.includes(prev.base) || onlyThose || (!!side && !!near))
     && !(headNoun.length && !by.length && !ranked && !top && !named.length && !plan.period && !plan.entities.length && MASTER[headNoun[0].key.split(',')[0] as DimKey] && !implied.length && text.length > 12)));
 
@@ -981,10 +984,12 @@ function read(question: string, env: ParseEnv, prev: Plan | null): Parsed {
 
   /** 입사자는 입사한 날로, 퇴사자는 퇴사한 날로 본다. 재직자를 세는 직원 수에 조건으로 걸면 온 직원이 남거나 한 명도 남지 않는다 */
   function joinLeave(base: string): void {
+    if (base !== 'employees' || (measures.length && measures[0] !== 'headcount')) return;
     const moved = conds.find((c) => (c.key === 'hired' || c.key === 'resigned') && !c.not);
-    if (base !== 'employees' || !moved || (measures.length && measures[0] !== 'headcount')) return;
-    measures = [moved.key === 'hired' ? 'hire_count' : 'resign_count'];
-    conds = conds.filter((c) => c !== moved);
+    const left = moved ? -1 : hits.findIndex((h) => leaves(h) && !dropped(h.at));
+    if (!moved && left < 0) return;
+    measures = [moved?.key === 'hired' ? 'hire_count' : 'resign_count'];
+    if (moved) conds = conds.filter((c) => c !== moved); else hits.splice(left, 1);
   }
   /** 기한을 물으면서 기간을 말했으면 그 기간에 기한이 드는 것을 찾는다. 앞으로 올 날까지 본다 */
   function deadline(p: Plan, key: string | undefined): void {
@@ -1386,6 +1391,15 @@ function read(question: string, env: ParseEnv, prev: Plan | null): Parsed {
     const m = p.measures[0] ? measureOf(p.measures[0], p.base) : undefined;
     const base = baseOf(p, m);
     const groups = p.dims.filter((d) => !isTime(d));
+    // 지금 상태만 적혀 있는 자료다. 지난 때의 직원 수에 걸면 그 뒤에 나간 사람이 빠지고, 그때 휴직 중이던 사람은 알 수 없다
+    if (m && standing(m, p) && (p.dims.some(isTime) || p.compare || (p.period && p.period.to < env.today))) for (const v of p.values.filter((x) => x.dim === 'status')) {
+      if (v.value === '재직' && !v.not) { p.values.splice(p.values.indexOf(v), 1); p.notes.push('그때 휴직 중이던 사람까지 센 수입니다.'); } else { reason ??= `${josa(String(v.value), '은', '는')} 지금 상태만 적혀 있어 지난 때의 수를 알 수 없습니다. '${v.value} ${m.label}'처럼 지금을 물어봐 주세요.`; refused.push(v.say); }
+    }
+    // 처음부터 빼고 세는 값에 그것만 보라고 하면 늘 0이 된다
+    for (const [, col, value] of (m?.where ?? '').matchAll(/([a-z]\w*\.\w+) IS NOT '([^']+)'/g)) {
+      const same = p.values.find((v) => !v.not && v.value === value && valueOn(base, v)?.sql === col)?.say ?? p.conds.find((c) => !c.not && COND[c.key].on[base.table]?.sql.includes(`${col} = '${value}'`))?.key;
+      if (same) { reason ??= `${josa(m!.label, '은', '는')} ${josa(value, '을', '를')} 빼고 셈하는 값이라 그것만 골라 답할 수 없습니다.`; refused.push(value); }
+    }
     if (running && p.dims.some(isTime)) { reason ??= "때마다 쌓아 올린 누적 값은 아직 만들지 못합니다. '올해 월별 매출 추이'처럼 때마다의 값을 보거나 '올해 매출'처럼 한 번에 더한 값을 물어봐 주세요."; refused.push('누적'); }
     if (noCancel) { if (/'취소'/.test(BASES[p.base]?.where ?? '') || p.base === 'card_transactions') p.notes.push(`취소된 ${josa(p.base === 'card_transactions' ? '결제' : base.noun, '은', '는')} 처음부터 빼고 봅니다.`); else refused.push(noCancel[0].trim()); }
     if (approves && !p.dims.includes('approver') && p.kind === 'agg' && !base.dims.approver) refused.push('누가 승인');
