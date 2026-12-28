@@ -14,6 +14,7 @@ import { MEASURES, BASES } from './semantic.ts';
 import { addDays, addMonths, monthOf } from '../time.ts';
 import { MAX_ROWS } from './engine.ts';
 import type { Answer, EngineEnv, Progress } from './engine.ts';
+import { unreceived, unreceivedText } from './received.ts';
 
 /** 처음 쓴 SQL이 막히면 두 번까지 고칠 기회를 준다 */
 const FIXES = 2;
@@ -41,6 +42,16 @@ SELECT v.vendor_name AS 거래처, SUM(i.amount_krw) AS 매입액, COUNT(*) AS �
 질문: 심야에 쓴 법인카드 내역
 SELECT t.used_at, u.emp_name, t.merchant_name, t.amount_krw FROM card_transactions t JOIN employees u ON u.entity_code = t.entity_code AND u.emp_id = t.emp_id WHERE t.approval_status IS NOT '취소' AND t.amount_krw > 0 AND (substr(t.used_at, 12, 2) >= '23' OR substr(t.used_at, 12, 2) < '06') ORDER BY t.used_at DESC LIMIT 200`;
 
+/** 0행을 '없다'로 읽지 않게, 받은 적 없는 자료를 알린다 */
+function lostText(env: EngineEnv): string {
+  const lost = unreceivedText(env);
+  return lost && `
+받은 적 없는 자료(표나 표.열: 법인):
+${lost}
+여기서 나온 0행이나 빈 값은 '없다'가 아니라 '모른다'입니다. 이 자료가 있어야만 답할 수 있는 질문이면 answerable을 false로 하고 무엇을 받지 않았는지 reason에 적습니다. 일부 법인만 받지 않은 열로 조건을 걸거나 비율을 낼 때는 그 법인을 빼고 셉니다.
+`;
+}
+
 const system = (env: EngineEnv): string => `당신은 기업 그룹의 리스크 모니터링 시스템에서 우리말 질문을 SQLite SELECT 문 하나로 바꿉니다.
 규칙:
 - SELECT나 WITH로 시작하는 문장 하나만 씁니다. 자료를 바꾸는 문장, 여러 문장, 매개변수(?, :이름)는 실행되지 않습니다.
@@ -60,7 +71,7 @@ ${tablesText()}
 
 측정값의 정의:
 ${measuresText(env.today)}
-
+${lostText(env)}
 예:
 ${examples(`${addMonths(monthOf(env.today), -1)}-01`, addDays(`${monthOf(env.today)}-01`, -1))}`;
 
@@ -82,6 +93,8 @@ export async function answerWithModel(llm: LlmProvider, question: string, histor
     const bad = checkSchema(DRAFT, d);
     if (bad) throw new LlmError('invalid', `모델의 답을 읽지 못했습니다. (${bad})`);
     if (!d.answerable) return { sql: null, data: null, text: d.reason.trim() || '이 자료로는 답할 수 없는 질문입니다.', followups: [], options: d.options.slice(0, 4), plan: null, suggested: [] };
+    const lost = unreceived(d.sql, env);
+    if (lost.stop) return { sql: null, data: null, text: lost.stop, followups: [], options: [], plan: null, suggested: [] };
     try {
       on.status('자료를 조회하고 있습니다');
       const t0 = performance.now();
@@ -91,7 +104,7 @@ export async function answerWithModel(llm: LlmProvider, question: string, histor
       on.sql(data.sql);
       on.data(data);
       on.status('답을 쓰고 있습니다');
-      return { sql: data.sql, data, text: await write(llm, question, data, env, rowsFor, signal), followups: [], plan: null, suggested: d.followups };
+      return { sql: data.sql, data, text: [await write(llm, question, data, env, rowsFor, signal), ...lost.notes].join(' '), followups: [], plan: null, suggested: d.followups };
     } catch (e) {
       if (e instanceof LlmError) throw e;
       if (i >= FIXES) throw new LlmError('invalid', '모델이 쓴 SQL이 거듭 실행되지 않아 내장 분석 엔진으로 답합니다.');

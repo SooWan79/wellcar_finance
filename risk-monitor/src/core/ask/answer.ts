@@ -207,7 +207,7 @@ function conditions(p: Plan, m: Measure | undefined, today: string): string {
   for (const l of p.limits) if (l.on === 'row' || l.on === 'value') out.push(`${l.on === 'value' && m ? `${subject(rowLabel(m))} ` : ''}${limitOf(l)}`);
   return out.join(' ');
 }
-const joined = (cond: string, noun: string): string => (cond ? `${cond} ${noun}`.replace(new RegExp(`(?:거래처의 )?(계좌(?:번호)?|주소|대표자)${CHANGED} 거래처 정보 변경`), '거래처 $1 변경').replace(/거래처의 거래처/, '거래처').replace(/고객의 고객/, '고객').replace(/직원의 직원/, '직원').replace(/(거래처|고객) \1(?= |$)/, '$1').replace(/권한(?:을|이)?(?: ?(?:가진|있는|보유한))? 권한 부여/, '권한 부여').replace(/등급 고객의, /g, '등급, ').replace(/정산하지 않은 정산하지 않은/, '정산하지 않은').replace(/권한(?:을|이)?(?: ?(?:가진|있는|보유한))? 권한을 가진/, '권한을 가진').replace(/특수관계자와의 (거래처|고객)$/, '특수관계자인 $1').replace(/퇴직자의 직원/, '퇴직한 직원') : noun);
+const joined = (cond: string, noun: string): string => (cond.endsWith(` ${noun}`) ? cond : cond ? `${cond} ${noun}`.replace(new RegExp(`(?:거래처의 )?(계좌(?:번호)?|주소|대표자)${CHANGED} 거래처 정보 변경`), '거래처 $1 변경').replace(/거래처의 거래처/, '거래처').replace(/고객의 고객/, '고객').replace(/직원의 직원/, '직원').replace(/(거래처|고객) \1(?= |$)/, '$1').replace(/권한(?:을|이)?(?: ?(?:가진|있는|보유한))? 권한 부여/, '권한 부여').replace(/등급 고객의, /g, '등급, ').replace(/정산하지 않은 정산하지 않은/, '정산하지 않은').replace(/권한(?:을|이)?(?: ?(?:가진|있는|보유한))? 권한을 가진/, '권한을 가진').replace(/특수관계자와의 (거래처|고객)$/, '특수관계자인 $1').replace(/퇴직자의 직원/, '퇴직한 직원') : noun);
 
 /** 어디를 보았는지. 뺀 것이 있으면 숫자를 읽기 전에 알 수 있게 여기 붙인다 */
 const where = (p: Plan, env: AnswerEnv): string => {

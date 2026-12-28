@@ -42,7 +42,7 @@ ask.post('/sql', async (c) => {
   }
 });
 
-ask.get('/ask/suggestions', (c) => c.json(askSuggestions(c.get('ctx'), scopeCodes(c))));
+ask.get('/ask/suggestions', (c) => c.json(askSuggestions(c.get('ctx'), c.get('tree'), c.get('user'), scopeCodes(c))));
 ask.get('/ask/threads', (c) => c.json(listThreads(c.get('ctx'), c.get('user'))));
 ask.get('/ask/threads/:id', (c) => c.json(readThread(c.get('ctx'), c.get('user'), myCodes(c), c.req.param('id'))));
 ask.delete('/ask/threads/:id', (c) => {

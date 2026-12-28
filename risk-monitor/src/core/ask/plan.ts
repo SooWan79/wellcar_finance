@@ -30,6 +30,8 @@ export interface Plan {
   entities: string[];
   /** '전자 빼고'처럼 뺄 법인 */
   without?: string[];
+  /** 그 값의 표를 받지 않아 0이 아니라 빈칸으로 둘 법인. 측정값마다 적는다 */
+  blank?: Record<string, string[]>;
   etype?: 'HQ' | 'DOMESTIC' | 'OVERSEAS' | 'KR';
   conds: CondUse[];
   values: ValueUse[];

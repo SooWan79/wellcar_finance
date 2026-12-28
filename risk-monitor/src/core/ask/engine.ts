@@ -36,8 +36,8 @@ export interface EngineEnv {
   scope: string;
   users: Map<string, string>;
   cfg: () => DetectConfig;
-  /** 어느 법인이 어느 열을 받았는지 */
-  ready: (inputs: string[]) => Ready;
+  /** 어느 법인이 어느 표와 열을 받았는지 */
+  ready: () => Ready;
   /** 차변이나 대변이 여러 줄이라 계정의 짝마다 나뉜 전표가 있는지 */
   paired: () => boolean;
   /** 가드를 거쳐 실행한다 */
@@ -73,7 +73,8 @@ export function answerable(q: string, env: EngineEnv, prev: Plan | null = null):
   try {
     const r = parse(q, parseEnv(env), prev);
     if (r.type !== 'plan') return null;
-    compile(r.plan, compileEnv(env));
+    // 받지 않은 자료를 물으면 되물을 것이므로 권하지 않는다
+    compile(received(r.plan, env, compileEnv(env)), compileEnv(env));
     return r.plan;
   } catch (e) { if (e instanceof PlanError) return null; throw e; }
 }
@@ -181,7 +182,7 @@ async function run(asked: Plan, question: string, env: EngineEnv, on: Progress):
   // 찾은 것이 없으면 조건을 푼 질문을 권한다
   const none = !result.rows.length || (!plan.dims.length && result.rows[0].every((v) => !v)) || total?.n === 0;
   const from = none ? { ...plan, conds: [], limits: [], values: [], names: [], ...(plan.kind === 'list' ? { period: null } : {}) } : plan;
-  const last = { ...plan, without: asked.without };
+  const last = { ...plan, without: asked.without, blank: undefined };
   const not = [question, renderQuestion(last, answerEnv(env))];
   return { sql: c.sql, data, text, followups: fillUp(questions(nextPlans({ ...from, without: asked.without }, env.codes), env, 3, not, last), env, 3, plan.base, not, last), plan: last };
 }

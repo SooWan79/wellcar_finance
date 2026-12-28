@@ -3,7 +3,7 @@
 import type { Db, Row } from '../db/types.ts';
 import type { TableMapping } from '../connect/types.ts';
 import type { IndicatorMeta } from '../types.ts';
-import type { LeftOut } from '../api/contract.ts';
+import type { EntityNode, LeftOut } from '../api/contract.ts';
 import { OWNER_COLUMN, VERSION } from '../dict/ddl.ts';
 import { TABLE, hasEntity } from '../dict/tables.ts';
 import { josa } from '../format.ts';
@@ -178,6 +178,17 @@ export function namesOf(inputs: string[], ready: Ready, entity: string): { table
 }
 /** 아직 없는 자료의 이름 */
 export const lacking = (inputs: string[], ready: Ready, entity: string): ReturnType<typeof namesOf> => namesOf([...new Set(inputs)].filter((x) => !ready(x, entity)), ready, entity);
+
+/** 살펴보는 법인과, 그 법인이 무엇을 받았는지 */
+export interface Held { ready: Ready; entities: EntityNode[] }
+/** 그 자료를 받은 적이 없는 법인. 표나 '표.열'로 묻는다. 모델이 0행이나 빈 값을 '없다'로 읽지 않게 도구의 답에 붙인다 */
+export function lostIn({ ready, entities }: Held, input: string): { not_received?: string } {
+  const [table, column] = input.split('.');
+  if (TABLE[table].group === 'RESULT') return {};
+  const own = column ? entities.filter((e) => ready(table, e.entity_code)) : entities;
+  const who = own.filter((e) => !ready(input, e.entity_code));
+  return who.length ? { not_received: who.length === own.length ? '모든 법인' : who.map((e) => e.short_name).join(', ') } : {};
+}
 
 /** 직접 만든 지표의 SQL이 읽는 원장 표. 표를 알 수 없으면 빈 목록이라 자료 점검만 건너뛴다 */
 export function sqlTables(sql: string): string[] {

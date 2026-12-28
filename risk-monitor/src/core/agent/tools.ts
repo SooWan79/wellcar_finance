@@ -1,10 +1,10 @@
 // 모델에게 주는 도구 가운데 심층 분석과 대시보드 만들기가 함께 쓰는 것
-import type { SqlResult } from '../api/contract.ts';
+import type { EntityNode, SqlResult } from '../api/contract.ts';
 import type { SqlValue } from '../db/types.ts';
-import type { EntityNode } from '../api/contract.ts';
 import type { LlmTool } from '../llm/types.ts';
 import { TABLE, VISIBLE_TABLES } from '../dict/tables.ts';
-import type { Ready } from '../detect/ready.ts';
+import { lostIn } from '../detect/ready.ts';
+import type { Held } from '../detect/ready.ts';
 import { isNumeric } from '../ask/present.ts';
 
 /** 도구 하나가 돌려줄 수 있는 최대 크기(바이트) */
@@ -29,17 +29,6 @@ export function pack(d: SqlResult, extra: Record<string, unknown> = {}): string 
 }
 
 const none = { type: 'object', additionalProperties: false, required: [], properties: {} };
-
-/** 조사하는 법인과, 그 법인이 무엇을 받았는지 */
-export interface Held { ready: Ready; entities: EntityNode[] }
-/** 그 자료를 받은 적이 없는 법인. 표나 '표.열'로 묻는다. 모델이 0행이나 빈 값을 '없다'로 읽지 않게 도구의 답에 붙인다 */
-export function lostIn({ ready, entities }: Held, input: string): { not_received?: string } {
-  const [table, column] = input.split('.');
-  if (TABLE[table].group === 'RESULT') return {};
-  const own = column ? entities.filter((e) => ready(table, e.entity_code)) : entities;
-  const who = own.filter((e) => !ready(input, e.entity_code));
-  return who.length ? { not_received: who.length === own.length ? '모든 법인' : who.map((e) => e.short_name).join(', ') } : {};
-}
 
 export const listTables = (held: Held): LlmTool => ({
   name: 'list_tables', description: '조회할 수 있는 표의 이름과 담긴 내용을 모두 본다.', input: none,

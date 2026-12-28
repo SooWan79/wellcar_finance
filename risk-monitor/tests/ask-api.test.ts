@@ -229,6 +229,23 @@ test('연결이 끊기거나 형식이 틀리면 내장 엔진이 잇고, 답하
   assert.deepEqual(turn.options, ['창고별 재고 금액', '폐기 금액이 큰 품목']);
 });
 
+test('모델에도 받지 않은 자료를 알려 주고, 그 표만 읽는 SQL이면 없다고 하지 않고 까닭을 답한다', async () => {
+  const none = fake({ json: () => draft("SELECT COUNT(*) AS 건수 FROM safety_incidents WHERE entity_code = 'KR40'"), text: () => '리테일에는 안전사고가 없습니다.' });
+  use(none.llm);
+  const one = (await ask('admin', '리테일 올해 안전사고는 몇 건이야')).turn;
+  assert.equal(one.data ?? null, null);
+  assert.match(one.answer, /^리테일에서는 '안전사고' 자료를 한 건도 받지 않아 답할 수 없습니다/);
+  assert.equal(none.texts.length, 0);
+  assert.match(none.systems[0], /safety_incidents[^\n]*리테일/);
+  assert.doesNotMatch(none.systems[0], /entities\.(?:parent_code|erp_system)/);
+  // 일부만 받지 않았으면 답하되 뺐다고 덧붙인다
+  const part = fake({ json: () => draft('SELECT COUNT(*) AS 건수 FROM safety_incidents'), text: () => '모델이 쓴 글입니다.' });
+  use(part.llm);
+  const all = (await ask('admin', '안전사고는 모두 몇 건이야')).turn;
+  assert.ok(all.data);
+  assert.match(all.answer, /'안전사고' 자료를 받지 않아 뺐습니다/);
+});
+
 test('거절할 질문은 모델에 보내지 않고, 결과를 보내지 않게 했으면 문장도 직접 쓴다', async () => {
   const f = fake({ json: () => draft(GOOD), text: () => '모델이 쓴 글' });
   use(f.llm);

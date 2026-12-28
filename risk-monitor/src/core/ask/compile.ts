@@ -607,7 +607,13 @@ function build(asked: Plan, env: CompileEnv, side?: 'now' | 'before'): Compiled 
       return `  SELECT ${[...lead(shown, ids), ...vals].join(', ')}\n  ${x.from().replace(/\n/g, '\n  ')}${x.cond().replace(/\n/g, '\n  ')}${keys.length ? `\n  GROUP BY ${keys.join(', ')}` : ''}`;
     });
     const select = names.map((d, i) => `d${i + 1} AS ${q(d)}`);
-    const val = (j: number): string => (pieces[j].m.ratio || pieces[j].m.latest ? `MAX(v${j + 1})` : `coalesce(MAX(v${j + 1}), 0)`);
+    const val = (j: number): string => {
+      const v = `MAX(v${j + 1})`;
+      if (pieces[j].m.ratio || pieces[j].m.latest) return v;
+      const at = p.dims.indexOf('entity') + 1;
+      const unsent = at ? p.blank?.[pieces[j].m.key] ?? [] : [];
+      return unsent.length ? `CASE WHEN MAX(k${at}) IN (${unsent.map(lit).join(', ')}) THEN ${v} ELSE coalesce(${v}, 0) END` : `coalesce(${v}, 0)`;
+    };
     pieces.forEach((x, j) => { select.push(`${val(j)} AS ${put(x.col)}`); });
     const tag = ms.length > 1 ? `${main.label} ` : '';
     if (p.compare && p.period) ms.forEach((m, i) => {

@@ -9,6 +9,7 @@ import { PROCESS_NAME } from '../library/axes.ts';
 import { josa } from '../format.ts';
 import { DetectConfig } from '../detect/config.ts';
 import { sourcesIn } from '../detect/ready.ts';
+import type { Ready } from '../detect/ready.ts';
 import { BUILTIN, llmSetting, withLlm } from '../llm/use.ts';
 import { getSetting } from '../sys/schema.ts';
 import { allowedCodes, scopeLabel } from '../scope.ts';
@@ -32,9 +33,10 @@ export function engineEnv(h: { mart: Db; sys: Db; today: string }, tree: EntityN
   const mine = new Set(allowedCodes(tree, user));
   let cfg: DetectConfig | null = null;
   let paired: boolean | null = null;
+  let ready: Ready | null = null;
   return {
     mart: h.mart, today: h.today, codes, entities: tree.filter((e) => mine.has(e.entity_code)), hidden: tree.filter((e) => !mine.has(e.entity_code)),
-    scope: scopeName(h.sys, tree, user, scope), users: userNames(h.sys), cfg: () => { cfg ??= new DetectConfig(h.sys, tree); return cfg; }, ready: () => sourcesIn(h).ready, paired: () => (paired ??= !!h.mart.get("SELECT 1 AS x FROM journal_entries WHERE je_no LIKE '%]' LIMIT 1")), query,
+    scope: scopeName(h.sys, tree, user, scope), users: userNames(h.sys), cfg: () => { cfg ??= new DetectConfig(h.sys, tree); return cfg; }, ready: () => (ready ??= sourcesIn(h).ready), paired: () => (paired ??= !!h.mart.get("SELECT 1 AS x FROM journal_entries WHERE je_no LIKE '%]' LIMIT 1")), query,
   };
 }
 
@@ -115,7 +117,11 @@ export function deleteThread(ctx: AppContext, user: User, id: string): AskThread
   return t;
 }
 
-export const askSuggestions = (ctx: AppContext, codes: string[]): { group: string; items: string[] }[] => suggestions({ mart: ctx.mart, codes });
+/** 처음 화면에 권하는 질문. 표가 있어도 묻는 열을 받지 않았으면 답할 수 없으므로 뺀다 */
+export function askSuggestions(ctx: AppContext, tree: EntityNode[], user: User, codes: string[]): { group: string; items: string[] }[] {
+  const env = engineEnv({ mart: ctx.mart, sys: ctx.sys, today: ctx.today() }, tree, user, codes, null, () => { throw new Error('권할 질문을 고를 때는 조회하지 않습니다.'); });
+  return suggestions({ mart: ctx.mart, codes }).map((g) => ({ ...g, items: g.items.filter((q) => answerable(q, env)) })).filter((g) => g.items.length);
+}
 
 /** 볼 수 있는 표의 사전. 행 수는 이 사용자가 볼 수 있는 법인의 것만 센다 */
 export function catalog(ctx: AppContext, codes: string[]): CatalogTable[] {

@@ -27,6 +27,19 @@ async function without(column: string, entity: string, work: () => Promise<void>
     run('DROP TABLE kept');
   }
 }
+/** 표를 한 번도 받지 않은 것처럼 비운다. 맞춰 둔 표는 0건을 받은 것과 가리려고 맞춘 기록도 지운다 */
+async function never(table: string, entity: string, work: () => Promise<void>): Promise<void> {
+  const p = { table, entity };
+  const maps = app.sys.all('SELECT m.* FROM connector_mappings m JOIN connectors c ON c.id = m.connector_id WHERE c.entity_code = :entity AND m.target = :table', p);
+  run(`CREATE TEMP TABLE kept AS SELECT * FROM ${table} WHERE entity_code = '${entity}'`);
+  run(`DELETE FROM ${table} WHERE entity_code = '${entity}'`);
+  app.sys.run('DELETE FROM connector_mappings WHERE target = :table AND connector_id IN (SELECT id FROM connectors WHERE entity_code = :entity)', p);
+  try { await work(); } finally {
+    run(`INSERT INTO ${table} SELECT * FROM kept`);
+    run('DROP TABLE kept');
+    if (maps.length) app.sys.insertMany('connector_mappings', Object.keys(maps[0]), maps.map((r) => Object.values(r)));
+  }
+}
 /** 답에 쓴 SQL이 읽는 원장의 열. 행을 가리키는 번호와 이 시스템이 채우는 표는 뺀다 */
 function read(t: AskTurn): string[] {
   const at = Object.fromEntries([...Object.values(BASES).map((b) => [b.a, b.table]), ...[...t.sql!.matchAll(/\b(?:FROM|JOIN) ([a-z_]+) ([a-z]\w*)/g)].map(([, table, a]) => [a, table])]);
@@ -40,7 +53,8 @@ test('어느 볼 값이든 그 값이 읽는 열을 받지 않은 법인은 까�
   for (const [key, m] of Object.entries(MEASURES)) {
     if (!BASES[m.base] || TABLE[BASES[m.base].table]?.group === 'RESULT' || !m.words.length) continue;
     const before = (await ask(`케미칼 ${m.label}`)).turn;
-    assert.ok(before.data, `${m.label}: ${before.answer}`);
+    // 케미칼은 공사를 하지 않아 그 표가 없다
+    if (!before.data) { assert.match(before.answer, /^케미칼에서는 '공사 진행' 자료를 한 건도 받지 않아 답할 수 없습니다/); continue; }
     for (const c of read(before)) if (!fine.has(c) && !fine.has(`${c} ${key}`)) asks.set(c, [...(asks.get(c) ?? []), { key, before }]);
   }
   assert.ok(asks.size > 80);
@@ -50,6 +64,59 @@ test('어느 볼 값이든 그 값이 읽는 열을 받지 않은 법인은 까�
       if (JSON.stringify(turn.data?.result.rows) !== JSON.stringify(before.data!.result.rows)) assert.match(turn.answer, /받지 않아/, `${column}을 비웠는데 ${key}에 말이 없습니다: ${turn.answer}`);
     }
   });
+});
+test('표를 통째로 받지 않은 법인을 물으면 없다고 하지 않고, 그룹의 답에는 뺐다고 적는다', async () => {
+  const of = new Map<string, string[]>();
+  for (const [key, m] of Object.entries(MEASURES)) {
+    const t = BASES[m.base]?.table;
+    if (t && TABLE[t].group !== 'RESULT' && t !== 'entities' && hasEntity(TABLE[t]) && m.words.length) of.set(t, [...(of.get(t) ?? []), key]);
+  }
+  assert.ok(of.size > 25);
+  for (const [table, keys] of of) await never(table, 'KR20', async () => {
+    const label = TABLE[table].label;
+    for (const k of keys) {
+      const { turn } = await ask(`케미칼 ${MEASURES[k].label}`);
+      refused(turn);
+      assert.ok(turn.answer.startsWith(`케미칼에서는 '${label}' 자료를 한 건도 받지 않아 답할 수 없습니다.`), `${table} ${k}: ${turn.answer}`);
+    }
+    // 그 표를 점검하기로 한 법인이면 이름을 대고, 하지 않는 업무일 수도 있으면 자료가 있는 법인만 적는다
+    const all = (await ask(MEASURES[keys[0]].label)).turn;
+    assert.match(all.answer, new RegExp(`'${label.replace(/[()]/g, '\\$&')}' 자료를 받지 않아 뺐습니다|'${label.replace(/[()]/g, '\\$&')}' 자료(가 있는 법인 \\d+곳을|를) 보았습니다`), `${table}: ${all.answer}`);
+  });
+});
+test('받지 않은 표의 값은 0이 아니라 비워 두고, 비율과 차이와 조건에 쓰는 표가 없으면 그 법인을 통째로 뺀다', async () => {
+  await never('ap_invoices', 'KR20', async () => {
+    const both = (await ask('법인별 지급액과 매입액')).turn;
+    const row = both.data!.result.rows.find((r) => r[0] === '케미칼')!;
+    assert.ok(Number(row[1]) > 0 && row[2] === null, both.answer);
+    assert.match(both.answer, /케미칼은 '매입 송장' 자료를 받지 않아 그 값에는 들어 있지 않습니다/);
+    const gap = (await ask('법인별 지급액과 매입액 차이')).turn;
+    assert.ok(!gap.data!.result.rows.some((r) => r.includes('케미칼')), gap.answer);
+    assert.match(gap.answer, /케미칼은 '매입 송장' 자료를 받지 않아 뺐습니다/);
+    const more = (await ask('케미칼보다 매입액이 큰 법인')).turn;
+    refused(more);
+    assert.match(more.answer, /^케미칼은 '매입 송장' 자료를 한 건도 받지 않아 견줄 기준으로 쓸 수 없습니다/);
+    refused((await ask('케미칼 매입 비중')).turn);
+    // 권하는 질문도 답할 수 있는 것만 적는다
+    const { turn } = await ask('케미칼 이번 달 매입액');
+    refused(turn);
+    assert.ok(turn.options!.length > 0);
+    for (const q of turn.options!) assert.ok((await ask(q)).turn.data, q);
+  });
+  await never('employees', 'KR20', async () => {
+    refused((await ask('케미칼 퇴직했는데 계정이 살아 있는 사람')).turn);
+    assert.match((await ask('퇴직했는데 계정이 살아 있는 사람')).turn.answer, /케미칼은 '임직원' 자료를 받지 않아 뺐습니다/);
+  });
+});
+test('0건을 받은 법인은 없다고 답하고, 준비 중인 법인은 그룹의 답에 적지 않는다', async () => {
+  const id = app.sys.all<{ id: string }>("SELECT id FROM connectors WHERE entity_code = 'KR40' ORDER BY id LIMIT 1")[0].id;
+  refused((await ask('리테일 올해 안전사고 건수')).turn);
+  app.sys.run("INSERT INTO connector_mappings (connector_id, target, mapping, updated_at) VALUES (:id, 'safety_incidents', :m, '2026-09-01 00:00:00')", { id, m: JSON.stringify({ target: 'safety_incidents', source: 'INCIDENTS', enabled: true, columns: {} }) });
+  const { turn } = await ask('리테일 올해 안전사고 건수');
+  assert.deepEqual(turn.data!.result.rows, [[0]], turn.answer);
+  assert.match(turn.answer, /리테일에는 .*없습니다/);
+  app.sys.run("DELETE FROM connector_mappings WHERE target = 'safety_incidents' AND connector_id = :id", { id });
+  assert.doesNotMatch((await ask('올해 매출')).turn.answer, /받지 않아|자료가 있는 법인/);
 });
 test('날짜, 묶음의 조건, 기한, 금액 기준에 쓰는 열도 본다', async () => {
   const rest = "entity_code <> 'KR20'";

@@ -16,8 +16,8 @@ import type { Inquiry } from './inquiry.ts';
 import { assemble } from './run.ts';
 import type { Job } from './run.ts';
 import { METRIC_IDS, PROCESS_NAME, SEVERITY_SQL, VALUE_SQL } from './say.ts';
-import { DATA_RULE, SQL_RULES, STYLE, describeTable, listTables, lostIn, pack, scopeText } from './tools.ts';
-import { sqlTables } from '../detect/ready.ts';
+import { DATA_RULE, SQL_RULES, STYLE, describeTable, listTables, pack, scopeText } from './tools.ts';
+import { lostIn, sqlTables } from '../detect/ready.ts';
 import { TABLE } from '../dict/tables.ts';
 
 const MAX_STEPS = 20;

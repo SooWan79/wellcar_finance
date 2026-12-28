@@ -10,8 +10,8 @@ import type { User } from '../../src/core/types.ts';
 import type { demoApp } from './demo.ts';
 
 export function asking(app: Awaited<ReturnType<typeof demoApp>>, today = '2026-12-24') {
-  async function ask(question: string, threadId: string | null = null, user = 'admin'): Promise<{ turn: AskTurn; id: string }> {
-    const r = await app.lines(user, 'POST', '/api/ask', { question, threadId });
+  async function ask(question: string, threadId: string | null = null, user = 'admin', scope?: string): Promise<{ turn: AskTurn; id: string }> {
+    const r = await app.lines(user, 'POST', '/api/ask', { question, threadId, scope });
     assert.equal(r.status, 200, question);
     const e = r.events.at(-1);
     assert.equal(e.t, 'done', `${question}: ${JSON.stringify(e)}`);

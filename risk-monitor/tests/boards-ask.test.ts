@@ -39,6 +39,8 @@ async function check(app: App, scope: string): Promise<void> {
     const shown = await tryWidget(app.ctx, w.sql, codes, false, w.chart);
     const last = (await app.lines('admin', 'POST', '/api/ask', { question: w.question, threadId: null, scope })).events.at(-1) as { t: string; turn: AskTurn };
     assert.equal(last.t, 'done', at);
+    // 그 업무의 자료가 없는 법인이면 위젯은 비어 있고 답은 까닭을 말한다
+    if (!last.turn.data && shown.result.rows.every((r) => r.every((v) => typeof v !== 'number'))) { assert.match(last.turn.answer, /자료를 한 건도 받지 않아 답할 수 없습니다/, at); continue; }
     assert.ok(last.turn.data, `${at}: ${last.turn.answer}`);
     assert.deepEqual(missing(shown, last.turn.data).slice(0, 3), [], `${at}: ${last.turn.answer}`);
     // 숫자 하나인 위젯은 답도 숫자 하나여야 한다. 목록에 우연히 같은 수가 있는 것으로는 모자란다
