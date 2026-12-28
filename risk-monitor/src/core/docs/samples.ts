@@ -38,8 +38,11 @@ const RECEIPT = `SELECT * FROM card_transactions t WHERE t.entity_code = :e AND 
 const pickReceipt = (p: Picker, e: string, where: string, skip = 0): Row | undefined => one(p, `${RECEIPT} AND ${where} ORDER BY t.used_at, t.txn_id LIMIT 1 OFFSET ${skip}`, { e });
 const MEAL = "t.country = 'KR' AND t.merchant_category = '일반음식점' AND t.amount BETWEEN 30000 AND 200000";
 
+/** 내장 글자 인식은 '녘'과 '숯'을 비슷한 글자로 읽는다. 모두 맞는다고 적은 문서는 그런 가맹점을 피해 고른다 */
+const PLAIN = "t.merchant_name NOT LIKE '%녘%' AND t.merchant_name NOT LIKE '%숯%'";
+
 const receiptOk = (p: Picker): DocSample | null => {
-  const r = pickReceipt(p, 'KR10', MEAL);
+  const r = pickReceipt(p, 'KR10', `${MEAL} AND ${PLAIN}`);
   return r ? make(p, 'receipt-ok', 'KR10', 'receipt', 'receipt', `${s(r.merchant_name)} 영수증`, '카드 사용 내역과 모두 맞는 영수증입니다.', receiptData(r)) : null;
 };
 const receiptSwap = (p: Picker): DocSample | null => {
