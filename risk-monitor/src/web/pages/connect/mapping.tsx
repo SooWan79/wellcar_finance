@@ -111,6 +111,9 @@ export function MapPage({ d }: { d: ConnectorDetail }) {
     go('connect', first ? { sync: 1 } : {}, c.id);
   });
   const back = { href: href('connect', {}, c.id), label: c.name };
+  // 회사가 섞인 표는 표마다 묻지 않고 한 번만 묻는다
+  const mixed = edit && list && seen ? mixedIn(list, seen.companies) : [];
+  const others = useApi<{ items: ConnectorView[] }>(mixed.length ? '/api/connectors?scope=ALL' : null).data?.items ?? [];
 
   if (!list) return (
     <>
@@ -124,9 +127,6 @@ export function MapPage({ d }: { d: ConnectorDetail }) {
   const todo = rows.filter((x) => x.m.enabled && problems(x.r) > 0);
   // 이대로는 저장할 수 없는 표. 꼭 필요한 열이 비었거나, 새것을 가려낼 열을 고르지 않았다
   const stuck = rows.filter((x) => x.m.enabled && (x.r.missing.length > 0 || (x.m.mode === 'append' && !x.m.watermarkColumn)));
-  // 회사가 섞인 표는 표마다 묻지 않고 한 번만 묻는다
-  const mixed = edit && seen ? mixedIn(list, seen.companies) : [];
-  const others = useApi<{ items: ConnectorView[] }>(mixed.length ? '/api/connectors?scope=ALL' : null).data?.items ?? [];
   const taken = others.flatMap((x) => (x.entity_code !== c.entity_code && x.config.company ? [{ value: String(x.config.company), name: x.short_name }] : []));
   const sorted = [...rows].sort((a, b) => Number(b.m.enabled && problems(b.r) > 0) - Number(a.m.enabled && problems(a.r) > 0));
   const rest = TARGETS.filter((t) => !list.some((m) => m.target === t.name));

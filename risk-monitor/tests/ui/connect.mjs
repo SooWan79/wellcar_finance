@@ -15,6 +15,11 @@ const csv = (name, text) => ({ name, mimeType: 'text/csv', buffer: Buffer.from(t
 const lines = (p) => `일자,번호,과목,구분값,금액란,내용\n${[['1', '811', '가', 3000000], ['1', '817', '가', 200000], ['1', '103', '나', 3200000], ['2', '830', '가', 50000], ['2', '101', '나', 50000]].map(([no, code, side, won]) => `2026-12-01,${p}-${no},${code},${side},${won},시험 전표`).join('\n')}\n`;
 /** 카드사가 계열사의 사용내역을 한 파일로 준 것 */
 const shared = (p) => `승인번호,카드번호,이용일시,가맹점명,업종,이용금액,계열사명\n${Array.from({ length: 12 }, (_, i) => `${p}${i},5310-1234-0000-0001,2026-12-0${(i % 9) + 1} 12:10,한밭식당,일반음식점,${10000 + i},${['한빛유통', '한빛식품', '한빛물류'][i % 3]}`).join('\n')}\n`;
+/** ERP에서 여러 회사를 한꺼번에 내려받은 파일. 표마다 회사코드가 있다 */
+const group = (p) => ({
+  '거래처마스터.csv': `회사코드,거래처코드,거래처명,사업자번호\n${Array.from({ length: 8 }, (_, i) => `${i % 2 ? 2000 : 1000},${p}V${i},시험상사 ${i},123-45-6789${i}`).join('\n')}\n`,
+  '발주내역.csv': `회사코드,발주번호,발주일자,거래처코드,발주금액\n${Array.from({ length: 6 }, (_, i) => `${i % 2 ? 2000 : 1000},${p}P${i},2026-11-0${i + 1},${p}V${i},${100000 + i}`).join('\n')}\n`,
+});
 /** 같은 자료인데 공장에서 뽑은 것에는 두 열이 없다 */
 const cards = (p, extra) => `승인번호,카드번호,이용일시,가맹점명,업종,이용금액${extra ? ',정산상태,영수증첨부' : ''}\n${Array.from({ length: 5 }, (_, i) => `${p}${i},5310-1234-0000-0002,2026-12-0${i + 1} 12:10,한밭식당,일반음식점,${20000 + i}${extra ? ',정산완료,Y' : ''}`).join('\n')}\n`;
 /** 거래번호가 없고 월, 일, 연도 순서로 적힌 통장 내역 */
@@ -439,6 +444,29 @@ export default {
       await ui.goto('#connect');
       const t = await ui.text('main');
       ui.ok(!t.includes('더존 iU'), '맡지 않은 법인의 연결이 보입니다');
+    }],
+    ['여러 표에 여러 회사가 섞여 있으면 어느 회사인지 한 번만 묻는다', async (ui) => {
+      // 거래처가 들어오면 다른 단계의 점검 결과가 달라지므로 맨 뒤에 둔다
+      await ui.as('임하준');
+      const id = await upload(ui, group(ui.view));
+      await ui.goto(`#connect-${id}?view=map&first=1`);
+      const box = ui.$('main .cn-who');
+      await box.waitFor();
+      ui.ok((await ui.text('main')).includes('표 2개에 여러 회사의 자료가 함께 적혀 있습니다') && await box.count() === 1, '한 번에 묻지 않습니다');
+      const go = box.locator('button:has-text("고른 값만 읽기")');
+      ui.ok(await go.isDisabled(), '고르기 전에 정할 수 있습니다');
+      await ui.click('main button:has-text("저장하고 첫 수집")');
+      ui.ok((await box.innerText()).includes('정하지 않으면 수집이 멈춥니다') && !(await ui.text('main')).includes('행을 받았습니다'), '정하지 않았는데 수집합니다');
+      await ui.shot('connect-whose');
+      await box.locator('.check:has-text("1000")').click();
+      await go.click();
+      await box.waitFor({ state: 'detached' });
+      const run = await first(ui, id);
+      const got = Object.fromEntries(run.tables.map((x) => [x.target, x.written]));
+      ui.ok(got.vendors === 4 && got.purchase_orders === 3 && !run.error, `고른 회사의 행만 받지 않았습니다: ${JSON.stringify(run.tables)} ${run.error ?? ''}`);
+      await ui.shot('connect-whose-done');
+      await clean(ui);
+      await ui.goto('#connect');
     }],
   ],
 };
