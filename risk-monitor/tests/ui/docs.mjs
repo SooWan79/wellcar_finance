@@ -119,6 +119,21 @@ export default {
       ui.ok(await ui.page.evaluate(() => scrollY) < 10, `결과가 보이는 자리로 가지 않았습니다: ${await ui.page.evaluate(() => scrollY)}px`);
       await remove(ui);
     }],
+    ['이유를 적다가 휴대폰을 돌리거나 창을 좁혀도 적던 글이 남는다', async (ui) => {
+      const size = ui.page.viewportSize();
+      const other = ui.phone ? { width: size.height, height: size.width } : { width: 700, height: 900 };
+      await upload(ui, `돌리기-${ui.view}.txt`, receipt(ui, `돌리기식당${ui.view}`, '987,653,004'));
+      await ui.click('.dc button:has-text("확인 마치기")');
+      await ui.fill('dialog[open] textarea', '적다 만 이유');
+      for (const s of [other, size]) {
+        await ui.page.setViewportSize(s); await ui.settle();
+        ui.ok(await ui.count('dialog[open] textarea') === 1 && await ui.$('dialog[open] textarea').inputValue() === '적다 만 이유', `폭이 ${s.width}이 되자 적던 글이 사라졌습니다`);
+      }
+      await ui.page.keyboard.press('Escape');
+      await ui.click('dialog[open] .btn-danger:has-text("버리기")');
+      ui.ok(await ui.count('dialog[open]') === 0, '버렸는데 창이 남아 있습니다');
+      await remove(ui);
+    }],
     ['파일로 직접 연 데모도 곁의 도구로 사진을 읽는다', async (ui) => {
       if (!ui.page.url().startsWith('file:')) return;
       await ui.goto('#docs'); await ui.click('.dc-samples li button:has-text("모두 맞는 영수증")'); await opened(ui);

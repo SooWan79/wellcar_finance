@@ -12,6 +12,8 @@ import { trail } from './list.tsx';
 
 interface Props { d: DocDetail; onDone: (d: DocDetail) => void }
 type BoxProps = Props & { onClose: () => void };
+/** 이유나 남길 말을 적는 창 */
+export type Act = 'confirm' | 'alert';
 
 function ConfirmDialog({ d, onDone, onClose }: BoxProps) {
   const [note, setNote] = useState('');
@@ -46,8 +48,10 @@ function AlertDialog({ d, onDone, onClose }: BoxProps) {
   );
 }
 
-export function Actions({ d, onDone }: Props) {
-  const [dlg, setDlg] = useState<'confirm' | 'alert' | null>(null);
+/** 단추는 폭에 따라 위와 아래로 자리를 옮긴다. 휴대폰을 돌려도 열어 둔 창과 적던 글이 남게 창은 자리를 옮기지 않는 쪽(Body)이 그린다 */
+export const ActDialog = ({ act, ...p }: BoxProps & { act: Act }) => (act === 'confirm' ? <ConfirmDialog {...p} /> : <AlertDialog {...p} />);
+
+export function Actions({ d, onDone, onOpen }: Props & { onOpen: (act: Act) => void }) {
   const [confirm, confirming] = useAction(async () => { onDone(await api.post<DocDetail>(`/api/docs/${encodeURIComponent(d.id)}/confirm`)); refreshAll(); toast('확인을 마쳤습니다.'); });
   const [remove, removing] = useAction(async () => {
     if (!(await ask({ title: '이 증빙을 지울까요?', text: '올린 파일과 대사 결과가 함께 지워지고 되돌릴 수 없습니다. 원장 자료는 그대로 있습니다.', ok: '지우기', danger: true }))) return;
@@ -64,16 +68,14 @@ export function Actions({ d, onDone }: Props) {
   const raise = !d.alert_id && d.status !== '실패';
   /** 사람이 먼저 거래를 골라야 하는 때에는 알림을 앞세우지 않는다 */
   const lead = off || (d.status === '원장 없음' && !d.candidates.length);
-  const more = [raise && !lead && { label: '알림 만들기', icon: 'flag' as const, run: () => setDlg('alert') }, d.canDelete && { label: '지우기', icon: 'trash' as const, danger: true, run: () => void remove() }].filter((x) => !!x);
+  const more = [raise && !lead && { label: '알림 만들기', icon: 'flag' as const, run: () => onOpen('alert') }, d.canDelete && { label: '지우기', icon: 'trash' as const, danger: true, run: () => void remove() }].filter((x) => !!x);
   return (
     <>
       {alertLink}
-      {raise && lead && <Btn kind="primary" icon="flag" onClick={() => setDlg('alert')}>알림 만들기</Btn>}
+      {raise && lead && <Btn kind="primary" icon="flag" onClick={() => onOpen('alert')}>알림 만들기</Btn>}
       {d.status === '일치' && <Btn kind="primary" icon="check" busy={confirming} onClick={() => void confirm()}>확인 마치기</Btn>}
-      {(off || d.status === '원장 없음') && <Btn onClick={() => setDlg('confirm')}>확인 마치기</Btn>}
+      {(off || d.status === '원장 없음') && <Btn onClick={() => onOpen('confirm')}>확인 마치기</Btn>}
       {more.length > 0 && !removing && <Menu items={more} />}
-      {dlg === 'confirm' && <ConfirmDialog d={d} onDone={onDone} onClose={() => setDlg(null)} />}
-      {dlg === 'alert' && <AlertDialog d={d} onDone={onDone} onClose={() => setDlg(null)} />}
     </>
   );
 }
