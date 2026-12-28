@@ -46,8 +46,9 @@ export class Ui {
     await this.page.waitForFunction(() => !document.querySelector('.skel, .load-again'), undefined, { timeout: 20_000 });
     await this.page.waitForTimeout(60);
   }
-  /** '#alerts?status=open' 같은 주소로 간다 */
+  /** '#alerts?status=open' 같은 주소로 간다. 방금 닫은 창이 쓰던 기록의 빈 칸을 거둔 뒤에 옮긴다. 사람이 누른 링크는 화면이 스스로 기다리지만 주소를 바로 바꾸면 엇갈린다 */
   async goto(hash) {
+    await this.page.waitForFunction(() => document.querySelector('dialog[open]') || !history.state?.rmSpare, undefined, { timeout: 3000 }).catch(() => {});
     await this.page.evaluate((h) => { location.hash = h; }, hash);
     await this.settle();
   }
